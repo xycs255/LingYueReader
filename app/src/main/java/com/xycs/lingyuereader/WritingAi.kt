@@ -3085,12 +3085,15 @@ class WritingAi(
         val picked = if (finding != null) listOf(finding) else report.findings.filter { it.required && it.key !in d.ignoredFindings }
         if (picked.isEmpty() && report.localIssues.isEmpty()) { message("没有要改的必改意见"); return }
         val asked = if (finding != null) finding.render() else report.copy(ignored = d.ignoredFindings).render(requiredOnly = true)
-        picked.filter { it.kind == "CRAFT" }.forEach { f ->
-            decideReview(workId, ReviewTallies.craft(f.category), if (f.key in d.ignoredFindings) false else null, true)
+        // 按这一稿记下的上一次取舍改记（[DraftState.reviewDecisions]）：修订没成、再点一次不会多记，之后改成不改也把“改了”换掉。
+        val decisions = d.reviewDecisions.toMutableMap()
+        picked.forEach { f ->
+            if (f.kind == "CRAFT") decideReview(workId, ReviewTallies.craft(f.category), decisions[f.key], true)
+            decisions[f.key] = true
         }
         // 标过不改又点了按这条修订：以作者最后一次为准。
-        if (finding != null && finding.key in d.ignoredFindings)
-            _drafts.update { m -> m[key]?.let { m + (key to it.copy(ignoredFindings = it.ignoredFindings - finding.key)) } ?: m }
+        _drafts.update { m -> m[key]?.let { m + (key to it.copy(reviewDecisions = decisions,
+            ignoredFindings = if (finding != null) it.ignoredFindings - finding.key else it.ignoredFindings)) } ?: m }
         writeProjectDraft(workId, chapterId, d.taskInstruction ?: d.instruction, d.taskTargetLength ?: d.targetLength,
             reviewOnly = true, referenceAnalysisId = d.referenceAnalysisId, revise = asked)
     }
@@ -3104,11 +3107,15 @@ class WritingAi(
         val d = _drafts.value[key] ?: return
         val was = finding.key in d.ignoredFindings
         if (was == ignored) return
+        // 上一次记下的取舍（标过不改，或者交给过修订）换成这一次的：改主意按最后一次算。
+        val previous = d.reviewDecisions[finding.key]
+        val now = if (ignored) false else null
         _drafts.update { m -> m[key]?.let { state ->
             val next = if (ignored) state.ignoredFindings + finding.key else state.ignoredFindings - finding.key
-            m + (key to state.copy(ignoredFindings = next, assessment = state.assessment?.copy(ignored = next)))
+            val decisions = if (now == null) state.reviewDecisions - finding.key else state.reviewDecisions + (finding.key to now)
+            m + (key to state.copy(ignoredFindings = next, assessment = state.assessment?.copy(ignored = next), reviewDecisions = decisions))
         } ?: m }
-        if (finding.kind == "CRAFT") decideReview(workId, ReviewTallies.craft(finding.category), if (was) false else null, if (ignored) false else null)
+        if (finding.kind == "CRAFT") decideReview(workId, ReviewTallies.craft(finding.category), previous, now)
     }
 
     /** [revise] 不为空：不写、不先审，按这些意见修订已写的这一稿再审读（见 [reviseDraft]）。 */
@@ -3127,7 +3134,12 @@ class WritingAi(
         }
         rememberDraftBaseline(key, run, before)
         val previousCandidate = before?.text.orEmpty()
+        // 标的不改、记下的取舍跟着这一稿：审读、修订、接着写都带着；重写一版是新的一稿，不带过去（失败、停下时连同上一版换回来）。
+        val keepDecisions = reviewOnly || more
+        val ignoredFindings = if (keepDecisions) before?.ignoredFindings.orEmpty() else emptySet()
         _drafts.update { it + (key to (before ?: DraftState(workId, chapterId, "")).copy(
+            ignoredFindings = ignoredFindings,
+            reviewDecisions = if (keepDecisions) before?.reviewDecisions.orEmpty() else emptyMap(),
             text = previousCandidate,
             loading = true, error = null, workflow = before?.workflow == true, stage = DraftStage.PREPARING,
             assessment = null, instruction = instruction, targetLength = targetLength, workflowChoice = true, notice = null,
@@ -3214,7 +3226,7 @@ class WritingAi(
                     task = task, rules = rules, evidence = reviewEvidence, initial = saved.takeIf { reviewOnly },
                     // 默认审完就停，等作者逐条看；作品开着“审读后自动修订一轮”才照原来自动改。
                     autoRevise = assist.autoRevise, reviseWith = revise?.takeIf { reviewOnly },
-                    ignored = before?.ignoredFindings.orEmpty(),
+                    ignored = ignoredFindings,
                     create = create@{
                         if (beatFrom != null) {
                             beatsInProgress = true
@@ -3774,8 +3786,9 @@ class WritingAi(
         }
     }
 
-    /** AI 腔审读的一条：作者点了“这段不行”（[fixed] 为真）或“忽略”。 */
-    fun decideTone(workId: String, issue: ToneIssue, fixed: Boolean) = decideReview(workId, ReviewTallies.tone(issue.kind), null, fixed)
+    /** AI 腔审读的一条：作者点了“这段不行”（[fixed] 为真）或“忽略”；[previous] 是这一条上一次记下的（没记过为空），改主意按最后一次算。 */
+    fun decideTone(workId: String, issue: ToneIssue, fixed: Boolean, previous: Boolean? = null) =
+        decideReview(workId, ReviewTallies.tone(issue.kind), previous, fixed)
 
     /** 停下这一章正在审的（已经审完的几道留着，不存）。 */
     fun stopReview(workId: String, chapterId: String) {
@@ -4888,6 +4901,11 @@ data class DraftState(
      * （[DraftAssessment.ignored] 是审读时带进去的那一份）。只在本机内存里，不存盘，和审读结果一样重开就没了。
      */
     val ignoredFindings: Set<String> = emptySet(),
+    /**
+     * 本稿审读的各条作者最后一次记下的取舍（[DraftFinding.key] → 真是交给修订、假是标了不改）：写法意见按类记数时拿它当上一次，
+     * 改主意按最后一次算、来回点不会越记越多。和 [ignoredFindings] 一样跟着这一稿、只在内存里。
+     */
+    val reviewDecisions: Map<String, Boolean> = emptyMap(),
 )
 
 /**

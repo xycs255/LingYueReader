@@ -282,6 +282,19 @@ class DraftWorkflowTest {
             revise = { _, _ -> revised = true; text })
         assertFalse(revised)
         assertEquals(DraftStage.NEEDS_REVIEW, result.stage)
+
+        // 作者另有一条核实了的必改意见、点了“按必改意见修订”：交给修订的只有那一条，依据未核实的（列在缺项里）不带过去。
+        val mixed = """{"summary":[],"missing":[],"issues":[""" +
+            item("顾长风拔刀砍断了缆绳。", true, "缆绳不该被砍断") + "," +
+            item("老周在船头收起缆绳。", true, "收缆绳的动作写得太快") + "]}"
+        val both = DraftChecks.parse(mixed, text, task.fingerprint)
+        assertTrue(both.missing.single().contains("缆绳不该被砍断"))
+        val asked = both.render(requiredOnly = true)
+        assertTrue("收缆绳的动作写得太快" in asked)
+        assertFalse(asked, "缆绳不该被砍断" in asked)
+        assertFalse(asked, "资料缺项" in asked)
+        // 给作者看的照旧列着缺项。
+        assertTrue("缆绳不该被砍断" in both.render())
     }
 
     @Test fun localHardRulesStillFailWhenTheModelSaysEverythingIsFine() = runBlocking {

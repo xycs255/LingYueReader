@@ -32,6 +32,16 @@ object LedgerCommits {
     /** 最多留这么多笔（新的留着）：再早的章撤回不了，只能从账本的历史版本核对。 */
     const val KEEP = 300
 
+    /**
+     * 只留最近 [KEEP] 笔，按整章去：一章有一笔落到外面了，这一章还留着的几笔也去掉。只撤回留下的那几笔会报“已撤回”，
+     * 落到外面那一笔记进去的却还在账本里（重新整理时又当作账本里已经有了），再也撤不回。
+     */
+    fun trim(commits: List<LedgerCommit>): List<LedgerCommit> {
+        if (commits.size <= KEEP) return commits
+        val dropped = commits.dropLast(KEEP).mapTo(HashSet()) { it.chapterId }
+        return commits.takeLast(KEEP).filter { it.chapterId !in dropped }
+    }
+
     /** 撤回整理在账本被改过时的说明。 */
     const val CONFLICT = "这一章整理后账本又改过，请从历史版本核对"
 
@@ -117,12 +127,22 @@ object LedgerCommits {
 
     /**
      * 撤掉账本里这一条（删章、改稿后原句找不到了）：收在这一章的旧伏笔（埋在前面）改回还开着，依据清掉（那是收的那一句）；
-     * 其余删掉。都带着现在的样子，别处改过就整批不写。[chapter] 是这一章按设定算第几章。
+     * 前面章的误会在这一章（[chapterId]）解开的，改回还没解开；其余删掉。都带着现在的样子，别处改过就整批不写。
+     * [chapter] 是这一章按设定算第几章。
      */
-    fun retract(e: LedgerEntry, chapter: Int?): LedgerOp =
-        if (e.kind == LedgerKind.PROMISE && e.done && (e.from == null || (chapter != null && e.from < chapter)))
-            LedgerOp.Update(e.copy(done = false, closed = null, quote = "", chapterId = "", recheck = false), expected = e)
-        else LedgerOp.Remove(e.id, expected = e)
+    fun retract(e: LedgerEntry, chapter: Int?, chapterId: String? = null): LedgerOp = when {
+        uncorrects(e, chapterId) -> LedgerOp.Update(e.copy(until = null, correctedIn = "", correctedQuote = ""), expected = e)
+        reopens(e, chapter) -> LedgerOp.Update(e.copy(done = false, closed = null, quote = "", chapterId = "", recheck = false), expected = e)
+        else -> LedgerOp.Remove(e.id, expected = e)
+    }
+
+    /** [retract] 是把收在第 [chapter] 章的旧伏笔改回还开着（不是删掉）。 */
+    fun reopens(e: LedgerEntry, chapter: Int?): Boolean =
+        e.kind == LedgerKind.PROMISE && e.done && (e.from == null || (chapter != null && e.from < chapter))
+
+    /** [retract] 是把前面章记的、在 [chapterId] 这一章解开的误会改回还没解开（不是删掉）。 */
+    fun uncorrects(e: LedgerEntry, chapterId: String?): Boolean =
+        !chapterId.isNullOrEmpty() && e.correctedIn == chapterId && e.chapterId != chapterId
 }
 
 /** 这一章记进故事账本的有几条：整理出来的（[LedgerEntry.chapterId] 是这一章的），加上整理记录里这一章改过、现在还在的。删章前问作者用。 */

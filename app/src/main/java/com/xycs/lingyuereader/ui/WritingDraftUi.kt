@@ -164,6 +164,8 @@ fun ChapterDraftScreen(vm: AppViewModel, workId: String, chapterId: String) {
     var findingAt by remember(workId, chapterId) { mutableStateOf<DraftFinding?>(null) }
     // 定位的原句带一个次数：同一句再点一次“定位原句”也要再滚过去。
     var locating by remember(workId, chapterId) { mutableStateOf<Pair<String, Int>?>(null) }
+    // 已经滚过去的那一次：换回当前稿、重组时不再滚回旧的原句，只有新点的一次才滚。
+    var scrolledSeq by remember(workId, chapterId) { mutableStateOf(0) }
     var foldedOpen by rememberSaveable(workId, chapterId) { mutableStateOf(false) }
     // 作者常标不改的几类写法意见：没处理的折起来。
     val mutedAll by vm.writingAi.reviewMuted.collectAsStateWithLifecycle()
@@ -292,6 +294,9 @@ fun ChapterDraftScreen(vm: AppViewModel, workId: String, chapterId: String) {
     val counterpart = draft?.alternateText ?: draft?.initialText
     val counterpartLabel = if (draft?.alternateText != null) "对照修订稿" else "创作初稿"
     val loading = draft?.loading == true
+    // 开始写、审读、修订了（或者审读结果没了）：定位的原句不再标，跑完也不会滚回旧的那一句。
+    val noAssessment = draft?.assessment == null
+    LaunchedEffect(loading, noAssessment) { if (loading || noAssessment) locating = null }
     val savedWorkflowChoice = workflowChoice ?: draft?.workflowChoice
     val workflow = savedWorkflowChoice ?: (draft?.workflow == true || task?.project == true)
     LaunchedEffect(workId, chapterId, draft != null, instructionChoice, targetLengthChoice, savedWorkflowChoice) {
@@ -464,7 +469,7 @@ fun ChapterDraftScreen(vm: AppViewModel, workId: String, chapterId: String) {
                         }
                     }
                     row {
-                        ToggleRow("创作后自动审读", checked = workflow, subtitle = "修订要你点了才做") {
+                        ToggleRow("创作后自动审读", checked = workflow, subtitle = if (autoRevise) "有必改意见时自动修订一轮" else "修订要你点了才做") {
                             workflowChoice = it
                         }
                     }
@@ -717,6 +722,7 @@ fun ChapterDraftScreen(vm: AppViewModel, workId: String, chapterId: String) {
                                 // 写完、不在审读时每段能点“这段不行”；在写、在审读、在重写别的段时按不了。
                                 DraftRevisionBody(if (counterpart == null) DraftVersionView.CURRENT else versionView,
                                     text, counterpart, counterpartLabel, highlight = locating?.first, highlightSeq = locating?.second ?: 0,
+                                    scrolledSeq = scrolledSeq, onScrolled = { scrolledSeq = it },
                                     onReject = if (loading) null else { i -> rejectReasons = emptySet(); rejectNote = ""; rejecting = i },
                                     rejectEnabled = !locked && !revisionWriteBlocked && aiConfig.ready && draft?.referenceProvenanceBlocked == false &&
                                         paragraphFix?.loading != true)
@@ -884,7 +890,7 @@ fun ChapterDraftScreen(vm: AppViewModel, workId: String, chapterId: String) {
                     when (action) {
                         DraftFindingAction.LOCATE -> {
                             versionView = DraftVersionView.CURRENT
-                            locating = f.quote to ((locating?.second ?: 0) + 1)
+                            locating = f.quote to (maxOf(locating?.second ?: 0, scrolledSeq) + 1)
                         }
                         DraftFindingAction.REVISE -> { locating = null; vm.writingAi.reviseDraft(workId, chapterId, f) }
                         DraftFindingAction.IGNORE -> vm.writingAi.markDraftFinding(workId, chapterId, f, true)

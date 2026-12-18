@@ -519,6 +519,14 @@ class WorkStore(
             if (actualDigest == marker.getString("beforeDigest")) check(markerFile.delete()) { "无法清理未开始的写作保存" }
             return
         }
+        if (kind == "pending") {
+            // 暂存的整理结果只是本机的草稿状态：文件已经写好，清掉日志就完了。不改作品的修改时间、不留修复标记
+            // （不该让本机的作品看起来比备份新，也不该让恢复备份时把本机当成修复过的）。
+            check(markerFile.delete()) { "无法清理写作保存日志" }
+            val previous = draftPrevious(workId)
+            if (previous.exists()) check(previous.deleteRecursively()) { "无法清理草稿保存暂存区" }
+            return
+        }
         val old = read(workId)
         var repaired = old
         when (kind) {
@@ -743,14 +751,15 @@ class WorkStore(
         synchronized(processLock) { deleteChapterLocked(workId, chapterId, ledger) }
 
     /** [pin] 为 false：不固定后面章的细纲章号（导入时删新建作品自带的空白“第1章”，它从来不是正经的一章，没有记录按它的章号算）。 */
-    private fun deleteChapterLocked(workId: String, chapterId: String, ledger: LedgerOnDelete, pin: Boolean = true): Work? {
+    /** [skipLedger]：账本已经由调用方整批处理过（删卷，见 [deleteVolume]），这里不再动。 */
+    private fun deleteChapterLocked(workId: String, chapterId: String, ledger: LedgerOnDelete, pin: Boolean = true, skipLedger: Boolean = false): Work? {
         recoverPendingSave(workId)
         check(!pendingSave(workId).exists()) { "上次写作保存未能修复，暂不能删除章节" }
         val text = text(workId, chapterId)
         if (text.isNotBlank()) snapshot(workId, chapterId, text)
         val before = get(workId)
         // 账本先处理：写不进去就不删，免得章没了、它的条目还当定论留着。
-        if (before?.chapter(chapterId) != null) forgetChapterLedger(workId, before, chapterId, ledger)
+        if (!skipLedger && before?.chapter(chapterId) != null) forgetChaptersLedger(workId, before, listOf(chapterId), ledger)
         // 章号会变的章先固定细纲章号（卡片先写，中途断电时卡上的章号和旧顺序也一致）。
         if (pin && before != null && before.chapter(chapterId) != null && numberedRecords(workId)) {
             val next = before.copy(volumes = before.volumes.map { v -> v.copy(chapters = v.chapters.filterNot { it.id == chapterId }) })
@@ -783,34 +792,56 @@ class WorkStore(
     }
 
     /**
-     * 删章前处理这一章记进账本的：[LedgerOnDelete.RETRACT] 先按整理记录倒回去（账本之后又改过的倒不了，跳过），
-     * 剩下的这一章的条目删掉（收在这一章的旧伏笔改回还开着，见 [LedgerCommits.retract]）；[LedgerOnDelete.FLAG] 标待复核，记一笔变更登记。
+     * 删章前处理这几章记进账本的：[LedgerOnDelete.RETRACT] 先按整理记录倒回去（账本之后又改过的倒不了，跳过），
+     * 剩下的这一章的条目删掉（收在这一章的旧伏笔改回还开着，见 [LedgerCommits.retract]）；[LedgerOnDelete.FLAG] 标待复核，每章记一笔变更登记。
+     * 几章一起处理（删卷）：后面的章先倒（后面章的整理改过前面章记的，比如收了前面埋的伏笔，先倒回它，前面那章才对得上），
+     * 整批在内存里改好一次写进去、只存一个历史版本 [volumeLabel]，删一大卷也不会把删之前那一版和更早的挤掉。
      */
-    private fun forgetChapterLedger(workId: String, work: Work, chapterId: String, mode: LedgerOnDelete) {
+    private fun forgetChaptersLedger(workId: String, work: Work, chapterIds: List<String>, mode: LedgerOnDelete, volumeLabel: String? = null) {
         if (!File(dir(workId), LEDGER).isFile) return
-        val number = chapterNo(work, chapterId) ?: (work.chapters.indexOfFirst { it.id == chapterId } + 1)
-        val title = work.chapter(chapterId)?.title.orEmpty()
-        when (mode) {
-            LedgerOnDelete.RETRACT -> {
-                val commits = ledgerCommits(workId).filter { it.chapterId == chapterId }
-                if (commits.isNotEmpty()) try {
-                    applyLedgerLocked(workId, commits.asReversed().flatMap { it.inverse }, "删除第 $number 章：撤掉这一章的整理")
-                } catch (_: LedgerConflict) {
-                    // 之后又改过：不按记录倒回，下面按现在的样子删这一章的条目。
+        checkLedgerWritable(workId)
+        val before = ledger(workId)
+        val commits = if (mode == LedgerOnDelete.RETRACT) ledgerCommits(workId) else emptyList()
+        val now = clock()
+        var working = before
+        val flagged = mutableMapOf<String, List<LedgerEntry>>()
+        chapterIds.asReversed().forEach { chapterId ->
+            val number = chapterNo(work, chapterId) ?: (work.chapters.indexOfFirst { it.id == chapterId } + 1)
+            when (mode) {
+                LedgerOnDelete.RETRACT -> {
+                    val mine = commits.filter { it.chapterId == chapterId }
+                    if (mine.isNotEmpty()) try {
+                        working = StoryLedger.apply(working, mine.asReversed().flatMap { it.inverse }, now).first
+                    } catch (_: LedgerConflict) {
+                        // 之后又改过：不按记录倒回，下面按现在的样子删这一章的条目。
+                    }
+                    val own = working.filter { it.chapterId == chapterId || LedgerCommits.uncorrects(it, chapterId) }
+                    if (own.isNotEmpty()) working = StoryLedger.apply(working, own.map { LedgerCommits.retract(it, number, chapterId) }, now).first
                 }
-                val own = ledger(workId).filter { it.chapterId == chapterId }
-                if (own.isNotEmpty()) applyLedgerLocked(workId, own.map { LedgerCommits.retract(it, number) }, "删除第 $number 章：撤掉这一章记进账本的")
+                LedgerOnDelete.FLAG -> {
+                    val own = working.filter { it.chapterId == chapterId && !it.recheck }
+                    if (own.isNotEmpty()) {
+                        working = StoryLedger.apply(working, own.map { LedgerOp.Update(it.copy(recheck = true), expected = it) }, now).first
+                        flagged[chapterId] = own
+                    }
+                }
             }
-            LedgerOnDelete.FLAG -> {
-                val own = ledger(workId).filter { it.chapterId == chapterId && !it.recheck }
-                if (own.isEmpty()) return
-                applyLedgerLocked(workId, own.map { LedgerOp.Update(it.copy(recheck = true), expected = it) }, "删除第 $number 章：这一章记进账本的标待复核")
-                runCatching {
-                    addChange(workId, ChangeEntry(newId(), clock(), ChangeKind.CASCADE, "", title,
-                        "第 $number 章「$title」删掉了：这一章记进账本的 ${own.size} 条留着，已在账本里标“待复核”：" +
-                            own.take(5).joinToString("；") { it.text.take(30) } + if (own.size > 5) "……" else "",
-                        canon = true))
-                }
+        }
+        if (working == before) return
+        val label = volumeLabel ?: run {
+            val number = chapterNo(work, chapterIds.single()) ?: (work.chapters.indexOfFirst { it.id == chapterIds.single() } + 1)
+            if (mode == LedgerOnDelete.RETRACT) "删除第 $number 章：撤掉这一章的整理" else "删除第 $number 章：这一章记进账本的标待复核"
+        }
+        saveLedger(workId, before, working, label)
+        chapterIds.forEach { chapterId ->
+            val own = flagged[chapterId] ?: return@forEach
+            val number = chapterNo(work, chapterId) ?: (work.chapters.indexOfFirst { it.id == chapterId } + 1)
+            val title = work.chapter(chapterId)?.title.orEmpty()
+            runCatching {
+                addChange(workId, ChangeEntry(newId(), clock(), ChangeKind.CASCADE, "", title,
+                    "第 $number 章「$title」删掉了：这一章记进账本的 ${own.size} 条留着，已在账本里标“待复核”：" +
+                        own.take(5).joinToString("；") { it.text.take(30) } + if (own.size > 5) "……" else "",
+                    canon = true))
             }
         }
     }
@@ -1026,11 +1057,11 @@ class WorkStore(
         next
     }
 
-    /** 存整理记录（只留最近 [LedgerCommits.KEEP] 笔），和账本一样走写作保存日志。 */
+    /** 存整理记录（只留最近 [LedgerCommits.KEEP] 笔，按整章去，见 [LedgerCommits.trim]），和账本一样走写作保存日志。 */
     private fun saveCommits(workId: String, commits: List<LedgerCommit>) {
         val file = commitsFile(workId)
         if (commits.isEmpty() && !file.exists()) return
-        val bytes = LedgerCommits.toJson(commits.takeLast(LedgerCommits.KEEP)).toString().toByteArray()
+        val bytes = LedgerCommits.toJson(LedgerCommits.trim(commits)).toString().toByteArray()
         beginSave(workId, "commits", workId, bytes)
         check(DurableFiles.write(file, bytes)) { "无法保存账本的整理记录" }
         update(workId) { it }
@@ -1336,8 +1367,17 @@ class WorkStore(
     fun deleteVolume(workId: String, volumeId: String, ledger: LedgerOnDelete = LedgerOnDelete.FLAG): Work? {
         val work = get(workId) ?: return null
         if (work.volumes.size <= 1) return work
-        // 一章一章删：每章记进账本的按 [ledger] 处理，章号会变的章固定细纲章号（见 [deleteChapter]）。
-        work.volumes.firstOrNull { it.id == volumeId }?.chapters?.forEach { deleteChapter(workId, it.id, ledger) }
+        val volume = work.volumes.firstOrNull { it.id == volumeId }
+        if (volume != null && volume.chapters.isNotEmpty()) synchronized(processLock) {
+            recoverPendingSave(workId)
+            check(!pendingSave(workId).exists()) { "上次写作保存未能修复，暂不能删除章节" }
+            // 整卷记进账本的一批处理、只存一个历史版本（见 [forgetChaptersLedger]）；写不进去就不删。
+            val n = work.volumes.indexOfFirst { it.id == volumeId } + 1
+            val what = if (ledger == LedgerOnDelete.RETRACT) "撤掉这一卷的整理" else "这一卷记进账本的标待复核"
+            forgetChaptersLedger(workId, work, volume.chapters.map { it.id }, ledger, "删除第 $n 卷「${volume.title}」：$what")
+            // 再一章一章删：章号会变的章固定细纲章号（见 [deleteChapter]）。
+            volume.chapters.forEach { deleteChapterLocked(workId, it.id, ledger, skipLedger = true) }
+        }
         val next = update(workId) { w -> w.copy(volumes = w.volumes.filterNot { it.id == volumeId }) }
         // 这一卷的卷摘要一起清掉；清不掉也不挡删卷（备份时按现有的卷过滤）。
         runCatching { if (File(dir(workId), DIGESTS).isFile) updateDigests(workId) { it.copy(volumes = it.volumes - volumeId) } }

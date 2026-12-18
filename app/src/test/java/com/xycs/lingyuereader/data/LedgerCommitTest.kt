@@ -277,6 +277,9 @@ class LedgerCommitTest {
         // 收在这一章的旧伏笔，原句没了：撤掉是改回开着。
         val closed = LedgerEntry(id = "p", kind = LedgerKind.PROMISE, text = "沈默欠杜娘一坛酒", from = 1, done = true, closed = 5, quote = "沈默把酒坛放下。", chapterId = "c5", origin = LedgerOrigin.SYNC)
         val retract = PackSync.retractions("沈默没来。", "c5", 5, listOf(closed)).single()
+        // 勾上是改回还开着，不是删掉：标题、写在哪都照实说。
+        assertEquals("改回没收：沈默欠杜娘一坛酒", retract.title)
+        assertEquals("在账本里改回还开着", retract.where)
         val op = PackSync.ledgerOps(retract, listOf(closed)).single() as LedgerOp.Update
         assertTrue(op.entry.let { !it.done && it.closed == null && it.chapterId.isEmpty() && it.quote.isEmpty() })
         assertEquals(closed, op.expected)
@@ -294,7 +297,7 @@ class LedgerCommitTest {
         // 第 1 章整理过，第 2、3 章定稿了还没整理。
         s.updateAssist(w.id) { it.copy(synced = mapOf(ids[0] to SyncMark(ChapterSyncs.hash(s.text(w.id, ids[0])), 1))) }
         val task = s.writingTask(w.id, ids[3])!!
-        assertEquals("第 2、3 章已定稿但还没整理进故事账本：账本只记到第 1 章，后面的人物状态、伏笔可能没跟上；可以先在作品页“整理没整理的章节”。", task.ledgerLag)
+        assertEquals("第 2、3 章已定稿但还没整理进故事账本：账本只记到第 1 章，后面的人物状态、伏笔可能没跟上；可以先点作品页进度卡上的“章待整理”。", task.ledgerLag)
         assertTrue(task.ledgerLag in task.warnings)
         assertTrue(task.blocking.none { "账本" in it })
         // 提醒不进指纹：资料没变，只是提醒变了，旧的审读照样算数。
@@ -306,11 +309,136 @@ class LedgerCommitTest {
         s.saveText(w.id, ids[0], "第 1 章：林月离开了渡口。", count = false)
         s.setStatus(w.id, ids[0], ChapterStatus.FINAL)
         // 后面第 2、3 章整理过：不说账本记到哪一章。
-        assertEquals("第 1 章已定稿但还没整理进故事账本，后面的人物状态、伏笔可能没跟上；可以先在作品页“整理没整理的章节”。",
+        assertEquals("第 1 章已定稿但还没整理进故事账本，后面的人物状态、伏笔可能没跟上；可以先点作品页进度卡上的“章待整理”。",
             s.writingTask(w.id, ids[3])!!.ledgerLag)
         // 账本里有手记的条目、一章都没整理过。
         s.applyLedger(w.id, listOf(LedgerOp.Add(LedgerEntry(kind = LedgerKind.EVENT, text = "老周离开了渡口"))), "手动")
         s.updateAssist(w.id) { it.copy(synced = emptyMap()) }
         assertTrue(s.writingTask(w.id, ids[3])!!.ledgerLag.startsWith("第 1、2、3 章已定稿但还没整理进故事账本：账本里还没有整理过的章，"))
+    }
+
+    /** 删卷：整卷记进账本的一批处理、只存一个历史版本；后面的章先倒回，后一章收了前一章的伏笔也撤得干净。 */
+    @Test
+    fun deletingAVolumeUndoesLaterChaptersFirstAndStoresOneLedgerVersion() {
+        val s = WorkStore(tmp.newFolder())
+        // 第 1 章埋伏笔、第 2 章收了它，两章都在第二卷。
+        val (w, one, two) = twoChapters(s)
+        val v2 = s.addVolume(w, "第二卷")!!.volumes.last().id
+        s.moveChapterTo(w, one, v2, 0)
+        s.moveChapterTo(w, two, v2, 1)
+        val versions = s.ledgerVersions(w).size
+        s.deleteVolume(w, v2, LedgerOnDelete.RETRACT)
+        // 一起撤掉：伏笔没有留成一条指向删掉的章、还开着的孤儿。
+        assertTrue(s.ledger(w).toString(), s.ledger(w).isEmpty())
+        assertTrue(s.ledgerCommits(w).isEmpty())
+        assertEquals(versions + 1, s.ledgerVersions(w).size)
+        assertEquals("删除第 2 卷「第二卷」：撤掉这一卷的整理", s.ledgerVersions(w).first().label)
+    }
+
+    @Test
+    fun deletingABigVolumeKeepsTheLedgerVersionFromBeforeTheDelete() {
+        LedgerOnDelete.entries.forEach { mode ->
+            val s = WorkStore(tmp.newFolder())
+            val w = s.create("渡灯")
+            val v2 = s.addVolume(w.id, "第二卷")!!.volumes.last().id
+            // 第二卷 32 章，每章整理进账本一条：比账本留的历史版本（30 版）还多。
+            val ids = (1..32).map { n -> s.addChapter(w.id, v2, "第${n + 1}章")!!.second.id }
+            ids.forEachIndexed { i, id ->
+                val n = i + 2
+                s.saveText(w.id, id, "老周第${n}次去了渡口。", count = false)
+                s.sync(w.id, listOf(item(SyncGroup.EVENT, LedgerKind.EVENT, "老周第${n}次去了渡口", id, n, "老周第${n}次去了渡口。")))
+            }
+            val before = s.ledgerVersions(w.id)
+            assertEquals(32, s.ledger(w.id).size)
+            s.deleteVolume(w.id, v2, mode)
+            val after = s.ledgerVersions(w.id)
+            // 只多一版“删除第 2 卷”，删之前那一版还在，能换回去。
+            assertEquals(mode.name, 1, after.count { it.label.startsWith("删除") })
+            assertTrue(mode.name, after.first().label.startsWith("删除第 2 卷「第二卷」"))
+            assertTrue(mode.name, before.first().at in after.map { it.at })
+            if (mode == LedgerOnDelete.RETRACT) assertTrue(s.ledger(w.id).isEmpty())
+            else {
+                assertTrue(s.ledger(w.id).all { it.recheck })
+                // 变更登记照旧一章记一笔。
+                assertEquals(32, s.changes(w.id).count { it.kind == ChangeKind.CASCADE && "删掉了" in it.reason })
+            }
+        }
+    }
+
+    /** 整理记录只留最近几笔时按整章去：一章最早那一笔落到外面了，这一章后来的几笔也不留（只撤一半会把旧的永远留在账本里）。 */
+    @Test
+    fun trimmingTheCommitLogDropsWholeChapters() {
+        fun commit(chapterId: String, n: Int) = LedgerCommit(chapterId, n, n.toLong(), "整理第 $n 章", listOf(LedgerOp.Remove("e$n")))
+        val all = listOf(commit("c10", 10)) + (1..LedgerCommits.KEEP - 1).map { commit("x$it", 100 + it) } + commit("c10", 11) + commit("c11", 12)
+        val kept = LedgerCommits.trim(all)
+        assertTrue(kept.none { it.chapterId == "c10" })
+        assertEquals(LedgerCommits.KEEP - 1, kept.size)
+        assertEquals("c11", kept.last().chapterId)
+        // 没超过就原样。
+        assertEquals(all.take(5), LedgerCommits.trim(all.take(5)))
+
+        // 存进去也是这样：这一章再撤回就是没有能撤回的整理，不会只撤一半报已撤回。
+        val root = tmp.newFolder()
+        val s = WorkStore(root)
+        val (w, one, _) = twoChapters(s)
+        s.saveText(w, one, "林月左臂挨了一刀。老周死在渡口。顾长风说三日后再来。杜娘关了茶馆。", count = false)
+        s.sync(w, listOf(item(SyncGroup.EVENT, LedgerKind.EVENT, "杜娘关了茶馆", one, 1, "杜娘关了茶馆。")))
+        val others = (1..LedgerCommits.KEEP).map { commit("y$it", 200 + it) }
+        val file = File(root, "works/$w/ledger-commits.json")
+        file.writeText(LedgerCommits.toJson(s.ledgerCommits(w).take(1) + others.take(LedgerCommits.KEEP - 2) + s.ledgerCommits(w).drop(1)).toString())
+        // 再记一笔：最早那笔（第 1 章的）落到外面，第 1 章后记的那笔也去掉。
+        s.saveText(w, one, "林月左臂挨了一刀。老周死在渡口。顾长风说三日后再来。杜娘关了茶馆。沈默来了。", count = false)
+        s.sync(w, listOf(item(SyncGroup.EVENT, LedgerKind.EVENT, "沈默来了", one, 1, "沈默来了。")))
+        assertTrue(s.ledgerCommits(w).none { it.chapterId == one })
+        assertEquals("这一章没有能撤回的整理", runCatching { s.revertChapterSync(w, one) }.exceptionOrNull()?.message)
+    }
+
+    /** 误会在哪一章解开的记在条目上：重写那一章时不算解开；重新整理时解开它的那句没了，提议改回还没解开。 */
+    @Test
+    fun aCorrectedBeliefFollowsTheChapterThatCorrectedIt() {
+        val s = WorkStore(tmp.newFolder())
+        val w = s.create("渡灯")
+        val ids = listOf(w.chapters[0].id) + (2..8).map { s.addChapter(w.id, w.volumes[0].id, "第${it}章")!!.second.id }
+        val c3 = ids[2]
+        val c7 = ids[6]
+        s.saveText(w.id, c3, "林月认定老周是内鬼。", count = false)
+        s.setStatus(w.id, c3, ChapterStatus.FINAL)
+        // 第 3 章整理进来的误会。
+        s.applyLedger(w.id, listOf(LedgerOp.Add(LedgerEntry(kind = LedgerKind.KNOW, text = "老周是内鬼", subject = "林月", from = 3,
+            quote = "林月认定老周是内鬼。", chapterId = c3, origin = LedgerOrigin.SYNC, stance = KnowStance.MISTAKEN))), "整理第 3 章")
+        val wrong = s.ledger(w.id).single()
+        s.saveText(w.id, c7, "沈默拿出账册：老周不是内鬼。", count = false)
+        s.sync(w.id, listOf(SyncItem(SyncGroup.AWARENESS, "林月 不再误会：老周是内鬼", "沈默拿出账册：老周不是内鬼。", PackKind.AWARENESS, name = "林月",
+            text = "老周是内鬼", chapterId = c7, chapter = 7, place = SyncPlace.LEDGER, corrects = wrong)))
+        val corrected = s.ledger(w.id).single()
+        assertEquals(7, corrected.until)
+        assertEquals(c7, corrected.correctedIn)
+        assertEquals("沈默拿出账册：老周不是内鬼。", corrected.correctedQuote)
+        // 存进去、读回来一样；旧账本没有这两项照样读。
+        assertEquals(corrected, LedgerEntry.fromJson(JSONObject(corrected.toJson().toString())))
+        assertEquals(wrong.copy(correctedIn = "", correctedQuote = ""), LedgerEntry.fromJson(JSONObject(wrong.toJson().toString())))
+
+        // 重写第 7 章：误会还没解开（那是旧稿里的事）；写第 8 章时解开了。
+        val work = s.get(w.id)!!
+        val at7 = StoryLedger.established(s.ledger(w.id), work, c7, confirmedOnly = false)
+        assertNull(at7.single().until)
+        assertEquals(listOf("老周是内鬼"), StoryLedger.snapshot(at7, 7).known.map { it.text })
+        assertEquals(7, StoryLedger.established(s.ledger(w.id), work, ids[7], confirmedOnly = false).single().until)
+        // 第 7 章没定稿：只认定稿的时候也不算解开。
+        assertNull(StoryLedger.established(s.ledger(w.id), work, ids[7], confirmedOnly = true).single().until)
+
+        // 改稿后解开它的那一句没了：重新整理时提议改回还没解开，勾上就改回去。
+        val edited = "沈默没来。"
+        s.saveText(w.id, c7, edited, count = false)
+        val retract = PackSync.retractions(edited, c7, 7, s.ledger(w.id)).single()
+        assertEquals("改回没解开：林月：老周是内鬼", retract.title)
+        assertEquals("在账本里改回还没解开", retract.where)
+        assertEquals("沈默拿出账册：老周不是内鬼。", retract.quote)
+        s.sync(w.id, listOf(retract))
+        val back = s.ledger(w.id).single()
+        assertNull(back.until)
+        assertEquals("", back.correctedIn)
+        assertEquals(c3, back.chapterId)
+        assertTrue(StoryLedger.snapshot(s.ledger(w.id), 8).known.any { it.text == "老周是内鬼" })
     }
 }

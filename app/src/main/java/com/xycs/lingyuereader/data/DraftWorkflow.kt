@@ -80,10 +80,13 @@ data class DraftAssessment(
     /** 还有可以交给 AI 修订的：没标不改的必改意见，或本机检查要处理的。 */
     val revisable: Boolean get() = findings.any { it.required && !ignored(it) } || localIssues.isNotEmpty()
 
-    /** [withFindings] 为假时不列一条条意见（草稿页把意见一条一行另列，能逐条处理），其余照旧。 */
+    /**
+     * [withFindings] 为假时不列一条条意见（草稿页把意见一条一行另列，能逐条处理），其余照旧。
+     * [requiredOnly] 是交给修订的：只带没标不改的必改意见和本机检查，不带资料缺项（依据未核实的必改项也列在那里，不是修订依据）。
+     */
     fun render(requiredOnly: Boolean = false, withFindings: Boolean = true): String = buildString {
         if (!requiredOnly && summary.isNotEmpty()) append("最影响本章的问题：\n").append(summary.joinToString("\n") { "- $it" }).append("\n\n")
-        if (missing.isNotEmpty()) append("资料缺项（未判定为事实错误）：\n").append(missing.joinToString("\n") { "- $it" }).append("\n\n")
+        if (!requiredOnly && missing.isNotEmpty()) append("资料缺项（未判定为事实错误）：\n").append(missing.joinToString("\n") { "- $it" }).append("\n\n")
         // 必改的列在前面，其余照原来的先后（建议按轻重排过）。修订用的（[requiredOnly]）不带作者标了不改的。
         val shown = if (requiredOnly) findings.filter { it.required && !ignored(it) } else findings.sortedByDescending { it.required }
         if (withFindings) shown.forEach { append(it.render()).append("\n\n") }
@@ -112,7 +115,10 @@ object QuoteMatch {
     fun found(text: String, quote: String): Boolean = key(quote).let { it.isNotEmpty() && it in key(text) }
 
     /** 原句在 [text] 里对应的那一段原文（按键比对，再映回原文的位置）；找不到为 null。界面上定位、选中用这一段。 */
-    fun locate(text: String, quote: String): String? {
+    fun locate(text: String, quote: String): String? = range(text, quote)?.let { text.substring(it) }
+
+    /** 同 [locate]，给的是那一段在 [text] 里的位置（第一处）：跨段（中间有换行）的也找得到。找不到为 null。 */
+    fun range(text: String, quote: String): IntRange? {
         val q = key(quote)
         if (q.isEmpty()) return null
         val folded = StringBuilder(text.length)
@@ -120,7 +126,7 @@ object QuoteMatch {
         text.forEachIndexed { i, ch -> fold(ch)?.let { at[folded.length] = i; folded.append(it) } }
         val start = folded.indexOf(q)
         if (start < 0) return null
-        return text.substring(at[start], at[start + q.length - 1] + 1)
+        return at[start]..at[start + q.length - 1]
     }
 }
 

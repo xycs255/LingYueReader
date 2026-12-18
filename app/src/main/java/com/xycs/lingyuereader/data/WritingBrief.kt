@@ -701,9 +701,14 @@ object ChapterBriefs {
         ledgerText?.let { left -= it.length }
         if (ahead) snapshot?.secrets?.forEach { e -> hidden += (if (e.subject.isNotBlank()) e.subject + "——" else "") + cut(e.text, 300) }
         // 只用本章实际展示的快照替代察觉表。快照被预算截短时，保守保留察觉表，避免删掉恰好没列出的那条。
-        val completeSnapshot = shown?.takeIf { (it.render(Int.MAX_VALUE)?.length ?: 0) <= ledgerLimit }
-        val ledgerKnow = completeSnapshot?.known.orEmpty().filter { ledgerText?.contains(it.text) == true }
-        val ledgerNotYet = completeSnapshot?.notYet.orEmpty().filter { it.until == null || it.until > chapter }.filter { ledgerText?.contains(it.text) == true }
+        // 审读（不是写正文）还会按同一上限带来源编号再拼一遍（[ChapterBrief.ledgerText] 的 refs）：每条长出原句和编号，
+        // 末尾的知情、还不知道可能放不下，所以两种拼法都放得下、都列出了这一条才算。
+        val refsText = if (ahead) shown?.render(ledgerLimit, refs = true) else ledgerText
+        fun listed(e: LedgerEntry) = ledgerText?.contains(e.text) == true && refsText?.contains(e.text) == true
+        val completeSnapshot = shown?.takeIf { (it.render(Int.MAX_VALUE)?.length ?: 0) <= ledgerLimit &&
+            (!ahead || (it.render(Int.MAX_VALUE, refs = true)?.length ?: 0) <= ledgerLimit) }
+        val ledgerKnow = completeSnapshot?.known.orEmpty().filter(::listed)
+        val ledgerNotYet = completeSnapshot?.notYet.orEmpty().filter { it.until == null || it.until > chapter }.filter(::listed)
         val ledgerSecret = ledger.filter { it.secret }.map { it.text }
         val ledgerPromise = ledger.filter { it.kind == LedgerKind.PROMISE }.map { it.text }
         fun hide(h: String) {

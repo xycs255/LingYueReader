@@ -313,7 +313,7 @@ internal fun WorkStore.ledgerLag(work: Work, index: Int, assist: WorkAssist, led
         else -> ""
     }
     return "第 ${list}已定稿但还没整理进故事账本" + (if (reach.isNotEmpty()) "：$reach，" else "，") +
-        "后面的人物状态、伏笔可能没跟上；可以先在作品页“整理没整理的章节”。"
+        "后面的人物状态、伏笔可能没跟上；可以先点作品页进度卡上的“章待整理”。"
 }
 
 /**

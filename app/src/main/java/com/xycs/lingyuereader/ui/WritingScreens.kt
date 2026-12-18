@@ -1241,8 +1241,8 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     var tones by remember(workId, chapterId) { mutableStateOf<List<com.xycs.lingyuereader.data.ToneIssue>>(emptyList()) }
     var tone by remember(workId, chapterId) { mutableStateOf(ToneState()) }
     val toneScope = rememberCoroutineScope()
-    // 这次查出来的几条里作者已经定过的（点了“这段不行”或“忽略”）：同一条只记一次取舍。
-    val toneDecided = remember(workId, chapterId) { mutableSetOf<String>() }
+    // 这次查出来的几条里作者最后一次怎么定的（点了“这段不行”为真、“忽略”为假）：改主意按最后一次算，同一条不重复记。
+    val toneDecided = remember(workId, chapterId) { mutableMapOf<String, Boolean>() }
     fun startTone() {
         if (tone.running) return
         tone = ToneState(running = true)
@@ -2180,12 +2180,12 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                                     if (paragraph.isNullOrEmpty()) vm.showMessage("正文里没找到这一句，可能已经改过了")
                                     else {
                                         // 作者要改这一条：按类记一次“改了”。
-                                        if (toneDecided.add(t.key)) vm.writingAi.decideTone(workId, t, fixed = true)
+                                        vm.writingAi.decideTone(workId, t, previous = toneDecided.put(t.key, true), fixed = true)
                                         vm.writing.jump.value = com.xycs.lingyuereader.Jump(chapterId, paragraph, t.instruction())
                                     }
                                 }.takeIf { !locked },
                                 dropTone = { t ->
-                                    if (toneDecided.add(t.key)) vm.writingAi.decideTone(workId, t, fixed = false)
+                                    vm.writingAi.decideTone(workId, t, previous = toneDecided.put(t.key, false), fixed = false)
                                     tones = tones - t
                                 },
                                 unfold = { unfold = true },

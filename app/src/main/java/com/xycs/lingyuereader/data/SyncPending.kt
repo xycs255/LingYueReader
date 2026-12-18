@@ -192,7 +192,7 @@ fun WorkStore.forgetSyncPending(workId: String, chapterIds: Collection<String>, 
     }
 
 /**
- * 能恢复的整理结果（[chapterId] 不空时只要这一章）：章还在、正文没改过（指纹对得上）、存下以后没再写进去过（已整理的记号比它晚、
+ * 能恢复的整理结果（[chapterId] 不空时只要这一章）：章还在、正文没改过（指纹对得上）、章号卷号没变、存下以后没再写进去过（已整理的记号比它晚、
  * 哈希一样的不要）。对不上的顺手清掉。另外给这几章上次没要的条目（[SyncPendingState.declinedOf]）。
  */
 fun WorkStore.restorableSyncPending(workId: String, chapterId: String? = null): Pair<List<PendingSync>, Set<String>> {
@@ -203,7 +203,10 @@ fun WorkStore.restorableSyncPending(workId: String, chapterId: String? = null): 
     val (ok, stale) = state.pending.partition { p ->
         val id = p.result.chapterId
         work.chapter(id) != null && ChapterSyncs.digest(text(workId, id)) == p.result.sourceDigest &&
-            marks[id]?.let { it.hash == p.result.hash && it.at >= p.at } != true
+            marks[id]?.let { it.hash == p.result.hash && it.at >= p.at } != true &&
+            // 章号、卷号也得和整理时一样：之间删了前面的章、挪了这一章，条目会按旧章号记进账本。
+            (chapterNo(work, id) ?: (work.chapters.indexOfFirst { it.id == id } + 1)) == p.result.number &&
+            work.volumeNumber(id).let { v -> p.result.items.all { it.volume == null || it.volume == v } }
     }
     if (stale.isNotEmpty()) runCatching { forgetSyncPending(workId, stale.map { it.result.chapterId }) }
     val wanted = ok.filter { chapterId == null || it.result.chapterId == chapterId }

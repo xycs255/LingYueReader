@@ -207,5 +207,13 @@ class ToneReviewFlowTest {
         val tone = ToneIssue("林月心头一暖，她很感动。", ToneKind.LABEL, "情绪直接说出来了")
         repeat(5) { writing.decideTone(workId, tone, fixed = false) }
         waitFor("常标不改的类没刷新") { writing.reviewMuted.value[workId] == setOf(tallies.tone(ToneKind.LABEL)) }
+
+        // 点了“这段不行”又改主意点“忽略”：带上上一次的，记成不改，不留那次“改了”。
+        val cliche = ToneIssue("沈默嘴角勾起一抹弧度。", ToneKind.SIMILE, "比喻空泛")
+        writing.decideTone(workId, cliche, fixed = true)
+        waitFor("这段不行没记下") { store.learning(workId).reviewTallies[tallies.tone(ToneKind.SIMILE)] == (1 to 0) }
+        writing.decideTone(workId, cliche, fixed = true, previous = true)
+        writing.decideTone(workId, cliche, fixed = false, previous = true)
+        waitFor("改了主意没按最后一次算") { store.learning(workId).reviewTallies[tallies.tone(ToneKind.SIMILE)] == (0 to 1) }
     }
 }

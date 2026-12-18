@@ -216,6 +216,11 @@ class ForeshadowLifeTest {
         // 在第 30 章放弃：那以前的章还算开着。
         val at30 = dropped.copy(closed = 30)
         assertTrue(at30.openAt(29) && !at30.openAt(30))
+        // 可写、拟细纲那以前的章时也不再催、不再挑：不在开着的、超期的伏笔里，也不当要埋的。
+        val before = StoryLedger.snapshot(listOf(at30), 25)
+        assertTrue(before.open.isEmpty() && before.overdue.isEmpty() && before.due.isEmpty())
+        assertTrue(Foreshadows.stale(listOf(at30), 25).isEmpty())
+        assertTrue(Foreshadows.stale(listOf(at30), 25, after = 1).isEmpty())
         // 存进账本、读回来一样；改回别的就重新打开，收了就不再是放弃。
         assertEquals(at30, LedgerEntry.fromJson(JSONObject(at30.toJson().toString())))
         assertEquals(PromiseState.PLANTED, Foreshadows.state(Foreshadows.withState(at30, PromiseState.PLANTED)))
@@ -284,6 +289,9 @@ class ForeshadowLifeTest {
         assertEquals(3, after.getValue("book").closed)
         assertEquals(PromiseState.DROPPED, Foreshadows.state(after.getValue("ring")))
         assertEquals(3, after.getValue("ring").closed)
+        // 卷末放弃的：重写这一卷前面的章（第 2 章埋、第 3 章放弃）时也不再当开着的伏笔给。
+        assertTrue(StoryLedger.snapshot(store.ledger(w.id), 2).open.none { it.id == "ring" })
+        assertTrue(StoryLedger.snapshot(store.ledger(w.id), 2).open.any { it.id == "lamp" })
         // 一批写进去，只多一个历史版本，记作“第 1 卷收尾盘点”。
         assertEquals(versions + 1, store.ledgerVersions(w.id).size)
         assertEquals("第 1 卷收尾盘点", store.ledgerVersions(w.id).first().label)

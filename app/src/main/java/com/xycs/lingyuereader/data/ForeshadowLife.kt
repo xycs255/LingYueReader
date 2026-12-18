@@ -96,7 +96,7 @@ object Foreshadows {
     fun stale(entries: List<LedgerEntry>, chapter: Int, advances: Map<String, Int> = emptyMap(), volume: Int? = null, limit: Int = PLAN_MAX,
               after: Int = STALE): List<StaleForeshadow> {
         val open = entries.filter { e ->
-            e.kind == LedgerKind.PROMISE && !e.secret && e.state != PromiseState.PAUSED && e.openAt(chapter - 1, volume) &&
+            e.kind == LedgerKind.PROMISE && !e.secret && e.state != PromiseState.PAUSED && !e.dropped && e.openAt(chapter - 1, volume) &&
                 (e.from == null || e.from < chapter)
         }
         fun last(e: LedgerEntry) = listOfNotNull(e.lastAdvanced?.takeIf { it < chapter }, advances[e.id]).maxOrNull()

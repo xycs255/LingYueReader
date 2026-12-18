@@ -229,6 +229,31 @@ class LedgerBriefTest {
         assertTrue(b.items.any { it.group == "察觉" && fact in it.text })
     }
 
+    /**
+     * 审读按同一上限带来源编号再拼一遍账本，每条长出原句和编号，末尾的知情可能放不下：这时察觉表里那一条不能当重复去掉，
+     * 不然审读两头都看不到。不带编号的拼法里有这一条，带编号的里也一定有（账本里或察觉表里）。
+     */
+    @Test
+    fun theAwarenessRowStaysWhenTheReviewRenderingWithRefsCannotFitTheLedgerLine() {
+        val fact = "老周夜里出过城"
+        val quote = "林月在渡口的雾里站了很久，看见老周提着灯从城门那边回来，鞋上全是泥。"
+        val states = (1..6).map { n ->
+            LedgerEntry(id = "s$n", kind = LedgerKind.STATE, text = "第${n}处伤口还没好", subject = "林月", aspect = "身体$n", from = 1,
+                quote = "林月低头看了看第${n}处伤口，血已经止住了，可一碰还是疼得直吸气，她把袖子放了下来。")
+        }
+        val ledger = states + know("林月", fact, 1).copy(quote = quote)
+        val docs = awarenessDocs("| 林月 | $fact | 第1章 |")
+        var squeezed = 0
+        (600..4_000 step 10).forEach { limit ->
+            val b = ChapterBriefs.build(docs, "小月走进茶馆。", "", 3, 1, limit = limit, ledger = ledger)
+            val plain = b.render() ?: return@forEach
+            if (b.ledgerText?.contains(fact) == true && b.ledgerText(prose = false, refs = true)?.contains(fact) != true) squeezed++
+            if (fact in plain) assertTrue("上限 $limit：带编号的审读资料里没有「$fact」", fact in b.render(refs = true)!!)
+        }
+        // 确实碰到了带编号放不下、不带编号放得下的上限。
+        assertTrue(squeezed > 0)
+    }
+
     @Test
     fun confirmedContextUsesOnlyFinalSummariesAndNeverFallsBackToPlans() {
         val store = WorkStore(tmp.newFolder())

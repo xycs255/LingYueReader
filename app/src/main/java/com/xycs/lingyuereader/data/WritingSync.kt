@@ -103,7 +103,12 @@ data class SyncItem(
     val where: String
         get() = when (place) {
             SyncPlace.NONE -> if (fixText) "正文写错了，只提示，不改设定包" else "不写进设定包"
-            SyncPlace.LEDGER -> if (retracts != null) "从故事账本撤掉" else "记进故事账本"
+            SyncPlace.LEDGER -> when {
+                retracts == null -> "记进故事账本"
+                LedgerCommits.uncorrects(retracts, chapterId) -> "在账本里改回还没解开"
+                LedgerCommits.reopens(retracts, chapter) -> "在账本里改回还开着"
+                else -> "从故事账本撤掉"
+            }
             else -> (if (docId == null) "新建《${docTitle}》" else "写进《${docTitle}》") + " · " + when (place) {
                 SyncPlace.ROW -> "表格追加一行"
                 SyncPlace.SECTION -> "追加到“$anchor”"
@@ -746,13 +751,14 @@ object PackSync {
         // 撤掉：删掉（人物状态删了，同一人同一方面更早的那条重新算数）；收在这一章的旧伏笔改回开着（[LedgerCommits.retract]）。
         item.retracts?.let { r ->
             val now = ledger.firstOrNull { it.id == r.id } ?: return emptyList()
-            return listOf(LedgerCommits.retract(now, item.chapter))
+            return listOf(LedgerCommits.retract(now, item.chapter, item.chapterId))
         }
         // 误会解开：那一条误会记到这一章止（从这一章起不再误会）。
         item.corrects?.let { m ->
             val now = ledger.firstOrNull { it.id == m.id } ?: return emptyList()
             if (item.chapter <= 0 || (now.until != null && now.until <= item.chapter)) return emptyList()
-            return listOf(LedgerOp.Update(now.copy(until = item.chapter)))
+            // 记下是哪一章、哪一句解开的：重写那一章时不算解开（[StoryLedger.established]），原句没了能改回去（[retractions]）。
+            return listOf(LedgerOp.Update(now.copy(until = item.chapter, correctedIn = item.chapterId, correctedQuote = item.quote)))
         }
         item.closes?.let { return listOf(LedgerOp.Close(it.id, item.chapter.takeIf { n -> n > 0 }, item.quote, item.chapterId)) }
         item.advances?.let { return if (item.chapter > 0) listOf(LedgerOp.Advance(it.id, item.chapter, item.quote)) else emptyList() }
@@ -775,10 +781,19 @@ object PackSync {
      */
     fun retractions(text: String, chapterId: String, chapter: Int, ledger: List<LedgerEntry>, volume: Int? = null): List<SyncItem> {
         val gone = FinalCascade.check(text, chapterId, chapter, ledger).recheck +
-            ledger.filter { it.chapterId == chapterId && it.recheck && it.quote.isNotBlank() && !FinalCascade.quoteKept(text, it.quote) }
+            ledger.filter { it.chapterId == chapterId && it.recheck && it.quote.isNotBlank() && !FinalCascade.quoteKept(text, it.quote) } +
+            // 前面章的误会在这一章解开的：解开它的那一句没了，提议改回还没解开。
+            ledger.filter { LedgerCommits.uncorrects(it, chapterId) && it.until != null && it.correctedQuote.isNotBlank() && !FinalCascade.quoteKept(text, it.correctedQuote) }
         return gone.distinctBy { it.id }.map { e ->
             val what = (if (e.subject.isNotBlank()) e.subject + (if (e.aspect.isNotBlank()) "·" + e.aspect else "") + "：" else "") + e.text
-            SyncItem(SyncGroup.RETRACT, "撤掉：$what", e.quote, PackKind.CANON, text = e.text, chapterId = chapterId, chapter = chapter, volume = volume,
+            // 标题照实说勾上会怎样：收在这一章的旧伏笔是改回还开着、解开的误会是改回还误会着，不是删掉。
+            val title = when {
+                LedgerCommits.uncorrects(e, chapterId) -> "改回没解开：$what"
+                LedgerCommits.reopens(e, chapter) -> "改回没收：$what"
+                else -> "撤掉：$what"
+            }
+            val quote = if (LedgerCommits.uncorrects(e, chapterId)) e.correctedQuote else e.quote
+            SyncItem(SyncGroup.RETRACT, title, quote, PackKind.CANON, text = e.text, chapterId = chapterId, chapter = chapter, volume = volume,
                 place = SyncPlace.LEDGER, retracts = e)
         }
     }

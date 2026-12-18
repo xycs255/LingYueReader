@@ -1,6 +1,8 @@
 package com.xycs.lingyuereader.ui
 
 import android.content.Context
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -529,5 +531,22 @@ class WritingDraftUiTest {
         waitForText("定位原句")
         compose.onNodeWithText("定位原句").performClick()
         waitFor { compose.onAllNodesWithText("定位原句").fetchSemanticsNodes().isEmpty() }
+        // 正文里标出了这一句。
+        fun highlighted() = compose.onAllNodes(hasText("杜娘把门打开，雪灌了进来。", substring = true)).fetchSemanticsNodes().any { n ->
+            n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.spanStyles.isNotEmpty() }
+        }
+        waitFor { highlighted() }
+        // 再审读一次：开始跑就不再标，跑完也不会又标回、滚回旧的那一句。
+        val reviewsBefore = asked.count { "【当前阶段：审读】" in it.second }
+        compose.runOnUiThread { vm.writingAi.reviewDraft(workId, c2) }
+        waitFor { asked.count { "【当前阶段：审读】" in it.second } > reviewsBefore }
+        waitFor { vm.writingAi.drafts.value[workId to c2]?.let { !it.loading && it.assessment != null } == true }
+        compose.waitForIdle()
+        assertFalse(highlighted())
+
+        // 开着“审读后自动修订一轮”：上面那一行不再说修订要你点了才做。
+        compose.runOnUiThread { vm.writingAi.updateAssist(workId) { it.copy(autoRevise = true) } }
+        waitForText("有必改意见时自动修订一轮")
+        assertTrue(compose.onAllNodesWithText("修订要你点了才做").fetchSemanticsNodes().isEmpty())
     }
 }

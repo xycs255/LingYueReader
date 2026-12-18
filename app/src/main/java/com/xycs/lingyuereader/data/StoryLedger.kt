@@ -98,6 +98,12 @@ data class LedgerEntry(
     val item: Boolean = false,
     /** 知情：误会还是隐瞒（[KnowStance]）；空着是知道了。旧账本写在内容前面的“（误会）”也认，见 [knowStance]。 */
     val stance: KnowStance? = null,
+    /**
+     * 知情的误会在哪一章解开的（整理那一章的 id；[until] 是它的章号），和那一章里解开它的原句。重写、重审那一章时不算解开了
+     * （[StoryLedger.established]），重新整理那一章时原句没了提议改回去（[PackSync.retractions]）。旧账本没有，空着。
+     */
+    val correctedIn: String = "",
+    val correctedQuote: String = "",
 ) {
     /** 知情是哪一种：记了 [stance] 的按它；没记的看旧账本内容前面的“（误会）”“（隐瞒）”；都没有是知道了。 */
     val knowStance: KnowStance
@@ -113,6 +119,9 @@ data class LedgerEntry(
 
     /** 到第 [chapter] 章还成立：已经成立、还没失效。 */
     fun validAt(chapter: Int, volume: Int? = null): Boolean = reached(chapter, volume) && (until == null || until > chapter)
+
+    /** 作者放弃的伏笔（[PromiseState.DROPPED]）：不管在哪一章放弃的，写、拟细纲时都不再催、不再挑。 */
+    val dropped: Boolean get() = kind == LedgerKind.PROMISE && done && state == PromiseState.DROPPED
 
     /** 伏笔在第 [chapter] 章还开着：已经埋下、还没收（收在后面章的，这一章还算开着）。 */
     fun openAt(chapter: Int, volume: Int? = null): Boolean {
@@ -173,6 +182,8 @@ data class LedgerEntry(
         if (delta.isNotEmpty()) put("delta", delta)
         if (item) put("item", true)
         stance?.takeIf { it != KnowStance.KNOWS }?.let { put("stance", it.name) }
+        if (correctedIn.isNotEmpty()) put("correctedIn", correctedIn)
+        if (correctedQuote.isNotEmpty()) put("correctedQuote", correctedQuote)
     }
 
     companion object {
@@ -183,6 +194,8 @@ data class LedgerEntry(
             "lastAdvanced", "state", "recheck", "before", "delta", "item",
             // 第三批：知情是误会还是隐瞒。旧账本没有，读成空的（知道了）。
             "stance",
+            // 第四批：误会在哪一章、凭哪一句解开的。旧账本没有，读成空的。
+            "correctedIn", "correctedQuote",
         )
 
         private fun JSONObject.checkFields() {
@@ -270,6 +283,8 @@ data class LedgerEntry(
                 stance = if (!o.has("stance") || o.isNull("stance")) null else
                     runCatching { KnowStance.valueOf(o.string("stance")) }.getOrElse { throw IllegalArgumentException("故事账本 stance 无效", it) }
                         .takeIf { it != KnowStance.KNOWS },
+                correctedIn = o.string("correctedIn"),
+                correctedQuote = o.string("correctedQuote"),
             )
         }
     }
@@ -396,6 +411,8 @@ object StoryLedger {
         val masked = entries.filter { it.recheck && it.chapterId.isNotEmpty() && order.indexOf(it.chapterId).let { i -> i in 0 until here } }
             .mapNotNull { e -> slot(e)?.let { it to (e.from ?: Int.MAX_VALUE) } }
             .groupBy({ it.first }, { it.second }).mapValues { (_, v) -> v.max() }
+        // 误会是在不算数的章里解开的（重写、重审的正是那一章，或者那一章还没定稿）：当作还没解开。
+        fun uncorrected(e: LedgerEntry) = if (e.correctedIn.isEmpty() || counts(e.correctedIn)) e else e.copy(until = null)
         return entries.mapNotNull { e ->
             when {
                 e.recheck -> null
@@ -407,7 +424,7 @@ object StoryLedger {
                     (e.origin != LedgerOrigin.SYNC || (e.from != null && e.closed != null && e.from < e.closed)) -> e.copy(done = false, closed = null)
                 e.origin != LedgerOrigin.SYNC -> e
                 else -> null
-            }
+            }?.let(::uncorrected)
         }
     }
 
@@ -429,7 +446,8 @@ object StoryLedger {
         val knowAll = entries.filter { it.kind == LedgerKind.KNOW && !it.secret && concerns(it) }
         val known = knowAll.filter { it.validAt(chapter, volume) }.sortedByDescending { it.from ?: -1 }
         val notYet = knowAll.filter { !it.reached(chapter, volume) }.sortedBy { it.from ?: Int.MAX_VALUE }
-        val open = entries.filter { it.openAt(chapter, volume) && !it.secret }.sortedBy { it.from ?: -1 }
+        // 作者放弃的伏笔不给：卷末盘点记成在第几章放弃，那以前的章它也只是还没关上，不再催着收、也不再当要埋的。
+        val open = entries.filter { it.openAt(chapter, volume) && !it.secret && !it.dropped }.sortedBy { it.from ?: -1 }
         val due = open.filter { it.payoff == chapter }
         val overdue = open.filter { p -> p.payoff != null && p.payoff < chapter }
         // 时间：这一章写了的；没写就用前面最近的一条。

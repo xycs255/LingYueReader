@@ -47,6 +47,8 @@ class SyncPendingTest {
         val store = WorkStore(root)
         val w = store.create("渡灯")
         val c = w.chapters.single().id
+        // 整理结果记的是第 2 章（[result]）：章名照它起，章号对得上。
+        store.renameChapter(w.id, c, "第2章 渡口")
         // 旧作品没有这个文件：读成空的。
         assertTrue(store.syncPending(w.id).isEmpty)
         store.saveText(w.id, c, body, count = false)
@@ -95,6 +97,9 @@ class SyncPendingTest {
         val reopened = WorkStore(root)
         assertFalse(File(root, "works/${w.id}/.pending-save.json").exists())
         assertEquals(1, reopened.syncPending(w.id).pending.size)
+        // 修好暂存不算改了作品：修改时间不动，也不留“修复过”的标记（恢复备份时不该因此当本机较新、保留本机草稿）。
+        assertEquals(before, reopened.get(w.id)!!.updatedAt)
+        assertFalse(File(root, "works/${w.id}/.recovered-save.json").exists())
         reopened.forgetSyncPending(w.id, listOf(c))
         assertFalse(file.exists())
 
@@ -178,5 +183,33 @@ class SyncPendingTest {
         assertFalse("拿着本对象的一边卡住了", holder.isAlive)
         assertFalse("暂存整理结果的一边卡住了", saver!!.isAlive)
         assertEquals(r, store.syncPending(w.id).pending.single().result)
+    }
+
+    /** 存下以后前面删了一章、这一章挪了：章号对不上了，不恢复（条目会按旧章号记进账本），顺手清掉。 */
+    @Test
+    fun aPendingResultIsDroppedWhenTheChapterNumberChanged() {
+        val store = WorkStore(tmp.newFolder())
+        val w = store.create("渡灯")
+        val first = w.chapters.single().id
+        store.renameChapter(w.id, first, "楔子")
+        val second = store.addChapter(w.id, w.volumes.single().id, "渡口")!!.second.id
+        store.saveText(w.id, second, body, count = false)
+        store.keepSyncPending(w.id, SyncSession(w.id).with(result(second)).pending(1L))
+        assertEquals(listOf(second), store.restorableSyncPending(w.id).first.map { it.result.chapterId })
+
+        // 删了前面那一章：这一章成了第 1 章，正文没变也不恢复。
+        store.deleteChapter(w.id, first)
+        assertTrue(store.restorableSyncPending(w.id).first.isEmpty())
+        assertTrue(store.syncPending(w.id).pending.isEmpty())
+
+        // 挪到第二卷：章号没变、卷号变了，也不恢复。
+        val third = store.addChapter(w.id, w.volumes.single().id, "茶馆")!!.second.id
+        store.saveText(w.id, third, body, count = false)
+        store.keepSyncPending(w.id, SyncSession(w.id).with(result(third)).pending(1L))
+        assertEquals(listOf(third), store.restorableSyncPending(w.id).first.map { it.result.chapterId })
+        val v2 = store.addVolume(w.id, "第二卷")!!.volumes.last().id
+        store.moveChapterTo(w.id, third, v2, 0)
+        assertEquals(2, store.chapterNo(store.get(w.id)!!, third))
+        assertTrue(store.restorableSyncPending(w.id).first.isEmpty())
     }
 }

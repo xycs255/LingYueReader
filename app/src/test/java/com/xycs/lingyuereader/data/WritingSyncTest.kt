@@ -1153,7 +1153,9 @@ class WritingSyncTest {
         assertTrue(corrected.writable && corrected.defaultOn)
         // 记进账本：那条误会到第 9 章止，第 9 章起不再算误会着。
         val ops = PackSync.ledgerOps(corrected, s.ledger(w.id))
-        assertEquals(listOf(LedgerOp.Update(wrong.copy(until = 9))), ops)
+        // 连同是哪一章、哪一句解开的一起记下（重写那一章时不算解开，原句没了能改回去）。
+        assertTrue("林月这才明白他一直在护着自己" in corrected.quote)
+        assertEquals(listOf(LedgerOp.Update(wrong.copy(until = 9, correctedIn = c, correctedQuote = corrected.quote))), ops)
         val after = StoryLedger.apply(s.ledger(w.id), ops, 2L).first
         assertTrue(StoryLedger.snapshot(after, 8).known.any { it.id == wrong.id })
         assertTrue(StoryLedger.snapshot(after, 9).known.none { it.id == wrong.id })
