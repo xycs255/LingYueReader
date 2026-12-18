@@ -256,26 +256,8 @@ fun WorkStore.writingTask(
         ?: docs.filter { it.first.kind == PackKind.RULES }.asSequence().flatMap { CheckRules.parse(it.second).rules.asSequence() }
             .filterIsInstance<CheckRule.Length>().firstOrNull()?.let(ProjectLengths::of)
         ?: "依本章细纲；未规定时写足关键选择与后果，不为统一字数注水"
-    val volumeOf = work.volumes.flatMap { v -> v.chapters.map { it.id to v.id } }.toMap()
-    val confirmedSummaries = work.chapters.take(index).filter { it.status == ChapterStatus.FINAL }.mapNotNull { c ->
-        val summary = this.card(workId, c.id).summary
-        if (summary.isBlank()) null else chapterNo(work, c.id)?.let { ChapterSummary(it, c.title, summary, volumeOf[c.id].orEmpty(), c.id) }
-    }
-    // 分层前情只认定稿：故事至今写到的那章、卷摘要用到的各章都得是定稿（见 [StoryDigests.layers]）。
-    val layers = StoryDigests.layers(work, chapterId, number ?: (index + 1), digests(workId), confirmedOnly = true)
     val currentLedger = ledger(workId)
-    checkpoint()
-    val briefCard = listOf(card.facts, card.boundary, card.pov, card.hook, card.threads).joinToString("\n")
-    val briefChapter = number ?: index + 1
-    // 挑本章资料要把设定包切块、算二元组，是最费内存的一步：同样的输入（设定包同一版）只挑一次。
-    val context = material.brief(listOf("task", briefCard, briefChapter, volume, writingAssist.briefLimit, confirmedSummaries, currentLedger, layers)) {
-        ChapterBriefs.build(
-            docs.filter { it.first.kind != PackKind.INSTRUCTION && ProjectSources.phaseOf(it.first.title) == null },
-            text = "", card = briefCard,
-            chapter = briefChapter, volume = volume, limit = writingAssist.briefLimit,
-            summaries = confirmedSummaries, style = true, ledger = currentLedger, prep = material.prep, layers = layers,
-        )
-    }.render().orEmpty()
+    val context = taskBrief(work, chapterId, material, docs, card, number, volume, project, writingAssist, currentLedger, checkpoint).render().orEmpty()
     checkpoint()
     val sources = (found.map { it.doc } + docs.filter { it.first.kind != PackKind.REFERENCE && it.first.kind != PackKind.TECHNIQUE }.map { it.first.title }).distinct()
     val (sampleSources, sampleFallback) = StyleSamples.sources(work.chapters, index, writingAssist.sampleFallback)
@@ -298,6 +280,50 @@ fun WorkStore.writingTask(
         material.fingerprintSources.asSequence().flatMap { sequenceOf(it.first.title, it.first.kind.name, it.second) })
     return ChapterWritingTask(chapter.title, number, volume, instruction.trim(), length, previous, previousLabel, card, sources, warnings, blocking, project, fingerprint, context,
         previousDraft)
+}
+
+/**
+ * 本章任务里那份本章资料（[ChapterWritingTask.context] 就是它拼的）：前情只认定稿章的摘要和分层前情；账本只带写定了的
+ * （[StoryLedger.established]，指纹照旧用整本账本，账本一改审读就失效）。
+ */
+private fun WorkStore.taskBrief(
+    work: Work, chapterId: String, material: PackSources, docs: List<Pair<PackDoc, String>>, card: ChapterCard,
+    number: Int?, volume: Int, project: Boolean, assist: WorkAssist, ledger: List<LedgerEntry>, checkpoint: () -> Unit = {},
+): ChapterBrief {
+    val workId = work.id
+    val index = work.chapters.indexOfFirst { it.id == chapterId }
+    val volumeOf = work.volumes.flatMap { v -> v.chapters.map { it.id to v.id } }.toMap()
+    val confirmedSummaries = work.chapters.take(index).filter { it.status == ChapterStatus.FINAL }.mapNotNull { c ->
+        val summary = this.card(workId, c.id).summary
+        if (summary.isBlank()) null else chapterNo(work, c.id)?.let { ChapterSummary(it, c.title, summary, volumeOf[c.id].orEmpty(), c.id) }
+    }
+    // 分层前情只认定稿：故事至今写到的那章、卷摘要用到的各章都得是定稿（见 [StoryDigests.layers]）。
+    val layers = StoryDigests.layers(work, chapterId, number ?: (index + 1), digests(workId), confirmedOnly = true)
+    val established = StoryLedger.established(ledger, work, chapterId, confirmedOnly = project)
+    checkpoint()
+    val briefCard = listOf(card.facts, card.boundary, card.pov, card.hook, card.threads).joinToString("\n")
+    val briefChapter = number ?: index + 1
+    // 挑本章资料要把设定包切块、算二元组，是最费内存的一步：同样的输入（设定包同一版）只挑一次。
+    return material.brief(listOf("task", briefCard, briefChapter, volume, assist.briefLimit, confirmedSummaries, established, layers)) {
+        ChapterBriefs.build(
+            docs.filter { it.first.kind != PackKind.INSTRUCTION && ProjectSources.phaseOf(it.first.title) == null },
+            text = "", card = briefCard,
+            chapter = briefChapter, volume = volume, limit = assist.briefLimit,
+            summaries = confirmedSummaries, style = true, ledger = established, prep = material.prep, layers = layers,
+        )
+    }
+}
+
+/**
+ * 事实关看的本章任务：和 [task]（[writingTask] 刚编的）一样，只是本章资料里的账本每条带来源编号（[ChapterBrief.render] 的 refs），
+ * 审读意见引账本时本机能核对。挑资料的输入和编任务时一样，挑过的直接拿来用。
+ */
+fun WorkStore.reviewTask(workId: String, chapterId: String, task: ChapterWritingTask): ChapterWritingTask {
+    val work = get(workId) ?: return task
+    val material = packSources(workId)
+    val brief = taskBrief(work, chapterId, material, material.forPhase(WritingPhase.CREATE), task.card, task.chapter, task.volume,
+        task.project, assist(workId), ledger(workId))
+    return task.copy(context = brief.render(refs = true).orEmpty())
 }
 
 /** Read a scoped length, never treat a book-wide opening exception as the length for every chapter. */

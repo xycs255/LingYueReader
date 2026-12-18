@@ -52,6 +52,7 @@ import com.xycs.lingyuereader.data.LedgerSnapshot
 import com.xycs.lingyuereader.data.PackKind
 import com.xycs.lingyuereader.data.ReviewGate
 import com.xycs.lingyuereader.data.ReviewIssue
+import com.xycs.lingyuereader.data.ReviewSeverity
 import com.xycs.lingyuereader.ui.glass.GlassDialog
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
@@ -227,6 +228,9 @@ internal fun ledgerRows(s: LedgerSnapshot): List<LedgerRow> {
     return out
 }
 
+/** AI 审过以后的一句提醒：别把“没挑出问题”当成通过。 */
+internal const val AI_REVIEW_NOTE = "AI 审读约能发现一半的问题，仍请自己通读。"
+
 /** 审稿问题对话框里的动作。 */
 private enum class IssueAction { JUMP, AI_FIX }
 
@@ -268,7 +272,9 @@ fun ChapterReviewScreen(vm: AppViewModel, workId: String, chapterId: String) {
     fun ordered(gate: ReviewGate, issues: List<ReviewIssue>): List<ReviewIssue> {
         val ident = issues.map { it.quote to it.problem }
         val kept = orders[gate]?.takeIf { it.first == ident }?.second
-        val order = kept ?: issues.indices.sortedBy { !issues[it].open }.also { orders[gate] = ident to it }
+        // 没处理的在前，再按轻重（必改、建议、可选；待核的排在同轻重的后面）。
+        val order = kept ?: issues.indices.sortedWith(compareBy({ !issues[it].open }, { ReviewSeverity.rank(issues[it].severity) }, { issues[it].pending }))
+            .also { orders[gate] = ident to it }
         return order.map { issues[it] }
     }
 
@@ -339,21 +345,27 @@ fun ChapterReviewScreen(vm: AppViewModel, workId: String, chapterId: String) {
                 }
             } else ReviewGate.entries.forEachIndexed { i, gate ->
                 val result = review?.gate(gate)
-                val open = result?.issues.orEmpty().count { it.open }
+                // 原句对不上的待核意见另算，不算“没处理的问题”；冲突来源找不到的照旧算，只挂“来源待核”。
+                val open = result?.issues.orEmpty().count { it.open && !it.pending }
+                val pending = result?.issues.orEmpty().count { it.open && it.pending }
                 val status = when {
                     result != null && result.error != null ->
                         if ("跳过" in result.error) GateStatus("跳过", GateStatusKind.SKIPPED) else GateStatus("出错", GateStatusKind.ERROR)
                     result != null -> when {
-                        result.issues.isEmpty() -> GateStatus("没发现问题", GateStatusKind.DONE)
+                        // AI 没挑出来不等于没有问题：用中性的颜色，不用“通过”的绿色。
+                        result.issues.isEmpty() -> GateStatus("没挑出问题", if (gate == ReviewGate.RULES) GateStatusKind.DONE else GateStatusKind.SKIPPED)
+                        open == 0 && pending > 0 -> GateStatus("$pending 处待核", GateStatusKind.SKIPPED)
                         open == 0 -> GateStatus("都处理了", GateStatusKind.DONE)
-                        open == result.issues.size -> GateStatus("$open 处", GateStatusKind.OPEN)
+                        open + pending == result.issues.size -> GateStatus("$open 处" + (if (pending > 0) "，$pending 处待核" else ""), GateStatusKind.OPEN)
                         else -> GateStatus("$open 处没处理", GateStatusKind.OPEN)
                     }
                     running == gate -> GateStatus("审稿中……", GateStatusKind.RUNNING)
                     else -> null
                 }
                 // 组名只写是哪一道；结果写在卡片第一行（规范：组名不拿来写状态）。
-                GroupedSection(header = "${"一二三"[i]}、${gate.label}", footer = gate.hint) {
+                // AI 审过的两关：提醒作者 AI 挑不全。
+                val footer = if (gate != ReviewGate.RULES && result != null && result.error == null) "${gate.hint}。\n$AI_REVIEW_NOTE" else gate.hint
+                GroupedSection(header = "${"一二三"[i]}、${gate.label}", footer = footer) {
                     if (status != null) row { GateStatusRow(gate, status) }
                     if (result?.error != null) {
                         row {
@@ -455,7 +467,16 @@ private fun IssueRow(issue: ReviewIssue, onClick: () -> Unit) {
     GroupedRow(onClick = onClick) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(issue.problem, color = titleColor, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, lineHeight = TypeScale.BodyLine)
+            // 类别、轻重、来源待核：小标签一行（旧存档没有这几项，不显示）。
+            val tags = listOfNotNull(
+                issue.category?.label?.let { it to c.secondary },
+                issue.severity?.label?.let { it to if (issue.severity == ReviewSeverity.REQUIRED && !issue.pending) c.warning else c.secondary },
+                ("来源待核" to c.warning).takeIf { issue.sourceLocated == false },
+            )
+            if (tags.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { tags.forEach { (t, color) -> Tag(t, color) } }
             if (issue.quote.isNotBlank()) Text("「${issue.quote}」", color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (issue.sourceLocated == true && issue.sourceQuote.isNotBlank()) Text("冲突来源：${issue.sourceLabel}「${issue.sourceQuote}」", color = c.secondary,
+                fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (issue.fix.isNotBlank()) Text("改：${issue.fix}", color = c.tint, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
         }
         AnimatedVisibility(

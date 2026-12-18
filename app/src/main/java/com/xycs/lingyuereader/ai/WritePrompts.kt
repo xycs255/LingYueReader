@@ -18,7 +18,12 @@ import com.xycs.lingyuereader.data.LedgerOrigin
 import com.xycs.lingyuereader.data.PackKind
 import com.xycs.lingyuereader.data.ProseBudget
 import com.xycs.lingyuereader.data.ProseLengths
+import com.xycs.lingyuereader.data.DraftChecks
+import com.xycs.lingyuereader.data.QuoteMatch
+import com.xycs.lingyuereader.data.ReviewCategory
+import com.xycs.lingyuereader.data.ReviewGate
 import com.xycs.lingyuereader.data.ReviewIssue
+import com.xycs.lingyuereader.data.ReviewSeverity
 import com.xycs.lingyuereader.data.ReviewEvidence
 import com.xycs.lingyuereader.data.StyleExample
 import com.xycs.lingyuereader.data.SyncGroup
@@ -163,7 +168,7 @@ object WritePrompts {
         if (evidence != null) {
             append("所有必改意见，以及事实类建议，都必须给 source_ref（来源编号）和 source_quote（该来源中连续、原样的至少 ${ReviewEvidence.MIN_QUOTE_CHARS} 字原文，不用省略号）。")
             append("本章任务来源编号是 ").append(evidence.taskRef)
-            append("：FACT 可引本次明确要求、目标章细纲卡及已定前章摘录；CRAFT 必改只可引本次明确要求。任务中的承接推断和资料摘要不能冒充已定事实。设定文档和已定前文的来源编号见材料标题或查阅结果。")
+            append("：FACT 可引本次明确要求、目标章细纲卡及已定前章摘录；CRAFT 必改只可引本次明确要求。任务中的承接推断和资料摘要不能冒充已定事实。设定文档和已定前文的来源编号见材料标题或查阅结果，故事账本的标在每条后面。")
             append("FACT 只能引目标章约束、已定前文或事实设定；CRAFT 必改只能引明确要求、写作说明、写作规范、称谓语气或检查规则，不能把事实卡或人物档案改称写法依据，也不能把一般审美偏好写成必改。")
             val craftSources = evidence.sources.filter { it.supportsCraft && !it.supportsFact }
             if (craftSources.isNotEmpty()) append(craftSources.joinToString("；", prefix = "写法与规则来源编号：", postfix = "。") { "${it.label} ${it.ref}" })
@@ -183,8 +188,9 @@ object WritePrompts {
         append("保留有效内容，不为评分凑错，不将审美偏好写成硬性规则。\n")
         append("本阶段只审读，不重写正文，不新增故事事实，不声称已运行脚本或作者已定。输出结构用于软件展示，取代模板中的排版要求。")
         append("只输出JSON，固定顶层结构：{\"summary\":[],\"missing\":[],\"issues\":[]}。summary放两三项主要判断，missing放确实缺少的硬资料；没有则留空数组。")
-        append("每个issues对象格式为{\"kind\":\"FACT\",\"quote\":\"正文原句\",\"problem\":\"问题与影响\",\"basis\":\"具体资料依据或明确创作要求\",\"source_ref\":\"来源编号\",\"source_quote\":\"来源原句\",\"fix\":\"在既定事实内的改法\",\"required\":true}。kind只能是FACT或CRAFT。")
-        append("事实错误及明确违反作者要求的写法才required=true；可取舍的审美建议required=false。没有问题如实返回空数组，不伪填通过记录。")
+        append("每个issues对象格式为{\"kind\":\"FACT\",\"category\":\"时间线\",\"quote\":\"正文原句\",\"problem\":\"问题与影响\",\"basis\":\"具体资料依据或明确创作要求\",\"source_ref\":\"来源编号\",\"source_quote\":\"来源原句\",\"fix\":\"在既定事实内的改法\",\"required\":true,\"severity\":\"必改\"}。kind只能是FACT或CRAFT。")
+        append("category 只能是：").append(ReviewCategory.labels).append("。severity 只能是必改、建议、可选，和 required 一致：required=true 的写必改。")
+        append("事实错误及明确违反作者要求的写法才required=true；可取舍的审美建议required=false，至多 ").append(DraftChecks.STYLE_MAX).append(" 条，挑最值得改的。没有问题如实返回空数组，不伪填通过记录。")
     }
 
     /**
@@ -226,6 +232,21 @@ object WritePrompts {
         // 写正文时文风要求在请求最后（[proseTail]），这里不重复。
         if (assist.style.isNotBlank() && !writer) append("\n作者对文风的要求（最优先，和下面的设定资料冲突时以这里为准）：").append(assist.style.trim()).append('\n')
         if (!pack.isNullOrBlank()) append("\n").append(pack).append("\n写的内容不要和这些设定矛盾。\n")
+    }
+
+    /**
+     * 审读用的系统提示（事实关、写法关、AI 腔审读、本稿审读的开头）：独立审读员，不站在“帮作者写”的一边——
+     * 自认是合写的人审自己人的稿子容易手软；也不讲“保留作者的文风”（那是改稿的规矩）。没有问题返回空数组是正常结果。
+     * [pack] 同 [system]。
+     */
+    fun reviewerSystem(title: String, assist: WorkAssist, pack: String? = null): String = buildString {
+        append("你是独立审读员，审一份长篇小说")
+        if (title.isNotBlank()) append("《").append(title).append("》")
+        append("的章节稿，不关心稿件出自谁手。\n")
+        append("- 用简体中文。只依据给出的资料和作者定的规范挑问题，不用你自己的口味，不替作者重写，不说教。\n")
+        append("- 只列核得上的问题：原句照正文一字不差地摘，资料不足、拿不准的不当成错误。没有问题返回空数组是正常结果，不用凑。\n")
+        if (assist.style.isNotBlank()) append("\n作者定的文风要求（审写法时当作规范之一）：").append(assist.style.trim()).append('\n')
+        if (!pack.isNullOrBlank()) append("\n").append(pack).append("\n核对时以这些资料为准。\n")
     }
 
     /**
@@ -604,7 +625,7 @@ object WritePrompts {
      * [task] 为空时就是每次一样的开头（缓存边界）。
      */
     fun reviewSystem(title: String, assist: WorkAssist, author: String, task: String): String = buildString {
-        append(system(title, assist).trim())
+        append(reviewerSystem(title, assist).trim())
         if (author.isNotBlank()) append("\n\n【作者写给 AI 的说明】\n").append(author.trim())
         if (task.isNotBlank()) append("\n\n").append(task.trim())
     }
@@ -896,8 +917,13 @@ object WritePrompts {
         append("只输出精简后的全文。")
     }
 
-    /** 事实关：对照设定资料（系统提示里）、细纲卡、上一章结尾，只挑事实、因果、视角、承接上的问题。 */
-    fun factReview(text: String, title: String, previous: String, card: ChapterCard? = null): String = buildString {
+    /**
+     * 事实关：对照设定资料（系统提示里）、细纲卡、上一章结尾，只挑事实、因果、视角、承接上的问题。
+     * [evidence] 是这次能核对的资料（[com.xycs.lingyuereader.data.reviewEvidence]）：有就要每条给冲突资料的来源编号和原文，本机再核。
+     */
+    /** [previousRef] 是 [previous]（上一章结尾）在 [evidence] 里的来源编号，默认在本章任务里；为空时不告诉模型。 */
+    fun factReview(text: String, title: String, previous: String, card: ChapterCard? = null, evidence: ReviewEvidence? = null,
+                   previousRef: String? = evidence?.taskRef): String = buildString {
         if (previous.isNotBlank()) append("上一章结尾：\n").append(previous).append("\n\n")
         landing(card)?.let { append(it).append("\n\n") }
         append("下面是这一章「").append(title).append("」的正文：\n\n").append(text).append("\n\n")
@@ -909,7 +935,15 @@ object WritePrompts {
         append("5. 因果断裂、前后说法不一的。\n")
         if (landing(card) != null) append(LANDING_RULE).append('\n')
         append("只挑确实有问题的，没有就返回空列表；不要提文笔和写法。")
-        append(REVIEW_JSON)
+        append("每条写 category（只能是：").append(ReviewCategory.labels).append("）和 severity（必改、建议、可选：和资料、细纲卡明确矛盾的写必改，拿不准的写建议）。")
+        if (evidence != null) {
+            append("每条再给 source_ref（来源编号）和 source_quote（该来源里连续、原样的至少 ").append(ReviewEvidence.MIN_QUOTE_CHARS).append(" 字原文，不用省略号）：")
+            append("细纲卡的来源编号是 ").append(evidence.taskRef).append("；")
+            if (previous.isNotBlank() && previousRef != null) append("上一章结尾的来源编号是 ").append(previousRef).append("；")
+            append("故事账本每条后面标了来源编号，引那一条的内容或原句；")
+            append("设定文档和前面的正文用查阅工具查，编号见查阅结果。找不到可核的原文就把 source_ref 留空，这一条会标成来源待核。")
+        }
+        append(FACT_JSON)
     }
 
     /**
@@ -933,23 +967,47 @@ object WritePrompts {
         append("下面是作者的写作规范：\n\n").append(rules).append("\n\n")
         append("下面是这一章「").append(title).append("」的正文：\n\n").append(text).append("\n\n")
         append("请只按上面的写作规范审这一章的写法：对白像不像人说话、旁白、场面展开和概述的取舍、重复和套话、节奏。")
-        append("规范里没写的不提，不要用你自己的审美标准；不要改动事实。只挑最值得改的，至多 12 条。")
-        append(REVIEW_JSON)
+        append("规范里没写的不提，不要用你自己的审美标准；不要改动事实。只挑最值得改的，至多 ").append(DraftChecks.STYLE_MAX).append(" 条，没有就返回空列表。")
+        append("severity 写必改、建议或可选：明确违反规范的写必改，其余写建议或可选。")
+        append(CRAFT_JSON)
     }
 
-    private const val REVIEW_JSON = "\n只输出 JSON：{\"issues\":[{\"quote\":\"原文里有问题的那一句，原样摘出，不超过 40 字\",\"problem\":\"问题在哪、依据哪一条\",\"fix\":\"怎么改，一句话\"}]}"
+    private const val FACT_JSON = "\n只输出 JSON：{\"issues\":[{\"quote\":\"原文里有问题的那一句，原样摘出，不超过 40 字\",\"category\":\"时间线\",\"severity\":\"必改\"," +
+        "\"problem\":\"问题在哪、和哪条资料冲突\",\"source_ref\":\"来源编号\",\"source_quote\":\"冲突资料的原文\",\"fix\":\"怎么改，一句话\"}]}"
+    private const val CRAFT_JSON = "\n只输出 JSON：{\"issues\":[{\"quote\":\"原文里有问题的那一句，原样摘出，不超过 40 字\",\"severity\":\"建议\",\"problem\":\"问题在哪、依据哪一条\",\"fix\":\"怎么改，一句话\"}]}"
 
     /**
-     * 审稿结果：容忍多余的话和 ``` 包裹；没写问题的条目丢掉。
+     * 审稿结果：容忍多余的话和 ``` 包裹；没写问题的条目丢掉。原句按 [QuoteMatch] 在正文 [text] 里找，存下正文里的那一段（好定位）：
+     * 写法关（[gate] 为 CRAFT）找不到的丢掉（多半是编的），必改的全留，其余按轻重排、最多 [DraftChecks.STYLE_MAX] 条；
+     * 事实关找不到的留着，问题前面标“原句对不上，待核”，不算要改的。[evidence] 不为空时核事实意见的冲突来源。
      * 回答里找不到 {"issues":[…]} 时返回 null（不能当成“没发现问题”）。
      */
-    fun parseReview(answer: String): List<ReviewIssue>? {
+    fun parseReview(answer: String, text: String, gate: ReviewGate = ReviewGate.FACT, evidence: ReviewEvidence? = null): List<ReviewIssue>? {
         val issues = runCatching { json(answer).optJSONArray("issues") }.getOrNull() ?: return null
-        return (0 until issues.length()).mapNotNull { i ->
+        val craft = gate == ReviewGate.CRAFT
+        val out = (0 until issues.length()).mapNotNull { i ->
             val o = issues.optJSONObject(i) ?: return@mapNotNull null
-            val problem = o.optString("problem").trim()
-            if (problem.isEmpty()) null else ReviewIssue(o.optString("quote").trim().trim('“', '”', '「', '」', '"'), problem, o.optString("fix").trim())
+            fun field(key: String) = o.optString(key).trim().takeIf { it != "null" }.orEmpty()
+            val problem = field("problem")
+            if (problem.isEmpty()) return@mapNotNull null
+            val quote = field("quote").trim('“', '”', '「', '」', '"')
+            val found = QuoteMatch.locate(text, quote)
+            if (found == null && craft) return@mapNotNull null
+            val ref = if (craft) "" else field("source_ref")
+            val sourceQuote = if (craft) "" else field("source_quote")
+            val sourceLocated = if (craft || evidence == null) null else evidence.locates(ref, sourceQuote, "FACT")
+            ReviewIssue(
+                found ?: quote, if (found == null) ReviewIssue.UNLOCATED + problem else problem, field("fix"),
+                category = ReviewCategory.of(field("category")), severity = ReviewSeverity.of(field("severity")),
+                located = found != null, sourceRef = ref, sourceQuote = sourceQuote,
+                sourceLabel = if (sourceLocated == true) evidence?.sources?.firstOrNull { it.ref == ref }?.label.orEmpty() else "",
+                sourceLocated = sourceLocated,
+            )
         }.distinctBy { it.quote to it.problem } // 模型偶尔把同一条说两遍
+        // 写法关和 [DraftChecks.parse] 一个规矩：必改的全留着，其余按轻重排，最多 [DraftChecks.STYLE_MAX] 条。
+        if (!craft) return out
+        val (required, rest) = out.partition { it.severity == ReviewSeverity.REQUIRED }
+        return required + rest.sortedBy { ReviewSeverity.rank(it.severity) }.take(DraftChecks.STYLE_MAX)
     }
 
     /** 本章摘要的要求：单独写摘要（[summary]）和整理时顺带写（[sync] 的 summary 字段）用同一句，两边写出来的一个样。 */
@@ -1107,8 +1165,8 @@ object WritePrompts {
         return out
     }
 
-    /** AI 腔审读最多几条：全是审美建议，多了作者看不过来。 */
-    const val TONE_MAX = 8
+    /** AI 腔审读最多几条：全是审美建议，多了作者看不过来（和写法关、本稿审读的建议同一个上限）。 */
+    const val TONE_MAX = DraftChecks.STYLE_MAX
 
     /**
      * AI 腔审读（问题面板“建议”里点“AI 查 AI 腔”才发）：用一组固定的问题（[ToneKind]）查语义层面的 AI 腔，
@@ -1126,7 +1184,7 @@ object WritePrompts {
     }
 
     /**
-     * AI 腔审读的回答：原句在正文 [text] 里找不到的丢掉（防编造），没写问题的丢掉，最多 [TONE_MAX] 条。
+     * AI 腔审读的回答：原句在正文 [text] 里找不到的丢掉（防编造，按 [QuoteMatch] 比），没写问题的丢掉，最多 [TONE_MAX] 条。
      * 回答里找不到 {"issues":[…]} 时返回 null（不能当成“没有 AI 腔”）。
      */
     fun parseTone(answer: String, text: String): List<ToneIssue>? {
@@ -1135,8 +1193,10 @@ object WritePrompts {
             val o = issues.optJSONObject(i) ?: return@mapNotNull null
             val problem = o.optString("problem").trim()
             val quote = o.optString("quote").trim().trim('“', '”', '「', '」', '"')
-            if (problem.isEmpty() || quote.length < 2 || quote !in text) null
-            else ToneIssue(quote, ToneKind.of(o.optString("kind")), problem, o.optString("fix").trim())
+            // 原句按 [QuoteMatch] 找（空白、全半角标点不同也认），存正文里的那一段，问题面板才定位得到。
+            val found = if (problem.isEmpty() || quote.length < 2) null else QuoteMatch.locate(text, quote)
+            if (found == null) null
+            else ToneIssue(found, ToneKind.of(o.optString("kind")), problem, o.optString("fix").trim())
         }.distinctBy { it.key }.take(TONE_MAX)
     }
 

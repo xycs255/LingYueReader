@@ -335,4 +335,23 @@ class StoryLedgerTest {
         assertEquals(1, s.restoreBackup(again.toString()))
         assertEquals(versions, s.ledgerVersions(w.id).size)
     }
+
+    @Test
+    fun reviewRefsAreOnlyAddedWhenAsked() {
+        val arm = LedgerEntry(id = "arm", kind = LedgerKind.STATE, subject = "林月", aspect = "身体", text = "右臂断了", from = 3,
+            quote = "林月的右臂在渡口摔断了。")
+        val spy = LedgerEntry(id = "spy", kind = LedgerKind.EVENT, text = "沈默是朝廷派来的卧底", secret = true)
+        val snap = StoryLedger.snapshot(listOf(arm, spy), chapter = 40)
+        assertFalse("[来源" in snap.render()!!)
+        assertFalse("[来源" in snap.render(prose = true)!!)
+        val review = snap.render(refs = true)!!
+        assertTrue("林月·身体：右臂断了（第 3 章起） 原句「林月的右臂在渡口摔断了。」 [来源 ${ReviewEvidence.ledgerRef(arm)}]" in review)
+        // 只有作者知道的不带编号（不能当事实依据）。
+        assertTrue("沈默是朝廷派来的卧底" in review)
+        assertFalse(ReviewEvidence.ledgerRef(spy) in review)
+        // 很长的原句截短，编号照旧在行尾。
+        val long = arm.copy(id = "long", aspect = "位置", text = "在渡口", quote = "长".repeat(300))
+        val cut = StoryLedger.snapshot(listOf(long), chapter = 40).render(refs = true)!!
+        assertTrue("……」 [来源 ${ReviewEvidence.ledgerRef(long)}]" in cut)
+    }
 }

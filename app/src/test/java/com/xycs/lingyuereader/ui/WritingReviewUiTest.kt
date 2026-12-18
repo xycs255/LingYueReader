@@ -24,7 +24,12 @@ import com.xycs.lingyuereader.data.LedgerEntry
 import com.xycs.lingyuereader.data.LedgerKind
 import com.xycs.lingyuereader.data.LedgerOp
 import com.xycs.lingyuereader.data.PackKind
+import com.xycs.lingyuereader.data.ChapterReview
+import com.xycs.lingyuereader.data.GateResult
+import com.xycs.lingyuereader.data.ReviewCategory
 import com.xycs.lingyuereader.data.ReviewGate
+import com.xycs.lingyuereader.data.ReviewIssue
+import com.xycs.lingyuereader.data.ReviewSeverity
 import com.xycs.lingyuereader.data.WorkStore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -153,7 +158,7 @@ class WritingReviewUiTest {
         waitForText("还没有审过")
         compose.onNodeWithText("开始审稿").performClick()
         waitForGate("事实关：1 处")
-        waitForGate("写法关：没发现问题")
+        waitForGate("写法关：没挑出问题")
         waitForGate("规则关：1 处")
         // 规则关的命中只在编辑器的问题面板里列，这里给条数和入口，不再列一遍。
         waitForText("在编辑器的“问题”里看")
@@ -308,5 +313,32 @@ class WritingReviewUiTest {
         assertTrue(selection.collapsed)
         assertTrue(vm.writingAi.state.value == null)
         assertTrue(asked.isEmpty())
+    }
+
+    /** 存下的审稿结果：类别、轻重、冲突来源、来源待核、原句对不上的待核；AI 没挑出来的不写成通过，并提醒自己通读。 */
+    @Test
+    fun issuesShowCategoryAndSourceAndNothingFoundIsNotAPass() {
+        val store = WorkStore(writingDir)
+        val located = ReviewIssue("林月早就知道玉佩的来历", "林月第五章才知道玉佩来历", "改成她只觉得眼熟",
+            category = ReviewCategory.KNOWLEDGE, severity = ReviewSeverity.REQUIRED, sourceRef = "L_1",
+            sourceQuote = "杜娘说出玉佩来历", sourceLabel = "故事账本·第5章", sourceLocated = true)
+        val unsourced = ReviewIssue("把门闩上", "门闩上一章就坏了", severity = ReviewSeverity.SUGGESTED, sourceRef = "P_9", sourceLocated = false)
+        val made = ReviewIssue("沈默推门进来", ReviewIssue.UNLOCATED + "沈默这时在城外", located = false)
+        store.saveReview(workId, chapterId, ChapterReview(chapterText.hashCode(), 1, listOf(
+            GateResult(ReviewGate.FACT, listOf(made, unsourced, located), at = 1),
+            GateResult(ReviewGate.CRAFT, emptyList(), at = 1),
+        )))
+        val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
+        compose.runOnUiThread { vm.open(Screen.ChapterReview(workId, chapterId)) }
+        waitForGate("事实关：2 处，1 处待核")
+        waitForGate("写法关：没挑出问题")
+        waitForText("冲突来源：故事账本·第5章「杜娘说出玉佩来历」")
+        waitForText("人物认知")
+        waitForText("来源待核")
+        waitForText("AI 审读约能发现一半的问题，仍请自己通读")
+        // 必改的排在最前，原句对不上的排在最后。
+        fun top(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().first().boundsInRoot.top
+        assertTrue(top("林月第五章才知道玉佩来历") < top("门闩上一章就坏了"))
+        assertTrue(top("门闩上一章就坏了") < top("沈默这时在城外"))
     }
 }

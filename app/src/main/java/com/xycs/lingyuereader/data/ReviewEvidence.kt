@@ -48,8 +48,10 @@ class ReviewEvidence(val sources: List<ReviewSource>) {
         fun task(task: ChapterWritingTask): ReviewSource {
             // The brief also contains inferred handoff labels, plans, warnings and selected background.
             // Those are useful context but cannot by themselves prove a FACT complaint.
+            // 本章要改变的、伏笔动作也是细纲卡写定的（事实关核它们落没落地）；写了才算进来，没写时编号和以前一样。
             val passages = listOf(task.instruction, task.card.facts, task.card.boundary,
-                task.card.pov, task.card.countdown, task.card.hook, task.card.threads, task.previous)
+                task.card.pov, task.card.countdown, task.card.hook, task.card.threads, task.previous,
+                task.card.change, ForeshadowMoves.format(task.card.moves))
                 .map { it.trim() }.filter { it.isNotBlank() }
             val text = passages.joinToString("\n")
             return ReviewSource(ref("T", task.fingerprint, passages.joinToString("\u0000")),
@@ -65,10 +67,30 @@ class ReviewEvidence(val sources: List<ReviewSource>) {
             ReviewSource(ref("D", task.fingerprint, text), "未定稿的上一章结尾（只看衔接，不作事实依据）", text, supportsFact = false)
         }
 
+        /**
+         * 普通作品事实关给的上一章结尾（[chapter] 还没定稿）：普通作品不分定稿与否都当前文，能当 FACT 依据；
+         * 项目包作品只认定稿，用不到它（未定稿的结尾见 [tentative]）。
+         */
+        fun ending(chapter: WorkChapter, text: String): ReviewSource =
+            ReviewSource(ref("E", chapter.id, text), "上一章《${chapter.title}》结尾（未定稿）", text)
+
         fun pack(doc: PackDoc, text: String): ReviewSource =
             ReviewSource(ref("P", doc.id, text), "《${doc.title}》", text,
                 supportsFact = doc.kind in FACT_PACK_KINDS,
                 craftPassages = if (doc.kind in CRAFT_PACK_KINDS) listOf(text) else emptyList())
+
+        /** 账本一条的来源编号：按条目和它的内容、原句算，条目一改编号就变。 */
+        fun ledgerRef(e: LedgerEntry): String = ref("L", e.id, e.text + "\u0000" + e.quote)
+
+        /**
+         * 故事账本的一条：内容和原句各算一段。[supportsFact] 为假（只有作者知道的、待复核的、这一章不算写定的，见
+         * [StoryLedger.established]）时能看不能当事实依据。
+         */
+        fun ledger(e: LedgerEntry, supportsFact: Boolean = true): ReviewSource =
+            ReviewSource(ledgerRef(e), "故事账本" + (e.from?.let { "·第${it}章" } ?: e.volume?.let { "·第${it}卷" }).orEmpty(),
+                listOf(e.text, e.quote).filter { it.isNotBlank() }.joinToString("\n"),
+                listOf(e.text, e.quote).map { it.trim() }.filter { it.isNotBlank() },
+                supportsFact = supportsFact && !e.secret && !e.recheck)
 
         fun chapter(chapter: WorkChapter, text: String): ReviewSource =
             ReviewSource(ref("C", chapter.id, text), "已定正文《${chapter.title}》", text)
@@ -84,7 +106,12 @@ fun WorkStore.reviewEvidence(workId: String, chapterId: String, task: ChapterWri
     val chapters = if (before >= 0) work!!.chapters.take(before).filter { it.status == ChapterStatus.FINAL } else emptyList()
     val docs = packSources(workId).forPhase(WritingPhase.REVIEW)
         .filter { (doc, text) -> text.isNotBlank() && doc.kind !in setOf(PackKind.REFERENCE, PackKind.TECHNIQUE) }
+    // 账本：和审读看到的快照同一个口径（[StoryLedger.established]；项目包只认定稿章整理进来的，普通作品和写的时候一样
+    // 没定稿的前几章也算），其余条目能看不能当事实依据。
+    val entries = ledger(workId)
+    val established = work?.let { w -> StoryLedger.established(entries, w, chapterId, confirmedOnly = task.project).map { it.id }.toSet() }.orEmpty()
     return ReviewEvidence(listOf(ReviewEvidence.task(task)) + listOfNotNull(ReviewEvidence.tentative(task)) +
         docs.map { (doc, text) -> ReviewEvidence.pack(doc, text) } +
-        chapters.map { ReviewEvidence.chapter(it, text(workId, it.id)) })
+        chapters.map { ReviewEvidence.chapter(it, text(workId, it.id)) } +
+        entries.map { e -> ReviewEvidence.ledger(e, e.id in established) })
 }

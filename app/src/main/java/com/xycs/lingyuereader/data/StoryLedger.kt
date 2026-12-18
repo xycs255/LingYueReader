@@ -332,6 +332,37 @@ object StoryLedger {
         return out to added
     }
 
+    /**
+     * 写、审某一章（[chapterId]）时能当“已经写定”的条目（[WorkStore.brief]、[reviewEvidence] 用）。从设定包导入的、作者手加的都算；
+     * 整理正文来的不算这一章自己的（重写这一章时，那是旧稿里的事），[confirmedOnly] 时还要来源那一章已定稿——没定稿的章整理进来的
+     * 只是草稿里的事。收伏笔会把条目记成收的那一章：收在不算数的章里，伏笔本身照旧，当作还开着。
+     * 待复核的（[LedgerEntry.recheck]，原句在定稿里找不到了）不当定论，去掉；它若是这一章之前某人某方面的状态、数值与持有，
+     * 同一人同一方面更早的条目也去掉——那是被它取代了的旧状态，留着会被当成现在的。
+     */
+    fun established(entries: List<LedgerEntry>, work: Work, chapterId: String, confirmedOnly: Boolean): List<LedgerEntry> {
+        val final = work.chapters.filter { it.status == ChapterStatus.FINAL }.map { it.id }.toSet()
+        fun counts(id: String) = id.isEmpty() || (id != chapterId && (!confirmedOnly || id in final))
+        val order = work.chapters.map { it.id }
+        val here = order.indexOf(chapterId)
+        fun slot(e: LedgerEntry) = if (e.kind in setOf(LedgerKind.STATE, LedgerKind.HOLD) && e.subject.isNotBlank() && e.aspect.isNotBlank())
+            e.kind.name + "|" + e.subject.trim() + "|" + e.aspect.trim() else null
+        // 待复核的状态各占的位置（人物、方面）和它从第几章起：只算这一章之前的章里的。
+        val masked = entries.filter { it.recheck && it.chapterId.isNotEmpty() && order.indexOf(it.chapterId).let { i -> i in 0 until here } }
+            .mapNotNull { e -> slot(e)?.let { it to (e.from ?: Int.MAX_VALUE) } }
+            .groupBy({ it.first }, { it.second }).mapValues { (_, v) -> v.max() }
+        return entries.mapNotNull { e ->
+            when {
+                e.recheck -> null
+                slot(e)?.let { k -> masked[k]?.let { (e.from ?: -1) <= it } } == true -> null
+                counts(e.chapterId) -> e
+                e.kind == LedgerKind.PROMISE && e.done &&
+                    (e.origin != LedgerOrigin.SYNC || (e.from != null && e.closed != null && e.from < e.closed)) -> e.copy(done = false, closed = null)
+                e.origin != LedgerOrigin.SYNC -> e
+                else -> null
+            }
+        }
+    }
+
     /** 到第 [chapter] 章（第 [volume] 卷）为止的账本；[present] 是这一章出场的人物（名字、别名），为空时不按人物筛。 */
     fun snapshot(entries: List<LedgerEntry>, chapter: Int, volume: Int? = null, present: Collection<String> = emptyList()): LedgerSnapshot {
         val names = present.filter { it.isNotBlank() }.toSet()
@@ -342,8 +373,11 @@ object StoryLedger {
             .values.map { group -> group.maxWith(compareBy<LedgerEntry>({ it.from ?: -1 }, { it.updatedAt })) }
             .filter { names.isEmpty() || it.subject in names || it.subject.isBlank() }
             .sortedWith(compareBy({ it.subject }, { LEDGER_ASPECTS.indexOf(it.aspect).let { i -> if (i < 0) 99 else i } }))
+        // 发生的事：写到出场人物的（多早都算）排在前面，其余（含不归哪个人的大事）按离这一章近的先放。
+        // 放不下时先省的是后者：早年和出场人物有关的事最容易被写岔。
         val events = entries.filter { it.kind == LedgerKind.EVENT && it.validAt(chapter, volume) && !it.secret }
-            .sortedByDescending { it.from ?: -1 }
+            .sortedWith(compareBy<LedgerEntry> { if (names.isNotEmpty() && it.subject.isNotBlank() && concerns(it)) 0 else 1 }
+                .thenByDescending { it.from ?: -1 })
         val knowAll = entries.filter { it.kind == LedgerKind.KNOW && !it.secret && concerns(it) }
         val known = knowAll.filter { it.validAt(chapter, volume) }.sortedByDescending { it.from ?: -1 }
         val notYet = knowAll.filter { !it.reached(chapter, volume) }.sortedBy { it.from ?: Int.MAX_VALUE }
@@ -384,18 +418,24 @@ data class LedgerSnapshot(
      * 发生过的事、知情、开着的伏笔按离这一章近的先放，放不下的省略。为空返回 null。
      * [prose] 为真时是写正文用的：后面才发生的事照样列着（好做铺垫），但不说第几章，只说“后面才会知道”“后面才收”，
      * 并告诉模型这一章能做到哪一步——留个引子、轻轻提一笔，不说破、不收。
+     * [refs] 为真时是给审读看的：每条后面接原句和来源编号（L_…）。写正文从不带（编号只会让模型以为在填核对表）。
      */
-    fun render(limit: Int = 4_000, prose: Boolean = false): String? {
+    fun render(limit: Int = 4_000, prose: Boolean = false, refs: Boolean = false): String? {
         if (isEmpty) return null
         val out = StringBuilder("【故事账本：到第 $chapter 章为止的故事状态（以它为准；和设定包冲突时以账本为准，因为它记的是最新进展）】\n")
         var left = limit - out.length
-        fun section(title: String, lines: List<String>) {
+        // 审读用（[refs]）：每条后面接原句和来源编号，审读意见引账本时能在本机核对（[ReviewEvidence.ledger]）。写正文不带。
+        fun cite(e: LedgerEntry): String = if (!refs || e.secret) "" else buildString {
+            if (e.quote.isNotBlank()) append(" 原句「").append(e.quote.trim().let { if (it.length > 60) it.take(60) + "……" else it }).append("」")
+            append(" [来源 ").append(ReviewEvidence.ledgerRef(e)).append("]")
+        }
+        fun section(title: String, lines: List<String>, of: List<LedgerEntry> = emptyList()) {
             if (lines.isEmpty() || left < 80) return
             val head = "\n$title\n"
             val body = StringBuilder()
             var skipped = 0
-            lines.forEach { l ->
-                val line = "- " + l.take(240) + "\n"
+            lines.forEachIndexed { i, l ->
+                val line = "- " + l.take(240) + of.getOrNull(i)?.let(::cite).orEmpty() + "\n"
                 if (left - head.length - body.length - line.length < 0) skipped++ else body.append(line)
             }
             if (body.isEmpty()) return
@@ -404,17 +444,17 @@ data class LedgerSnapshot(
             left -= head.length + body.length
         }
         fun at(e: LedgerEntry) = e.whenLabel.let { if (it.isEmpty()) "" else "（$it）" }
-        section("故事里的时间：", time.map { it.text + at(it) })
+        section("故事里的时间：", time.map { it.text + at(it) }, time)
         section("人物此刻的状态：", states.map { e ->
             (if (e.subject.isNotBlank()) e.subject + (if (e.aspect.isNotBlank()) "·" + e.aspect else "") + "：" else "") + e.text + at(e)
-        })
-        section("人物现在的数值与持有物（以这里为准，别写出前后对不上的境界、数目，物品不能凭空回到手里）：", holds.map { Holdings.line(it) })
-        section("计划在这一章收的伏笔：", due.map { it.text + at(it) })
-        section("该收没收的伏笔（计划的章已经过了）：", overdue.map { it.text + at(it) })
-        section("已经发生、会影响后文的事：", events.map { it.text + at(it) })
+        }, states)
+        section("人物现在的数值与持有物（以这里为准，别写出前后对不上的境界、数目，物品不能凭空回到手里）：", holds.map { Holdings.line(it) }, holds)
+        section("计划在这一章收的伏笔：", due.map { it.text + at(it) }, due)
+        section("该收没收的伏笔（计划的章已经过了）：", overdue.map { it.text + at(it) }, overdue)
+        section("已经发生、会影响后文的事：", events.map { it.text + at(it) }, events)
         section("谁知道什么（到这一章为止）：", known.map { e ->
             (if (e.subject.isNotBlank()) e.subject + "：" else "") + e.text + at(e) + (if (e.via.isNotBlank()) "，消息来自" + e.via else "")
-        })
+        }, known)
         val waiting = open - due.toSet() - overdue.toSet()
         if (prose) {
             // 只说哪章埋的（已经写过的事），不说计划哪章收：说了就是告诉模型后面第几章发生什么。
@@ -426,10 +466,10 @@ data class LedgerSnapshot(
                 e.text.trimEnd('。') + "——这件事${who}现在还不知道，后面才会知道。这一章别让${who}知道或说破，可以留个引子。"
             })
         } else {
-            section("埋下了还没收的伏笔（别忘了，也别提前揭开）：", waiting.map { it.text + at(it) })
+            section("埋下了还没收的伏笔（别忘了，也别提前揭开）：", waiting.map { it.text + at(it) }, waiting)
             section("到这一章人物还不知道的事（不要让人物提前知道或说破）：", notYet.map { e ->
                 (if (e.subject.isNotBlank()) e.subject + "要到" else "要到") + (e.from?.let { "第 $it 章" } ?: e.volume?.let { "第 $it 卷" } ?: "后面") + "才知道：" + e.text
-            })
+            }, notYet)
         }
         section("只有作者知道的（只用来把握方向，不能写进正文，旁白也不能说破）：", secrets.map { e ->
             (if (e.subject.isNotBlank()) e.subject + "——" else "") + e.text

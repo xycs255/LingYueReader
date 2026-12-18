@@ -79,8 +79,8 @@ data class ChapterBrief(
     /** 账本快照拼成的文字；没有为 null。 */
     val ledgerText: String? get() = ledger?.render(ledgerLimit)
 
-    /** 账本快照拼成的文字，[prose] 为真时是写正文的说法（见 [LedgerSnapshot.render]）。 */
-    fun ledgerText(prose: Boolean): String? = ledger?.render(ledgerLimit, prose)
+    /** 账本快照拼成的文字，[prose] 为真时是写正文的说法，[refs] 为真时每条带来源编号（审读用，见 [LedgerSnapshot.render]）。 */
+    fun ledgerText(prose: Boolean, refs: Boolean = false): String? = ledger?.render(ledgerLimit, prose, refs)
 
     /**
      * 这一章可以埋的伏笔（写进任务卡）：账本里、伏笔表里还没收的，挑和这一章出场人物、所在地点相关的，最多 [max] 条。
@@ -100,14 +100,14 @@ data class ChapterBrief(
      * 拼成给 AI 的文字。[prose] 为真时是写正文用的（见 [ChapterBriefs.build] 的 `ahead`）：开头一句只说这是什么，
      * 不讲优先级——写正文的模型拿到“以前面的为准”这类话，只会多一层核对的心思。
      */
-    fun render(prose: Boolean = false, waitingMax: Int = Int.MAX_VALUE): String? =
-        if (isEmpty) null else renderParts(prose, waitingMax).joinToString("") { it.text }.trim()
+    fun render(prose: Boolean = false, waitingMax: Int = Int.MAX_VALUE, refs: Boolean = false): String? =
+        if (isEmpty) null else renderParts(prose, waitingMax, refs).joinToString("") { it.text }.trim()
 
     /**
      * [render] 拆成一段段（开头、每一项、账本、伏笔、察觉、只有作者知道的），连起来去掉首尾空白就是 [render] 的结果。
      * 设定包页“AI 每次带多少”按这个分各类各占多少字，和真正发出去的是同一份文字。
      */
-    fun renderParts(prose: Boolean = false, waitingMax: Int = Int.MAX_VALUE): List<BriefPart> {
+    fun renderParts(prose: Boolean = false, waitingMax: Int = Int.MAX_VALUE, refs: Boolean = false): List<BriefPart> {
         if (isEmpty) return emptyList()
         val parts = mutableListOf<BriefPart>()
         fun part(key: BriefPart.Key, item: BriefItem? = null, build: StringBuilder.() -> Unit) {
@@ -122,7 +122,7 @@ data class ChapterBrief(
             if (present.isNotEmpty()) append("这一章出场或提到的人物：").append(present.joinToString("、")).append("。\n")
         }
         // 账本是最新进展：放在前情之后、察觉和伏笔之前。
-        val ledgerText = ledgerText(prose)
+        val ledgerText = ledgerText(prose, refs)
         items.forEachIndexed { i, it ->
             if (i == ledgerAt && ledgerText != null) part(BriefPart.Key.LEDGER) { append('\n').append(ledgerText).append('\n') }
             part(BriefPart.Key.ITEM, it) { append("\n【").append(it.group).append("·").append(it.title).append("】\n").append(it.text).append('\n') }
@@ -966,7 +966,9 @@ fun WorkStore.brief(workId: String, chapterId: String, text: String? = null, lim
     val query = listOf(card, summaries.takeLast(2).joinToString("\n") { it.summary }, body.takeLast(1_500)).joinToString("\n")
     val budget = limit ?: assist(workId).briefLimit
     val skip = own.map { it.text }
-    val ledger = ledger(workId)
+    // 账本只带写定了的（[StoryLedger.established]）：这一章自己整理进去的不带（重写时那是旧稿里的事），
+    // 只认定稿时（项目包）没定稿的章整理进去的也不带，待复核的不当定论。
+    val ledger = StoryLedger.established(ledger(workId), work, chapterId, confirmedOnly)
     // 同样的输入（设定包同一版）只挑一次：写正文的一次流程里要拿好几次。
     // 键里不放整章正文：挑资料只用到正文里各出场人物出现几次（排谁在前）和结尾那段（在 query 里），别的字改了结果一样。
     val presence = ChapterBriefs.presence(ChapterBriefs.characterList(ChapterBriefs.sortDocs(docs), sources.prep), card, body)

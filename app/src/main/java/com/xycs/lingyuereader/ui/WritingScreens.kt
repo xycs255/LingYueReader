@@ -1195,7 +1195,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
             tone = try {
                 val found = vm.writingAi.toneReview(workId, chapterId, text)
                 tones = found
-                ToneState(note = if (found.isEmpty()) "AI 没查出明显的 AI 腔。" else "AI 查出 ${found.size} 处，列在“建议”里；只是建议，看着改。")
+                ToneState(note = if (found.isEmpty()) "AI 这次没挑出 AI 腔（可能有漏的）。" else "AI 查出 ${found.size} 处，列在“建议”里；只是建议，看着改。")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -46,7 +46,7 @@ class ProblemKeysTest {
 
     @Test
     fun parseReviewDropsRepeats() {
-        val issues = WritePrompts.parseReview(twiceAnswer)!!
+        val issues = WritePrompts.parseReview(twiceAnswer, text)!!
         assertEquals(listOf("林月这时还没到客栈", "老周这时不在场"), issues.map { it.problem })
     }
 

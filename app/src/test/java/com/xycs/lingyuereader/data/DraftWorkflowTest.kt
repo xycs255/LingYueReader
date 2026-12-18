@@ -255,4 +255,44 @@ class DraftWorkflowTest {
         assertTrue(DraftChecks.local("门打开了。[待补角色]", RuleSet(), "依细纲").first.isNotEmpty())
         assertTrue(DraftChecks.local(clean, RuleSet(), "依细纲").first.isEmpty())
     }
+
+    @Test fun severityAndCategoryAreReadAndSuggestionsAreCappedBehindRequiredItems() {
+        val suggestions = (1..10).joinToString(",") { n ->
+            """{"kind":"CRAFT","quote":"等一下","problem":"第 $n 条建议","basis":"写作规范","severity":"${if (n % 2 == 0) "可选" else "建议"}"}"""
+        }
+        val answer = """{"summary":[],"missing":[],"issues":[$suggestions,
+            {"kind":"FACT","quote":"伸手拨开门闩","problem":"门闩上一章就断了","basis":"上一章","category":"命名与数量","severity":"必改"}]}"""
+        val report = DraftChecks.parse(answer, clean, task.fingerprint)
+        // 只写了 severity 的必改也算必改；建议按轻重排、最多 STYLE_MAX 条。
+        val required = report.findings.single { it.required }
+        assertEquals(ReviewSeverity.REQUIRED, required.severity)
+        assertEquals(ReviewCategory.NAMES, required.category)
+        assertEquals(DraftChecks.STYLE_MAX + 1, report.findings.size)
+        val rest = report.findings.filterNot { it.required }
+        assertTrue(rest.take(5).all { it.severity == ReviewSeverity.SUGGESTED })
+        assertTrue(rest.drop(5).all { it.severity == ReviewSeverity.OPTIONAL })
+        assertFalse(report.passed)
+        // 必改的列在最前；类别跟在类型后面。
+        val text = report.render()
+        assertTrue(text.startsWith("必改 · FACT · 命名与数量：门闩上一章就断了"))
+        assertTrue("可选 · CRAFT：" in text)
+        // 只写 required 的旧回答照旧。
+        val old = DraftChecks.parse(issue("拨开门闩", required = false), clean, task.fingerprint).findings.single()
+        assertEquals(ReviewSeverity.SUGGESTED, old.severity)
+        assertNull(old.category)
+        // 两样都没写：照旧报格式错误。
+        assertTrue(runCatching {
+            DraftChecks.parse("""{"summary":[],"missing":[],"issues":[{"kind":"FACT","quote":"等一下","problem":"p","basis":"b"}]}""", clean, task.fingerprint)
+        }.isFailure)
+    }
+
+    @Test fun anUnverifiedRequiredItemIsNeverCappedAway() {
+        val suggestions = (1..12).joinToString(",") { n -> """{"kind":"CRAFT","quote":"等一下","problem":"建议 $n","basis":"规范","required":false}""" }
+        val answer = """{"summary":[],"missing":[],"issues":[$suggestions,
+            {"kind":"FACT","quote":"正文里没有这一句","problem":"门是锁着的","basis":"细纲","required":true}]}"""
+        val report = DraftChecks.parse(answer, clean, task.fingerprint)
+        assertTrue(report.findings.any { it.problem == "门是锁着的" && !it.quoteLocated })
+        assertEquals(DraftChecks.STYLE_MAX + 1, report.findings.size)
+        assertTrue(report.missing.any { "门是锁着的" in it })
+    }
 }

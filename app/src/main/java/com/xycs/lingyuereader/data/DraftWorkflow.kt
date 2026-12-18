@@ -7,7 +7,7 @@ import java.security.MessageDigest
 enum class DraftStage(val label: String) {
     IDLE("未审读"), PREPARING("核对本章任务"), CREATING("创作正文"),
     REVIEWING("审读本稿"), REVISING("按核实意见修订"), CHECKING("本机检查"),
-    READY("可供采纳"), NEEDS_REVIEW("需要核对"), STOPPED("已停止，稿件保留"), ERROR("本次未完成"),
+    READY("待你采纳"), NEEDS_REVIEW("需要核对"), STOPPED("已停止，稿件保留"), ERROR("本次未完成"),
 }
 
 data class DraftFinding(
@@ -23,14 +23,20 @@ data class DraftFinding(
     val sourceLocated: Boolean? = null,
     /** 原句能否在本稿中找到；找不到的必改项只留作待核，不当作已核实的依据。 */
     val quoteLocated: Boolean = true,
+    /** 哪一类问题（AI 标的；没标为空）。 */
+    val category: ReviewCategory? = null,
+    /** 轻重：[required] 为真时总是必改，否则是建议或可选。 */
+    val severity: ReviewSeverity = if (required) ReviewSeverity.REQUIRED else ReviewSeverity.SUGGESTED,
 ) {
     fun render(): String = buildString {
         append(when {
             !quoteLocated -> "依据未核实"
             sourceLocated == false -> "待核"
             required -> "必改"
-            else -> "建议"
-        }).append(" · ").append(kind).append("：").append(problem)
+            else -> severity.takeIf { it != ReviewSeverity.REQUIRED }?.label ?: "建议"
+        }).append(" · ").append(kind)
+        category?.let { append(" · ").append(it.label) }
+        append("：").append(problem)
         if (quote.isNotBlank()) append("\n原句：").append(quote)
         if (basis.isNotBlank()) append("\n依据：").append(basis)
         if (sourceLocated == true) append("\n可定位原文（").append(sourceRef).append("）：").append(sourceQuote)
@@ -56,14 +62,50 @@ data class DraftAssessment(
     fun render(requiredOnly: Boolean = false): String = buildString {
         if (!requiredOnly && summary.isNotEmpty()) append("最影响本章的问题：\n").append(summary.joinToString("\n") { "- $it" }).append("\n\n")
         if (missing.isNotEmpty()) append("资料缺项（未判定为事实错误）：\n").append(missing.joinToString("\n") { "- $it" }).append("\n\n")
-        val shown = if (requiredOnly) findings.filter { it.required } else findings
+        // 必改的列在前面，其余照原来的先后（建议按轻重排过）。
+        val shown = if (requiredOnly) findings.filter { it.required } else findings.sortedByDescending { it.required }
         shown.forEach { append(it.render()).append("\n\n") }
         if (localIssues.isNotEmpty()) append("本机检查需要处理：\n").append(localIssues.joinToString("\n") { "- $it" }).append("\n\n")
         if (!requiredOnly && notes.isNotEmpty()) append("供作者核对：\n").append(notes.joinToString("\n") { "- $it" }).append('\n')
     }.trim()
 }
 
+/**
+ * 审读意见里的“原句”能不能在正文里找到：去掉空白，全角字母数字与标点统一成半角，弯引号统一成直引号再比。
+ * 本稿审读（[DraftChecks.parse]）、三道审稿（[com.xycs.lingyuereader.ai.WritePrompts.parseReview]）、AI 腔审读共用这一份。
+ */
+object QuoteMatch {
+    private fun fold(ch: Char): Char? = if (ch.isWhitespace() || ch == '\u3000') null else when (ch) {
+        in '\uFF01'..'\uFF5E' -> ch - 0xFEE0
+        '。' -> '.'
+        '、' -> ','
+        '“', '”', '「', '」' -> '"'
+        '‘', '’', '『', '』' -> '\''
+        else -> ch
+    }
+
+    /** 比对用的键。 */
+    fun key(text: String): String = buildString(text.length) { for (ch in text) fold(ch)?.let { append(it) } }
+
+    fun found(text: String, quote: String): Boolean = key(quote).let { it.isNotEmpty() && it in key(text) }
+
+    /** 原句在 [text] 里对应的那一段原文（按键比对，再映回原文的位置）；找不到为 null。界面上定位、选中用这一段。 */
+    fun locate(text: String, quote: String): String? {
+        val q = key(quote)
+        if (q.isEmpty()) return null
+        val folded = StringBuilder(text.length)
+        val at = IntArray(text.length)
+        text.forEachIndexed { i, ch -> fold(ch)?.let { at[folded.length] = i; folded.append(it) } }
+        val start = folded.indexOf(q)
+        if (start < 0) return null
+        return text.substring(at[start], at[start + q.length - 1] + 1)
+    }
+}
+
 object DraftChecks {
+    /** 可取舍的建议（写法关、本稿审读、AI 腔）一章最多列几条：必改的不限，建议多了作者看不过来。 */
+    const val STYLE_MAX = 8
+
     fun hash(text: String): String = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
 
@@ -90,7 +132,7 @@ object DraftChecks {
         val notes = mutableListOf<String>()
         val items = root.optJSONArray("issues") ?: throw IllegalArgumentException("审读回答缺少 issues，尚未通过审读")
         require(items.length() <= 100) { "审读意见过多，请重新审读" }
-        val manuscript = quoteKey(text)
+        val manuscript = QuoteMatch.key(text)
         val findings = (0 until items.length()).mapNotNull { n ->
             val i = items.getJSONObject(n)
             val kind = i.getString("kind")
@@ -99,9 +141,11 @@ object DraftChecks {
             val problem = i.getString("problem").trim()
             val basis = i.getString("basis").trim()
             require(problem.isNotBlank() && basis.isNotBlank()) { "审读意见没有问题说明或依据，尚未通过审读" }
-            require(i.get("required") is Boolean) { "审读意见没有区分必改与建议" }
-            val required = i.getBoolean("required")
-            val quoteFound = quoteKey(quote).let { it.isNotEmpty() && it in manuscript }
+            // 轻重：照旧认 required；新的回答带 severity（必改 / 建议 / 可选），只有 severity 时必改即 required。
+            val severity = ReviewSeverity.of(i.optString("severity"))
+            require(i.opt("required") is Boolean || severity != null) { "审读意见没有区分必改与建议" }
+            val required = i.opt("required") as? Boolean ?: (severity == ReviewSeverity.REQUIRED)
+            val quoteFound = QuoteMatch.key(quote).let { it.isNotEmpty() && it in manuscript }
             if (!quoteFound) {
                 if (!required) return@mapNotNull null
                 missing += "审读第 ${n + 1} 条必改意见的原句在本稿中找不到，依据未核实，请核对：$problem"
@@ -114,25 +158,16 @@ object DraftChecks {
                 val warning = "审读第 ${n + 1} 条${if (kind == "FACT") "事实" else "写法"}意见的来源无法在本次资料中定位，请核对后再改：$problem"
                 if (required) missing += warning else notes += warning
             }
-            DraftFinding(kind, quote, problem, basis, i.optString("fix"), required && located != false && quoteFound,
-                sourceRef, sourceQuote, located, quoteFound)
+            val kept = required && located != false && quoteFound
+            required to DraftFinding(kind, quote, problem, basis, i.optString("fix"), kept,
+                sourceRef, sourceQuote, located, quoteFound, ReviewCategory.of(i.optString("category")),
+                if (kept) ReviewSeverity.REQUIRED else severity?.takeIf { it != ReviewSeverity.REQUIRED } ?: ReviewSeverity.SUGGESTED)
+        }.let { all ->
+            // 要求必改的（核没核实都算）全留着；其余按轻重排，最多 [STYLE_MAX] 条。
+            all.filter { it.first }.map { it.second } +
+                all.filterNot { it.first }.map { it.second }.sortedBy { it.severity.ordinal }.take(STYLE_MAX)
         }
         return DraftAssessment(hash(text), fingerprint, summary, missing.distinct(), findings, notes = notes.distinct())
-    }
-
-    /** 比对原句用：去掉空白，全角字母数字与标点统一成半角，弯引号统一成直引号。 */
-    private fun quoteKey(text: String): String = buildString(text.length) {
-        for (ch in text) {
-            if (ch.isWhitespace() || ch == '\u3000') continue
-            append(when (ch) {
-                in '\uFF01'..'\uFF5E' -> ch - 0xFEE0
-                '。' -> '.'
-                '、' -> ','
-                '“', '”', '「', '」' -> '"'
-                '‘', '’', '『', '』' -> '\''
-                else -> ch
-            })
-        }
     }
 
     /** Numerical targets are overridable per chapter; elastic targets remain notes, not hard quotas. */

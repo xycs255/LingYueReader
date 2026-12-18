@@ -145,14 +145,14 @@ class WritingRound2UiTest {
         compose.onNodeWithText("门是锁着的").performScrollTo().performClick()
         compose.onNodeWithText("不改").performClick()
         waitForGate("事实关：1 处没处理")
-        waitForGate("写法关：没发现问题")
+        waitForGate("写法关：没挑出问题")
         waitForGate("事实关：1 处没处理")
         waitFor { store.review(workId, chapterId)?.gate(ReviewGate.FACT)?.issues?.any { it.state == ReviewIssue.IGNORED } == true }
 
         // 重新审稿：标了不改的还是不改。
         compose.onNodeWithText("重新审稿").performClick()
         waitForGate("事实关：1 处没处理")
-        waitForGate("写法关：没发现问题")
+        waitForGate("写法关：没挑出问题")
         // 等这一遍审完再点（审着时各道的结果行一行行出来，卡片在长高，点下去可能落在别的行上）。
         waitFor { vm.writingAi.reviews.value[workId to chapterId]?.running == null }
 

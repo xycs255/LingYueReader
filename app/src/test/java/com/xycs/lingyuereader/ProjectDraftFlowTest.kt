@@ -15,6 +15,7 @@ import com.xycs.lingyuereader.data.ChapterStatus
 import com.xycs.lingyuereader.data.LedgerEntry
 import com.xycs.lingyuereader.data.LedgerKind
 import com.xycs.lingyuereader.data.LedgerOp
+import com.xycs.lingyuereader.data.LedgerOrigin
 import com.xycs.lingyuereader.data.PackKind
 import com.xycs.lingyuereader.data.ReferenceAnalysis
 import com.xycs.lingyuereader.data.ReferencePart
@@ -832,5 +833,51 @@ class ProjectDraftFlowTest {
         restarted.writingAi.loadDraft(workId, chapterId)
         waitUntil("重启后没有读到候选稿") { restarted.writingAi.drafts.value.containsKey(workId to chapterId) }
         assertEquals("重启前后判定一致", before, runBlocking { restarted.writingAi.draftBlocked(workId, chapterId) })
+    }
+
+    /** 本稿审读按待审的这一稿挑本章资料：细纲卡没写、稿子里写到的人物，审读也拿到人物卡和账本里的状态（带来源编号）。 */
+    @Test
+    fun theReviewPicksItsMaterialFromTheManuscriptNotOnlyFromTheCard() {
+        reviewMode = ReviewMode.PASS
+        store.addPackDoc(workId, PackKind.CHARACTER, "人物档案", "| 人物 | 身份 |\n|---|---|\n| 陈青 | 守城门的 |\n| 杜娘 | 渡口茶馆老板娘，左耳缺了半边 |")
+        store.applyLedger(workId, listOf(LedgerOp.Add(LedgerEntry(kind = LedgerKind.STATE, subject = "杜娘", aspect = "位置",
+            text = "杜娘守着渡口的茶馆", from = 1, quote = "杜娘一年到头守着渡口的茶馆。"))), "合成样本")
+        val draft = "门外响起敲门声。\n陈青拨开门闩，杜娘提着灯笼站在门口。"
+        store.saveDraft(workId, chapterId, draft)
+        store.setDraftWorkflow(workId, chapterId, true)
+        val vm = model()
+        vm.writingAi.loadDraft(workId, chapterId)
+        waitUntil("候选稿没有载入") { vm.writingAi.drafts.value[workId to chapterId]?.text == draft }
+        vm.writingAi.reviewDraft(workId, chapterId, targetLength = "10—100字")
+        val state = completed(vm)
+        assertEquals(state.error, DraftStage.READY, state.stage)
+        val review = asked.single { it.phase == "REVIEW" }
+        assertTrue("稿子里写到的人物要有人物卡", "左耳缺了半边" in review.system)
+        assertTrue("杜娘·位置：杜娘守着渡口的茶馆" in review.system)
+        // 审读看的账本带来源编号，写正文的从来不带。
+        assertTrue("[来源 L_" in review.system)
+        assertTrue("独立审读员" in review.system)
+        assertFalse("帮作者写" in review.system)
+    }
+
+    /** 普通作品（没有项目包）开着创作后审读：没定稿的前一章整理进账本的，写的时候给了，审的时候也给。 */
+    @Test
+    fun anOrdinaryWorkReviewSeesTheSameUnfinalisedEarlierLedgerAsTheWriter() {
+        reviewMode = ReviewMode.PASS
+        store.pack(workId).filter { it.kind != PackKind.STYLE }.forEach { store.deletePackDoc(workId, it.id) }
+        val (_, two) = store.addChapter(workId, store.get(workId)!!.volumes.single().id, "第二章 渡口")!!
+        store.applyLedger(workId, listOf(LedgerOp.Add(LedgerEntry(kind = LedgerKind.STATE, subject = "杜娘", aspect = "位置",
+            text = "杜娘守着渡口的茶馆", from = 1, quote = "杜娘一年到头守着渡口的茶馆。", chapterId = chapterId,
+            origin = LedgerOrigin.SYNC))), "整理第一章")
+        val draft = "天亮了。\n杜娘推开茶馆的门，渡口上一个人也没有。"
+        store.saveDraft(workId, two.id, draft)
+        store.setDraftWorkflow(workId, two.id, true)
+        val vm = model()
+        vm.writingAi.loadDraft(workId, two.id)
+        waitUntil("候选稿没有载入") { vm.writingAi.drafts.value[workId to two.id]?.text == draft }
+        vm.writingAi.reviewDraft(workId, two.id, targetLength = "10—100字")
+        waitUntil("章节流程尚未结束") { vm.writingAi.drafts.value[workId to two.id]?.loading == false }
+        val review = asked.single { it.phase == "REVIEW" }
+        assertTrue("杜娘·位置：杜娘守着渡口的茶馆" in review.system)
     }
 }

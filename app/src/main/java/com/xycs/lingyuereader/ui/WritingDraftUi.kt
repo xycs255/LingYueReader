@@ -656,7 +656,7 @@ fun ChapterDraftScreen(vm: AppViewModel, workId: String, chapterId: String) {
                                 DraftStatusRow(words, DraftStatus(loading, lookup, hits,
                                     // 写之前先拟细纲、拆节拍；逐拍写时说写到第几拍。
                                     preparing?.label ?: writingBeat?.let { "正在写第 $it / ${beatList.size} 拍" } ?: draft?.takeIf { it.workflow }?.stage?.let { stage ->
-                                    // 和“本稿审读”同一个判断：资料或要求变了，不再显示“可供采纳”。
+                                    // 和“本稿审读”同一个判断：资料或要求变了，不再显示“待你采纳”。
                                     if (stage == DraftStage.READY && !loading && !reviewCurrent) STALE_REVIEW else stage.label
                                 }), over = overBy?.takeIf { !loading })
                                 if (!loading) UsageNote(draft?.usage, draft?.cost, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp))
@@ -703,10 +703,10 @@ fun ChapterDraftScreen(vm: AppViewModel, workId: String, chapterId: String) {
                 paragraphFix?.let { fix -> ParagraphFixSection(fix, locked = locked,
                     onAccept = { vm.writingAi.acceptParagraphFix() }, onDrop = { vm.writingAi.dropParagraphFix() }) }
                 draft?.assessment?.let { report ->
-                    GroupedSection(header = "本稿审读", footer = "结果只对应这一版稿件与项目资料。改稿或资料变化后要重新审读；流程通过不代表作者已定稿。") {
+                    GroupedSection(header = "本稿审读", footer = "结果只对应这一版稿件与项目资料。${AI_REVIEW_NOTE}改稿或资料变化后要重新审读；没提出必改问题也不代表作者已定稿。") {
                         row {
-                            NavRow(if (reviewExpanded) "收起审读证据与建议" else "展开审读证据与建议",
-                                value = if (draft.stage == DraftStage.READY && report.passed && reviewCurrent) "可供审定" else "待核对") {
+                            NavRow(if (reviewExpanded) "收起可能的问题与依据" else "展开可能的问题与依据",
+                                value = if (draft.stage == DraftStage.READY && report.passed && reviewCurrent) DraftStage.READY.label else "待核对") {
                                 reviewExpanded = !reviewExpanded
                             }
                         }
@@ -733,7 +733,7 @@ fun ChapterDraftScreen(vm: AppViewModel, workId: String, chapterId: String) {
                     val reviewSummary = when {
                         !reviewRequired -> "审读：未启用自动审读，请自行通读"
                         draft?.workflow != true && !reviewed -> "审读：项目章要先审读本稿才能采纳"
-                        reviewed -> "审读：已通过，上方可展开证据"
+                        reviewed -> "审读：未提出必改问题，上方可展开看"
                         else -> "审读：未通过或已失效"
                     }
                     GroupedSection(header = "你来审定", footer = "草稿由 AI 写出。你决定修改方向、是否采纳；采纳后仍需确认定稿。") {
@@ -1008,7 +1008,7 @@ private fun DraftIdeaTile(label: String, value: String, modifier: Modifier = Mod
     }
 }
 
-/** 审读通过，但资料或要求已经变了：状态标签不再显示“可供采纳”。 */
+/** 审读通过，但资料或要求已经变了：状态标签不再显示“待你采纳”。 */
 private const val STALE_REVIEW = "审读已过时"
 
 /** 离底多远以内才跟着滚（像素，约一屏多）：再远说明作者往上翻着看，不拽回去。 */

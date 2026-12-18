@@ -66,6 +66,7 @@ import com.xycs.lingyuereader.data.CheckRule
 import com.xycs.lingyuereader.data.CheckRules
 import com.xycs.lingyuereader.data.GateResult
 import com.xycs.lingyuereader.data.PackKind
+import com.xycs.lingyuereader.data.ReviewEvidence
 import com.xycs.lingyuereader.data.ReviewGate
 import com.xycs.lingyuereader.data.ReviewIssue
 import com.xycs.lingyuereader.data.RuleSet
@@ -106,6 +107,7 @@ import com.xycs.lingyuereader.data.DraftChecks
 import com.xycs.lingyuereader.data.DraftStage
 import com.xycs.lingyuereader.data.DraftWorkflow
 import com.xycs.lingyuereader.data.reviewEvidence
+import com.xycs.lingyuereader.data.reviewTask
 import com.xycs.lingyuereader.data.DraftReferenceProvenance
 import com.xycs.lingyuereader.data.DraftContent
 import com.xycs.lingyuereader.data.DraftBeats
@@ -1316,17 +1318,19 @@ class WritingAi(
      * [task] 是调用方刚编好的本章任务（不带要求、篇幅的那份）：有就直接用，不再编一次。
      */
     private suspend fun chapterContext(workId: String, chapterId: String, text: String, style: Boolean = false, upTo: Boolean = false,
-                                       task: ChapterWritingTask? = null): String? {
+                                       task: ChapterWritingTask? = null, refs: Boolean = false): String? {
         val work = store.get(workId) ?: return null
         val project = task ?: writingTask(workId, chapterId)
-        if (project?.project == true) return project.render()
+        if (project?.project == true) return if (refs) store.reviewTask(workId, chapterId, project).render() else project.render()
         val chapters = work.chapters
         val i = chapters.indexOfFirst { it.id == chapterId }
         val prev = chapters.getOrNull(i - 1)
         val card = WritePrompts.card(store.plannedCard(workId, chapterId).card, prev?.title, prev?.let { store.plannedCard(workId, it.id).card })
         // 能查设定包的模型：设定包整份在前面，这里只给本章提示（细纲原文、察觉、伏笔、前情、章目录）；
         // 本机模型：按章挑选的资料。
-        val brief = if (canUsePack) store.chapterHints(workId, chapterId, text, upTo) else store.brief(workId, chapterId, text, if (localModel) LOCAL_BRIEF_LIMIT else null, style)?.render()
+        // [refs]：事实关用，账本每条带来源编号，审读意见引账本时本机能核对。
+        val brief = if (canUsePack) store.chapterHints(workId, chapterId, text, upTo, refs = refs)
+            else store.brief(workId, chapterId, text, if (localModel) LOCAL_BRIEF_LIMIT else null, style)?.render(refs = refs)
         return listOfNotNull(brief, card).filter { it.isNotBlank() }.joinToString("\n\n").ifEmpty { null }
     }
 
@@ -1578,8 +1582,12 @@ class WritingAi(
     }
 
     /** 读盘、挑资料，在调用方的线程上做（[proseKit] 已在 IO 线程）。 */
+    /** 写正文、本稿审读时本章资料的上限：作品设的本章资料上限的一半（本机模型另有上限）。 */
+    private fun proseBriefLimit(assist: WorkAssist): Int =
+        if (localModel) LOCAL_BRIEF_LIMIT else (assist.briefLimit / 2).coerceIn(PROSE_BRIEF_MIN, PROSE_BRIEF_MAX)
+
     private fun proseMaterial(workId: String, chapterId: String, text: String, assist: WorkAssist, project: Boolean, phase: WritingPhase): ProseMaterial {
-        val limit = if (localModel) LOCAL_BRIEF_LIMIT else (assist.briefLimit / 2).coerceIn(PROSE_BRIEF_MIN, PROSE_BRIEF_MAX)
+        val limit = proseBriefLimit(assist)
         val brief = store.brief(workId, chapterId, text, limit, confirmedOnly = project, prose = true)
         // 作者的写作规范、称谓与语气、检查规则：只放这一份，去掉整章字数（篇幅只在任务卡里说）。
         return ProseMaterial(ProsePack.instructions(store.packSources(workId).raw, phase), writingRulePieces(workId, chapterId, text), brief, limit)
@@ -1881,19 +1889,29 @@ class WritingAi(
                             if (!ready) GateResult(gate, error = "没有设置 AI，跳过", at = System.currentTimeMillis())
                             else {
                                 val taskSnapshot = writingTask(workId, chapterId)
-                                val (pack, previous, project) = withContext(Dispatchers.IO) {
-                                    val i = work.chapters.indexOfFirst { it.id == chapterId }
-                                    Triple(chapterContext(workId, chapterId, text, task = taskSnapshot),
-                                        if (taskSnapshot?.project == true) taskSnapshot.previous.takeLast(1_500)
-                                        else work.chapters.getOrNull(i - 1)?.let { store.text(workId, it.id).takeLast(1_500) }.orEmpty(),
-                                        taskSnapshot?.project == true)
+                                val project = taskSnapshot?.project == true
+                                val i = work.chapters.indexOfFirst { it.id == chapterId }
+                                val prior = work.chapters.getOrNull(i - 1)
+                                val previous = withContext(Dispatchers.IO) {
+                                    if (project) taskSnapshot!!.previous.takeLast(1_500)
+                                    else prior?.let { store.text(workId, it.id).takeLast(1_500) }.orEmpty()
                                 }
+                                // 能核对的资料（本章任务、设定、已定正文、故事账本）：意见里的冲突来源在这里面找得到原文才算定位了。
+                                // 普通作品给的上一章结尾不一定定稿了（本章任务里只有定稿的）：没定稿时单算一个来源，编号告诉模型。
+                                val draftEnding = prior?.takeIf { !project && previous.isNotBlank() && it.status != ChapterStatus.FINAL }
+                                    ?.let { ReviewEvidence.ending(it, previous) }
+                                val evidence = taskSnapshot?.let { t ->
+                                    withContext(Dispatchers.IO) { store.reviewEvidence(workId, chapterId, t) }.let { e ->
+                                        if (draftEnding == null) e else ReviewEvidence(e.sources + draftEnding)
+                                    }
+                                }
+                                val pack = withContext(Dispatchers.IO) { chapterContext(workId, chapterId, text, task = taskSnapshot, refs = evidence != null) }
                                 // 细纲卡写了“本章改变了什么”“伏笔动作”的，事实关顺带核对它们落没落到正文里。
                                 val planned = withContext(Dispatchers.IO) { runCatching { store.plannedCard(workId, chapterId).card }.getOrNull() }
-                                val answer = askWithPack("事实关", workId, WritePrompts.system(work.title, assist, pack),
-                                    WritePrompts.factReview(text, title, previous, planned), whole = true, toolsUpTo = chapterId,
+                                val answer = askWithPack("事实关", workId, WritePrompts.reviewerSystem(work.title, assist, pack),
+                                    WritePrompts.factReview(text, title, previous, planned, evidence, draftEnding?.ref ?: evidence?.taskRef), whole = true, toolsUpTo = chapterId,
                                     phase = WritingPhase.REVIEW, confirmedOnly = true, requireTools = project)
-                                reviewResult(gate, answer)
+                                reviewResult(gate, answer, text, evidence)
                             }
                         }
                         ReviewGate.CRAFT -> {
@@ -1902,8 +1920,8 @@ class WritingAi(
                                 !ready -> GateResult(gate, error = "没有设置 AI，跳过", at = System.currentTimeMillis())
                                 rules.isBlank() -> GateResult(gate, error = "设定包里没有写作规范，跳过", at = System.currentTimeMillis())
                                 else -> {
-                                    val answer = ask("写法关", workId, WritePrompts.system(work.title, assist), WritePrompts.craftReview(text, title, rules), whole = true)
-                                    reviewResult(gate, answer)
+                                    val answer = ask("写法关", workId, WritePrompts.reviewerSystem(work.title, assist), WritePrompts.craftReview(text, title, rules), whole = true)
+                                    reviewResult(gate, answer, text)
                                 }
                             }
                         }
@@ -1934,9 +1952,9 @@ class WritingAi(
         return job
     }
 
-    /** AI 的回答读不出问题列表时如实报错：不能当成“没发现问题”。 */
-    private fun reviewResult(gate: ReviewGate, answer: String): GateResult {
-        val issues = WritePrompts.parseReview(answer)
+    /** AI 的回答读不出问题列表时如实报错：不能当成“没发现问题”。原句、冲突来源对着 [text]、[evidence] 核（见 [WritePrompts.parseReview]）。 */
+    private fun reviewResult(gate: ReviewGate, answer: String, text: String, evidence: ReviewEvidence? = null): GateResult {
+        val issues = WritePrompts.parseReview(answer, text, gate, evidence)
         return if (issues == null) GateResult(gate, error = "AI 的回答不是要求的格式，没读懂。可以重新审稿，或换个模型。", at = System.currentTimeMillis())
         else GateResult(gate, issues, at = System.currentTimeMillis())
     }
@@ -2038,7 +2056,7 @@ class WritingAi(
         if (work == null) throw IllegalStateException("作品不在了")
         val title = work.chapter(chapterId)?.title.orEmpty()
         val meter = AiMeter(AiFeature.REVIEW, workId)
-        val answer = ask("AI 腔审读", workId, WritePrompts.system(work.title, assistOf(workId)), WritePrompts.toneReview(text, title, norms),
+        val answer = ask("AI 腔审读", workId, WritePrompts.reviewerSystem(work.title, assistOf(workId)), WritePrompts.toneReview(text, title, norms),
             whole = true, noThinking = true, meter = meter)
         val issues = WritePrompts.parseTone(answer, text) ?: throw IllegalStateException("AI 的回答不是要求的格式，没读懂。可以再查一次，或换个模型。")
         log(workId, chapterId, "AI 腔审读", "", answer.trim(), meter)
@@ -3092,8 +3110,8 @@ class WritingAi(
                 // 审读照写正文瘦身：作者的说明和审读提示词、本章任务（含本章资料、账本快照）只放一份，不再整份放知识库；
                 // 其余资料列成带来源编号的清单，模型核对时用工具查（真机上大设定包审读一次发了 34 万字）。
                 val reviewAuthor = withContext(Dispatchers.IO) { ProsePack.instructions(store.packSources(workId).raw, WritingPhase.REVIEW) }
-                // 本章资料用写正文挑的那份（[ProseKit.brief]，不带后文），不再另带任务里按整份上限挑的那份。
-                val reviewer = WritePrompts.reviewSystem(work.title, assist, reviewAuthor, task.copy(context = kit.brief?.render(waitingMax = ChapterBrief.WAITING).orEmpty()).render())
+                // 本章资料和写正文一样不带后文、一样的上限，但按待审的这一稿挑（见下面 review）：写正文那份是按空正文挑的，
+                // 正文里写到、细纲卡没写的人物和东西挑不进来。
                 val reviewStable = WritePrompts.reviewSystem(work.title, assist, reviewAuthor, "")
                 val reviewGuide = WritePrompts.reviewToolGuide(withContext(Dispatchers.IO) { ProsePack.catalog(store.packSources(workId).raw, WritingPhase.REVIEW) })
                 val saved = before?.text?.takeIf { it.isNotBlank() } ?: withContext(Dispatchers.IO) {
@@ -3193,6 +3211,13 @@ class WritingAi(
                         if (reference != null) {
                             verifyOffMain(manuscript, reference)
                             withContext(Dispatchers.IO) { ReferenceWriting.ensureCurrent(store, workId, chapterId, reference) }
+                        }
+                        // 按这一稿挑本章资料（出场人物、账本、更早的前情），账本每条带来源编号；写正文用的那份不动。
+                        // 只认定稿与否和写正文时一样（[proseMaterial]）：普通作品没定稿的前几章，写的时候给了，审的时候也给。
+                        val reviewer = withContext(Dispatchers.IO) {
+                            val brief = store.brief(workId, chapterId, manuscript, proseBriefLimit(assist), confirmedOnly = task.project, prose = true)
+                            WritePrompts.reviewSystem(work.title, assist, reviewAuthor,
+                                task.copy(context = brief?.render(waitingMax = ChapterBrief.WAITING, refs = true).orEmpty()).render())
                         }
                         askWithPack(
                             "本稿审读", workId, reviewer, WritePrompts.projectReview(task, manuscript, proseRules, reviewEvidence),
@@ -4113,7 +4138,8 @@ class WritingAi(
             throw e
         }
         val review = _reviews.value[workId to chapterId]?.review
-        val open = review?.gates.orEmpty().sumOf { g -> g.issues.count { it.open } }
+        // 原句在正文里对不上的待核意见不拦着收尾，只在审稿页上列着（冲突来源找不到的照旧算）。
+        val open = review?.gates.orEmpty().sumOf { g -> g.issues.count { it.open && !it.pending } }
         // 某一道没审成（不是“没设置、没规范”那种跳过）：记下来给作者看，不拦着收尾。
         val failed = review?.gates.orEmpty().filter { g -> g.error?.let { "跳过" !in it } == true }
         updateFinish(workId, chapterId) {

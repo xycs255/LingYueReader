@@ -302,11 +302,11 @@ class WritingDraftUiTest {
         compose.runOnUiThread { vm.writingAi.writeDraft(workId, c2, workflow = true) }
         waitFor { vm.writingAi.drafts.value[workId to c2]?.let { !it.loading && it.assessment?.passed == true } == true }
         compose.runOnUiThread { vm.open(Screen.ChapterDraft(workId, c2)) }
-        waitForText("审读：已通过，上方可展开证据")
+        waitForText("审读：未提出必改问题，上方可展开看")
         waitForText("放进正文")
         assertTrue("完整审读证据仍可按需展开",
             compose.onAllNodesWithText("对白语气需作者最终确认", substring = true).fetchSemanticsNodes().isEmpty())
-        compose.onNodeWithText("展开审读证据与建议").performScrollTo().performClick()
+        compose.onNodeWithText("展开可能的问题与依据").performScrollTo().performClick()
         waitForText("对白语气需作者最终确认")
     }
 
@@ -322,12 +322,12 @@ class WritingDraftUiTest {
             accepted = listOf(StyleExample("润色", "沈默说完。", "沈默说到这里停了停。", 1)),
             declined = listOf(StyleExample("改稿", "老周进门。", "老周从不回头。", 2))) }
         compose.runOnUiThread { vm.open(Screen.ChapterDraft(workId, c2)) }
-        waitForText("审读：已通过，上方可展开证据")
-        waitForText("可供采纳")
+        waitForText("审读：未提出必改问题，上方可展开看")
+        waitForText("待你采纳")
         // 只改下一次写的要求：当前稿仍按审读时的要求判断，可以采纳。
         compose.onNode(hasSetTextAction() and hasText("保留杜娘的迟疑")).performTextReplacement("改成林月先开口")
         waitFor { store.draftIntent(workId, c2)?.instruction == "改成林月先开口" }
-        waitForText("审读：已通过，上方可展开证据")
+        waitForText("审读：未提出必改问题，上方可展开看")
         assertNull(kotlinx.coroutines.runBlocking { vm.writingAi.draftBlocked(workId, c2) })
 
         // 细纲变了：状态标签和“本稿审读”一起显示失效，不再一个绿一个“待核对”。
@@ -337,8 +337,8 @@ class WritingDraftUiTest {
         compose.runOnUiThread { vm.open(Screen.ChapterDraft(workId, c2)) }
         waitForText("审读已过时")
         waitForText("待核对")
-        assertTrue("资料变了不能再显示可供采纳",
-            compose.onAllNodesWithText("可供采纳").fetchSemanticsNodes().isEmpty())
+        assertTrue("资料变了不能再显示待你采纳",
+            compose.onAllNodesWithText("待你采纳").fetchSemanticsNodes().isEmpty())
         waitForText("审读：未通过或已失效")
         // 审读过时也不拦作者：说清原因，给“重新审读”，“放进正文”照样能点，对话框里提醒自己把关。
         waitFor { compose.onAllNodes(hasText("审读没过：", substring = true)).fetchSemanticsNodes().isNotEmpty() }
@@ -466,7 +466,7 @@ class WritingDraftUiTest {
         val compiled: MutableList<String> = Collections.synchronizedList(mutableListOf())
         vm.writingAi.compiler = { w, c, i, t, check -> compiled += i; store.writingTask(w, c, i, t, check) }
         compose.runOnUiThread { vm.open(Screen.ChapterDraft(workId, c2)) }
-        waitForText("审读：已通过，上方可展开证据")
+        waitForText("审读：未提出必改问题，上方可展开看")
         var field = "保留杜娘的迟疑"
         listOf("改成林月先开口", "改成沈默先开口", "改成老周先开口").forEach { ask ->
             compose.onNode(hasSetTextAction() and hasText(field)).performTextReplacement(ask)
@@ -474,7 +474,7 @@ class WritingDraftUiTest {
             waitFor { compiled.contains(ask) }
             // 等审读用的任务也跟着跑完（以前这里每次都按审读时的要求再编一遍）。
             compose.mainClock.advanceTimeBy(1_000)
-            waitForText("审读：已通过，上方可展开证据")
+            waitForText("审读：未提出必改问题，上方可展开看")
         }
         assertEquals("审读时的要求只编了 ${compiled.count { it == "保留杜娘的迟疑" }} 次：$compiled", 1, compiled.count { it == "保留杜娘的迟疑" })
         assertNull(kotlinx.coroutines.runBlocking { vm.writingAi.draftBlocked(workId, c2) })

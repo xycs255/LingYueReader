@@ -16,13 +16,88 @@ enum class ReviewGate(val label: String, val hint: String) {
     RULES("规则关", "检查规则，在本机算"),
 }
 
-/** 一处问题：原文里的一句、问题在哪、怎么改（可无）；[state] 是作者标的：已改、不改，空着是还没处理。 */
-data class ReviewIssue(val quote: String, val problem: String, val fix: String = "", val state: String = "") {
+/**
+ * 审读意见是哪一类（事实关、本稿审读里写给作者看的小标签）。写法上的毛病另有 [ToneKind]；认不出的算 [OTHER]。
+ */
+enum class ReviewCategory(val label: String) {
+    TIMELINE("时间线"), KNOWLEDGE("人物认知"), POWER("能力/境界"), NAMES("命名与数量"), WORLD("世界规则"),
+    POV("视角漂移"), ADDRESS("称谓不一致"), OTHER("其他");
+
+    companion object {
+        /** 模型写的类别名（或旧存档里的枚举名）；空着为 null，认不出的算“其他”。 */
+        fun of(s: String?): ReviewCategory? {
+            val t = s?.trim().orEmpty()
+            if (t.isEmpty() || t == "null") return null
+            return entries.firstOrNull { it.name == t || it.label == t } ?: OTHER
+        }
+
+        val labels: String get() = entries.joinToString("、") { it.label }
+    }
+}
+
+/** 审读意见轻重：必改、建议、可选。只有必改算“要改的”（[DraftFinding.required]）；排序也按这个。 */
+enum class ReviewSeverity(val label: String) {
+    REQUIRED("必改"), SUGGESTED("建议"), OPTIONAL("可选");
+
+    companion object {
+        /** 模型写的“必改 / 建议 / 可选”（或旧存档里的枚举名）；空着、认不出为 null。 */
+        fun of(s: String?): ReviewSeverity? = s?.trim()?.let { t -> entries.firstOrNull { it.name == t || it.label == t } }
+
+        /** 排序用：必改在前，没写的当建议。 */
+        fun rank(s: ReviewSeverity?): Int = (s ?: SUGGESTED).ordinal
+    }
+}
+
+/**
+ * 一处问题：原文里的一句、问题在哪、怎么改（可无）；[state] 是作者标的：已改、不改，空着是还没处理。
+ * [category]、[severity] 是 AI 标的类别和轻重（旧存档没有，为空）。[located] 为假时原句在正文里对不上，只留作待核；
+ * 事实关带了 [sourceRef]、[sourceQuote]（冲突的资料原文）时，[sourceLocated] 是本机在这次的资料里找没找到那句原文，
+ * 找到了 [sourceLabel] 是出处（“故事账本·第3章”“已定正文《……》”）。原句对不上的（[pending]）不算要改的问题。
+ */
+data class ReviewIssue(
+    val quote: String,
+    val problem: String,
+    val fix: String = "",
+    val state: String = "",
+    val category: ReviewCategory? = null,
+    val severity: ReviewSeverity? = null,
+    val located: Boolean = true,
+    val sourceRef: String = "",
+    val sourceQuote: String = "",
+    val sourceLabel: String = "",
+    val sourceLocated: Boolean? = null,
+) {
     val open: Boolean get() = state.isEmpty()
+
+    /** 原句在正文里对不上：只留作待核，不算要改的问题（收尾时不拦着）。冲突来源找不到的照旧算，只是标“来源待核”。 */
+    val pending: Boolean get() = !located
+
+    /** 必改，且原句、冲突来源都核得上。 */
+    val required: Boolean get() = severity == ReviewSeverity.REQUIRED && !pending && sourceLocated != false
+
+    fun toJson(): JSONObject = JSONObject().put("quote", quote).put("problem", problem).put("fix", fix).put("state", state).apply {
+        // 后加的几项只在有值时写：旧版本读到也只是忽略。
+        category?.let { put("category", it.name) }
+        severity?.let { put("severity", it.name) }
+        if (!located) put("located", false)
+        if (sourceRef.isNotEmpty()) put("sourceRef", sourceRef)
+        if (sourceQuote.isNotEmpty()) put("sourceQuote", sourceQuote)
+        if (sourceLabel.isNotEmpty()) put("sourceLabel", sourceLabel)
+        sourceLocated?.let { put("sourceLocated", it) }
+    }
 
     companion object {
         const val FIXED = "fixed"
         const val IGNORED = "ignored"
+        /** 原句在正文里对不上的事实意见，问题前面加这一句。 */
+        const val UNLOCATED = "原句对不上，待核："
+
+        fun fromJson(o: JSONObject): ReviewIssue = ReviewIssue(
+            o.optString("quote"), o.optString("problem"), o.optString("fix"), o.optString("state"),
+            ReviewCategory.of(o.optString("category")), ReviewSeverity.of(o.optString("severity")),
+            o.optBoolean("located", true), o.optString("sourceRef"), o.optString("sourceQuote"), o.optString("sourceLabel"),
+            if (o.has("sourceLocated") && !o.isNull("sourceLocated")) o.optBoolean("sourceLocated") else null,
+        )
     }
 }
 
@@ -40,7 +115,7 @@ data class ChapterReview(val textHash: Int, val at: Long, val gates: List<GateRe
                 put(
                     JSONObject().put("gate", g.gate.name).put("at", g.at).put("error", g.error ?: JSONObject.NULL).put(
                         "issues",
-                        JSONArray().apply { g.issues.forEach { put(JSONObject().put("quote", it.quote).put("problem", it.problem).put("fix", it.fix).put("state", it.state)) } },
+                        JSONArray().apply { g.issues.forEach { put(it.toJson()) } },
                     ),
                 )
             }
@@ -61,7 +136,7 @@ data class ChapterReview(val textHash: Int, val at: Long, val gates: List<GateRe
                         gate,
                         // 旧版本把模型重复输出的同一条问题原样存了下来；问题面板按“原文 + 问题”认条目，重复的会让列表撞键闪退，读的时候去掉。
                         (0 until issues.length()).mapNotNull { j ->
-                            issues.optJSONObject(j)?.let { ReviewIssue(it.optString("quote"), it.optString("problem"), it.optString("fix"), it.optString("state")) }
+                            issues.optJSONObject(j)?.let(ReviewIssue::fromJson)
                         }.distinctBy { it.quote to it.problem },
                         if (g.isNull("error")) null else g.optString("error"),
                         g.optLong("at"),

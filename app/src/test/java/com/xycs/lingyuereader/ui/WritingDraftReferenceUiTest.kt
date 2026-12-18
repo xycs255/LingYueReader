@@ -148,7 +148,7 @@ class WritingDraftReferenceUiTest {
         click("审读并修订此稿")
         waitFor { reviews() == 1 && vm.writingAi.drafts.value[workId to chapterId]?.loading == false }
         assertNull(vm.writingAi.drafts.value[workId to chapterId]?.error)
-        waitForText("可供采纳")
+        waitForText("待你采纳")
         // 稿子还挂着原来的范本。
         assertEquals(analysisId, store.draftContent(workId, chapterId).reference?.analysisId)
     }
@@ -178,7 +178,7 @@ class WritingDraftReferenceUiTest {
         assertEquals(draft, d.text)
         waitFor { store.draftContent(workId, chapterId).let { it.text == draft && it.reference == null } }
         assertNull(vm.companionReference(workId, chapterId))
-        waitForText("可供采纳")
+        waitForText("待你采纳")
         waitForText("来源：本章任务资料 · 未使用范本")
         assertTrue(!shown("范本核验"))
     }
