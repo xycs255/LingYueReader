@@ -15,6 +15,8 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
@@ -27,6 +29,9 @@ import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.data.LedgerEntry
 import com.xycs.lingyuereader.data.LedgerKind
 import com.xycs.lingyuereader.data.LedgerOp
+import com.xycs.lingyuereader.data.LedgerOrigin
+import com.xycs.lingyuereader.data.ChapterLedgerOps
+import com.xycs.lingyuereader.data.revertableChapters
 import com.xycs.lingyuereader.data.PackKind
 import com.xycs.lingyuereader.data.WorkStore
 import org.json.JSONArray
@@ -438,5 +443,73 @@ class WritingSyncUiTest {
         assertTrue("药铺掌柜的女儿" in bodies[1].getJSONArray("messages").getJSONObject(0).getString("content"))
         assertTrue(seen("这次没能查设定包"))
         assertTrue(seen("结果可能漏掉冲突"))
+    }
+
+    @Test
+    fun resyncingAfterAnEditOffersToTakeOutWhatTheTextNoLongerSays() {
+        val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
+        val store = WorkStore(writingDir)
+        // 上次整理第 12 章记下的：老周昨夜死了，原句是“说老周昨夜里走了”。
+        store.applyLedger(workId, listOf(LedgerOp.Add(LedgerEntry(kind = LedgerKind.EVENT, text = "老周昨夜死了", from = 12, quote = "说老周昨夜里走了",
+            chapterId = chapterId, origin = LedgerOrigin.SYNC))), "整理第 12 章")
+        // 改稿：老周没死。
+        store.saveText(workId, chapterId, text.replace("说老周昨夜里走了", "说老周昨夜里回来了"), count = false)
+        answer = JSONObject().put("new", JSONArray()).put("conflicts", JSONArray()).toString()
+        compose.runOnUiThread { vm.open(Screen.ChapterSync(workId)); vm.writingAi.syncChapter(workId, chapterId) }
+        waitFor { seen("原来记的，正文里找不到了") }
+        assertTrue(seen("撤掉：老周昨夜死了"))
+        // 默认不勾。
+        assertTrue(seen("不写，标为已整理"))
+        press("撤掉：老周昨夜死了")
+        assertTrue(seen("账本里原来记的：老周昨夜死了（第 12 章起）"))
+        assertTrue(seen("原来的依据：「说老周昨夜里走了」（正文里找不到了）"))
+        val key = vm.writingAi.sync.value!!.items.single().key
+        compose.runOnUiThread { vm.writingAi.toggleSync(key, true) }
+        press("记进故事账本（1 条）")
+        waitFor { store.ledger(workId).isEmpty() }
+        waitFor { store.assist(workId).synced.containsKey(chapterId) }
+        // 撤掉也是这一章的整理，能撤回来。
+        assertEquals(setOf(chapterId), store.revertableChapters(workId))
+    }
+
+    @Test
+    fun theFinalizingTipCanBeSwitchedBackOnInAdvancedSettings() {
+        val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
+        val store = WorkStore(writingDir)
+        store.updateAssist(workId) { it.copy(syncTip = false) }
+        compose.runOnUiThread { vm.open(Screen.WorkAiAdvanced(workId)) }
+        waitFor { seen("定稿时问要不要整理") }
+        compose.onNodeWithText("定稿时问要不要整理").performClick()
+        waitFor { WorkStore(writingDir).assist(workId).syncTip }
+    }
+
+    @Test
+    fun theChapterMenuRevertsItsSyncAndDeletingAsksAboutItsLedgerEntries() {
+        val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
+        val store = WorkStore(writingDir)
+        store.addChapter(workId, store.get(workId)!!.volumes[0].id, "第十三章 茶馆")
+        val event = LedgerEntry(kind = LedgerKind.EVENT, text = "老周昨夜死了", from = 12, quote = "说老周昨夜里走了", chapterId = chapterId, origin = LedgerOrigin.SYNC)
+        store.applyLedgerByChapter(workId, listOf(ChapterLedgerOps(chapterId, 12, "整理第 12 章", listOf(LedgerOp.Add(event)))), "整理第 12 章")
+        compose.runOnUiThread { vm.open(Screen.Work(workId)) }
+        waitFor { seeChapterRow() }
+        compose.onNode(chapterRowMatcher()).performTouchInput { longClick() }
+        waitForText("撤回这一章的整理")
+        compose.onNodeWithText("撤回这一章的整理").performClick()
+        waitForText("倒回整理前的样子")
+        compose.onNodeWithText("撤回").performClick()
+        waitFor { store.ledger(workId).isEmpty() }
+        waitForText("已撤回“第十二章 渡口”的整理")
+
+        // 删章：这一章记进账本的有 1 条，问一起撤掉还是留着标待复核。
+        store.applyLedger(workId, listOf(LedgerOp.Add(event)), "手动")
+        waitFor { !has("已撤回") }
+        compose.onNode(chapterRowMatcher()).performTouchInput { longClick() }
+        waitForText("删除")
+        compose.onNodeWithText("删除").performClick()
+        waitForText("这一章记进故事账本的 1 条：")
+        compose.onNodeWithText("留着标待复核").performClick()
+        compose.onNodeWithText("删除").performClick()
+        waitFor { store.get(workId)!!.chapter(chapterId) == null }
+        assertTrue(store.ledger(workId).single().recheck)
     }
 }

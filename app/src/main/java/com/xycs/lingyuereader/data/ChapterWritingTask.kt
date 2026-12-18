@@ -26,6 +26,11 @@ data class ChapterWritingTask(
     val fingerprint: String,
     val context: String = "",
     val previousDraft: String = "",
+    /**
+     * 账本落后的提醒（前面定稿了、还没整理进故事账本的章，见 [WorkStore.ledgerLag]）；也在 [warnings] 里，但不进 [fingerprint]：
+     * 只整理前面的章、账本没变时，旧的审读不因为这句提醒变了而失效。空的是没落后。
+     */
+    val ledgerLag: String = "",
 ) {
     companion object {
         /** 未定稿的上一章结尾在请求里的标题。 */
@@ -257,6 +262,8 @@ fun WorkStore.writingTask(
             .filterIsInstance<CheckRule.Length>().firstOrNull()?.let(ProjectLengths::of)
         ?: "依本章细纲；未规定时写足关键选择与后果，不为统一字数注水"
     val currentLedger = ledger(workId)
+    // 账本只记到前面某一章：只提醒（写进资料提示、草稿页的依据里），不拦；指纹算完再加进提示（见 [ChapterWritingTask.ledgerLag]）。
+    val ledgerLag = ledgerLag(work, index, writingAssist, currentLedger)
     val context = taskBrief(work, chapterId, material, docs, card, number, volume, project, writingAssist, currentLedger, checkpoint).render().orEmpty()
     checkpoint()
     val sources = (found.map { it.doc } + docs.filter { it.first.kind != PackKind.REFERENCE && it.first.kind != PackKind.TECHNIQUE }.map { it.first.title }).distinct()
@@ -278,8 +285,35 @@ fun WorkStore.writingTask(
     // 和以前把整串拼起来再算的指纹一模一样，只是边读边算：设定包的正文不再拼成一整串、转成一整块字节。
     val fingerprint = sha256Joined(state.asSequence() +
         material.fingerprintSources.asSequence().flatMap { sequenceOf(it.first.title, it.first.kind.name, it.second) })
+    if (ledgerLag.isNotEmpty()) warnings += ledgerLag
     return ChapterWritingTask(chapter.title, number, volume, instruction.trim(), length, previous, previousLabel, card, sources, warnings, blocking, project, fingerprint, context,
-        previousDraft)
+        previousDraft, ledgerLag)
+}
+
+/**
+ * 账本落后了：目录里第 [index] 章前面已定稿、却还没整理进故事账本的章（整理以后正文改过的也算，见 [ChapterSyncs.unsynced]），
+ * 拼成一句提醒；没落后为空。账本空着、也从没整理过的作品不提（作者不用账本）。只提醒，不拦。
+ */
+internal fun WorkStore.ledgerLag(work: Work, index: Int, assist: WorkAssist, ledger: List<LedgerEntry>): String {
+    if (index <= 0 || (ledger.isEmpty() && assist.synced.isEmpty())) return ""
+    val finals = work.chapters.take(index).filter { it.status == ChapterStatus.FINAL }
+    val behind = ChapterSyncs.unsynced(finals, assist.synced) { text(work.id, it) }
+    if (behind.isEmpty()) return ""
+    fun numberOf(c: WorkChapter) = chapterNo(work, c.id) ?: (work.chapters.indexOfFirst { it.id == c.id } + 1)
+    val numbers = behind.map(::numberOf)
+    val list = numbers.take(5).joinToString("、") + if (numbers.size > 5) " 等 ${numbers.size} 章" else " 章"
+    // 账本记到哪一章：只在没整理的是定稿章的最后一段（从第一章没整理的起，后面定稿的全没整理）时才说得准；
+    // 中间夹着整理过的章（改了前面一章重新定稿）不说记到第几章。
+    val counted = finals.filter { it.words > 0 }
+    val first = counted.indexOfFirst { it.id == behind.first().id }
+    val reach = when {
+        first < 0 || counted.size - first != behind.size -> ""
+        first > 0 -> "账本只记到第 ${numberOf(counted[first - 1])} 章"
+        assist.synced.keys.none { id -> work.chapter(id) != null && behind.none { it.id == id } } -> "账本里还没有整理过的章"
+        else -> ""
+    }
+    return "第 ${list}已定稿但还没整理进故事账本" + (if (reach.isNotEmpty()) "：$reach，" else "，") +
+        "后面的人物状态、伏笔可能没跟上；可以先在作品页“整理没整理的章节”。"
 }
 
 /**

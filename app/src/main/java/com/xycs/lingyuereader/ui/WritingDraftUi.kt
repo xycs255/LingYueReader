@@ -409,10 +409,12 @@ fun ChapterDraftScreen(vm: AppViewModel, workId: String, chapterId: String) {
                 // “接上一章”：有上一章就显示（写之前也能先看、先改），交接卡在这一栏里展开。
                 val basis = card
                 val showBasis = (text.isNotBlank() || loading) && basis != null && (basis.facts.isNotBlank() || beatList.isNotEmpty())
-                if (showBasis || handoff.view != null) {
+                // 账本落后（前面定稿的章还没整理进账本）：写之前就提一句，只提醒、不拦。
+                val ledgerLag = task?.ledgerLag?.takeIf { it.isNotBlank() }
+                if (showBasis || handoff.view != null || ledgerLag != null) {
                     DraftBasisSection(basis, beatList, showBasis, basisExpanded, onToggle = { basisExpanded = !basisExpanded },
                         canRewrite = canWrite && !loading,
-                        onRewrite = { startDraft() }) {
+                        onRewrite = { startDraft() }, ledgerLag = ledgerLag) {
                         handoffRows(handoff, aiReady = aiConfig.ready && !aiConfig.onDevice, onEdit = { handoff.editing = true },
                             onRefresh = { handoff.refresh(vm, scope) })
                     }
@@ -1010,11 +1012,17 @@ private fun beatsOf(card: ChapterCard?): List<Beat> = card?.let(::beats).orEmpty
 @Composable
 private fun DraftBasisSection(card: ChapterCard?, beatList: List<Beat>, showBasis: Boolean, expanded: Boolean, onToggle: () -> Unit,
                               canRewrite: Boolean, onRewrite: () -> Unit,
+                              /** 账本落后的提醒（[ChapterWritingTask.ledgerLag]）；没有为空。 */
+                              ledgerLag: String? = null,
                               /** 卡片最后加的几行（“接上一章”）。 */
                               extra: GroupedSectionScope.() -> Unit = {}) {
     val c = LocalGroupedColors.current
     val pending = card != null && (card.aiOutline || card.aiBeats)
     GroupedSection(footer = if (showBasis && expanded && pending) "“AI 拟的”“AI 拆的”是写本章时 AI 补的，还没经你确认；在细纲卡里改过或点了确认，标签就没了。" else null) {
+        if (ledgerLag != null) row {
+            Text(ledgerLag, color = c.warning, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp))
+        }
         if (showBasis && card != null) row { ExpandRow("这一章是按下面的细纲和节拍写的", expanded, value = if (pending) "待确认" else null, onToggle = onToggle) }
         if (showBasis && card != null && expanded) {
             if (card.facts.isNotBlank()) row {

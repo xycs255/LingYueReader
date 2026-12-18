@@ -475,6 +475,20 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
     var deletingChapter by remember { mutableStateOf<WorkChapter?>(null) }
     var renamingVolume by remember { mutableStateOf<Volume?>(null) }
     var deletingVolume by remember { mutableStateOf<Volume?>(null) }
+    // 删章、删卷时这一章（这一卷）记进故事账本的有几条：有的话问一起撤掉还是留着标待复核。
+    var deleteLedgerCount by remember { mutableStateOf(0) }
+    var deleteLedger by remember { mutableStateOf(com.xycs.lingyuereader.data.LedgerOnDelete.RETRACT) }
+    LaunchedEffect(deletingChapter, deletingVolume) {
+        deleteLedgerCount = 0
+        deleteLedger = com.xycs.lingyuereader.data.LedgerOnDelete.RETRACT
+        val ids = deletingChapter?.let { listOf(it.id) } ?: deletingVolume?.chapters?.map { it.id } ?: return@LaunchedEffect
+        deleteLedgerCount = vm.writing.chapterLedgerCount(workId, ids)
+    }
+    // 还没数出来（没问过作者）就按留着标待复核删：不替作者删账本。
+    fun deleteChoice() = if (deleteLedgerCount > 0) deleteLedger else com.xycs.lingyuereader.data.LedgerOnDelete.FLAG
+    // 有整理记录、能撤回整理的章（章菜单里多一项“撤回这一章的整理”）；账本变了重读。
+    var revertable by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var revertingChapter by remember { mutableStateOf<WorkChapter?>(null) }
     var statusFor by remember { mutableStateOf<WorkChapter?>(null) }
     val allChanges by vm.writing.changes.collectAsStateWithLifecycle()
     val pendingChanges = allChanges[workId].orEmpty().count { it.pending }
@@ -505,6 +519,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
     if (summary != null) lastSummary[0] = summary
 
     LaunchedEffect(workId, work, ledgers[workId]) { treeMarks = vm.writing.treeMarks(workId) }
+    LaunchedEffect(workId, work, ledgers[workId]) { revertable = vm.writing.revertableChapters(workId) }
     // 分层前情（故事至今、卷摘要）：规划树上看、改；作品变了（收尾刚整理过）重读。
     val allDigests by vm.writing.digests.collectAsStateWithLifecycle()
     LaunchedEffect(workId, work) { vm.writing.loadDigests(workId) }
@@ -558,6 +573,8 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
         onStatusChapter = { statusFor = it },
         onMoveChapter = { ch, delta -> vm.writing.moveChapter(workId, ch.id, delta) },
         onDeleteChapter = { deletingChapter = it },
+        revertable = revertable,
+        onRevertSync = { revertingChapter = it },
         onAddChapter = { v ->
             vm.writing.addChapter(workId, v.id) { vm.open(Screen.Editor(workId, it.id)) }
         },
@@ -798,14 +815,33 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
                 summary = (if (ch.locked) "这一章已定稿。" else "") + "这一章（${words(ch.words)}）会从作品里删除。有正文时仅留在本机历史文件中，应用内暂不能直接找回。",
                 onDismissRequest = { deletingChapter = null },
             ) {
+                DeleteLedgerChoice(deleteLedgerCount, "这一章", deleteLedger) { deleteLedger = it }
                 DialogButtons(
                     onDismiss = { deletingChapter = null },
                     onConfirm = {
                         deletingChapter = null
-                        vm.writing.deleteChapter(workId, ch.id)
+                        vm.writing.deleteChapter(workId, ch.id, deleteChoice())
                     },
                     confirmText = "删除",
                     destructive = true,
+                )
+            }
+        }
+        revertingChapter?.let { ch ->
+            GlassDialog(
+                show = true,
+                title = "撤回这一章的整理",
+                summary = "“${ch.title}”整理时记进故事账本的条目倒回整理前的样子，这一章变回没整理。写进设定包文档的不动（文档有自己的历史版本）。" +
+                    "撤回前的账本存在历史版本里。",
+                onDismissRequest = { revertingChapter = null },
+            ) {
+                DialogButtons(
+                    onDismiss = { revertingChapter = null },
+                    onConfirm = {
+                        revertingChapter = null
+                        vm.writingAi.revertChapterSync(workId, ch.id) { vm.showMessage("已撤回“${ch.title}”的整理") }
+                    },
+                    confirmText = "撤回",
                 )
             }
         }
@@ -888,11 +924,12 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
                 summary = "这一卷和卷里的 ${v.chapters.size} 章都会删除。",
                 onDismissRequest = { deletingVolume = null },
             ) {
+                DeleteLedgerChoice(deleteLedgerCount, "这一卷", deleteLedger) { deleteLedger = it }
                 DialogButtons(
                     onDismiss = { deletingVolume = null },
                     onConfirm = {
                         deletingVolume = null
-                        vm.writing.deleteVolume(workId, v.id)
+                        vm.writing.deleteVolume(workId, v.id, deleteChoice())
                     },
                     confirmText = "删除",
                     destructive = true,
@@ -900,6 +937,22 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
             }
         }
     }
+}
+
+/**
+ * 删章、删卷对话框里：这一章（这一卷）记进故事账本的 [count] 条怎么办。没有就不显示。
+ * 一起撤掉：按整理记录倒回去、删掉这一章的条目；留着标待复核：留在账本里，标“待复核”，写正文时不当定论。
+ */
+@Composable
+private fun DeleteLedgerChoice(count: Int, what: String, selected: com.xycs.lingyuereader.data.LedgerOnDelete,
+                               onPick: (com.xycs.lingyuereader.data.LedgerOnDelete) -> Unit) {
+    if (count <= 0) return
+    DialogSectionLabel("${what}记进故事账本的 $count 条：")
+    DialogOptionList(
+        listOf(com.xycs.lingyuereader.data.LedgerOnDelete.RETRACT to "一起撤掉", com.xycs.lingyuereader.data.LedgerOnDelete.FLAG to "留着标待复核"),
+        onPick = onPick,
+        selected = selected,
+    )
 }
 
 /** 弹出菜单里的一项。[color] 在调用处读好传进来（菜单画在最外层的弹层宿主里，读不到设置页配色）；删除类传删除色。 */

@@ -6,6 +6,9 @@ import com.xycs.lingyuereader.data.CascadeReport
 import com.xycs.lingyuereader.data.HoldIssue
 import com.xycs.lingyuereader.data.Holdings
 import com.xycs.lingyuereader.data.advanceFromCard
+import com.xycs.lingyuereader.data.LedgerOnDelete
+import com.xycs.lingyuereader.data.chapterLedgerCount
+import com.xycs.lingyuereader.data.revertableChapters
 import com.xycs.lingyuereader.data.cascadeFinal
 import com.xycs.lingyuereader.data.refinalPending
 import com.xycs.lingyuereader.data.Digests
@@ -192,8 +195,18 @@ class WritingModel(
         change("改名失败", { store.renameVolume(workId, volumeId, title) })
     }
 
-    fun deleteChapter(workId: String, chapterId: String) = change("删除失败", { store.deleteChapter(workId, chapterId) })
-    fun deleteVolume(workId: String, volumeId: String) = change("删除失败", { store.deleteVolume(workId, volumeId) })
+    /** 删一章；这一章记进账本的按 [ledger] 一起撤掉或标待复核（[WorkStore.deleteChapter]），账本页跟着重读。 */
+    fun deleteChapter(workId: String, chapterId: String, ledger: LedgerOnDelete = LedgerOnDelete.FLAG) =
+        change("删除失败", { store.deleteChapter(workId, chapterId, ledger) }) { loadLedger(workId) }
+    fun deleteVolume(workId: String, volumeId: String, ledger: LedgerOnDelete = LedgerOnDelete.FLAG) =
+        change("删除失败", { store.deleteVolume(workId, volumeId, ledger) }) { loadLedger(workId) }
+
+    /** 这几章记进故事账本的一共几条（删章、删卷前问作者用）。 */
+    suspend fun chapterLedgerCount(workId: String, chapterIds: List<String>): Int =
+        withContext(disk) { chapterIds.sumOf { store.chapterLedgerCount(workId, it) } }
+
+    /** 有整理记录、能撤回整理的章。 */
+    suspend fun revertableChapters(workId: String): Set<String> = withContext(disk) { store.revertableChapters(workId) }
     fun moveChapter(workId: String, chapterId: String, delta: Int) = change("移动失败", { store.moveChapter(workId, chapterId, delta) })
 
     /**

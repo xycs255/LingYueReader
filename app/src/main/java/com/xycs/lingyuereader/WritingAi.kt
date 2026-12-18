@@ -3848,8 +3848,10 @@ class WritingAi(
         val (docs, entries) = withContext(Dispatchers.IO) { store.pack(workId).map { it to store.packText(workId, it.id) } to store.ledger(workId) }
         // 查重要和账本几千条比：不放在主线程上。
         val planned = withContext(Dispatchers.Default) { PackSync.plan(merged, docs, entries) }
+        // 改过稿再整理：这一章以前记进账本、原句现在找不到了的，列出来让作者决定撤不撤（默认不勾）。
+        val retracts = withContext(Dispatchers.Default) { PackSync.retractions(text, chapterId, number, entries, volume) }
         return base.copy(
-            items = planned, dropped = dropped, known = merged.size - planned.size, parts = parts.size, noTools = noTools, summary = summaryText,
+            items = planned + retracts, dropped = dropped, known = merged.size - planned.size, parts = parts.size, noTools = noTools, summary = summaryText,
             error = failed?.let { (i, e) -> "第 $i 段（共 ${parts.size} 段）没整理成：${e.message ?: "请求失败"}；这一章先不记为已整理" },
         )
     }
@@ -4025,6 +4027,29 @@ class WritingAi(
                 if (k == PackSync.LEDGER) "$k $n 条" else "《$k》$n 条"
             }
         return summary + if (staleCount > 0) "；$staleCount 章正文已变化，未记为已整理" else ""
+    }
+
+    /**
+     * 撤回这一章的整理（规划树章菜单）：按整理记录把这一章记进账本的倒回去，这一章不再算已整理（[WorkStore.revertChapterSync]）。
+     * 账本之后又改过就整批不撤，提示从历史版本核对。成了调 [then]。
+     */
+    fun revertChapterSync(workId: String, chapterId: String, then: () -> Unit = {}) {
+        scope.launch {
+            try {
+                val assist = withContext(Dispatchers.IO) {
+                    store.revertChapterSync(workId, chapterId)
+                    store.assist(workId)
+                }
+                _assists.update { it + (workId to assist) }
+                ledgerChanged(workId)
+                then()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message("撤回失败：${e.message ?: "写入出错"}")
+                ledgerChanged(workId)
+            }
+        }
     }
 
     // ---------- 交接卡 ----------

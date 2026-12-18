@@ -114,6 +114,9 @@ internal data class WritingTreeActions(
     val onOpenStory: () -> Unit = {},
     val onVolumeDigest: (Volume) -> Unit = {},
     val onOpenPulse: () -> Unit = {},
+    /** 有整理记录、能撤回整理的章（id）：章菜单里多一项“撤回这一章的整理”。 */
+    val revertable: Set<String> = emptySet(),
+    val onRevertSync: (WorkChapter) -> Unit = {},
 )
 
 /** Save only stable IDs, using a Bundle-compatible list so folds survive configuration changes. */
@@ -743,6 +746,7 @@ internal fun ChapterMenuPopup(show: Boolean, chapter: WorkChapter, actions: Writ
                 TreeMenuAction("细纲卡", c.label) { onDismiss(); actions.onOpenCard(chapter) }
                 TreeMenuAction("上移", c.label) { onDismiss(); actions.onMoveChapter(chapter, -1) }
                 TreeMenuAction("下移", c.label) { onDismiss(); actions.onMoveChapter(chapter, 1) }
+                if (chapter.id in actions.revertable) TreeMenuAction("撤回这一章的整理", c.label) { onDismiss(); actions.onRevertSync(chapter) }
                 TreeMenuAction("删除", c.destructive) { onDismiss(); actions.onDeleteChapter(chapter) }
             }
         }

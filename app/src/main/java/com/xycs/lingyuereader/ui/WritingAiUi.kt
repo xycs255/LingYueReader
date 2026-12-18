@@ -744,6 +744,9 @@ internal const val PLAN_OPTIONS_NOTE = "细纲卡页、一键写本章拟细纲�
 internal const val HOLDINGS_NOTE = "有修炼、金手指、货币、关键物品的书才用得上：整理入账时 AI 提议境界、钱财、法宝在谁手里（期初 → 变化 → 期末），" +
     "你确认了才记；本机对账，上一章的期末和这一章的期初对不上、一件东西同时在两个人手里，放进问题面板的“事实”。写正文时带上出场人物的当前值。"
 
+/** “定稿时问要不要整理”的说明。 */
+internal const val SYNC_TIP_NOTE = "标为定稿时，这一章还没整理进设定包和账本就问一句"
+
 internal const val DRAFT_PREP_NOTE = "细纲卡没有“本章事实与结果”先拟一份，没有节拍先拆，存进细纲卡等你确认；你写了的不动。关了就有什么写什么。"
 
 internal const val FLAVOR_EXAMPLE = "轻松带吐槽的穿越历史爽文，主角爱用历史知识算计人，叙述者偶尔玩梗。"
@@ -959,6 +962,12 @@ fun WorkAiAdvancedScreen(vm: AppViewModel, workId: String) {
                 StyleSamplesSection(vm, workId, assist)
                 StyleSamplesMoreSection(vm, workId, assist, header = null)
                 GroupedSection(header = "故事账本", footer = HOLDINGS_NOTE) {
+                    row {
+                        // 定稿提示里勾了“不再提示”的，在这里打开。
+                        ToggleRow("定稿时问要不要整理", assist.syncTip, subtitle = SYNC_TIP_NOTE) { on ->
+                            vm.writingAi.updateAssist(workId) { it.copy(syncTip = on) }
+                        }
+                    }
                     row {
                         ToggleRow("记数值与持有", assist.holdings) { on ->
                             vm.writingAi.updateAssist(workId) { it.copy(holdings = on) }

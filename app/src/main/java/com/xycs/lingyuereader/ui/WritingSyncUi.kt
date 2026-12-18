@@ -60,6 +60,7 @@ private fun SyncGroup.hint(): String = when (this) {
     SyncGroup.PROMISE -> "这一章新埋下的伏笔、悬念、约定，推进了、收掉了的旧伏笔，记进故事账本。推进要有原句，只提一句的不算。"
     SyncGroup.TIME -> "这一章在故事里是什么时候、离上一章过了多久，记进故事账本。"
     SyncGroup.HOLD -> "境界、钱财、关键物品在谁手里：期初 → 变化 → 期末，记进故事账本。期初和账本里上一次记的期末对不上的默认不勾，看过再定。"
+    SyncGroup.RETRACT -> "这一章以前整理进账本的，改稿后原句找不到了：勾上从账本撤掉。默认不勾：只是换了说法的，留着就好。"
 }
 
 /**
@@ -291,7 +292,11 @@ internal fun SyncItemRow(
                         Text("账本里原本记着只有作者知道：${secret.text}；勾上记下从这一章起知道了", color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine)
                     }
                     val closes = item.closes
-                    if (closes != null) {
+                    val retracts = item.retracts
+                    if (retracts != null) {
+                        Text("账本里原来记的：${retracts.text}" + retracts.whenLabel.let { if (it.isEmpty()) "" else "（$it）" } +
+                            (if (retracts.recheck) "，已标待复核" else ""), color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine)
+                    } else if (closes != null) {
                         Text("收的是账本里这一条：${closes.text}" + closes.whenLabel.let { if (it.isEmpty()) "" else "（$it）" }, color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine)
                     } else if (item.advances != null) {
                         // 推进只记“第几章推进过”，不改伏笔的内容：推进了什么只给作者看。
@@ -320,7 +325,9 @@ internal fun SyncItemRow(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    Row(
+                    // 要撤掉的那一条，原句正文里已经没有了：只列出来，不跳。
+                    if (retracts != null) Text("原来的依据：「${item.quote}」（正文里找不到了）", color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
+                    else Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.Small)).clickable(onClick = onJump).padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

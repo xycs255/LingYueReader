@@ -235,13 +235,16 @@ data class LedgerEntry(
 
 /** 对账本的一次改动；一批改动要么全写进去，要么都不写（[StoryLedger.apply]）。 */
 sealed interface LedgerOp {
-    /** 加一条；和已有的重复（[LedgerEntry.key] 相同）时不加。 */
-    data class Add(val entry: LedgerEntry) : LedgerOp
+    /**
+     * 加一条；和已有的重复（[LedgerEntry.key] 相同）时不加。[exact] 是撤回整理时把删掉的原样加回来（连同修改时间，
+     * 更早那一章的整理记录才对得上，见 [LedgerCommits.inverse]）。
+     */
+    data class Add(val entry: LedgerEntry, val exact: Boolean = false) : LedgerOp
     /**
      * 换掉 [entry].id 那一条。[expected] 是改之前看到的那一条（界面上的、撤销时刚写进去的）：
      * 账本里那一条已经不是这个样子（别处改过、删了）就整批拒绝（[LedgerConflict]），不拿旧的覆盖后来的修改。
      */
-    data class Update(val entry: LedgerEntry, val expected: LedgerEntry? = null) : LedgerOp
+    data class Update(val entry: LedgerEntry, val expected: LedgerEntry? = null, val exact: Boolean = false) : LedgerOp
     /** 伏笔收了：第 [chapter] 章（不知道哪章为空）。 */
     data class Close(val id: String, val chapter: Int?, val quote: String = "", val chapterId: String = "") : LedgerOp
     /** 删掉一条；[expected] 同 [Update]。 */
@@ -292,7 +295,7 @@ object StoryLedger {
         ops.forEach { op ->
             when (op) {
                 is LedgerOp.Add -> {
-                    val e = op.entry.copy(text = op.entry.text.trim(), subject = op.entry.subject.trim(), aspect = op.entry.aspect.trim(), updatedAt = now)
+                    val e = if (op.exact) op.entry else op.entry.copy(text = op.entry.text.trim(), subject = op.entry.subject.trim(), aspect = op.entry.aspect.trim(), updatedAt = now)
                     if (e.text.isEmpty() || e.key in keys || out.any { it.id == e.id }) return@forEach
                     out += e
                     keys += e.key
@@ -303,7 +306,7 @@ object StoryLedger {
                     if (op.expected != null && out.getOrNull(i) != op.expected) throw LedgerConflict(op.entry.id)
                     if (i >= 0 && op.entry.text.isNotBlank()) {
                         keys -= out[i].key
-                        out[i] = op.entry.copy(text = op.entry.text.trim(), subject = op.entry.subject.trim(), aspect = op.entry.aspect.trim(), updatedAt = now)
+                        out[i] = if (op.exact) op.entry else op.entry.copy(text = op.entry.text.trim(), subject = op.entry.subject.trim(), aspect = op.entry.aspect.trim(), updatedAt = now)
                         keys += out[i].key
                     }
                 }

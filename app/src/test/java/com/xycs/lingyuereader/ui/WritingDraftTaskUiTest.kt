@@ -165,4 +165,21 @@ class WritingDraftTaskUiTest {
         compose.onNodeWithText("审读后自动修订一轮").performScrollTo().performClick()
         waitFor("关了自动修订") { shown("共 6 次请求：逐拍写 5 拍、每拍 1 次，审读 1 次") }
     }
+
+    /** 前面定稿的章还没整理进账本：草稿页依据里提一句，只提醒，照样能写。 */
+    @Test
+    fun theDraftPageSaysHowFarTheLedgerReaches() {
+        val store = WorkStore(writingDir)
+        val first = chapterId
+        store.saveText(workId, first, "林月在渡口等老周。", count = false)
+        store.setStatus(workId, first, com.xycs.lingyuereader.data.ChapterStatus.FINAL)
+        store.applyLedger(workId, listOf(com.xycs.lingyuereader.data.LedgerOp.Add(com.xycs.lingyuereader.data.LedgerEntry(
+            kind = com.xycs.lingyuereader.data.LedgerKind.EVENT, text = "老周离开了渡口"))), "手动")
+        chapterId = store.addChapter(workId, store.get(workId)!!.volumes[0].id, "第2章")!!.second.id
+        store.saveCard(workId, chapterId, ChapterCard(facts = "沈默来了"))
+        open { w, c, i, t, check -> store.writingTask(w, c, i, t, check) }
+        waitFor("账本落后的提醒") { shown("第 1 章已定稿但还没整理进故事账本") }
+        // 只是提醒：任务照常编好，预算照常估。
+        waitFor("预算预估") { shown("写本章请求预算") }
+    }
 }

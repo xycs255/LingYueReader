@@ -194,6 +194,8 @@ class ForeshadowLifeTest {
         store.saveText(w.id, chapterId, "杜娘把半本账册摊开。", count = false)
         assertEquals(1, store.advanceFromCard(w.id, chapterId))
         assertEquals(1, store.ledger(w.id).single().lastAdvanced)
+        // 不是整理：这一章没有能撤回的整理记录。
+        assertTrue(store.revertableChapters(w.id).isEmpty())
         // 已经记过：再定稿一次不重复写账本。
         assertEquals(0, store.advanceFromCard(w.id, chapterId))
         assertNotNull(store.ledger(w.id).single().lastAdvanced)
