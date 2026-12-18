@@ -33,6 +33,7 @@ import com.xycs.lingyuereader.data.ChapterTreeMarks
 import com.xycs.lingyuereader.data.ChapterStatus
 import com.xycs.lingyuereader.data.CheckRules
 import com.xycs.lingyuereader.data.Foreshadow
+import com.xycs.lingyuereader.data.Foreshadows
 import com.xycs.lingyuereader.data.FormatKind
 import com.xycs.lingyuereader.data.LedgerEntry
 import com.xycs.lingyuereader.data.LedgerOp
@@ -345,15 +346,16 @@ class WritingModel(
         if (last < 0) return@withContext emptyList()
         val ledger = runCatching { store.ledger(workId) }.getOrDefault(emptyList())
         val entries = runCatching { store.outlineEntries(workId) }.getOrDefault(emptyList())
+        val cold = runCatching { store.assist(workId).staleForeshadow }.getOrDefault(Foreshadows.STALE)
         val shown = work.chapters.take(last + 1)
-        val stamp = listOf(shown.map { listOf(it.id, it.title, store.cardStamp(workId, it.id)) }, entries, ledger).hashCode()
+        val stamp = listOf(shown.map { listOf(it.id, it.title, store.cardStamp(workId, it.id)) }, entries, ledger, cold).hashCode()
         pulseCache[workId]?.takeIf { it.first == stamp }?.let { return@withContext it.second }
         val chapters = shown.map { c ->
             ensureActive()
             val card = store.plannedCard(workId, c.id, entries).card
             PulseChapter(c.id, work.chapterNo(c.id, card) ?: 0, c.title, card.threads, card.change, card.moves)
         }
-        val rows = withContext(Dispatchers.Default) { StoryPulse.check(chapters, ledger) }
+        val rows = withContext(Dispatchers.Default) { StoryPulse.check(chapters, ledger, cold) }
         pulseCache[workId] = stamp to rows
         rows
     }

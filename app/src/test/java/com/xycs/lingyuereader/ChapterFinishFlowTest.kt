@@ -220,6 +220,43 @@ class ChapterFinishFlowTest {
         assertFalse(store.assist(workId).synced[chapterId] == null)
     }
 
+    /** 收的是一卷的最后一章、前面的章都定稿了：确认页上盘点还开着的伏笔，作者定了的完成收尾时一批记进账本，没定的不动。 */
+    @Test
+    fun theLastChapterOfAVolumeReviewsTheOpenForeshadows() {
+        val volume = store.get(workId)!!.volumes[0].id
+        val second = store.addChapter(workId, volume, "第十三章 夜渡")!!.second.id
+        val last = store.addChapter(workId, volume, "第十四章 灯市")!!.second.id
+        store.saveText(workId, second, "沈默在船头坐了一夜。", count = false)
+        store.saveText(workId, last, "灯市散了，林月把铜灯收进箱底。", count = false)
+        listOf(chapterId, second).forEach { store.setStatus(workId, it, ChapterStatus.FINAL) }
+        val lamp = com.xycs.lingyuereader.data.LedgerEntry(id = "lamp", kind = LedgerKind.PROMISE, text = "铜灯底座的记号", from = 1)
+        val book = com.xycs.lingyuereader.data.LedgerEntry(id = "book", kind = LedgerKind.PROMISE, text = "老周藏起的半本账册", from = 2)
+        store.applyLedger(workId, listOf(com.xycs.lingyuereader.data.LedgerOp.Add(lamp), com.xycs.lingyuereader.data.LedgerOp.Add(book)), "手动添加")
+        val vm = model()
+        val ai = vm.writingAi
+        ai.openFinish(workId, last)
+        waitUntil("收尾没打开") { ai.finish.value?.stage == FinishStage.SETUP }
+        ai.setFinishOptions(FinishOptions(handoff = false, sync = false, summary = false, review = false))
+        ai.startFinish()
+        waitUntil("没走到确认") { ai.finish.value?.stage == FinishStage.CONFIRM }
+        val review = ai.finish.value!!.volumeReview!!
+        assertEquals(listOf("lamp", "book"), review.rows.map { it.id })
+        assertEquals("第 1 卷收尾盘点", review.label)
+        ai.pickFinishForeshadow("lamp", com.xycs.lingyuereader.data.PromiseState.DROPPED)
+        var said = ""
+        ai.applyFinish(finalize = { w, c -> vm.writing.setStatusNow(w, c, ChapterStatus.FINAL) }) { said = it }
+        waitUntil("没收完") { ai.finish.value?.stage == FinishStage.DONE }
+        assertTrue(said, "本卷伏笔盘点记进账本 1 条" in said)
+        val after = store.ledger(workId).associateBy { it.id }
+        assertEquals(com.xycs.lingyuereader.data.PromiseState.DROPPED, com.xycs.lingyuereader.data.Foreshadows.state(after.getValue("lamp")))
+        // 章号按标题算：第十四章。
+        assertEquals(14, after.getValue("lamp").closed)
+        assertFalse(after.getValue("book").done)
+        assertEquals("第 1 卷收尾盘点", store.ledgerVersions(workId).first().label)
+        // 不是卷末的章收尾：没有盘点。
+        assertEquals(null, runToConfirm(model(), FinishOptions(handoff = false, sync = false, summary = false, review = false)).volumeReview)
+    }
+
     /** 写入时出了 Error（大设定包上内存不够）：退回确认、说哪步没成；再点只做剩下的，写成了的不重复写。 */
     @Test
     fun anErrorWhileWritingGoesBackToConfirmAndRetriesTheRest() {
@@ -240,6 +277,45 @@ class ChapterFinishFlowTest {
         assertTrue(store.get(workId)!!.chapter(chapterId)!!.locked)
         assertEquals(listOf(LedgerKind.EVENT), store.ledger(workId).map { it.kind })
         assertEquals(combined, store.card(workId, chapterId).summary)
+    }
+
+    /**
+     * 整理完、还没点“完成收尾”时进程被杀：重新打开收尾，用存下的结果，不再发请求。
+     * 没要的那条记下来，正文没改又整理一次时默认不勾、标“上次没要”。
+     */
+    @Test
+    fun aKilledFinishComesBackWithoutAskingAgainAndRemembersWhatWasLeftOut() {
+        val first = model()
+        runToConfirm(first, FinishOptions(handoff = false, sync = true, summary = true))
+        val pending = File(writingDir, "works/$workId/sync-pending.json")
+        waitUntil("整理结果没暂存") { pending.isFile }
+        first.viewModelScope.cancel()
+
+        val vm = model()
+        val run = runToConfirm(vm, FinishOptions(handoff = false, sync = true, summary = true))
+        assertEquals("用了存下的结果，没再发请求", 1, asked.size)
+        assertEquals(StepState.DONE, run.sync)
+        assertEquals(StepState.DONE, run.summary)
+        assertEquals(combined, run.draft)
+        val key = run.session!!.items.single().key
+        assertTrue(key in run.session!!.picked)
+        vm.writingAi.toggleFinishSync(key, false)
+        vm.writingAi.applyFinish(finalize = { _, _ -> })
+        waitUntil("收尾没写完") { vm.writingAi.finish.value?.stage == FinishStage.DONE }
+        // 写进去了：暂存去掉，没要的那条记下来。
+        assertTrue(store.ledger(workId).isEmpty())
+        val state = store.syncPending(workId)
+        assertTrue(state.pending.isEmpty())
+        assertEquals(setOf(key), state.declinedOf(chapterId, run.session!!.results.single().hash))
+
+        // 正文没改，又整理一次：这一条默认不勾。
+        vm.writingAi.syncChapter(workId, chapterId)
+        waitUntil("又整理一次没整理完") { vm.writingAi.sync.value?.let { it.running == null && it.results.isNotEmpty() } == true }
+        assertEquals(2, asked.size)
+        val again = vm.writingAi.sync.value!!
+        assertEquals(listOf(key), again.items.map { it.key })
+        assertTrue(key in again.declined)
+        assertFalse(key in again.picked)
     }
 
     /** 在 B 章开收尾：A 章正在写入时不掐掉它，A 写完 B 才打开；A 等着确认时也不悄悄丢掉。 */

@@ -125,4 +125,18 @@ class StoryPulseTest {
         assertNull(StoryPulse.check(listOf(ch(1)), emptyList()).firstOrNull())
         assertFalse(StoryPulse.check(listOf(ch(1, threads = "明线")), emptyList()).isEmpty())
     }
+
+    @Test
+    fun theWorksStaleCountAndDroppedForeshadows() {
+        val chapters = (1..25).map { ch(it, threads = "明线") }
+        val lamp = LedgerEntry(id = "lamp", kind = LedgerKind.PROMISE, text = "杜娘的铜灯", from = 5)
+        // 第 5 章埋、20 章没动：默认 30 章才算冷，作品设了 20 章就冷了。
+        assertEquals(PulseState.OK, StoryPulse.check(chapters, listOf(lamp)).single { it.kind == PulseKind.FORESHADOW }.state)
+        val cold = StoryPulse.check(chapters, listOf(lamp), coldForeshadow = 20).single { it.kind == PulseKind.FORESHADOW }
+        assertEquals(PulseState.COLD, cold.state)
+        assertTrue(cold.note.contains("超过 20 章算冷了"))
+        // 作者放弃了的不算开着，体检不列。
+        val dropped = Foreshadows.withState(lamp, PromiseState.DROPPED)
+        assertTrue(StoryPulse.check(chapters, listOf(dropped), coldForeshadow = 20).none { it.kind == PulseKind.FORESHADOW })
+    }
 }

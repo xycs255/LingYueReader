@@ -141,12 +141,12 @@ internal const val VOLUME_SUMMARY = "从这一卷各章的摘要汇总，300 到
  * 下面一行为什么这么判，再下面“带进下一章”（写进下一章的作者要求，写本章、拟细纲时照办）。
  */
 @Composable
-internal fun PulseDialog(rows: List<PulseRow>?, onDismiss: () -> Unit, onCarry: (PulseRow) -> Unit) {
+internal fun PulseDialog(rows: List<PulseRow>?, coldForeshadow: Int = StoryPulse.COLD_FORESHADOW, onDismiss: () -> Unit, onCarry: (PulseRow) -> Unit) {
     GlassDialog(
         show = true,
         title = "线索与节奏体检",
         summary = "按细纲卡的推进的线、本章改变了什么、伏笔动作和故事账本算，本机算、不花钱。线 ${StoryPulse.COLD_THREAD} 章、" +
-            "人物 ${StoryPulse.COLD_PERSON} 章、伏笔 ${StoryPulse.COLD_FORESHADOW} 章没推进算冷了；连着 ${StoryPulse.STALL_RUN} 章挂着名却没写到它的变化算原地踏步。",
+            "人物 ${StoryPulse.COLD_PERSON} 章、伏笔 $coldForeshadow 章没推进算冷了；连着 ${StoryPulse.STALL_RUN} 章挂着名却没写到它的变化算原地踏步。",
         onDismissRequest = onDismiss,
     ) {
         Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {

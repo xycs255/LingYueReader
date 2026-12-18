@@ -100,4 +100,57 @@ class LedgerGraphTest {
         assertEquals(emptyList<LedgerEntry>(), ledgerGraphPromises(all, LedgerChapter("c12", "第12章", 12, 1), "沈默"))
         assertTrue(ledgerGraphPromises(all, null, null).containsAll(all))
     }
+
+    @Test
+    fun aMisbeliefSitsOnTheSameFactRowAndShowsAsMistaken() {
+        val knows = LedgerEntry(id = "k", kind = LedgerKind.KNOW, text = "老周是内鬼", subject = "杜娘", from = 3)
+        val wrong = LedgerEntry(id = "w", kind = LedgerKind.KNOW, text = "老周是内鬼", subject = "林月", from = 4,
+            stance = com.xycs.lingyuereader.data.KnowStance.MISTAKEN)
+        // 旧账本写成前缀的：归在同一件事下面。
+        val old = LedgerEntry(id = "o", kind = LedgerKind.KNOW, text = "（误会）老周是内鬼", subject = "沈默", from = 4)
+        val fact = ledgerGraphFacts(listOf(knows, wrong, old)).single()
+        assertEquals("老周是内鬼", fact.text)
+        val at = LedgerChapter("c5", "第5章", 5, 1)
+        assertEquals("已知", ledgerGraphCellLabel(ledgerGraphCell(fact, "杜娘", at), at))
+        assertEquals("误会中", ledgerGraphCellLabel(ledgerGraphCell(fact, "林月", at), at))
+        assertEquals("误会中", ledgerGraphCellLabel(ledgerGraphCell(fact, "沈默", at), at))
+        // 误会到第 5 章止：第 5 章起不再误会，还没登记知道了。
+        val ended = ledgerGraphFacts(listOf(knows, wrong.copy(until = 5))).single()
+        assertEquals("该章未生效", ledgerGraphCellLabel(ledgerGraphCell(ended, "林月", at), at))
+    }
+
+    @Test
+    fun registeringSomeoneOnAMisbeliefOnlyRowRecordsAMisbelief() {
+        val wrong = LedgerEntry(id = "w", kind = LedgerKind.KNOW, text = "老周是内鬼", subject = "林月", from = 4,
+            stance = com.xycs.lingyuereader.data.KnowStance.MISTAKEN)
+        val old = LedgerEntry(id = "o", kind = LedgerKind.KNOW, text = "（误会）老周是内鬼", subject = "沈默", from = 4)
+        // 这件事只记过误会（新旧两种写法）：杜娘也听了这个说法，登记成误会，不是她知道了老周是内鬼。
+        for (only in listOf(listOf(wrong), listOf(old), listOf(wrong, old))) {
+            val fact = ledgerGraphFacts(only).single()
+            val e = ledgerQuickKnowledgeEntry(LedgerQuickKnowledge("杜娘", fact.entries.first(), fact.mistaken), 5, "听林月说的", "")
+            assertEquals("老周是内鬼", e.text)
+            assertEquals(com.xycs.lingyuereader.data.KnowStance.MISTAKEN, e.knowStance)
+        }
+        // 有人是真知道的：照旧登记成知道了。
+        val knows = LedgerEntry(id = "k", kind = LedgerKind.KNOW, text = "老周是内鬼", subject = "顾长风", from = 3)
+        val mixed = ledgerGraphFacts(listOf(knows, wrong)).single()
+        assertFalse(mixed.mistaken)
+        assertNull(ledgerQuickKnowledgeEntry(LedgerQuickKnowledge("杜娘", mixed.entries.first(), mixed.mistaken), 5, "听林月说的", "").stance)
+    }
+
+    @Test
+    fun editingAForeshadowsDoneSwitchDoesNotLeaveAStaleDrop() {
+        val p = LedgerEntry(id = "p", kind = LedgerKind.PROMISE, text = "铜灯底座的记号", from = 2)
+        val dropped = p.copy(done = true, state = com.xycs.lingyuereader.data.PromiseState.DROPPED)
+        // 放弃了的重新打开：不留“放弃”；之后再勾“已经收了”是收了。
+        assertNull(ledgerEditPromiseState(dropped, done = false))
+        assertNull(ledgerEditPromiseState(dropped.copy(done = false, state = null), done = true))
+        // 本来就开着却带着旧的“放弃”（以前的版本存下的）：勾上也算收了。
+        assertNull(ledgerEditPromiseState(p.copy(state = com.xycs.lingyuereader.data.PromiseState.DROPPED), done = true))
+        // 放弃了的不动开关：还是放弃。暂缓的照旧，勾上收了就不再暂缓。
+        assertEquals(com.xycs.lingyuereader.data.PromiseState.DROPPED, ledgerEditPromiseState(dropped, done = true))
+        val paused = p.copy(state = com.xycs.lingyuereader.data.PromiseState.PAUSED)
+        assertEquals(com.xycs.lingyuereader.data.PromiseState.PAUSED, ledgerEditPromiseState(paused, done = false))
+        assertNull(ledgerEditPromiseState(paused, done = true))
+    }
 }

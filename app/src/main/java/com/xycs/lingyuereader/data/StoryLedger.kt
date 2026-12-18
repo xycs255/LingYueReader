@@ -26,6 +26,28 @@ enum class LedgerKind(val label: String, val hint: String) {
 /** 一条是怎么来的：从设定包导入、写完一章整理出来的、作者自己加的。 */
 enum class LedgerOrigin(val label: String) { IMPORT("从设定包导入"), SYNC("整理正文"), MANUAL("手动添加") }
 
+/**
+ * 知情是哪一种：知道了、误会了（以为是这样，其实不是）、隐瞒（知道了，瞒着别人）。整理时按 AI 回的察觉类型（type）认（[of]）。
+ */
+enum class KnowStance(val label: String) {
+    KNOWS("知道"), MISTAKEN("误会"), HIDING("隐瞒");
+
+    companion object {
+        /** 察觉类型的写法：写了“误会”“以为”的是误会，写了“瞒”的是隐瞒，别的（“知道”“得知”、空着）是知道。 */
+        fun of(type: String): KnowStance = when {
+            "误会" in type || "以为" in type -> MISTAKEN
+            "瞒" in type -> HIDING
+            else -> KNOWS
+        }
+
+        /**
+         * 旧账本里误会、隐瞒写成内容前面的“（误会）”“（隐瞒）”（以前整理时这样记的）。只认这两种写法：
+         * “（瞒着林月）”这类带了别的字的不当成前缀，免得去掉以后丢了瞒着谁。
+         */
+        internal val PREFIX = Regex("^[（(]\\s*(误会|隐瞒)\\s*[）)]\\s*")
+    }
+}
+
 /** 人物状态常用的几个方面（同一人物同一方面，新的一条顶替旧的）。 */
 val LEDGER_ASPECTS = listOf("位置", "身体", "随身", "目标", "关系", "情绪", "身份")
 
@@ -65,7 +87,7 @@ data class LedgerEntry(
      * 空着是埋下以后还没推进过。
      */
     val lastAdvanced: Int? = null,
-    /** 伏笔：作者手动设的状态（只存“暂缓”这类推断不出来的）；空着按 [Foreshadows.state] 推断。 */
+    /** 伏笔：作者手动设的状态（只存“暂缓”“放弃”这类推断不出来的；放弃时 [done] 也为真）；空着按 [Foreshadows.state] 推断。 */
     val state: PromiseState? = null,
     /** 改定稿以后核对过，原句在正文里找不到了：待复核（见 [FinalCascade]）。作者改过、核过这一条就清掉。 */
     val recheck: Boolean = false,
@@ -74,7 +96,17 @@ data class LedgerEntry(
     val delta: String = "",
     /** 数值与持有：这一项是一件物品（[subject] 是持有人，[text] 写“持有”或“没有了”），同一时间只能在一个人手里。 */
     val item: Boolean = false,
+    /** 知情：误会还是隐瞒（[KnowStance]）；空着是知道了。旧账本写在内容前面的“（误会）”也认，见 [knowStance]。 */
+    val stance: KnowStance? = null,
 ) {
+    /** 知情是哪一种：记了 [stance] 的按它；没记的看旧账本内容前面的“（误会）”“（隐瞒）”；都没有是知道了。 */
+    val knowStance: KnowStance
+        get() = stance ?: KnowStance.PREFIX.find(text)?.takeIf { kind == LedgerKind.KNOW }?.let { KnowStance.of(it.groupValues[1]) } ?: KnowStance.KNOWS
+
+    /** 知情的内容：去掉旧账本写在前面的“（误会）”“（隐瞒）”。别的类照原样。 */
+    val knowText: String
+        get() = if (kind == LedgerKind.KNOW && stance == null) text.replace(KnowStance.PREFIX, "").ifBlank { text } else text
+
     /** 到第 [chapter] 章（第 [volume] 卷）为止成立了没有。 */
     fun reached(chapter: Int, volume: Int? = null): Boolean =
         from?.let { it <= chapter } ?: this.volume?.let { v -> volume == null || v <= volume } ?: true
@@ -95,8 +127,11 @@ data class LedgerEntry(
      * 先“在渡口”、去了京城、后来又“在渡口”，是新的一条。只有作者知道的另算：“林远不知道这件事”和“林远知道了这件事”是两条。
      */
     val key: String
-        get() = kind.name + "|" + subject.trim() + "|" + aspect.trim() + "|" + ChapterSyncs.normalize(text) +
-            (if (kind == LedgerKind.STATE || kind == LedgerKind.TIME || kind == LedgerKind.HOLD) "|" + (from ?: -1) else "") + if (secret) "|secret" else ""
+        get() = kind.name + "|" + subject.trim() + "|" + aspect.trim() + "|" + ChapterSyncs.normalize(knowText) +
+            (if (kind == LedgerKind.STATE || kind == LedgerKind.TIME || kind == LedgerKind.HOLD) "|" + (from ?: -1) else "") + (if (secret) "|secret" else "") +
+            // 林月知道这件事和林月误会了这件事是两条：误会、隐瞒的多这一截，内容去掉旧账本的前缀（[knowText]），
+            // 旧版写的“（误会）老周是内鬼”和现在记了 stance 的“老周是内鬼”是同一条。
+            knowStance.takeIf { it != KnowStance.KNOWS }?.let { "|" + it.name }.orEmpty()
 
     /** “第 12 章起”“第 3 章埋，计划第 9 章收”这类说明。 */
     val whenLabel: String
@@ -105,7 +140,8 @@ data class LedgerEntry(
             when (kind) {
                 LedgerKind.PROMISE -> {
                     from?.let { parts += "第 $it 章埋" } ?: volume?.let { parts += "第 $it 卷埋" }
-                    if (done) parts += closed?.let { "第 $it 章收" } ?: "已收" else payoff?.let { parts += "计划第 $it 章收" }
+                    if (done && state == PromiseState.DROPPED) parts += closed?.let { "第 $it 章放弃" } ?: "放弃"
+                    else if (done) parts += closed?.let { "第 $it 章收" } ?: "已收" else payoff?.let { parts += "计划第 $it 章收" }
                 }
                 else -> {
                     from?.let { parts += "第 $it 章起" } ?: volume?.let { parts += "第 $it 卷起" }
@@ -136,6 +172,7 @@ data class LedgerEntry(
         if (before.isNotEmpty()) put("before", before)
         if (delta.isNotEmpty()) put("delta", delta)
         if (item) put("item", true)
+        stance?.takeIf { it != KnowStance.KNOWS }?.let { put("stance", it.name) }
     }
 
     companion object {
@@ -144,6 +181,8 @@ data class LedgerEntry(
             "via", "secret", "quote", "chapterId", "origin", "updatedAt",
             // 第二批加的：旧账本没有这几项，读成空的。
             "lastAdvanced", "state", "recheck", "before", "delta", "item",
+            // 第三批：知情是误会还是隐瞒。旧账本没有，读成空的（知道了）。
+            "stance",
         )
 
         private fun JSONObject.checkFields() {
@@ -228,6 +267,9 @@ data class LedgerEntry(
                 before = o.string("before").trim(),
                 delta = o.string("delta").trim(),
                 item = o.boolean("item"),
+                stance = if (!o.has("stance") || o.isNull("stance")) null else
+                    runCatching { KnowStance.valueOf(o.string("stance")) }.getOrElse { throw IllegalArgumentException("故事账本 stance 无效", it) }
+                        .takeIf { it != KnowStance.KNOWS },
             )
         }
     }
@@ -312,8 +354,9 @@ object StoryLedger {
                 }
                 is LedgerOp.Close -> {
                     val i = out.indexOfFirst { it.id == op.id && it.kind == LedgerKind.PROMISE }
+                    // 收了：原来标的“放弃”不再算（收了就是收了）。
                     if (i >= 0) out[i] = out[i].copy(
-                        done = true, closed = op.chapter,
+                        done = true, closed = op.chapter, state = out[i].state.takeUnless { it == PromiseState.DROPPED },
                         quote = op.quote.ifEmpty { out[i].quote }, chapterId = op.chapterId.ifEmpty { out[i].chapterId }, updatedAt = now,
                     )
                 }
@@ -358,6 +401,8 @@ object StoryLedger {
                 e.recheck -> null
                 slot(e)?.let { k -> masked[k]?.let { (e.from ?: -1) <= it } } == true -> null
                 counts(e.chapterId) -> e
+                // 作者放弃的伏笔是作者的决定，不跟着哪一章的稿子走：照旧关着（埋下它的那一章不算数时，和别的整理来的一样不要）。
+                e.kind == LedgerKind.PROMISE && e.done && e.state == PromiseState.DROPPED -> e.takeIf { it.origin != LedgerOrigin.SYNC }
                 e.kind == LedgerKind.PROMISE && e.done &&
                     (e.origin != LedgerOrigin.SYNC || (e.from != null && e.closed != null && e.from < e.closed)) -> e.copy(done = false, closed = null)
                 e.origin != LedgerOrigin.SYNC -> e
@@ -456,7 +501,11 @@ data class LedgerSnapshot(
         section("该收没收的伏笔（计划的章已经过了）：", overdue.map { it.text + at(it) }, overdue)
         section("已经发生、会影响后文的事：", events.map { it.text + at(it) }, events)
         section("谁知道什么（到这一章为止）：", known.map { e ->
-            (if (e.subject.isNotBlank()) e.subject + "：" else "") + e.text + at(e) + (if (e.via.isNotBlank()) "，消息来自" + e.via else "")
+            val st = e.knowStance
+            val via = if (e.via.isNotBlank()) "，消息来自" + e.via else ""
+            // 写正文用：误会写成“某某以为……（其实不是）”，模型才不会把误会当成真相写。
+            if (prose && st == KnowStance.MISTAKEN) e.subject.ifBlank { "有人" } + "以为" + e.knowText.trimEnd('。') + "（其实不是）" + at(e) + via
+            else (if (e.subject.isNotBlank()) e.subject + "：" else "") + (if (st != KnowStance.KNOWS) "（${st.label}）" else "") + e.knowText + at(e) + via
         }, known)
         val waiting = open - due.toSet() - overdue.toSet()
         if (prose) {
@@ -466,12 +515,20 @@ data class LedgerSnapshot(
             })
             section("人物现在还不知道的事：", notYet.map { e ->
                 val who = e.subject.ifBlank { "人物" }
-                e.text.trimEnd('。') + "——这件事${who}现在还不知道，后面才会知道。这一章别让${who}知道或说破，可以留个引子。"
+                val what = e.knowText.trimEnd('。')
+                // 后面才有的误会不是真相：照“还不知道的事”写，模型会把误会当真写进去。
+                when (e.knowStance) {
+                    KnowStance.MISTAKEN -> "${who}后面会误以为$what（其实不是）。这一章别把它写成真的，也别让${who}先这么以为。"
+                    KnowStance.HIDING -> what + "——这件事${who}现在还不知道，后面才会知道，知道后会瞒着别人。这一章别让${who}知道或说破，可以留个引子。"
+                    KnowStance.KNOWS -> what + "——这件事${who}现在还不知道，后面才会知道。这一章别让${who}知道或说破，可以留个引子。"
+                }
             })
         } else {
             section("埋下了还没收的伏笔（别忘了，也别提前揭开）：", waiting.map { it.text + at(it) }, waiting)
             section("到这一章人物还不知道的事（不要让人物提前知道或说破）：", notYet.map { e ->
-                (if (e.subject.isNotBlank()) e.subject + "要到" else "要到") + (e.from?.let { "第 $it 章" } ?: e.volume?.let { "第 $it 卷" } ?: "后面") + "才知道：" + e.text
+                val st = e.knowStance
+                (if (e.subject.isNotBlank()) e.subject + "要到" else "要到") + (e.from?.let { "第 $it 章" } ?: e.volume?.let { "第 $it 卷" } ?: "后面") +
+                    (if (st == KnowStance.MISTAKEN) "才会误以为：" + e.knowText + "（其实不是）" else "才知道：" + (if (st == KnowStance.HIDING) "（隐瞒）" else "") + e.knowText)
             }, notYet)
         }
         section("只有作者知道的（只用来把握方向，不能写进正文，旁白也不能说破）：", secrets.map { e ->

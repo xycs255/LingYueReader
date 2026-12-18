@@ -1,6 +1,7 @@
 package com.xycs.lingyuereader.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -25,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -32,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.xycs.lingyuereader.LedgerChapter
 import com.xycs.lingyuereader.data.ChapterBrief
 import com.xycs.lingyuereader.data.Foreshadow
+import com.xycs.lingyuereader.data.KnowStance
 import com.xycs.lingyuereader.data.LEDGER_ASPECTS
 import com.xycs.lingyuereader.data.LedgerEntry
 import com.xycs.lingyuereader.data.LedgerKind
@@ -50,7 +54,8 @@ internal enum class LedgerVisualTab(val title: String) {
 }
 
 internal data class LedgerQuickState(val subject: String, val aspect: String, val current: LedgerEntry?)
-internal data class LedgerQuickKnowledge(val subject: String, val fact: LedgerEntry)
+/** 在知情格上要登记的：[fact] 是那件事的一条记录，[mistaken] 是这件事只记过误会（[LedgerGraphFact.mistaken]）。 */
+internal data class LedgerQuickKnowledge(val subject: String, val fact: LedgerEntry, val mistaken: Boolean = false)
 internal data class LedgerGraphUndo(val before: LedgerEntry?, val after: LedgerEntry, val label: String)
 
 /** Old chapter states remain in the ledger; cards show the latest value per aspect. */
@@ -76,13 +81,28 @@ internal fun ledgerGraphUndoOp(current: List<LedgerEntry>, before: LedgerEntry?,
  */
 internal data class LedgerGraphFact(val text: String, val entries: List<LedgerEntry>) {
     val truth: List<LedgerEntry> get() = entries.filter { it.secret }
+
+    /** 这件事账本里只记过误会（不算只有作者知道的）：内容本身是假的，格子上再登记一个人也是误会。 */
+    val mistaken: Boolean get() = entries.filter { !it.secret }.let { list -> list.isNotEmpty() && list.all { it.knowStance == KnowStance.MISTAKEN } }
 }
 
 /** 一个人对一件事：[known] 是到这一章已经知道的那一条，[existing] 是最新的一条记录（还没到的也算），都没有是“尚未知”。 */
 internal data class LedgerGraphCell(val known: LedgerEntry?, val existing: LedgerEntry?)
 
+/** 按内容归：误会了的（旧账本写成“（误会）……”的也算）和知道了的同一件事归在一行，格子上分开标。 */
 internal fun ledgerGraphFacts(entries: List<LedgerEntry>): List<LedgerGraphFact> =
-    entries.filter { it.kind == LedgerKind.KNOW && it.text.isNotBlank() }.groupBy { it.text.trim() }.map { (text, list) -> LedgerGraphFact(text, list) }
+    entries.filter { it.kind == LedgerKind.KNOW && it.text.isNotBlank() }.groupBy { it.knowText.trim() }.map { (text, list) -> LedgerGraphFact(text, list) }
+
+/** 知情格上的字：已知、误会中（到这一章还误会着）、尚未知、第 N 章后知、该章未生效。 */
+internal fun ledgerGraphCellLabel(cell: LedgerGraphCell, chapter: LedgerChapter?): String {
+    val (known, existing) = cell
+    return when {
+        known != null -> if (known.knowStance == KnowStance.MISTAKEN) "误会中" else "已知"
+        existing == null -> "尚未知"
+        existing.from != null && chapter != null && existing.from > chapter.no -> "第${existing.from}章后知"
+        else -> "该章未生效"
+    }
+}
 
 /** [who] 对 [fact] 知不知道：只看不是只有作者知道的记录。 */
 internal fun ledgerGraphCell(fact: LedgerGraphFact, who: String, chapter: LedgerChapter?): LedgerGraphCell {
@@ -94,9 +114,13 @@ internal fun ledgerGraphCell(fact: LedgerGraphFact, who: String, chapter: Ledger
     )
 }
 
-/** 在知情格上登记的一条：作者登记的是人物得知了，一律不是只有作者知道的（不继承那件事的“真相”标记）。 */
+/**
+ * 在知情格上登记的一条：作者登记的是人物得知了，一律不是只有作者知道的（不继承那件事的“真相”标记）。
+ * 内容去掉旧账本的“（误会）”前缀；这件事只记过误会的（[LedgerQuickKnowledge.mistaken]），这一条也记成误会，免得把假的记成有人知道了。
+ */
 internal fun ledgerQuickKnowledgeEntry(target: LedgerQuickKnowledge, from: Int?, via: String, quote: String): LedgerEntry =
-    LedgerEntry(kind = LedgerKind.KNOW, text = target.fact.text, subject = target.subject, from = from, via = via.trim(), quote = quote.trim(), secret = false)
+    LedgerEntry(kind = LedgerKind.KNOW, text = target.fact.knowText, subject = target.subject, from = from, via = via.trim(), quote = quote.trim(), secret = false,
+        stance = KnowStance.MISTAKEN.takeIf { target.mistaken })
 
 /**
  * 伏笔卡滑块松手时要写的计划收章：只有真的拖过（[dragging] 不为空）、值和账本里的不一样才写；
@@ -353,6 +377,7 @@ private fun LedgerPromiseCard(
         }
         Text(
             "第 $start 章埋下  →  " + when {
+                entry.done && state == PromiseState.DROPPED -> entry.closed?.let { "第 $it 章放弃" } ?: "放弃了"
                 entry.done -> entry.closed?.let { "第 $it 章已收" } ?: "已收"
                 entry.payoff == null && !choosing -> "计划收章未定"
                 else -> "计划第 $selected 章收"
@@ -414,6 +439,7 @@ private fun LedgerPromiseCard(
                         PromiseState.ADVANCING -> "有过实质推进；还没收"
                         PromiseState.PAUSED -> "先放着：线索体检不催，拟细纲也不挑它"
                         PromiseState.CLOSED -> "已经收了"
+                        PromiseState.DROPPED -> "不打算收了：和已收一样不再算开着，列在已回收下面"
                     }
                 },
                 onPick = { s ->
@@ -425,10 +451,10 @@ private fun LedgerPromiseCard(
     }
 }
 
-/** 伏笔状态标签的颜色：已收成功色，暂缓次要色，推进中主题色，埋下（还没动过）提醒色。 */
+/** 伏笔状态标签的颜色：已收成功色，暂缓、放弃次要色，推进中主题色，埋下（还没动过）提醒色。 */
 internal fun promiseStateColor(state: PromiseState, c: GroupedColors) = when (state) {
     PromiseState.CLOSED -> c.success
-    PromiseState.PAUSED -> c.secondary
+    PromiseState.PAUSED, PromiseState.DROPPED -> c.secondary
     PromiseState.ADVANCING -> c.tint
     PromiseState.PLANTED -> c.warning
 }
@@ -464,28 +490,30 @@ internal fun LazyListScope.ledgerKnowledgeGraph(
                 // 一人一格、对齐成一行；人多放不下时左右滑，还有没露出来的那一边渐隐。
                 FadingScrollRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     people.forEach { who ->
-                        val (known, existing) = ledgerGraphCell(f, who, chapter)
-                        val cellLabel = when {
-                            known != null -> "已知"
-                            existing == null -> "尚未知"
-                            existing.from != null && chapter != null && existing.from > chapter.no -> "第${existing.from}章后知"
-                            else -> "该章未生效"
+                        val cell = ledgerGraphCell(f, who, chapter)
+                        val (known, existing) = cell
+                        val cellLabel = ledgerGraphCellLabel(cell, chapter)
+                        val open = {
+                            when {
+                                known != null -> onKnown(known)
+                                existing != null -> onKnown(existing)
+                                else -> onUnknown(LedgerQuickKnowledge(who, f.entries.first(), f.mistaken))
+                            }
                         }
+                        val description = who + "对“" + fact + "”" + cellLabel +
+                            (if (existing == null) "，点按登记获知章和来源" else "，已有记录，点按查看或修改来源")
                         Column(Modifier.width(100.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(who, color = c.secondary, fontSize = TypeScale.Footnote, maxLines = 1)
-                            PillButton(
+                            // 误会中：提醒色，和“已知”分开，一眼看出谁把事情想错了。
+                            if (known?.knowStance == KnowStance.MISTAKEN) Box(
+                                Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable(role = Role.Button, onClick = open)
+                                    .semantics { contentDescription = description },
+                                contentAlignment = Alignment.Center,
+                            ) { Tag(cellLabel, c.warning) }
+                            else PillButton(
                                 cellLabel,
-                                onClick = {
-                                    when {
-                                        known != null -> onKnown(known)
-                                        existing != null -> onKnown(existing)
-                                        else -> onUnknown(LedgerQuickKnowledge(who, f.entries.first()))
-                                    }
-                                },
-                                modifier = Modifier.semantics {
-                                    contentDescription = who + "对“" + fact + "”" + cellLabel +
-                                        (if (existing == null) "，点按登记获知章和来源" else "，已有记录，点按查看或修改来源")
-                                },
+                                onClick = open,
+                                modifier = Modifier.semantics { contentDescription = description },
                                 style = if (known == null) PillStyle.Plain else PillStyle.Tinted,
                             )
                         }
@@ -581,6 +609,7 @@ internal fun LedgerQuickKnowledgeDialog(
             ChapterStepperRow("从第几章得知", number, chapters, optional = false) { number = it }
             GroupedTextField(value = via, onValueChange = { via = it }, label = "消息来源（谁告诉、偷听等）", modifier = Modifier.fillMaxWidth())
             GroupedTextField(value = quote, onValueChange = { quote = it }, label = "原文依据（可选）", modifier = Modifier.fillMaxWidth())
+            if (target.mistaken) Text("账本里这件事只记过误会，这一条也记成误会。", color = c.secondary, fontSize = TypeScale.Footnote)
             if (!validChapter) Text("请填作品中已有的章号。", color = c.warning, fontSize = TypeScale.Footnote)
         }
         DialogButtons(

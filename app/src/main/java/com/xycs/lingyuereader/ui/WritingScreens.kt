@@ -104,6 +104,7 @@ import com.xycs.lingyuereader.ai.IdeaKind
 import com.xycs.lingyuereader.ai.InlineMode
 import com.xycs.lingyuereader.ai.WriteAction
 import com.xycs.lingyuereader.Screen
+import com.xycs.lingyuereader.data.StoryPulse
 import com.xycs.lingyuereader.data.ChapterCard
 import com.xycs.lingyuereader.data.ChapterMove
 import com.xycs.lingyuereader.data.ChapterRefs
@@ -910,7 +911,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
                 onResume = { vm.writing.resumeDigest(workId, v.id) },
             )
         }
-        if (pulseOpen) PulseDialog(pulseRows, onDismiss = { pulseOpen = false }) { row -> vm.writing.carryToNext(workId, row) }
+        if (pulseOpen) PulseDialog(pulseRows, assist?.staleForeshadow ?: StoryPulse.COLD_FORESHADOW, onDismiss = { pulseOpen = false }) { row -> vm.writing.carryToNext(workId, row) }
         renamingVolume?.let { v ->
             NameDialog("卷名", v.title, "好", onDismiss = { renamingVolume = null }) { name ->
                 renamingVolume = null

@@ -12,6 +12,7 @@ import com.xycs.lingyuereader.data.ChapterWritingTask
 import com.xycs.lingyuereader.data.ChapterRefs
 import com.xycs.lingyuereader.data.ChapterTitles
 import com.xycs.lingyuereader.data.LEDGER_ASPECTS
+import com.xycs.lingyuereader.data.KnowStance
 import com.xycs.lingyuereader.data.LedgerEntry
 import com.xycs.lingyuereader.data.LedgerKind
 import com.xycs.lingyuereader.data.LedgerOrigin
@@ -1405,6 +1406,8 @@ object WritePrompts {
         append("4. events（发生的事）：已经发生、会影响后文的事，或世界的变化（谁死了、哪座城破了、东西到了谁手里）。what 写一句话。日常琐事不提。\n")
         append("5. awareness（察觉）：这一章里谁知道了什么、从第几章起、消息从哪来；谁对谁隐瞒、误会了什么（type 写 隐瞒 或 误会，what 写清楚瞒着谁、误会成什么）。")
         append("察觉表里已有的不要再提；和察觉表对不上的（比如表上写第 30 章才知道，这一章就说破了）放进 conflicts。\n")
+        append("5b. beliefs_corrected（误会解开）：上面账本“人物现在误会着的”里列出的，这一章里这个人弄清了真相、不再误会的。")
+        append("id 只能写上面列出的编号（比如 B1）；quote 摘弄清真相的那一句。没列出的不要提，账本里没有列出误会时给空列表。\n")
         append("6. threads_opened（新伏笔）：这一章新埋下的伏笔、悬念、约定。what 写埋了什么；正文里写明了何时兑现、能确定是第几章的，payoff 写章号，否则空着。")
         append("账本“开着的伏笔”里已有的不要在这里另开一条：这一章推进了写进 threads_advanced，收了写进 threads_closed。\n")
         append("7. threads_closed（收伏笔）：这一章收掉的伏笔。id 只能写上面账本“开着的伏笔”里列出的编号（比如 P1）；")
@@ -1436,6 +1439,7 @@ object WritePrompts {
         append("\"states\":[{\"who\":\"\",\"aspect\":\"位置\",\"now\":\"\",\"quote\":\"\"}],")
         append("\"events\":[{\"what\":\"\",\"quote\":\"\"}],")
         append("\"awareness\":[{\"who\":\"\",\"what\":\"\",\"type\":\"知道\",\"since\":\"第").append(number).append("章\",\"source\":\"\",\"quote\":\"\"}],")
+        append("\"beliefs_corrected\":[{\"id\":\"B1\",\"quote\":\"\"}],")
         append("\"threads_opened\":[{\"what\":\"\",\"payoff\":null,\"quote\":\"\"}],")
         append("\"threads_closed\":[{\"id\":\"P1\",\"quote\":\"\"}],")
         append("\"threads_advanced\":[{\"id\":\"P1\",\"how\":\"\",\"quote\":\"\"}],")
@@ -1527,11 +1531,12 @@ object WritePrompts {
         val opened = arr("threads_opened", "opened", "新伏笔")
         val closed = arr("threads_closed", "closed", "收伏笔")
         val advanced = arr("threads_advanced", "advanced", "推进伏笔")
+        val corrected = arr("beliefs_corrected", "corrected", "误会解开")
         // 数值与持有：作品没开这一类时不认（模型多回了也不要）。
         val holds = if (holdings) arr("holdings", "holds", "数值与持有") else null
         // 时间：一个对象，也认只有一个对象的列表。
         val time = listOf("time", "时间").firstNotNullOfOrNull { k -> o.optJSONObject(k) ?: o.optJSONArray(k)?.optJSONObject(0) }
-        val any = listOf(news, conflicts, aware, states, events, opened, closed, advanced, holds).any { it != null } || time != null || o.has("time")
+        val any = listOf(news, conflicts, aware, states, events, opened, closed, advanced, corrected, holds).any { it != null } || time != null || o.has("time")
         if (!any) throw AiException("模型没有按格式回答")
         fun objects(a: JSONArray?) = (0 until (a?.length() ?: 0)).mapNotNull { a!!.optJSONObject(it) }
         fun JSONObject.s(vararg keys: String) = keys.firstNotNullOfOrNull { k -> optString(k).trim().takeIf { it.isNotEmpty() && it != "null" } }.orEmpty()
@@ -1583,15 +1588,17 @@ object WritePrompts {
                 if (who.isEmpty() || what.isEmpty()) return@add null
                 val type = a.s("type", "类型")
                 val since = a.s("since", "从第几章起").let { s -> s.toIntOrNull()?.let { "第${it}章" } ?: s }.ifEmpty { "第${chapter}章" }
-                val shown = if (type.contains("瞒") || type.contains("误会")) "（$type）$what" else what
+                // 误会、隐瞒记在知情的 stance 上，内容只写事情本身（以前写成“（误会）……”前缀，旧账本照样认）。
+                val stance = KnowStance.of(type)
+                val shown = if (stance != KnowStance.KNOWS) "（${stance.label}）$what" else what
                 val source = a.s("source", "消息从哪来", "来源")
                 // 记进账本的知情：从第几章起按 since 的章号，认不出就是这一章。
                 val from = ChapterRefs.number(since) ?: chapter
                 SyncItem(
                     SyncGroup.AWARENESS, "$who：$shown", q, PackKind.AWARENESS, name = who,
-                    fields = listOf("人物" to who, "知道什么" to shown, "从第几章起" to since, "消息从哪来" to source),
-                    text = shown, chapterId = chapterId, chapter = chapter, place = SyncPlace.LEDGER,
-                    entry = ledgerEntry(LedgerKind.KNOW, shown, q, chapterId, from).copy(subject = who, via = source),
+                    fields = listOf("人物" to who, "知道什么" to what, "从第几章起" to since, "消息从哪来" to source),
+                    text = what, chapterId = chapterId, chapter = chapter, place = SyncPlace.LEDGER,
+                    entry = ledgerEntry(LedgerKind.KNOW, what, q, chapterId, from).copy(subject = who, via = source, stance = stance.takeIf { it != KnowStance.KNOWS }),
                 )
             }
         }
@@ -1633,7 +1640,7 @@ object WritePrompts {
         objects(closed).forEach { c ->
             // 编号认不出（编的、没列出的）丢掉，不算“找不到原句”。
             val code = c.s("id", "编号").uppercase().let { if (it.firstOrNull()?.isDigit() == true) "P$it" else it }
-            val promise = codes[code] ?: return@forEach
+            val promise = codes[code]?.takeIf { it.kind == LedgerKind.PROMISE } ?: return@forEach
             add(c) { q ->
                 SyncItem(
                     SyncGroup.PROMISE, "收起：${promise.text}", q, PackKind.FORESHADOW, text = promise.text,
@@ -1644,12 +1651,24 @@ object WritePrompts {
         objects(advanced).forEach { a ->
             // 推进必须引用账本里已有伏笔的编号：认不出的（编的、没列出的）丢掉，不另开新条目。
             val code = a.s("id", "编号").uppercase().let { if (it.firstOrNull()?.isDigit() == true) "P$it" else it }
-            val promise = codes[code] ?: return@forEach
+            val promise = codes[code]?.takeIf { it.kind == LedgerKind.PROMISE } ?: return@forEach
             add(a) { q ->
                 val how = a.s("how", "推进了什么", "what", "text")
                 SyncItem(
                     SyncGroup.PROMISE, "推进：${promise.text}", q, PackKind.FORESHADOW, text = how.ifEmpty { promise.text },
                     chapterId = chapterId, chapter = chapter, place = SyncPlace.LEDGER, advances = promise,
+                )
+            }
+        }
+        objects(corrected).forEach { b ->
+            // 误会解开必须引用账本里列出的误会编号（B1……）：认不出的丢掉。
+            val code = b.s("id", "编号").uppercase().let { if (it.firstOrNull()?.isDigit() == true) "B$it" else it }
+            val belief = codes[code]?.takeIf { it.kind == LedgerKind.KNOW && it.knowStance == KnowStance.MISTAKEN } ?: return@forEach
+            add(b) { q ->
+                val who = belief.subject.ifBlank { "有人" }
+                SyncItem(
+                    SyncGroup.AWARENESS, "$who 不再误会：${belief.knowText}", q, PackKind.AWARENESS, name = belief.subject, text = belief.knowText,
+                    chapterId = chapterId, chapter = chapter, place = SyncPlace.LEDGER, corrects = belief,
                 )
             }
         }

@@ -973,6 +973,14 @@ fun WorkAiAdvancedScreen(vm: AppViewModel, workId: String) {
                             vm.writingAi.updateAssist(workId) { it.copy(holdings = on) }
                         }
                     }
+                    row {
+                        // 线索体检标“冷了”、拟细纲挑旧伏笔都按这个数。
+                        PickerRow(
+                            "伏笔多少章没动算冷了",
+                            (WorkAssist.STALE_FORESHADOWS + assist.staleForeshadow).distinct().sorted().map { it to "$it 章" },
+                            assist.staleForeshadow,
+                        ) { v -> vm.writingAi.updateAssist(workId) { it.copy(staleForeshadow = v) } }
+                    }
                 }
                 GroupedSection(
                     header = "AI 腔",

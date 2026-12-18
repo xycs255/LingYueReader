@@ -200,4 +200,94 @@ class ForeshadowLifeTest {
         assertEquals(0, store.advanceFromCard(w.id, chapterId))
         assertNotNull(store.ledger(w.id).single().lastAdvanced)
     }
+
+    @Test
+    fun aDroppedForeshadowCountsAsClosedEverywhere() {
+        val dropped = Foreshadows.withState(lamp, PromiseState.DROPPED)
+        assertTrue(dropped.done)
+        assertEquals(PromiseState.DROPPED, Foreshadows.state(dropped))
+        assertEquals("第 3 章埋，放弃", dropped.whenLabel)
+        // 不再算开着：快照里不在开着的、超期的伏笔里，拟细纲不挑，线索体检不列，写正文也不提。
+        val snap = StoryLedger.snapshot(listOf(dropped), 40)
+        assertTrue(snap.open.isEmpty() && snap.overdue.isEmpty())
+        assertTrue(Foreshadows.stale(listOf(dropped), 40).isEmpty())
+        val chapters = (1..40).map { n -> PulseChapter("c$n", n, "第${n}章", "明线", "", emptyList()) }
+        assertTrue(StoryPulse.check(chapters, listOf(dropped)).none { it.kind == PulseKind.FORESHADOW })
+        // 在第 30 章放弃：那以前的章还算开着。
+        val at30 = dropped.copy(closed = 30)
+        assertTrue(at30.openAt(29) && !at30.openAt(30))
+        // 存进账本、读回来一样；改回别的就重新打开，收了就不再是放弃。
+        assertEquals(at30, LedgerEntry.fromJson(JSONObject(at30.toJson().toString())))
+        assertEquals(PromiseState.PLANTED, Foreshadows.state(Foreshadows.withState(at30, PromiseState.PLANTED)))
+        val closed = StoryLedger.apply(listOf(at30), listOf(LedgerOp.Close("lamp", 31)), 1L).first.single()
+        assertEquals(PromiseState.CLOSED, Foreshadows.state(closed))
+        // 写别的章时作者放弃的照旧关着，不像整理来的收伏笔那样被当成还开着。
+        val work = Work("w", "渡灯", volumes = listOf(Volume("v", "第一卷", (1..3).map { WorkChapter("c$it", "第${it}章") })))
+        assertTrue(StoryLedger.established(listOf(at30), work, "c2", confirmedOnly = true).single().done)
+    }
+
+    @Test
+    fun theStaleCountComesFromTheWork() {
+        // 第 5 章埋、到第 20 章 15 章没动：默认不算停滞，作品设了 10 章就算。
+        assertTrue(Foreshadows.stale(listOf(book), 20).isEmpty())
+        assertEquals(listOf("book"), Foreshadows.stale(listOf(book), 20, after = 10).map { it.entry.id })
+        val chapters = (1..20).map { n -> PulseChapter("c$n", n, "第${n}章", "明线", "", emptyList()) }
+        assertEquals(PulseState.OK, StoryPulse.check(chapters, listOf(book)).single { it.kind == PulseKind.FORESHADOW }.state)
+        val cold = StoryPulse.check(chapters, listOf(book), coldForeshadow = 10).single { it.kind == PulseKind.FORESHADOW }
+        assertEquals(PulseState.COLD, cold.state)
+        assertTrue("超过 10 章算冷了" in cold.note)
+        // 作品设置：默认 30，不写进存盘；改过的读回来；旧设置没有这一项按 30，坏数据也按 30。
+        val dir = tmp.newFolder("assist")
+        val store = WorkStore(dir)
+        val w = store.create("渡灯")
+        store.updateAssist(w.id) { it.copy(style = "短句为主") }
+        val file = java.io.File(dir, "works/${w.id}/assist.json")
+        assertFalse(JSONObject(file.readText()).has("staleForeshadow"))
+        assertEquals(Foreshadows.STALE, WorkStore(dir).assist(w.id).staleForeshadow)
+        store.updateAssist(w.id) { it.copy(staleForeshadow = 50) }
+        assertEquals(50, JSONObject(file.readText()).getInt("staleForeshadow"))
+        assertEquals(50, WorkStore(dir).assist(w.id).staleForeshadow)
+        file.writeText(JSONObject(file.readText()).put("staleForeshadow", -3).toString())
+        assertEquals(Foreshadows.STALE, WorkStore(dir).assist(w.id).staleForeshadow)
+    }
+
+    @Test
+    fun theVolumeEndReviewWritesOneBatch() {
+        val store = WorkStore(tmp.newFolder("writing"))
+        val w = store.create("渡灯")
+        val first = w.chapters.single().id
+        val ids = listOf(first) + (2..3).map { store.addChapter(w.id, w.volumes.single().id, "第${it}章")!!.second.id }
+        val work = store.get(w.id)!!
+        // 最后一章、别的章都定稿了才算写完一卷。
+        assertNull(StoryDigests.volumeEnd(work, ids[2]))
+        ids.take(2).forEach { store.setStatus(w.id, it, ChapterStatus.FINAL) }
+        val ended = store.get(w.id)!!
+        assertNull(StoryDigests.volumeEnd(ended, ids[1]))
+        assertEquals(w.volumes.single().id, StoryDigests.volumeEnd(ended, ids[2])?.id)
+
+        val ring = LedgerEntry(id = "ring", kind = LedgerKind.PROMISE, text = "顾长风留下的铜环", from = 2)
+        val secret = LedgerEntry(id = "secret", kind = LedgerKind.PROMISE, text = "沈默的身世", from = 1, secret = true)
+        store.applyLedger(w.id, listOf(LedgerOp.Add(lamp.copy(from = 1)), LedgerOp.Add(book.copy(from = 1)), LedgerOp.Add(ring), LedgerOp.Add(secret)), "手动添加")
+        val open = Foreshadows.volumeOpen(store.ledger(w.id), 3)
+        assertEquals(setOf("lamp", "book", "ring"), open.map { it.id }.toSet())
+        // 下一卷已经整理过、收在第 5 章的：第 3 章还算开着，可选什么都写不进去，不列。
+        val laterClosed = LedgerEntry(id = "later", kind = LedgerKind.PROMISE, text = "渡口的旧船", from = 2, done = true, closed = 5)
+        assertTrue(laterClosed.openAt(3))
+        assertTrue(Foreshadows.volumeOpen(store.ledger(w.id) + laterClosed, 3).none { it.id == "later" })
+        assertTrue(Foreshadows.reviewOps(listOf(laterClosed), mapOf("later" to PromiseState.DROPPED), 3).isEmpty())
+        val versions = store.ledgerVersions(w.id).size
+        val review = VolumeForeshadowReview(1, "第一卷", 3, open, mapOf("lamp" to PromiseState.PAUSED, "book" to PromiseState.CLOSED, "ring" to PromiseState.DROPPED))
+        assertEquals(3, store.applyVolumeReview(w.id, review))
+        val after = store.ledger(w.id).associateBy { it.id }
+        assertEquals(PromiseState.PAUSED, Foreshadows.state(after.getValue("lamp")))
+        assertEquals(PromiseState.CLOSED, Foreshadows.state(after.getValue("book")))
+        assertEquals(3, after.getValue("book").closed)
+        assertEquals(PromiseState.DROPPED, Foreshadows.state(after.getValue("ring")))
+        assertEquals(3, after.getValue("ring").closed)
+        // 一批写进去，只多一个历史版本，记作“第 1 卷收尾盘点”。
+        assertEquals(versions + 1, store.ledgerVersions(w.id).size)
+        assertEquals("第 1 卷收尾盘点", store.ledgerVersions(w.id).first().label)
+        // 再写一次：都已经是这个样子，不再写。
+        assertEquals(0, store.applyVolumeReview(w.id, review))
+    }
 }

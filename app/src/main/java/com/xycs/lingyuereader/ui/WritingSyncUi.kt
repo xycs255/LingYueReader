@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,6 +77,8 @@ fun ChapterSyncScreen(vm: AppViewModel, workId: String) {
     val snackbar = rememberWritingMessages(vm)
     var open by remember { mutableStateOf(setOf<String>()) }
     var writing by remember { mutableStateOf(false) }
+    // 进程被杀过：上次整理好、还没写进去的（正文没改过）恢复回来。
+    LaunchedEffect(workId) { vm.writingAi.restoreSync(workId) }
 
     fun jump(item: SyncItem) {
         vm.writing.jump.value = Jump(item.chapterId, item.quote)
@@ -111,6 +114,7 @@ fun ChapterSyncScreen(vm: AppViewModel, workId: String) {
                                         expanded = item.key in open,
                                         showChapter = session.results.size > 1,
                                         repeat = item.key in repeats,
+                                        declined = item.key in session.declined,
                                         selectable = item.chapterId !in failedChapters,
                                         onToggle = { vm.writingAi.toggleSync(item.key, item.key !in session.picked) },
                                         onExpand = { open = if (item.key in open) open - item.key else open + item.key },
@@ -220,6 +224,8 @@ internal fun SyncItemRow(
     onAspect: (String) -> Unit,
     onPayoff: (Int?) -> Unit,
     onJump: () -> Unit,
+    /** 上次整理这一章（正文没改过）时没要的：默认不勾，标“上次没要”。 */
+    declined: Boolean = false,
 ) {
     val c = LocalGroupedColors.current
     val turn by animateFloatAsState(if (expanded) 180f else 0f, Motion.standard(Motion.SHORT), label = "syncChevron")
@@ -255,6 +261,7 @@ internal fun SyncItemRow(
             }
             if (item.writable && !selectable) Tag("待重整", c.warning, Modifier.padding(start = 8.dp))
             else if (!item.writable) Tag(if (item.fixText) "改正文" else "只提示", c.warning, Modifier.padding(start = 8.dp))
+            else if (declined) Tag("上次没要", c.secondary, Modifier.padding(start = 8.dp))
             Icon(LingYueIcons.ChevronDown, contentDescription = if (expanded) "收起" else "展开", tint = c.tertiary, modifier = Modifier.padding(start = 6.dp).size(16.dp).rotate(turn))
         }
         AnimatedVisibility(
@@ -301,6 +308,10 @@ internal fun SyncItemRow(
                     } else if (item.advances != null) {
                         // 推进只记“第几章推进过”，不改伏笔的内容：推进了什么只给作者看。
                         if (edited.text.isNotBlank()) Text("推进了什么：${edited.text}", color = c.secondary, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine)
+                    } else if (item.corrects != null) {
+                        val m = item.corrects
+                        Text("账本里记着：${m.subject.ifBlank { "有人" }}以为${m.knowText.trimEnd('。')}（其实不是）" + m.whenLabel.let { if (it.isEmpty()) "" else "（$it）" } +
+                            "；勾上记下从这一章起不再误会", color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine)
                     } else if (item.writable && selectable) {
                         GroupedTextField(
                             value = edited.text,

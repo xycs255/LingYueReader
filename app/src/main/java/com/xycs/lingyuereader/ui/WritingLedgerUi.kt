@@ -61,6 +61,7 @@ import com.xycs.lingyuereader.data.LedgerOrigin
 import com.xycs.lingyuereader.data.LedgerVersion
 import com.xycs.lingyuereader.data.Foreshadows
 import com.xycs.lingyuereader.data.PromiseState
+import com.xycs.lingyuereader.data.KnowStance
 import com.xycs.lingyuereader.data.StoryLedger
 import com.xycs.lingyuereader.ui.glass.GlassDialog
 import com.xycs.lingyuereader.ui.glass.GlassMenu
@@ -615,16 +616,19 @@ private fun LedgerRow(e: LedgerEntry, onClick: (() -> Unit)?) {
         // 右边只留一枚两个字的来源标签，大多数条目照旧两行高。
         val recheck = e.recheck
         val state = Foreshadows.state(e).takeIf { e.kind == LedgerKind.PROMISE && it != PromiseState.PLANTED }
+        // 知情是误会、隐瞒的：标出来（旧账本写在内容前面的前缀去掉，改成标签）。
+        val stance = e.knowStance.takeIf { e.kind == LedgerKind.KNOW && it != KnowStance.KNOWS }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(e.text, color = c.label, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium)
+            Text(e.knowText, color = c.label, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium)
             if (subtitle.isNotEmpty()) Text(subtitle, color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 2,
                 overflow = TextOverflow.Ellipsis)
-            if (recheck || e.secret || state != null) {
+            if (recheck || e.secret || state != null || stance != null) {
                 FlowRow(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     // 待复核是“看一眼、核对一下”，不是出错：用提醒色，红色只留给放不下、出错。
                     if (recheck) Tag("待复核", c.warning)
                     if (e.secret) Tag("只有作者知道", c.warning)
                     if (state != null) Tag(state.label, promiseStateColor(state, c))
+                    if (stance != null) Tag(stance.label, if (stance == KnowStance.MISTAKEN) c.warning else c.secondary)
                 }
             }
         }
@@ -691,6 +695,14 @@ private fun Choices(options: List<String>, onPick: (String) -> Unit) {
  * 加一条、改一条：类别、谁、哪方面、内容、第几章起止（伏笔是第几章埋、计划第几章收、收了没有）、消息从哪来、只有作者知道；
  * 依据原文只看不改。各类别用不到的格子不显示，保存时也清掉。
  */
+/**
+ * 改一条伏笔时存下的状态：“已经收了”只改开关，不动状态。关掉是重新打开了，不留“放弃”；
+ * 打开时只有原本就是放弃的还是放弃，别的算收了（暂缓也不留）。
+ */
+internal fun ledgerEditPromiseState(initial: LedgerEntry, done: Boolean): PromiseState? =
+    if (done) initial.state.takeIf { it == PromiseState.DROPPED && initial.done }
+    else initial.state.takeUnless { it == PromiseState.DROPPED }
+
 @Composable
 private fun LedgerEntryDialog(
     initial: LedgerEntry,
@@ -707,7 +719,9 @@ private fun LedgerEntryDialog(
     var item by remember { mutableStateOf(initial.item) }
     var subject by remember { mutableStateOf(initial.subject) }
     var aspect by remember { mutableStateOf(initial.aspect) }
-    var text by remember { mutableStateOf(initial.text) }
+    // 旧账本写成“（误会）……”的知情：内容去掉前缀，误会记在下面的“哪一种”上。
+    var text by remember { mutableStateOf(initial.knowText) }
+    var stance by remember { mutableStateOf(initial.knowStance) }
     var from by remember { mutableStateOf(initial.from) }
     var until by remember { mutableStateOf(initial.until) }
     var payoff by remember { mutableStateOf(initial.payoff) }
@@ -731,13 +745,14 @@ private fun LedgerEntryDialog(
             // 作者改过、看过这一条：不再待复核。伏笔以外的类别不留伏笔的推进和状态。
             recheck = false,
             lastAdvanced = if (promise) initial.lastAdvanced else null,
-            state = if (promise) initial.state else null,
+            state = if (promise) ledgerEditPromiseState(initial, done) else null,
             from = from,
             until = if (ends) until else null,
             payoff = if (promise) payoff else null,
             done = promise && done,
             closed = if (promise && done) closed else null,
             via = if (kind == LedgerKind.KNOW) via.trim() else "",
+            stance = stance.takeIf { kind == LedgerKind.KNOW && it != KnowStance.KNOWS },
             secret = kind != LedgerKind.TIME && secret,
         )
     }
@@ -790,6 +805,7 @@ private fun LedgerEntryDialog(
                 if (done) ChapterStepperRow("第几章收的", closed, chapters = emptyList(), start = payoff ?: from ?: 1) { closed = it }
             }
             if (kind == LedgerKind.KNOW) {
+                SegmentedControl(KnowStance.entries.map { it to it.label }, stance) { stance = it }
                 GroupedTextField(value = via, onValueChange = { via = it }, label = "消息从哪来（偷听、谁告诉的……）", singleLine = true, modifier = Modifier.fillMaxWidth())
             }
             if (kind != LedgerKind.TIME) {

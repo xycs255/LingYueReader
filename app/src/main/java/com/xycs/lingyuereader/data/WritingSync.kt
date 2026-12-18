@@ -80,12 +80,14 @@ data class SyncItem(
     val holdMismatch: LedgerEntry? = null,
     /** 撤掉账本里这一条（[SyncGroup.RETRACT]）：这一章以前整理进去的，改稿后原句找不到了。默认不勾。 */
     val retracts: LedgerEntry? = null,
+    /** 误会解开：账本里这一条误会（[KnowStance.MISTAKEN]），这一章这个人弄清了真相，记到这一章止。 */
+    val corrects: LedgerEntry? = null,
 ) {
     /** 能写进去的（“正文写错了”的冲突只提示）。 */
     val writable: Boolean
         get() = when (place) {
             SyncPlace.NONE -> false
-            SyncPlace.LEDGER -> closes != null || advances != null || retracts != null || (entry != null && text.isNotBlank())
+            SyncPlace.LEDGER -> closes != null || advances != null || retracts != null || corrects != null || (entry != null && text.isNotBlank())
             else -> text.isNotBlank()
         }
 
@@ -155,10 +157,13 @@ object ChapterSyncs {
         val snap = StoryLedger.snapshot(entries, chapter - 1, volume, names)
         // 没有出场人物时 snapshot 不按人物筛：这里人物状态、知情都不给。
         val states = if (names.isEmpty()) emptyList() else snap.states.filter { it.subject in names }
-        val known = if (names.isEmpty()) emptyList() else snap.known
+        val knownAll = if (names.isEmpty()) emptyList() else snap.known
+        // 误会着的单独列、带编号：这一章弄清了真相的，AI 用编号指认（beliefs_corrected）。
+        val mistaken = knownAll.filter { it.knowStance == KnowStance.MISTAKEN }
+        val known = knownAll - mistaken.toSet()
         // 数值与持有：开着这一类时给出场人物的当前值，AI 写期初照它写。
         val holds = if (!holdings || names.isEmpty()) emptyList() else snap.holds
-        if (snap.open.isEmpty() && states.isEmpty() && known.isEmpty() && holds.isEmpty()) return SyncLedger("", emptyMap())
+        if (snap.open.isEmpty() && states.isEmpty() && known.isEmpty() && mistaken.isEmpty() && holds.isEmpty()) return SyncLedger("", emptyMap())
         val out = StringBuilder("【故事账本：到上一章（第 ${chapter - 1} 章）为止】\n")
         val codes = LinkedHashMap<String, LedgerEntry>()
         var skipped = 0
@@ -190,7 +195,13 @@ object ChapterSyncs {
         section("这一章出场人物此刻的状态：", states) { e -> e.subject + (if (e.aspect.isNotBlank()) "·" + e.aspect else "") + "：" + e.text + at(e) }
         section("出场人物现在的数值与持有（期初照这里写）：", holds) { e -> Holdings.line(e) }
         section("已有的知情：", known) { e ->
-            (if (e.subject.isNotBlank()) e.subject + "：" else "") + e.text + at(e) + (if (e.via.isNotBlank()) "，消息来自" + e.via else "")
+            (if (e.subject.isNotBlank()) e.subject + "：" else "") + e.knowStance.takeIf { it != KnowStance.KNOWS }?.let { "（${it.label}）" }.orEmpty() +
+                e.knowText + at(e) + (if (e.via.isNotBlank()) "，消息来自" + e.via else "")
+        }
+        // 误会列出了才给编号（B1、B2……），和伏笔的编号分开。
+        var beliefs = 0
+        section("人物现在误会着的（这一章弄清了真相的，用这里的编号写进 beliefs_corrected）：", mistaken, listed = { codes["B${++beliefs}"] = it }) { e ->
+            "B${beliefs + 1}：" + e.subject.ifBlank { "有人" } + "以为" + e.knowText.trimEnd('。') + "（其实不是）" + at(e)
         }
         if (skipped > 0) out.append("（账本太长，还有 $skipped 条没列出；没列出的伏笔不要收）\n")
         return SyncLedger(out.toString().trim(), codes)
@@ -328,7 +339,9 @@ object PackSync {
                 val n = clean(a.name)
                 n.isNotEmpty() && n == clean(b.name) && (a.kind == PackKind.CHARACTER) == (b.kind == PackKind.CHARACTER) && !supplement(a) && !supplement(b)
             }
-            SyncGroup.AWARENESS -> whoOf(a).let { it.isNotEmpty() && it == whoOf(b) } && similar(a.field("知道什么"), b.field("知道什么"))
+            SyncGroup.AWARENESS -> if (a.corrects != null || b.corrects != null) a.corrects?.id == b.corrects?.id
+                else whoOf(a).let { it.isNotEmpty() && it == whoOf(b) } && similar(a.field("知道什么"), b.field("知道什么")) &&
+                    a.entry?.knowStance == b.entry?.knowStance
             SyncGroup.STATE -> stateWho(a).let { it.isNotEmpty() && it == stateWho(b) } && a.entry?.aspect.orEmpty() == b.entry?.aspect.orEmpty() && sameState(a.text, b.text)
             SyncGroup.EVENT -> similar(a.text, b.text)
             SyncGroup.PROMISE -> when {
@@ -458,7 +471,8 @@ object PackSync {
      */
     internal class LedgerIndex(val ledger: List<LedgerEntry>, names: Collection<String> = emptyList()) {
         private val keyNames = names.filter { it.length >= 2 }.distinct()
-        private val norms: Array<String> = Array(ledger.size) { norm(ledger[it].text) }
+        // 知情按去掉旧账本“（误会）”“（隐瞒）”前缀的内容比（[LedgerEntry.knowText]）：旧版写的误会和现在记了 stance 的认成同一条。
+        private val norms: Array<String> = Array(ledger.size) { norm(ledger[it].knowText) }
         private val exact: Map<String, List<Int>> by lazy { ledger.indices.filter { norms[it].isNotEmpty() }.groupBy { norms[it] } }
         private val groups: Map<List<Any>, List<Int>> by lazy { ledger.indices.filter { norms[it].isNotEmpty() }.groupBy { signature(norms[it]) } }
 
@@ -511,7 +525,8 @@ object PackSync {
         return items.mapNotNull { item ->
             when (item.group) {
                 SyncGroup.NEW -> planNew(item, docs, people, characterText, allText)
-                SyncGroup.AWARENESS -> planAwareness(item, docs, index)
+                SyncGroup.AWARENESS -> if (item.corrects != null) item.takeIf { !inLedger(it, index) }?.copy(place = SyncPlace.LEDGER)
+                    else planAwareness(item, docs, index)
                 SyncGroup.CONFLICT -> planConflict(item, docs)
                 SyncGroup.STATE, SyncGroup.EVENT, SyncGroup.PROMISE, SyncGroup.TIME ->
                     item.takeIf { (it.entry != null || it.closes != null || it.advances != null) && !inLedger(it, index) }
@@ -614,13 +629,14 @@ object PackSync {
             via = item.field("消息从哪来"), quote = item.quote, chapterId = item.chapterId, origin = LedgerOrigin.SYNC,
         )
         val planned = item.copy(place = SyncPlace.LEDGER, text = what, entry = entry, docId = null, docTitle = LEDGER)
+        val stance = entry.knowStance
         val later = index.firstSimilar(what) {
-            it.kind == LedgerKind.KNOW && !it.secret && sameWho(it.subject, who) && !it.reached(item.chapter, item.volume)
+            it.kind == LedgerKind.KNOW && !it.secret && sameWho(it.subject, who) && !it.reached(item.chapter, item.volume) && it.knowStance == stance
         }
         if (later == null) {
             if (inLedger(planned, index)) return null
-            // 账本里记着这件事只有作者知道（导入时察觉表“真相”那一格）：这一章他知道了。
-            val secret = index.firstSimilar(what) {
+            // 账本里记着这件事只有作者知道（导入时察觉表“真相”那一格）：这一章他知道了。误会了不算知道。
+            val secret = if (stance == KnowStance.MISTAKEN) null else index.firstSimilar(what) {
                 it.kind == LedgerKind.KNOW && it.secret && (it.subject.isBlank() || sameWho(it.subject, who)) && it.validAt(item.chapter, item.volume)
             }
             if (secret != null) return planned.copy(title = "${who}从第${entry.from ?: item.chapter}章起知道了（这条原本只有作者知道）", reveals = secret)
@@ -656,6 +672,11 @@ object PackSync {
         item.closes?.let { c -> return ledger.firstOrNull { it.id == c.id }?.done ?: true }
         // 撤掉：账本里已经没有那一条，或者它整理以后又被改过（已经撤了、作者自己改过）：不再动它。
         item.retracts?.let { r -> return ledger.firstOrNull { it.id == r.id } != r }
+        // 误会解开：账本里没有那一条了，或者已经记到这一章或更早止。
+        item.corrects?.let { m ->
+            val now = ledger.firstOrNull { it.id == m.id } ?: return true
+            return now.until != null && now.until <= item.chapter
+        }
         // 推进：那一条已经记到这一章或更后面推进过了、已经收了，或者账本里没有那一条了。
         item.advances?.let { a ->
             val now = ledger.firstOrNull { it.id == a.id } ?: return true
@@ -663,7 +684,7 @@ object PackSync {
         }
         val e = item.entry ?: return true
         ledger.firstOrNull { it.id == e.id }?.let { return it.from == e.from && it.volume == e.volume }
-        val text = item.text.ifBlank { e.text }
+        val text = item.text.ifBlank { e.knowText }
         val n = item.chapter
         return when (e.kind) {
             LedgerKind.STATE -> {
@@ -672,7 +693,7 @@ object PackSync {
                 else same.filter { it.aspect == e.aspect }.maxWithOrNull(compareBy<LedgerEntry>({ it.from ?: -1 }, { it.updatedAt }))?.let { sameState(it.text, text) } == true
             }
             LedgerKind.EVENT -> index.anySame(text) { it.kind == LedgerKind.EVENT }
-            LedgerKind.KNOW -> index.anySame(text) { it.kind == LedgerKind.KNOW && !it.secret && sameWho(it.subject, e.subject) }
+            LedgerKind.KNOW -> index.anySame(text) { it.kind == LedgerKind.KNOW && !it.secret && sameWho(it.subject, e.subject) && it.knowStance == e.knowStance }
             LedgerKind.PROMISE -> index.anySame(text) { it.kind == LedgerKind.PROMISE }
             LedgerKind.TIME -> index.anySame(text) { it.kind == LedgerKind.TIME && it.from == e.from }
             // 数值与持有：同一人同一项这一章已经记过一样的期末。
@@ -703,12 +724,12 @@ object PackSync {
     private fun alike(item: SyncItem, index: LedgerIndex): LedgerEntry? {
         if (item.closes != null) return null
         val e = item.entry ?: return null
-        val text = item.text.ifBlank { e.text }
+        val text = item.text.ifBlank { e.knowText }
         return when (e.kind) {
             LedgerKind.STATE -> null
             LedgerKind.EVENT -> index.firstSimilar(text) { it.kind == LedgerKind.EVENT }
             LedgerKind.KNOW -> index.firstSimilar(text) {
-                it.kind == LedgerKind.KNOW && !it.secret && sameWho(it.subject, e.subject) && it.reached(item.chapter, item.volume)
+                it.kind == LedgerKind.KNOW && !it.secret && sameWho(it.subject, e.subject) && it.reached(item.chapter, item.volume) && it.knowStance == e.knowStance
             }
             LedgerKind.PROMISE -> index.firstSimilar(text) { it.kind == LedgerKind.PROMISE }
             LedgerKind.TIME -> index.firstSimilar(text) { it.kind == LedgerKind.TIME && it.from == e.from }
@@ -726,6 +747,12 @@ object PackSync {
         item.retracts?.let { r ->
             val now = ledger.firstOrNull { it.id == r.id } ?: return emptyList()
             return listOf(LedgerCommits.retract(now, item.chapter))
+        }
+        // 误会解开：那一条误会记到这一章止（从这一章起不再误会）。
+        item.corrects?.let { m ->
+            val now = ledger.firstOrNull { it.id == m.id } ?: return emptyList()
+            if (item.chapter <= 0 || (now.until != null && now.until <= item.chapter)) return emptyList()
+            return listOf(LedgerOp.Update(now.copy(until = item.chapter)))
         }
         item.closes?.let { return listOf(LedgerOp.Close(it.id, item.chapter.takeIf { n -> n > 0 }, item.quote, item.chapterId)) }
         item.advances?.let { return if (item.chapter > 0) listOf(LedgerOp.Advance(it.id, item.chapter, item.quote)) else emptyList() }

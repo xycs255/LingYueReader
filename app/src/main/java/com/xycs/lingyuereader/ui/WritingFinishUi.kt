@@ -34,6 +34,8 @@ import com.xycs.lingyuereader.data.CheckRules
 import com.xycs.lingyuereader.data.FinishOptions
 import com.xycs.lingyuereader.data.EditLearning
 import com.xycs.lingyuereader.data.LearnKind
+import com.xycs.lingyuereader.data.PromiseState
+import com.xycs.lingyuereader.data.VolumeForeshadowReview
 import com.xycs.lingyuereader.data.SyncItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -345,6 +347,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.finishConfirm(
                             expanded = item.key in open,
                             showChapter = false,
                             repeat = item.key in repeats,
+                            declined = item.key in session.declined,
                             // 写入中、已经写进去以后，勾选和改动在 WritingAi 里不再生效；这里照常显示勾选框，不标“待重整”。
                             selectable = true,
                             onToggle = { vm.writingAi.toggleFinishSync(item.key, item.key !in session.picked) },
@@ -354,6 +357,31 @@ private fun androidx.compose.foundation.lazy.LazyListScope.finishConfirm(
                             onPayoff = { vm.writingAi.editFinishSyncPayoff(item.key, it) },
                             onJump = { onJump(item) },
                         )
+                    }
+                }
+            }
+        }
+    }
+    // 写完一卷：还开着的伏笔逐条定一下，没定的不动；点“完成收尾”时一批记进账本。
+    run.volumeReview?.let { review ->
+        item(key = "volume") {
+            val c = LocalGroupedColors.current
+            val written = FinishWrite.FORESHADOW in run.wrote
+            GroupedSection(
+                header = "本卷伏笔盘点",
+                footer = "第 ${review.volume} 卷写完了，这几条伏笔还开着。没选的不动；选了的点“完成收尾”时一起记进故事账本" +
+                    "（历史版本里记作“${review.label}”，能换回）。放弃的列在账本伏笔的“已回收”下面。",
+            ) {
+                review.rows.forEach { e ->
+                    row {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(e.text, color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine)
+                            e.whenLabel.takeIf { it.isNotEmpty() }?.let { Text(it, color = c.secondary, fontSize = TypeScale.Caption) }
+                            SegmentedControl(
+                                listOf<Pair<PromiseState?, String>>(null to "不动") + VolumeForeshadowReview.CHOICES.map { it to it.label },
+                                review.picks[e.id],
+                            ) { to -> if (!busy && !written) vm.writingAi.pickFinishForeshadow(e.id, to) }
+                        }
                     }
                 }
             }

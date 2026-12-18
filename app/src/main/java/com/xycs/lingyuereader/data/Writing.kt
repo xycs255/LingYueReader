@@ -251,6 +251,11 @@ data class WorkAssist(
      * 点“按必改意见修订”“按这条修订”才改。只在打开时写进存盘。
      */
     val autoRevise: Boolean = false,
+    /**
+     * 伏笔隔多少章没推进算冷了：线索体检标“冷了”、拟细纲挑旧伏笔都按这个数（[STALE_FORESHADOWS] 里挑）。
+     * 长篇伏笔埋二三十章很正常，默认 30。只在改过时写进存盘。
+     */
+    val staleForeshadow: Int = Foreshadows.STALE,
 ) {
     /** 挑文风范例用的设置。 */
     val sampleOptions: SampleOptions get() = SampleOptions(sampleLimit, sampleSkip.toSet(), sampleShift)
@@ -292,6 +297,8 @@ data class WorkAssist(
         val SUGGESTABLE = com.xycs.lingyuereader.ai.SuggestKind.entries.filter { it.realtime }.map { it.name }.toSet()
         val SUGGEST_GAPS = listOf(10, 20, 40, 60, 120)
         val SUGGEST_CAPS = listOf(50, 100, 200, 500, 0)
+        /** 伏笔多少章没动算冷了，可选的几档。 */
+        val STALE_FORESHADOWS = listOf(10, 20, 30, 50, 80)
         /** 写正文的温度可选的几档（空是服务商默认）。DeepSeek 建议创作类用 1.5 左右。 */
         val TEMPERATURES: List<Float?> = listOf(null, 0.7f, 0.9f, 1.0f, 1.1f)
 
@@ -404,6 +411,7 @@ class WorkStore(
         "draft" -> draftFile(workId, id)
         "ledger" -> File(dir(workId), LEDGER)
         "commits" -> File(dir(workId), LEDGER_COMMITS)
+        "pending" -> File(dir(workId), SYNC_PENDING)
         else -> error("写作保存日志的组件类型无效")
     }
 
@@ -769,6 +777,8 @@ class WorkStore(
         // 这章的“已整理”标记和整理记录也去掉；清不掉也不挡删章。
         runCatching { if (chapterId in assist(workId).synced) updateAssist(workId) { it.copy(synced = it.synced - chapterId) } }
         runCatching { ledgerCommits(workId).let { all -> if (all.any { it.chapterId == chapterId }) saveCommits(workId, all.filter { it.chapterId != chapterId }) } }
+        // 这章还没写进去的整理结果、上次没要的也去掉；清不掉也不挡删章（恢复时按正文指纹认，对不上不恢复）。
+        runCatching { updateSyncPending(workId) { it.without(listOf(chapterId), declinedToo = true) } }
         return work
     }
 
@@ -977,6 +987,43 @@ class WorkStore(
             check(DurableFiles.keptDamaged(file, file.readBytes())) { "账本的整理记录损坏，且无法保存原件" }
             emptyList()
         }
+    }
+
+    private fun syncPendingFile(workId: String) = File(dir(workId), SYNC_PENDING)
+
+    /**
+     * 还没写进去的整理结果、各章上次没要的（[SyncPendingState]）；还没有是空的。读不出时另存坏文件、当作空的（只是要再整理一次）。
+     * 只存在本机：不进备份，从备份恢复时清掉（恢复后的正文、账本和它对不上）。
+     */
+    @Synchronized
+    fun syncPending(workId: String): SyncPendingState {
+        val file = syncPendingFile(workId)
+        if (!file.isFile) return SyncPendingState()
+        return try {
+            SyncPendings.parse(file.readText())
+        } catch (e: Exception) {
+            check(DurableFiles.keptDamaged(file, file.readBytes())) { "暂存的整理结果损坏，且无法保存原件" }
+            SyncPendingState()
+        }
+    }
+
+    /** 改暂存的整理结果：读改写在同一把锁里（先本对象再 [processLock]，和别的写一样），和账本一样走写作保存日志。没变就不写。返回改后的。 */
+    fun updateSyncPending(workId: String, transform: (SyncPendingState) -> SyncPendingState): SyncPendingState = withProcessLock {
+        require(File(dir(workId), WORK).isFile) { "作品不在了" }
+        val old = syncPending(workId)
+        val next = transform(old)
+        if (next == old) return@withProcessLock old
+        val file = syncPendingFile(workId)
+        if (next.isEmpty) {
+            if (file.exists()) check(file.delete()) { "无法清理暂存的整理结果" }
+            return@withProcessLock next
+        }
+        val bytes = SyncPendings.toJson(next).toString().toByteArray()
+        beginSave(workId, "pending", workId, bytes)
+        check(DurableFiles.write(file, bytes)) { "无法暂存整理结果" }
+        // 不改作品信息的修改时间：这只是本机的暂存，不该让本机的作品看起来比备份新。
+        completeSave(workId)
+        next
     }
 
     /** 存整理记录（只留最近 [LedgerCommits.KEEP] 笔），和账本一样走写作保存日志。 */
@@ -2511,6 +2558,9 @@ class WorkStore(
             else runCatching { LedgerCommits.parse(f.readText()).filter { incoming.chapter(it.chapterId) != null } }.getOrNull()
         }
         commits?.let { check(DurableFiles.write(commitsTarget, LedgerCommits.toJson(it).toString().toByteArray())) { "无法暂存账本的整理记录" } }
+        // 还没写进去的整理结果只在本机：恢复以后正文、账本换了，它对不上，清掉（不进备份，也不从备份来）。
+        val pendingTarget = File(destination, SYNC_PENDING)
+        check(!pendingTarget.exists() || pendingTarget.delete()) { "无法清理暂存的整理结果" }
         plan.pack?.let { docs ->
             val folder = File(destination, PACK)
             check(!folder.exists() || folder.deleteRecursively()) { "无法暂存设定包" }
@@ -2662,6 +2712,7 @@ class WorkStore(
         private const val LEDGER_HISTORY = "ledger-history"
         /** 各章整理进账本的记录（能撤回，见 [LedgerCommit]）。 */
         private const val LEDGER_COMMITS = "ledger-commits.json"
+        private const val SYNC_PENDING = "sync-pending.json"
         /** 账本留几个历史版本。 */
         private const val LEDGER_KEEP = 30
         private const val PACK = "pack"
@@ -2759,6 +2810,7 @@ class WorkStore(
             .put("learned", JSONArray(learned))
             .put("holdings", holdings).put("planOptions", planOptions)
             .apply { if (autoRevise) put("autoRevise", true) }
+            .apply { if (staleForeshadow != Foreshadows.STALE) put("staleForeshadow", staleForeshadow) }
             .put("draftIntents", JSONObject().apply { draftIntents.forEach { (id, intent) ->
                 put(id, JSONObject().put("instruction", intent.instruction).put("targetLength", intent.targetLength).apply {
                     intent.workflowChoice?.let { put("workflowChoice", it) }
@@ -2857,6 +2909,8 @@ class WorkStore(
                 planOptions = optBoolean("planOptions", false),
                 // 旧数据没有这一项：审读后不自动修订。
                 autoRevise = optBoolean("autoRevise", false),
+                // 旧数据没有这一项：伏笔 30 章没推进算冷了。坏数据（不是正数）也按默认。
+                staleForeshadow = optInt("staleForeshadow", Foreshadows.STALE).takeIf { it > 0 } ?: Foreshadows.STALE,
             )
         }
 

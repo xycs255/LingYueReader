@@ -227,6 +227,17 @@ object StoryDigests {
         )
     }
 
+    /**
+     * 收尾 [chapterId] 时这一卷算不算写完了（收尾里的“本卷伏笔盘点”用）：它是这一卷的最后一章，这一卷至少 [VOLUME_MIN] 章，
+     * 别的章都定稿了（这一章收尾就定稿）。和卷摘要“写完一卷时汇总”一个意思，只是不看摘要：没勾写摘要的也要盘点。
+     * 不是卷末的、卷太短的为空。
+     */
+    fun volumeEnd(work: Work, chapterId: String): Volume? {
+        val volume = work.volumes.firstOrNull { v -> v.chapters.any { it.id == chapterId } } ?: return null
+        if (volume.chapters.last().id != chapterId || volume.chapters.size < VOLUME_MIN) return null
+        return volume.takeIf { v -> v.chapters.all { it.id == chapterId || it.status == ChapterStatus.FINAL } }
+    }
+
     /** 章摘要合起来超过 [INPUT_CHARS] 字时只留最近的几章。 */
     private fun capped(list: List<Pair<String, String>>): List<Pair<String, String>> {
         var total = 0

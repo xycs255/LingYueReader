@@ -53,7 +53,10 @@ object StoryPulse {
      */
     const val COLD_THREAD = 10
 
-    /** 伏笔隔多少章没动算“冷了”：长篇伏笔埋二三十章很正常，三十章还没任何动静再提（借 InkOS“停滞”的思路，取得宽）。 */
+    /**
+     * 伏笔隔多少章没动算“冷了”（默认）：长篇伏笔埋二三十章很正常，三十章还没任何动静再提（借 InkOS“停滞”的思路，取得宽）。
+     * 作品里可以改（[WorkAssist.staleForeshadow]）。
+     */
     const val COLD_FORESHADOW = 30
 
     /** 主要人物隔多少章没有新状态、新变化算“冷了”。 */
@@ -82,8 +85,9 @@ object StoryPulse {
 
     /**
      * 算体检表：[chapters] 按目录先后、到现在写到的这一章为止；[ledger] 是故事账本。冷了、原地踏步的排前面，隔得久的在前。
+     * [coldForeshadow] 是伏笔隔多少章没动算冷了（作品设的 [WorkAssist.staleForeshadow]）。
      */
-    fun check(chapters: List<PulseChapter>, ledger: List<LedgerEntry>): List<PulseRow> {
+    fun check(chapters: List<PulseChapter>, ledger: List<LedgerEntry>, coldForeshadow: Int = COLD_FORESHADOW): List<PulseRow> {
         if (chapters.isEmpty()) return emptyList()
         val now = chapters.lastIndex
         val atNo = chapters.withIndex().associate { it.value.number to it.index }
@@ -135,12 +139,12 @@ object StoryPulse {
             val deferred = paused || lastMove != null && lastMove.second.action == MoveAction.DEFER && (last == null || lastMove.first >= last)
             val state = when {
                 deferred -> PulseState.DEFERRED
-                idle >= COLD_FORESHADOW -> PulseState.COLD
+                idle >= coldForeshadow -> PulseState.COLD
                 else -> PulseState.OK
             }
             val note = when (state) {
                 PulseState.DEFERRED -> if (paused) "账本里标了暂缓，不催" else "第 ${chapters[lastMove!!.first].number} 章的伏笔动作写了暂缓，不催"
-                PulseState.COLD -> "已经 $idle 章没动（超过 $COLD_FORESHADOW 章算冷了）"
+                PulseState.COLD -> "已经 $idle 章没动（超过 $coldForeshadow 章算冷了）"
                 else -> ""
             }
             rows += PulseRow(PulseKind.FORESHADOW, name, state, last?.let { chapters[it].number }, last?.let { chapters[it].title }.orEmpty(), idle, note)

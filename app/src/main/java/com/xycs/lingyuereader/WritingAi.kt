@@ -39,6 +39,15 @@ import com.xycs.lingyuereader.data.VolumeDigest
 import com.xycs.lingyuereader.data.ChapterReview
 import com.xycs.lingyuereader.data.ChapterStatus
 import com.xycs.lingyuereader.data.Foreshadows
+import com.xycs.lingyuereader.data.PromiseState
+import com.xycs.lingyuereader.data.VolumeForeshadowReview
+import com.xycs.lingyuereader.data.applyVolumeReview
+import com.xycs.lingyuereader.data.PendingSync
+import com.xycs.lingyuereader.data.SyncDeclined
+import com.xycs.lingyuereader.data.SyncPendingState
+import com.xycs.lingyuereader.data.forgetSyncPending
+import com.xycs.lingyuereader.data.keepSyncPending
+import com.xycs.lingyuereader.data.restorableSyncPending
 import com.xycs.lingyuereader.data.ToneIssue
 import com.xycs.lingyuereader.data.volumeNumber
 import com.xycs.lingyuereader.data.beats
@@ -128,6 +137,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -2025,7 +2035,8 @@ class WritingAi(
             val card = store.card(work.id, c.id)
             work.chapterNo(c.id, card)?.let { it to card.moves }
         }
-        Foreshadows.stale(ledger, number, Foreshadows.cardAdvances(cards, before = number), work.volumeNumber(chapterId)).map(Foreshadows::planLine)
+        Foreshadows.stale(ledger, number, Foreshadows.cardAdvances(cards, before = number), work.volumeNumber(chapterId),
+            after = (_assists.value[work.id] ?: store.assist(work.id)).staleForeshadow).map(Foreshadows::planLine)
     }.getOrDefault(emptyList())
 
     /**
@@ -3790,6 +3801,52 @@ class WritingAi(
     val sync: StateFlow<SyncSession?> = _sync.asStateFlow()
     private var syncJob: Job? = null
 
+    /** 暂存整理结果（sync-pending.json）的队列：一次只写一份，和别的写盘分开。 */
+    private val pendingDisk = Dispatchers.IO.limitedParallelism(1)
+    /** 还没落盘的暂存（整理页一份、收尾一份）：连着改几下只存最后那一次。 */
+    private val pendingJobs = HashMap<String, Job>()
+
+    /**
+     * 把还没写进去的整理结果存下来（[WorkStore.keepSyncPending]）：进程被杀以后回到整理页、收尾确认页还在，不用再花一次钱。
+     * [slot] 分开整理页和收尾的两份；连着勾、改几下，隔 [PENDING_DELAY_MS] 毫秒只存最后那一次。存不下只是到时候要重新整理，不报错。
+     */
+    private fun keepPending(slot: String, session: SyncSession?) {
+        val s = session ?: return
+        val list = s.pending(System.currentTimeMillis()).ifEmpty { return }
+        pendingJobs.remove(slot)?.cancel()
+        pendingJobs[slot] = scope.launch(pendingDisk) {
+            delay(PENDING_DELAY_MS)
+            runCatching { store.keepSyncPending(s.workId, list) }
+        }
+    }
+
+    /** 写进去之前：还没落盘的暂存先停下、等它写完，免得写进去以后又把这几章存回去。 */
+    private suspend fun settlePending() {
+        val jobs = pendingJobs.values.toList()
+        pendingJobs.clear()
+        jobs.forEach { it.cancelAndJoin() }
+    }
+
+    /** 这一章上次整理（正文没改过）时作者没要的条目（[SyncPendingState.declinedOf]）；读不出当没有。 */
+    private suspend fun declinedOf(workId: String, result: ChapterSyncResult): Set<String> =
+        if (result.error != null) emptySet()
+        else withContext(pendingDisk) { runCatching { store.syncPending(workId).declinedOf(result.chapterId, result.hash) }.getOrDefault(emptySet()) }
+
+    /**
+     * 打开整理页：内存里没有整理结果（进程被杀过）时，把暂存的、正文没改过的各章恢复回来（连同勾选和改动）。
+     * 内存里已经有（正在整理、刚整理完）的不动。
+     */
+    fun restoreSync(workId: String) {
+        if (_sync.value != null || syncJob?.isActive == true) return
+        scope.launch {
+            val (list, declined) = withContext(pendingDisk) {
+                runCatching { store.restorableSyncPending(workId) }.getOrDefault(emptyList<PendingSync>() to emptySet())
+            }
+            if (list.isEmpty()) return@launch
+            _sync.update { s -> s ?: SyncSession.restored(workId, list, declined) }
+        }
+    }
+
     /**
      * 整理一章：读这一章（[text] 是编辑框里现在的正文），带上设定包，一次请求，最多查两轮。
      * 太长的章（超过 [WritePrompts.CHAPTER_CHARS] 字）在段落处分几段，每段一次请求（带上前一段的末尾），合起来去重；
@@ -3894,7 +3951,9 @@ class WritingAi(
             } catch (e: Exception) {
                 ChapterSyncResult(chapterId, title, 0, ChapterSyncs.hash(body), error = e.message ?: "请求失败", sourceDigest = ChapterSyncs.digest(body))
             }
-            _sync.update { s -> s?.takeIf { it.workId == workId }?.with(result)?.let { it.copy(running = null, done = it.results.size, total = it.results.size) } ?: s }
+            val declined = declinedOf(workId, result)
+            _sync.update { s -> s?.takeIf { it.workId == workId }?.with(result, declined)?.let { it.copy(running = null, done = it.results.size, total = it.results.size) } ?: s }
+            keepPending(PENDING_SYNC, _sync.value)
         }
     }
 
@@ -3929,7 +3988,9 @@ class WritingAi(
                         failed++
                         ChapterSyncResult(c.id, c.title, 0, ChapterSyncs.hash(text), error = e.message ?: "请求失败", sourceDigest = ChapterSyncs.digest(text))
                     }
-                    _sync.update { it?.with(result) }
+                    val declined = declinedOf(workId, result)
+                    _sync.update { it?.with(result, declined) }
+                    keepPending(PENDING_SYNC, _sync.value)
                     if (failed >= 3) throw IllegalStateException(result.error)
                 }
                 val s = _sync.value
@@ -3950,31 +4011,40 @@ class WritingAi(
         _sync.update { s -> s?.copy(running = null) }
     }
 
-    /** 不要这次的结果了。 */
+    /** 不要这次的结果了：暂存的也去掉（上次没要的照旧记着）。 */
     fun clearSync() {
         syncJob?.cancel()
+        val dropped = _sync.value
         _sync.value = null
+        pendingJobs.remove(PENDING_SYNC)?.cancel()
+        if (dropped != null && dropped.results.isNotEmpty()) scope.launch(pendingDisk) {
+            runCatching { store.forgetSyncPending(dropped.workId, dropped.results.map { it.chapterId }) }
+        }
     }
 
     /** 勾上、取消一条。 */
     fun toggleSync(key: String, on: Boolean) {
         if (on && _sync.value?.results?.any { result -> result.error != null && result.items.any { it.key == key } } == true) return
         _sync.update { s -> s?.copy(picked = if (on) s.picked + key else s.picked - key) }
+        keepPending(PENDING_SYNC, _sync.value?.takeIf { it.running == null })
     }
 
     /** 改一条要写进去的文字。 */
     fun editSync(key: String, text: String) {
         _sync.update { s -> s?.copy(edits = s.edits + (key to text)) }
+        keepPending(PENDING_SYNC, _sync.value?.takeIf { it.running == null })
     }
 
     /** 改一条人物状态是哪一方面。 */
     fun editSyncAspect(key: String, aspect: String) {
         _sync.update { s -> s?.copy(aspects = s.aspects + (key to aspect)) }
+        keepPending(PENDING_SYNC, _sync.value?.takeIf { it.running == null })
     }
 
     /** 改一条新伏笔计划第几章收（空着是没定）。 */
     fun editSyncPayoff(key: String, payoff: Int?) {
         _sync.update { s -> s?.copy(payoffs = s.payoffs + (key to payoff)) }
+        keepPending(PENDING_SYNC, _sync.value?.takeIf { it.running == null })
     }
 
     /**
@@ -4022,6 +4092,12 @@ class WritingAi(
         val marks = currentResults.associate { it.chapterId to SyncMark(it.hash, now) }
         val staleCount = successful.size - currentResults.size
         updateAssist(workId) { it.copy(synced = it.synced + marks) }
+        // 写进去了：暂存的这几章去掉；记为已整理的各章记下这次没要的条目（正文没改又整理一次时默认不勾）。存不下不拦写入。
+        settlePending()
+        val declined = currentResults.associate { r ->
+            r.chapterId to SyncDeclined(r.hash, r.items.filter { it.writable && it.key !in session.picked }.map { it.key }.toSet())
+        }
+        withContext(pendingDisk) { runCatching { store.forgetSyncPending(workId, session.results.map { it.chapterId }, declined) } }
         val summary = if (counts.isEmpty()) "没有写进设定包，${marks.size} 章记为已整理"
             else "写进了 ${counts.values.sum()} 条：" + counts.entries.joinToString("、") { (k, n) ->
                 if (k == PackSync.LEDGER) "$k $n 条" else "《$k》$n 条"
@@ -4307,14 +4383,22 @@ class WritingAi(
                     summary = if (needSummary) StepState.RUNNING else it.summary, summaryError = if (needSummary) null else it.summaryError,
                 )
             }
-            val text = withContext(Dispatchers.IO) { store.text(workId, chapterId) }
             try {
-                val result = syncOne(workId, chapterId, text, summary = needSummary)
+                // 上次整理好、还没写进去的（进程被杀过）：正文没改过就接着用，不再花一次钱。
+                val (saved, savedDeclined) = withContext(pendingDisk) {
+                    runCatching { store.restorableSyncPending(workId, chapterId) }.getOrDefault(emptyList<PendingSync>() to emptySet())
+                }
+                val restored = saved.singleOrNull()?.takeIf { !needSummary || it.result.summary.isNotBlank() }
+                val text = if (restored == null) withContext(Dispatchers.IO) { store.text(workId, chapterId) } else ""
+                val result = restored?.result ?: syncOne(workId, chapterId, text, summary = needSummary)
                 summaryText = result.summary.takeIf { it.isNotBlank() }
+                val session = restored?.let { SyncSession.restored(workId, listOf(it), savedDeclined) }
+                    ?: SyncSession(workId, total = 1, done = 1).with(result, declinedOf(workId, result))
                 updateFinish(workId, chapterId) {
                     if (result.error != null) it.copy(sync = StepState.FAILED, syncError = result.error)
-                    else it.copy(sync = StepState.DONE, session = SyncSession(workId, total = 1, done = 1).with(result))
+                    else it.copy(sync = StepState.DONE, session = session)
                 }
+                if (result.error == null) keepPending(PENDING_FINISH, session)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -4351,7 +4435,28 @@ class WritingAi(
         // 旧摘要标了过期（定稿后又改过，见 [com.xycs.lingyuereader.data.FinalCascade]）：默认用新的，作者还能选留旧的。
         val card = if (o.summary) withContext(Dispatchers.IO) { runCatching { store.card(workId, chapterId) }.getOrNull() } else null
         val old = card?.summary.orEmpty()
-        updateFinish(workId, chapterId) { it.copy(stage = FinishStage.CONFIRM, oldSummary = old, keepOld = old.isNotBlank() && card?.summaryStale != true) }
+        // 写完一卷：还开着的伏笔在确认页上逐条盘点（重试时留着上次选的）。读不出账本就不盘点，不拦收尾。
+        val review = now.volumeReview ?: withContext(Dispatchers.IO) { runCatching { volumeReviewFor(workId, chapterId) }.getOrNull() }
+        updateFinish(workId, chapterId) {
+            it.copy(stage = FinishStage.CONFIRM, oldSummary = old, keepOld = old.isNotBlank() && card?.summaryStale != true, volumeReview = review)
+        }
+    }
+
+    /** 收尾 [chapterId] 时这一卷写完了（[StoryDigests.volumeEnd]）：到这一章还开着的伏笔，没有就是空的。 */
+    private fun volumeReviewFor(workId: String, chapterId: String): VolumeForeshadowReview? {
+        val work = store.get(workId) ?: return null
+        val volume = StoryDigests.volumeEnd(work, chapterId) ?: return null
+        val number = store.chapterNo(work, chapterId) ?: return null
+        val volumeNo = work.volumeNumber(chapterId)
+        val rows = Foreshadows.volumeOpen(store.ledger(workId), number, volumeNo).ifEmpty { return null }
+        return VolumeForeshadowReview(volumeNo, volume.title, number, rows)
+    }
+
+    /** 确认页上本卷伏笔盘点里定一条（[to] 为空是不动）；写进去以后不能再改。 */
+    fun pickFinishForeshadow(id: String, to: PromiseState?) = _finish.update { r ->
+        val review = r?.volumeReview
+        if (r != null && review != null && r.stage == FinishStage.CONFIRM && FinishWrite.FORESHADOW !in r.wrote && review.rows.any { it.id == id })
+            r.copy(volumeReview = review.copy(picks = if (to == null) review.picks - id else review.picks + (id to to))) else r
     }
 
     /**
@@ -4517,9 +4622,12 @@ class WritingAi(
     fun keepOldSummary(keep: Boolean) = _finish.update { r -> r?.takeIf { it.stage == FinishStage.CONFIRM }?.copy(keepOld = keep) ?: r }
 
     /** 确认页上改整理结果（勾选、改文字、改方面、改计划收章），和整理页一样的几样；已经写进去了就不能再改。 */
-    private fun editFinishSync(transform: (SyncSession) -> SyncSession) = _finish.update { r ->
-        val s = r?.session
-        if (r != null && s != null && r.stage == FinishStage.CONFIRM && FinishWrite.SYNC !in r.wrote) r.copy(session = transform(s)) else r
+    private fun editFinishSync(transform: (SyncSession) -> SyncSession) {
+        _finish.update { r ->
+            val s = r?.session
+            if (r != null && s != null && r.stage == FinishStage.CONFIRM && FinishWrite.SYNC !in r.wrote) r.copy(session = transform(s)) else r
+        }
+        keepPending(PENDING_FINISH, _finish.value?.takeIf { it.stage == FinishStage.CONFIRM && FinishWrite.SYNC !in it.wrote }?.session)
     }
 
     fun toggleFinishSync(key: String, on: Boolean) = editFinishSync { s ->
@@ -4548,9 +4656,18 @@ class WritingAi(
                 if (step in run.wrote) continue
                 // 没勾“从这章的改稿里学”：这一步不算做过。
                 if (step == FinishWrite.LEARN && !run.options.learn) continue
+                // 不是卷末（没有本卷伏笔盘点）：这一步也不算做过。
+                if (step == FinishWrite.FORESHADOW && run.volumeReview == null) continue
                 try {
                     when (step) {
                         FinishWrite.SYNC -> run.session?.takeIf { run.options.sync }?.let { notes += commitSync(workId, it) }
+                        FinishWrite.FORESHADOW -> run.volumeReview?.takeIf { it.picks.isNotEmpty() }?.let { review ->
+                            val n = withContext(Dispatchers.IO) { store.applyVolumeReview(workId, review) }
+                            if (n > 0) {
+                                ledgerChanged(workId)
+                                notes += "本卷伏笔盘点记进账本 $n 条"
+                            }
+                        }
                         FinishWrite.SUMMARY -> if (run.options.summary && !run.keepOld && run.draft.isNotBlank()) {
                             val text = run.draft.trim()
                             withContext(Dispatchers.IO) {
@@ -4600,6 +4717,11 @@ class WritingAi(
     }
 
     companion object {
+        /** 暂存整理结果：连着勾、改几下，隔这么久只存最后那一次。 */
+        const val PENDING_DELAY_MS = 400L
+        private const val PENDING_SYNC = "sync"
+        private const val PENDING_FINISH = "finish"
+
         /** 收尾进行中“整理前情”这一步的说明：前情要等确认、定稿以后用最终的摘要整理。 */
         const val DIGEST_LATER = "确认、定稿以后用最终的摘要整理"
 
@@ -4803,6 +4925,7 @@ data class ChapterSyncResult(
 /**
  * 一次整理（一章，或批量的几章）：[running] 是正在整理的章名（整理完是 null）；
  * [picked] 是勾上的提议（按 [SyncItem.key]），[edits] 是作者改过的文字，[aspects] 是改过的人物状态方面，[payoffs] 是改过的新伏笔计划第几章收。
+ * [declined] 是上次整理这一章（正文没改过）时作者没要的：默认不勾，标“上次没要”。
  */
 data class SyncSession(
     val workId: String,
@@ -4815,8 +4938,15 @@ data class SyncSession(
     val edits: Map<String, String> = emptyMap(),
     val aspects: Map<String, String> = emptyMap(),
     val payoffs: Map<String, Int?> = emptyMap(),
+    val declined: Set<String> = emptySet(),
 ) {
     val items: List<SyncItem> get() = results.flatMap { it.items }
+
+    /** 存起来的样子（[PendingSync]）：没出错、有原文指纹的各章，连同这一章条目上的勾选和改动。 */
+    fun pending(at: Long): List<PendingSync> = results.filter { it.error == null && it.sourceDigest.matches(Regex("[0-9a-f]{64}")) }.map { r ->
+        val keys = r.items.map { it.key }.toSet()
+        PendingSync(r, picked.intersect(keys), edits.filterKeys { it in keys }, aspects.filterKeys { it in keys }, payoffs.filterKeys { it in keys }, at)
+    }
 
     /** 一条按作者改过的样子：文字、人物状态的方面、新伏笔计划第几章收。 */
     fun edited(item: SyncItem): SyncItem {
@@ -4850,14 +4980,27 @@ data class SyncSession(
      * 加上一章的结果（同一章再整理一次的换掉原来的）：默认勾上新设定和记进账本的，前面章已有的不勾；
      * 并进来的是更前面的章时，后面章因此变成重复的几条也取消勾选。
      */
-    fun with(r: ChapterSyncResult): SyncSession {
-        val next = copy(results = results.filterNot { it.chapterId == r.chapterId } + r)
+    fun with(r: ChapterSyncResult, declined: Set<String> = emptySet()): SyncSession {
+        val next = copy(results = results.filterNot { it.chapterId == r.chapterId } + r,
+            declined = this.declined.filterNot { it.startsWith(r.chapterId + "|") }.toSet() + declined)
         val repeats = next.repeats
         val writableKeys = next.results.filter { it.error == null }.flatMap { result -> result.items.map { it.key } }.toSet()
         // 后补了中间一章后，原先判重的状态也可能变成了真正的新变化，恢复默认勾选。
         val restored = this.repeats - repeats
-        val defaults = next.items.filter { it.key in writableKeys && it.defaultOn && it.key !in repeats && (it.key in restored || it.chapterId == r.chapterId) }.map { it.key }
+        val defaults = next.items.filter {
+            it.key in writableKeys && it.defaultOn && it.key !in repeats && it.key !in next.declined && (it.key in restored || it.chapterId == r.chapterId)
+        }.map { it.key }
         return next.copy(picked = picked.intersect(writableKeys) - (repeats - this.repeats) + defaults)
+    }
+
+    companion object {
+        /** 从暂存恢复（[WorkStore.restorableSyncPending]）：各章的结果连同当时的勾选和改动。 */
+        fun restored(workId: String, list: List<PendingSync>, declined: Set<String> = emptySet()): SyncSession = SyncSession(
+            workId, results = list.map { it.result }, done = list.size, total = list.size, batch = list.size > 1,
+            picked = list.flatMap { it.picked }.toSet(), edits = list.fold(emptyMap()) { m, p -> m + p.edits },
+            aspects = list.fold(emptyMap()) { m, p -> m + p.aspects }, payoffs = list.fold(emptyMap()) { m, p -> m + p.payoffs },
+            declined = declined,
+        )
     }
 }
 

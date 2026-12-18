@@ -3,6 +3,7 @@ package com.xycs.lingyuereader
 import com.xycs.lingyuereader.data.FinishOptions
 import com.xycs.lingyuereader.data.LearnCandidate
 import com.xycs.lingyuereader.data.SyncGroup
+import com.xycs.lingyuereader.data.VolumeForeshadowReview
 
 /**
  * “这章写完了”收尾到哪一步了：
@@ -15,7 +16,12 @@ enum class FinishStage { SETUP, RUNNING, REVIEW_FOUND, AI_FAILED, CONFIRM, APPLY
 enum class StepState(val label: String) { WAITING("等着"), RUNNING("在做"), DONE("好了"), FAILED("出错"), SKIPPED("不做") }
 
 /** 点“完成收尾”后依次写的几样；写成了的记在 [FinishRun.wrote] 里，重试时跳过，不重复写。 */
-enum class FinishWrite(val label: String) { SYNC("写入整理条目"), SUMMARY("把摘要写进细纲卡"), LEARN("记下学到的"), FINAL("定稿") }
+enum class FinishWrite(val label: String) {
+    SYNC("写入整理条目"),
+    /** 写完一卷时的本卷伏笔盘点（作者定了的才写）。排在整理后面：这一章整理时刚收了的，盘点里就跳过。 */
+    FORESHADOW("记下本卷伏笔盘点"),
+    SUMMARY("把摘要写进细纲卡"), LEARN("记下学到的"), FINAL("定稿"),
+}
 
 /**
  * 一章的收尾（存在 [WritingAi] 里：中途离开页面再回来还在；进程被杀就从头来）。
@@ -62,6 +68,8 @@ data class FinishRun(
     val digest: StepState = StepState.WAITING,
     val digestError: String? = null,
     val digestNote: String? = null,
+    /** 这一章是一卷的最后一章、这一卷写完了：还开着的伏笔逐条盘点（[com.xycs.lingyuereader.data.StoryDigests.volumeEnd]）；不是卷末、没有开着的伏笔为空。 */
+    val volumeReview: VolumeForeshadowReview? = null,
 ) {
     /**
      * 这一章的收尾手上有东西：在跑、在写入、审出问题等着选、没成等着重试、等着确认。这时换一章收尾会把它丢掉

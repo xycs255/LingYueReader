@@ -35,7 +35,11 @@ object LedgerExport {
         // 只有作者知道的写在“真相”那一格：察觉表把这类格子当视角人物不知道的。
         table(
             "四、知情", listOf("人物", "知道什么", "从第几章起", "消息从哪来", "真相（只有作者知道）"),
-            sorted(LedgerKind.KNOW).map { listOf(it.subject, if (it.secret) "" else it.text, since(it), it.via, if (it.secret) it.text else "") },
+            // 误会、隐瞒照旧写成内容前面的“（误会）”“（隐瞒）”：察觉表里没有单独一列。
+            sorted(LedgerKind.KNOW).map { e ->
+                val what = e.knowStance.takeIf { it != KnowStance.KNOWS }?.let { "（${it.label}）" }.orEmpty() + e.knowText
+                listOf(e.subject, if (e.secret) "" else what, since(e), e.via, if (e.secret) what else "")
+            },
         )
         table(
             "五、伏笔", listOf("伏笔", "第几章埋", "计划第几章收", "状态"),
@@ -44,7 +48,7 @@ object LedgerExport {
                     e.text + author(e),
                     if (e.from != null) ch(e.from) else e.volume?.let { "第${it}卷" }.orEmpty(),
                     ch(e.payoff),
-                    if (e.done) "已回收" + (e.closed?.let { "（第${it}章）" } ?: "") else "",
+                    if (e.done) (if (e.state == PromiseState.DROPPED) "放弃" else "已回收") + (e.closed?.let { "（第${it}章）" } ?: "") else "",
                 )
             },
         )
