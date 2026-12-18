@@ -84,7 +84,7 @@ class ProjectDraftFlowTest {
     @Volatile private var createEntered = CountDownLatch(1)
     @Volatile private var releaseFirstToken = CountDownLatch(1)
 
-    private enum class ReviewMode { ISSUE_THEN_PASS, PASS, MALFORMED, ISSUE_THEN_MALFORMED }
+    private enum class ReviewMode { ISSUE_THEN_PASS, PASS, MALFORMED, ISSUE_THEN_MALFORMED, ISSUE }
     /** [temperature] 是请求体里的温度（没有为空）。 */
     private data class Request(val phase: String, val system: String, val user: String, val temperature: Double? = null) {
         val all: String get() = "$system\n$user"
@@ -163,6 +163,7 @@ class ProjectDraftFlowTest {
                             reviewMode == ReviewMode.MALFORMED -> "这份稿子很好，可以直接使用。"
                             reviewMode == ReviewMode.ISSUE_THEN_MALFORMED -> if (round == 1) finding() else "这份稿子很好，可以直接使用。"
                             reviewMode == ReviewMode.ISSUE_THEN_PASS && round == 1 -> finding()
+                            reviewMode == ReviewMode.ISSUE -> finding()
                             else -> pass
                         }
                     }
@@ -199,6 +200,8 @@ class ProjectDraftFlowTest {
             listOf(LedgerOp.Add(LedgerEntry(kind = LedgerKind.EVENT, text = "合成账本：旧城在天黑前关了门。", from = 1))),
             "合成样本",
         )
+        // 这一组多数测的是自动修订那条路（作者开着“审读后自动修订一轮”）；默认不自动修订的另有测试，测试里关掉。
+        store.updateAssist(workId) { it.copy(autoRevise = true) }
     }
 
     @After
@@ -282,6 +285,65 @@ class ProjectDraftFlowTest {
         assertTrue(candidate in revision.user)
         assertTrue("开门动作" in revision.user)
         assertTrue(asked.last { it.phase == "REVIEW" }.user.contains(revised))
+    }
+
+    /** 默认审完就停：有必改意见也等作者看；点“按必改意见修订”才修订，改完再审一遍，改前那一版留底。 */
+    @Test
+    fun byDefaultTheReviewStopsAndTheAuthorAsksForTheRevision() {
+        store.updateAssist(workId) { it.copy(autoRevise = false) }
+        val vm = model()
+        vm.writingAi.writeDraft(workId, chapterId, workflow = true, targetLength = "10—100字")
+        val reviewed = completed(vm)
+        assertEquals(reviewed.error, DraftStage.NEEDS_REVIEW, reviewed.stage)
+        assertEquals(candidate, reviewed.text)
+        assertTrue(reviewed.assessment!!.findings.single().required)
+        assertCounts(create = 1, review = 1, revise = 0)
+
+        vm.writingAi.reviseDraft(workId, chapterId)
+        val state = completed(vm)
+        assertEquals(state.error, DraftStage.READY, state.stage)
+        assertEquals(revised, state.text)
+        assertEquals(revised, store.draft(workId, chapterId))
+        assertEquals("修订前把审读的这一版留底", candidate, state.initialText)
+        assertTrue(state.assessment!!.matches(revised, state.task!!.fingerprint))
+        assertCounts(create = 1, review = 2, revise = 1)
+        val revision = asked.single { it.phase == "REVISE" }
+        assertTrue(candidate in revision.user)
+        assertTrue("开门动作" in revision.user)
+        assertTrue(asked.last { it.phase == "REVIEW" }.user.contains(revised))
+    }
+
+    /** 本稿审读的一条标“不改”：重新审读挑出同一句照旧不改，“按必改意见修订”不再拿它去改；点了“按这条修订”才改它。 */
+    @Test
+    fun anIgnoredFindingStaysIgnoredOnReReviewUntilTheAuthorRevisesByIt() {
+        store.updateAssist(workId) { it.copy(autoRevise = false) }
+        reviewMode = ReviewMode.ISSUE
+        val vm = model()
+        vm.writingAi.writeDraft(workId, chapterId, workflow = true, targetLength = "10—100字")
+        val finding = completed(vm).assessment!!.findings.single()
+        vm.writingAi.markDraftFinding(workId, chapterId, finding, true)
+        vm.writingAi.reviewDraft(workId, chapterId, targetLength = "10—100字")
+        val again = completed(vm)
+        assertEquals(DraftStage.NEEDS_REVIEW, again.stage)
+        val same = again.assessment!!.findings.single()
+        assertTrue(same.key in again.ignoredFindings)
+        assertTrue(again.assessment.ignored(same))
+        assertFalse(again.assessment.revisable)
+        assertCounts(create = 1, review = 2, revise = 0)
+
+        // 没有没标不改的必改意见：不发请求。
+        vm.writingAi.reviseDraft(workId, chapterId)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertCounts(create = 1, review = 2, revise = 0)
+
+        vm.writingAi.reviseDraft(workId, chapterId, same)
+        val state = completed(vm)
+        assertEquals(revised, state.text)
+        assertCounts(create = 1, review = 3, revise = 1)
+        assertTrue(same.problem in asked.single { it.phase == "REVISE" }.user)
+        assertFalse("点了按这条修订就不再算不改", same.key in state.ignoredFindings)
+        // 事实意见的取舍不记进“常标不改”。
+        assertTrue(store.learning(workId).reviewTallies.isEmpty())
     }
 
     /** 作品设了写正文的温度：创作和修订（写出来的都是正文）带上，审读求稳，不带。 */

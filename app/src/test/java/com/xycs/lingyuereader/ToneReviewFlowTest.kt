@@ -147,4 +147,65 @@ class ToneReviewFlowTest {
         assertEquals(1, WritePrompts.parseTone("""{"issues":[$many]}""", text)!!.size)
         assertNull(WritePrompts.parseTone("好的", text))
     }
+
+    /**
+     * 本机已经标出来的套话、本书高频：在请求里列出来叫 AI 不必重复；AI 照样列了、原句和它们重叠的丢掉。
+     * 作者常标不改的 AI 腔类别：请求里加一句除非很明显不要提。
+     */
+    @Test
+    fun localHitsAreListedAndOverlappingToneItemsDropped() {
+        val warm = text.indexOf("心头一暖")
+        val local = listOf(warm until warm + "心头一暖".length)
+        store.updateLearning(workId) { d ->
+            (1..5).fold(d) { acc, _ -> com.xycs.lingyuereader.data.ReviewTallies.decide(acc, com.xycs.lingyuereader.data.ReviewTallies.tone(ToneKind.UPLIFT), null, false) }
+        }
+        val found = runBlocking { writing.toneReview(workId, chapterId, text, local) }
+        val u = user(asked.single())
+        assertTrue("本机已标出的套话（不必重复列出）：「心头一暖」" in u)
+        assertTrue("作者多次不采纳「段尾升华」类意见，除非很明显不要提。" in u)
+        // 第一条的原句盖住了本机标的那一处：丢掉；别的照旧。
+        assertEquals(listOf(ToneKind.EXPOSE, ToneKind.UPLIFT), found.map { it.kind })
+        // 没有本机命中：请求里不多出这一句。
+        asked.clear()
+        runBlocking { writing.toneReview(workId, chapterId, text) }
+        assertFalse("本机已标出的套话" in user(asked.single()))
+        // 解析时只看位置是否重叠：不挨着的照留。
+        val far = text.indexOf("这一夜")
+        assertEquals(3, WritePrompts.parseTone(answer, text, listOf(far until far + 3))!!.size)
+        assertEquals(2, WritePrompts.parseTone(answer, text, listOf(far until far + 8))!!.size)
+    }
+
+    private fun waitFor(what: String, ok: () -> Boolean) {
+        val until = System.currentTimeMillis() + 10_000
+        while (!ok() && System.currentTimeMillis() < until) Thread.sleep(20)
+        assertTrue(what, ok())
+    }
+
+    /** 写法关的“已改 / 不改”、AI 腔的“这段不行 / 忽略”按类记下，改主意按最后一次算；事实关的不记。常标不改的类刷新到界面。 */
+    @Test
+    fun styleDecisionsAreTalliedAndFactDecisionsAreNot() {
+        val tallies = com.xycs.lingyuereader.data.ReviewTallies
+        val craft = com.xycs.lingyuereader.data.ReviewIssue("林月心头一暖，她很感动。", "情绪直接说出来了",
+            severity = com.xycs.lingyuereader.data.ReviewSeverity.SUGGESTED)
+        val fact = com.xycs.lingyuereader.data.ReviewIssue("渡灯镇三百年前是座水寨", "和设定的年份对不上",
+            category = com.xycs.lingyuereader.data.ReviewCategory.TIMELINE, severity = com.xycs.lingyuereader.data.ReviewSeverity.REQUIRED)
+        store.saveReview(workId, chapterId, com.xycs.lingyuereader.data.ChapterReview(text.hashCode(), 1, listOf(
+            com.xycs.lingyuereader.data.GateResult(com.xycs.lingyuereader.data.ReviewGate.FACT, listOf(fact)),
+            com.xycs.lingyuereader.data.GateResult(com.xycs.lingyuereader.data.ReviewGate.CRAFT, listOf(craft)))))
+        writing.loadReview(workId, chapterId)
+        waitFor("审稿结果没读出来") { writing.reviews.value[workId to chapterId]?.review != null }
+        val ignored = com.xycs.lingyuereader.data.ReviewIssue.IGNORED
+        writing.markIssue(workId, chapterId, com.xycs.lingyuereader.data.ReviewGate.FACT, fact, ignored)
+        writing.markIssue(workId, chapterId, com.xycs.lingyuereader.data.ReviewGate.CRAFT, craft, ignored)
+        val key = tallies.craft(null)
+        waitFor("写法关的不改没记下") { store.learning(workId).reviewTallies[key] == (0 to 1) }
+        writing.markIssue(workId, chapterId, com.xycs.lingyuereader.data.ReviewGate.CRAFT, craft.copy(state = ignored),
+            com.xycs.lingyuereader.data.ReviewIssue.FIXED)
+        waitFor("改了主意没按最后一次算") { store.learning(workId).reviewTallies[key] == (1 to 0) }
+        assertEquals(setOf(key), store.learning(workId).reviewTallies.keys)
+
+        val tone = ToneIssue("林月心头一暖，她很感动。", ToneKind.LABEL, "情绪直接说出来了")
+        repeat(5) { writing.decideTone(workId, tone, fixed = false) }
+        waitFor("常标不改的类没刷新") { writing.reviewMuted.value[workId] == setOf(tallies.tone(ToneKind.LABEL)) }
+    }
 }

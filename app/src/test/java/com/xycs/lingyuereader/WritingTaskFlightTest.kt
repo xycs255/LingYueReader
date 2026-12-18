@@ -170,6 +170,8 @@ class WritingTaskFlightTest {
     }
 
     @Test fun beatsReviewAndRevisionUseOneCompiledTask() {
+        // 修订也要用同一份任务：作者开着“审读后自动修订一轮”。
+        store.updateAssist(workId) { it.copy(autoRevise = true) }
         writing.loadDraft(workId, chapterId)
         waitFor("读草稿") { draft() != null }
         val compiles = store.packCache.compiles.get()

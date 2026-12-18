@@ -9,9 +9,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import com.xycs.lingyuereader.data.QuoteMatch
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextIndent
@@ -41,7 +49,11 @@ internal fun DraftRevisionBody(view: DraftVersionView, current: String, counterp
                                /** 对比里删掉、加上的段落上面的小字；设定文档的 AI 改用“原稿中”“新稿中”。 */
                                removedLabel: String = "对照稿中", addedLabel: String = "当前稿中", currentLabel: String = "当前稿",
                                /** 段首空两格：正文要，设定文档（Markdown 的标题、表格）不要。 */
-                               indent: Boolean = true) {
+                               indent: Boolean = true,
+                               /** 本稿审读“定位原句”：当前稿里标出这一句，并滚到它那里；找不到就不标。 */
+                               highlight: String? = null,
+                               /** 每点一次“定位原句”加一：同一句再点也再滚一次。 */
+                               highlightSeq: Int = 0) {
     val c = LocalGroupedColors.current
     val comparison = counterpart?.takeIf { it.isNotBlank() }
     val diff = produceState<DraftDiffUiState>(DraftDiffUiState.Loading, view, current, comparison) {
@@ -54,7 +66,7 @@ internal fun DraftRevisionBody(view: DraftVersionView, current: String, counterp
     SelectionContainer {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             when (view) {
-                DraftVersionView.CURRENT -> if (onReject == null) DraftVersionText(current, indent) else DraftRejectableText(current, rejectEnabled, onReject)
+                DraftVersionView.CURRENT -> if (onReject == null) DraftVersionText(current, indent, highlight, highlightSeq) else DraftRejectableText(current, rejectEnabled, onReject, highlight, highlightSeq)
                 DraftVersionView.COUNTERPART -> DraftVersionText(comparison ?: current, indent)
                 DraftVersionView.DIFFERENCE -> if (comparison == null) DraftVersionText(current, indent)
                 else if (diff == DraftDiffUiState.Loading) {
@@ -83,11 +95,23 @@ internal fun DraftRevisionBody(view: DraftVersionView, current: String, counterp
 }
 
 @Composable
-private fun DraftVersionText(text: String, indent: Boolean = true) {
+private fun DraftVersionText(text: String, indent: Boolean = true, highlight: String? = null, highlightSeq: Int = 0) {
     val c = LocalGroupedColors.current
-    Text(text, color = c.label, fontSize = TypeScale.Headline, lineHeight = TypeScale.HeadlineLine,
-        style = androidx.compose.ui.text.TextStyle(textIndent = if (indent) TextIndent(firstLine = 2.em) else TextIndent.None),
-        modifier = Modifier.fillMaxWidth())
+    val style = androidx.compose.ui.text.TextStyle(textIndent = if (indent) TextIndent(firstLine = 2.em) else TextIndent.None)
+    // 要定位的原句在这一段里：底色标出来，并把这一段滚进屏幕。
+    val found = highlight?.let { q -> QuoteMatch.locate(text, q) }?.let { q -> text.indexOf(q).takeIf { it >= 0 }?.let { it until it + q.length } }
+    if (found == null) {
+        Text(text, color = c.label, fontSize = TypeScale.Headline, lineHeight = TypeScale.HeadlineLine, style = style, modifier = Modifier.fillMaxWidth())
+        return
+    }
+    val requester = remember { BringIntoViewRequester() }
+    LaunchedEffect(highlight, found, highlightSeq) { requester.bringIntoView() }
+    Text(buildAnnotatedString {
+        append(text.substring(0, found.first))
+        withStyle(SpanStyle(background = c.warning.copy(alpha = 0.25f))) { append(text.substring(found.first, found.last + 1)) }
+        append(text.substring(found.last + 1))
+    }, color = c.label, fontSize = TypeScale.Headline, lineHeight = TypeScale.HeadlineLine, style = style,
+        modifier = Modifier.fillMaxWidth().bringIntoViewRequester(requester))
 }
 
 /**
@@ -95,13 +119,13 @@ private fun DraftVersionText(text: String, indent: Boolean = true) {
  * 按钮不进选区（长按全选复制稿子时不混进一串“这段不行”）；读屏念出是第几段、段首几个字，几十个按钮分得清。
  */
 @Composable
-private fun DraftRejectableText(text: String, enabled: Boolean, onReject: (Int) -> Unit) {
+private fun DraftRejectableText(text: String, enabled: Boolean, onReject: (Int) -> Unit, highlight: String? = null, highlightSeq: Int = 0) {
     var n = 0
     text.split('\n').forEachIndexed { i, line ->
         if (line.isBlank()) return@forEachIndexed
         n++
         val trimmed = line.trim()
-        DraftVersionText(trimmed)
+        DraftVersionText(trimmed, highlight = highlight, highlightSeq = highlightSeq)
         val label = "这段不行：第 $n 段「${trimmed.take(DRAFT_REJECT_HEAD)}${if (trimmed.length > DRAFT_REJECT_HEAD) "…" else ""}」"
         DisableSelection {
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.End) {

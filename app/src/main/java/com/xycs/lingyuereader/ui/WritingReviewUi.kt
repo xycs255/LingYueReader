@@ -53,6 +53,7 @@ import com.xycs.lingyuereader.data.PackKind
 import com.xycs.lingyuereader.data.ReviewGate
 import com.xycs.lingyuereader.data.ReviewIssue
 import com.xycs.lingyuereader.data.ReviewSeverity
+import com.xycs.lingyuereader.data.ReviewTallies
 import com.xycs.lingyuereader.ui.glass.GlassDialog
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
@@ -261,8 +262,13 @@ fun ChapterReviewScreen(vm: AppViewModel, workId: String, chapterId: String) {
     val scope = rememberCoroutineScope()
     LaunchedEffect(workId, chapterId) {
         vm.writingAi.loadReview(workId, chapterId)
+        vm.writingAi.loadReviewMuted(workId)
         savedHash = vm.writing.savedText(workId, chapterId).hashCode()
     }
+    // 作者常标不改的几类写法意见：写法关里没处理的这类折起来，点了再展开。
+    val mutedAll by vm.writingAi.reviewMuted.collectAsStateWithLifecycle()
+    val muted = mutedAll[workId].orEmpty()
+    var craftUnfolded by remember(workId, chapterId) { mutableStateOf(false) }
     val mine = runs[workId to chapterId]
     val review = mine?.review
     val running = mine?.running
@@ -387,8 +393,14 @@ fun ChapterReviewScreen(vm: AppViewModel, workId: String, chapterId: String) {
                             }
                         }
                     } else {
-                        result?.issues?.let { ordered(gate, it) }?.forEach { issue ->
-                            row { IssueRow(issue) { acting = gate to issue } }
+                        val issues = result?.issues?.let { ordered(gate, it) }.orEmpty()
+                        // 写法关里作者常标不改的那几类：没处理、不是必改的折起来（事实关从不折）。
+                        val (folded, listed) = if (gate != ReviewGate.CRAFT) emptyList<ReviewIssue>() to issues
+                            else issues.partition { it.open && it.severity != ReviewSeverity.REQUIRED && ReviewTallies.craft(it.category) in muted }
+                        listed.forEach { issue -> row { IssueRow(issue) { acting = gate to issue } } }
+                        if (folded.isNotEmpty()) {
+                            if (craftUnfolded) folded.forEach { issue -> row { IssueRow(issue) { acting = gate to issue } } }
+                            else row { NavRow("这类你常标不改，已折叠 ${folded.size} 条") { craftUnfolded = true } }
                         }
                     }
                 }

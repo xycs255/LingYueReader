@@ -1187,13 +1187,19 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     var tones by remember(workId, chapterId) { mutableStateOf<List<com.xycs.lingyuereader.data.ToneIssue>>(emptyList()) }
     var tone by remember(workId, chapterId) { mutableStateOf(ToneState()) }
     val toneScope = rememberCoroutineScope()
+    // 这次查出来的几条里作者已经定过的（点了“这段不行”或“忽略”）：同一条只记一次取舍。
+    val toneDecided = remember(workId, chapterId) { mutableSetOf<String>() }
     fun startTone() {
         if (tone.running) return
         tone = ToneState(running = true)
         val text = problemText
+        // 本机已经标出来的套话、本书高频：告诉 AI 不必再列，重叠的也不要（问题面板里已经有那一条了）。
+        val local = report?.hits.orEmpty().filter(AiCliche::isVoice).flatMap { it.ranges } +
+            repeats?.phrases.orEmpty().flatMap { it.here }
         toneScope.launch {
             tone = try {
-                val found = vm.writingAi.toneReview(workId, chapterId, text)
+                val found = vm.writingAi.toneReview(workId, chapterId, text, local)
+                toneDecided.clear()
                 tones = found
                 ToneState(note = if (found.isEmpty()) "AI 这次没挑出 AI 腔（可能有漏的）。" else "AI 查出 ${found.size} 处，列在“建议”里；只是建议，看着改。")
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1215,13 +1221,20 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
             emptyList()
         }
     }
-    LaunchedEffect(problemText, report, shownRealtime.issues, chapterReview, repeats, tones, holds) {
+    // 作者常标不改的几类写法意见（AI 腔审读、写法关）：问题面板里折成一行，点“展开”再列。
+    val mutedAll by vm.writingAi.reviewMuted.collectAsStateWithLifecycle()
+    val muted = mutedAll[workId].orEmpty()
+    LaunchedEffect(workId) { vm.writingAi.loadReviewMuted(workId) }
+    var unfold by remember(workId, chapterId) { mutableStateOf(false) }
+    LaunchedEffect(problemText, report, shownRealtime.issues, chapterReview, repeats, tones, holds, muted, unfold) {
         if (problemsFor[0] != null && problemsFor[0] != problemText) delay(PROBLEMS_DEBOUNCE_MS)
         val issues = shownRealtime.issues
         val found = repeats
         val toneFound = tones
         val holdFound = holds
-        problems = withContext(Dispatchers.Default) { collectProblems(problemText, report, issues, chapterReview, found, toneFound, holdFound) }
+        val mutedNow = muted
+        val unfoldNow = unfold
+        problems = withContext(Dispatchers.Default) { collectProblems(problemText, report, issues, chapterReview, found, toneFound, holdFound, mutedNow, unfoldNow) }
         problemsFor[0] = problemText
     }
 
@@ -2111,9 +2124,17 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                                 rewriteTone = { t: com.xycs.lingyuereader.data.ToneIssue ->
                                     val paragraph = textNow.split('\n').firstOrNull { t.quote in it }?.trim()
                                     if (paragraph.isNullOrEmpty()) vm.showMessage("正文里没找到这一句，可能已经改过了")
-                                    else vm.writing.jump.value = com.xycs.lingyuereader.Jump(chapterId, paragraph, t.instruction())
+                                    else {
+                                        // 作者要改这一条：按类记一次“改了”。
+                                        if (toneDecided.add(t.key)) vm.writingAi.decideTone(workId, t, fixed = true)
+                                        vm.writing.jump.value = com.xycs.lingyuereader.Jump(chapterId, paragraph, t.instruction())
+                                    }
                                 }.takeIf { !locked },
-                                dropTone = { t -> tones = tones - t },
+                                dropTone = { t ->
+                                    if (toneDecided.add(t.key)) vm.writingAi.decideTone(workId, t, fixed = false)
+                                    tones = tones - t
+                                },
+                                unfold = { unfold = true },
                                 openLedger = { saveNow(); vm.open(Screen.WorkLedger(workId, chapterId)) },
                             ),
                             onClose = {

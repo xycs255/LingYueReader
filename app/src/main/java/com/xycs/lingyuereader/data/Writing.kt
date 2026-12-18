@@ -246,6 +246,11 @@ data class WorkAssist(
     val holdings: Boolean = false,
     /** 拟细纲前先给 3 个走向（[com.xycs.lingyuereader.ai.WritePrompts.planOptions]）：细纲卡页、一键写本章都先停下等作者挑。默认关。 */
     val planOptions: Boolean = false,
+    /**
+     * “AI 写整章草稿”审读后有必改意见时自动修订一轮、再审一次（以前的做法）。默认关：审完停下，作者逐条看过，
+     * 点“按必改意见修订”“按这条修订”才改。只在打开时写进存盘。
+     */
+    val autoRevise: Boolean = false,
 ) {
     /** 挑文风范例用的设置。 */
     val sampleOptions: SampleOptions get() = SampleOptions(sampleLimit, sampleSkip.toSet(), sampleShift)
@@ -2584,6 +2589,7 @@ class WorkStore(
             .put("draftPrep", draftPrep)
             .put("learned", JSONArray(learned))
             .put("holdings", holdings).put("planOptions", planOptions)
+            .apply { if (autoRevise) put("autoRevise", true) }
             .put("draftIntents", JSONObject().apply { draftIntents.forEach { (id, intent) ->
                 put(id, JSONObject().put("instruction", intent.instruction).put("targetLength", intent.targetLength).apply {
                     intent.workflowChoice?.let { put("workflowChoice", it) }
@@ -2680,6 +2686,8 @@ class WorkStore(
                 // 旧数据没有这两项：数值与持有、先给 3 个走向都关着。
                 holdings = optBoolean("holdings", false),
                 planOptions = optBoolean("planOptions", false),
+                // 旧数据没有这一项：审读后不自动修订。
+                autoRevise = optBoolean("autoRevise", false),
             )
         }
 

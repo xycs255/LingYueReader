@@ -80,6 +80,8 @@ import com.xycs.lingyuereader.data.HandoffOrigin
 import com.xycs.lingyuereader.data.Handoffs
 import com.xycs.lingyuereader.data.LedgerKind
 import com.xycs.lingyuereader.data.EditLearning
+import com.xycs.lingyuereader.data.DraftFinding
+import com.xycs.lingyuereader.data.ReviewTallies
 import com.xycs.lingyuereader.data.FixReason
 import com.xycs.lingyuereader.data.LearnCandidate
 import com.xycs.lingyuereader.data.LearnKind
@@ -1920,7 +1922,9 @@ class WritingAi(
                                 !ready -> GateResult(gate, error = "没有设置 AI，跳过", at = System.currentTimeMillis())
                                 rules.isBlank() -> GateResult(gate, error = "设定包里没有写作规范，跳过", at = System.currentTimeMillis())
                                 else -> {
-                                    val answer = ask("写法关", workId, WritePrompts.reviewerSystem(work.title, assist), WritePrompts.craftReview(text, title, rules), whole = true)
+                                    // 作者常标不改的几类写法意见：告诉 AI 除非很明显不要提。
+                                    val avoid = withContext(Dispatchers.IO) { runCatching { ReviewTallies.hint(store.learning(workId), tone = false) }.getOrDefault("") }
+                                    val answer = ask("写法关", workId, WritePrompts.reviewerSystem(work.title, assist), WritePrompts.craftReview(text, title, rules, avoid), whole = true)
                                     reviewResult(gate, answer, text)
                                 }
                             }
@@ -2048,17 +2052,22 @@ class WritingAi(
     /**
      * AI 查 AI 腔（问题面板“建议”里点了才发，默认不跑）：按固定问题（[com.xycs.lingyuereader.data.ToneKind]）查这一章 [text] 的语义层 AI 腔，
      * 带上作者的写作规范（规范优先）。不带温度，能关思考的官方 V4 关掉思考，只要 JSON，用量记在“审稿”类。结果只是建议。
+     * [local] 是本机已经在 [text] 里标出来的套话、高频说法的位置（问题面板里的 AI 腔、本书高频）：
+     * 告诉 AI 不必再列，AI 列了和它们重叠的也丢掉，免得一处问题出两条。作者常标不改的几类，请求里叫 AI 除非很明显不要提。
      */
-    suspend fun toneReview(workId: String, chapterId: String, text: String): List<ToneIssue> {
+    suspend fun toneReview(workId: String, chapterId: String, text: String, local: List<IntRange> = emptyList()): List<ToneIssue> {
         if (!ready) throw IllegalStateException("先在“我的 → AI 服务”里开启并填好服务商和密钥")
         if (text.isBlank()) throw IllegalStateException("这一章还没有正文")
         val (work, norms) = withContext(Dispatchers.IO) { store.get(workId) to styleRules(workId, chapterId, text) }
         if (work == null) throw IllegalStateException("作品不在了")
+        val avoid = withContext(Dispatchers.IO) { runCatching { ReviewTallies.hint(store.learning(workId), tone = true) }.getOrDefault("") }
+        val ranges = local.filter { it.first >= 0 && it.last < text.length && it.first <= it.last }
+        val phrases = ranges.map { text.substring(it.first, it.last + 1) }
         val title = work.chapter(chapterId)?.title.orEmpty()
         val meter = AiMeter(AiFeature.REVIEW, workId)
-        val answer = ask("AI 腔审读", workId, WritePrompts.reviewerSystem(work.title, assistOf(workId)), WritePrompts.toneReview(text, title, norms),
+        val answer = ask("AI 腔审读", workId, WritePrompts.reviewerSystem(work.title, assistOf(workId)), WritePrompts.toneReview(text, title, norms, phrases, avoid),
             whole = true, noThinking = true, meter = meter)
-        val issues = WritePrompts.parseTone(answer, text) ?: throw IllegalStateException("AI 的回答不是要求的格式，没读懂。可以再查一次，或换个模型。")
+        val issues = WritePrompts.parseTone(answer, text, ranges) ?: throw IllegalStateException("AI 的回答不是要求的格式，没读懂。可以再查一次，或换个模型。")
         log(workId, chapterId, "AI 腔审读", "", answer.trim(), meter)
         return issues
     }
@@ -2864,7 +2873,8 @@ class WritingAi(
         return withContext(Dispatchers.Default) {
             AiRequestBudget.preview(ai.currentConfig, system, fullPrompt, PackTools.TOOLS, draftTokens, workflow,
                 cachePrefix = stableLength(system, kit.stable), prose = proseOf(assist),
-                beats = plan.size, splitBeats = split, prepRequests = listOf(planning, split, planning && assist.planOptions).count { it })
+                beats = plan.size, splitBeats = split, prepRequests = listOf(planning, split, planning && assist.planOptions).count { it },
+                autoRevise = assist.autoRevise)
         }
     }
 
@@ -3024,7 +3034,7 @@ class WritingAi(
         }
         val task = reviewTask(workId, chapterId) ?: return "作品或章节不在了"
         if (!review) return null
-        // 项目章一律要审读才能采纳，和重开后 loadDraft 的判定一致；“创作后审读、修订”开关只决定写完要不要自动走流程。
+        // 项目章一律要审读才能采纳，和重开后 loadDraft 的判定一致；“创作后自动审读”开关只决定写完要不要自动走流程。
         if (!d.workflow && !task.project) return null
         if (task.blocking.isNotEmpty()) return task.blocking.joinToString("；")
         val report = d.assessment ?: return "本稿尚未完成审读，请先审读此稿"
@@ -3032,8 +3042,46 @@ class WritingAi(
         return if (report.passed && d.stage == DraftStage.READY) null else "本稿仍有必改问题或资料缺项，请核对后重新审读"
     }
 
+    /**
+     * “按必改意见修订”（[finding] 为空：所有没标不改的必改意见，和自动修订交给 AI 的一样）、“按这条修订”（只这一条）：
+     * 拿这一稿的审读意见让 AI 改一版，再审一遍。改前那一版照旧留底，能换回；交给修订的写法意见按类记一次“改了”。
+     */
+    fun reviseDraft(workId: String, chapterId: String, finding: DraftFinding? = null) {
+        val key = workId to chapterId
+        val d = _drafts.value[key]?.takeIf { !it.loading && it.text.isNotBlank() } ?: return
+        val report = d.assessment ?: return
+        val picked = if (finding != null) listOf(finding) else report.findings.filter { it.required && it.key !in d.ignoredFindings }
+        if (picked.isEmpty() && report.localIssues.isEmpty()) { message("没有要改的必改意见"); return }
+        val asked = if (finding != null) finding.render() else report.copy(ignored = d.ignoredFindings).render(requiredOnly = true)
+        picked.filter { it.kind == "CRAFT" }.forEach { f ->
+            decideReview(workId, ReviewTallies.craft(f.category), if (f.key in d.ignoredFindings) false else null, true)
+        }
+        // 标过不改又点了按这条修订：以作者最后一次为准。
+        if (finding != null && finding.key in d.ignoredFindings)
+            _drafts.update { m -> m[key]?.let { m + (key to it.copy(ignoredFindings = it.ignoredFindings - finding.key)) } ?: m }
+        writeProjectDraft(workId, chapterId, d.taskInstruction ?: d.instruction, d.taskTargetLength ?: d.targetLength,
+            reviewOnly = true, referenceAnalysisId = d.referenceAnalysisId, revise = asked)
+    }
+
+    /**
+     * 本稿审读的一条标“不改”（[ignored] 为假是改回没处理）：重新审读挑出同一句照旧算不改，修订时不交给 AI。
+     * 写法意见的取舍按类记下（事实意见不记）。
+     */
+    fun markDraftFinding(workId: String, chapterId: String, finding: DraftFinding, ignored: Boolean) {
+        val key = workId to chapterId
+        val d = _drafts.value[key] ?: return
+        val was = finding.key in d.ignoredFindings
+        if (was == ignored) return
+        _drafts.update { m -> m[key]?.let { state ->
+            val next = if (ignored) state.ignoredFindings + finding.key else state.ignoredFindings - finding.key
+            m + (key to state.copy(ignoredFindings = next, assessment = state.assessment?.copy(ignored = next)))
+        } ?: m }
+        if (finding.kind == "CRAFT") decideReview(workId, ReviewTallies.craft(finding.category), if (was) false else null, if (ignored) false else null)
+    }
+
+    /** [revise] 不为空：不写、不先审，按这些意见修订已写的这一稿再审读（见 [reviseDraft]）。 */
     private fun writeProjectDraft(workId: String, chapterId: String, instruction: String, targetLength: String, more: Boolean = false, reviewOnly: Boolean = false, referenceAnalysisId: String? = null,
-                                  prepare: Boolean = false) {
+                                  prepare: Boolean = false, revise: String? = null) {
         if (!ready) {
             message("先在“我的 → AI 服务”里开启并填好服务商和密钥")
             return
@@ -3132,6 +3180,9 @@ class WritingAi(
                 val beatFrom = Beats.resume(plan.size, more, saved, before?.beats)
                 val result = DraftWorkflow.run(
                     task = task, rules = rules, evidence = reviewEvidence, initial = saved.takeIf { reviewOnly },
+                    // 默认审完就停，等作者逐条看；作品开着“审读后自动修订一轮”才照原来自动改。
+                    autoRevise = assist.autoRevise, reviseWith = revise?.takeIf { reviewOnly },
+                    ignored = before?.ignoredFindings.orEmpty(),
                     create = create@{
                         if (beatFrom != null) {
                             beatsInProgress = true
@@ -3303,7 +3354,7 @@ class WritingAi(
                 ) }
                 val totalMeter = AiMeter(AiFeature.DRAFT, workId)
                 totalMeter.add(meters.fold(AiUsage()) { all, m -> all + m.usage }, meters.fold(AiCost()) { all, m -> all + m.cost })
-                log(workId, chapterId, if (reviewOnly) "本稿审读" else "项目包写作", instruction, result.text, totalMeter)
+                log(workId, chapterId, if (revise != null) "本稿修订" else if (reviewOnly) "本稿审读" else "项目包写作", instruction, result.text, totalMeter)
             } catch (e: CancellationException) {
                 val kept = beatsCommitted?.takeIf { beatsInProgress }
                 if (kept != null && draftRuns[key] == run) {
@@ -3651,7 +3702,45 @@ class WritingAi(
         val next = review.copy(gates = review.gates.map { g -> if (g.gate != gate) g else g.copy(issues = g.issues.map { if (it == issue) it.copy(state = state) else it }) })
         _reviews.update { it + (key to run.copy(review = next)) }
         if (run.running == null) scope.launch { withContext(Dispatchers.IO) { runCatching { store.saveReview(workId, chapterId, next) } } }
+        // 写法关的取舍按类记下（事实关不记）。
+        if (gate == ReviewGate.CRAFT) decideReview(workId, ReviewTallies.craft(issue.category), decision(issue.state), decision(state))
     }
+
+    private fun decision(state: String): Boolean? = when (state) {
+        ReviewIssue.FIXED -> true
+        ReviewIssue.IGNORED -> false
+        else -> null
+    }
+
+    private val _reviewMuted = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+
+    /** 各作品里作者常标不改的几类写法意见（[ReviewTallies.muted]）：界面上没处理的这类折起来。先 [loadReviewMuted]。 */
+    val reviewMuted: StateFlow<Map<String, Set<String>>> = _reviewMuted.asStateFlow()
+
+    /** 读写取舍和刷新 [reviewMuted] 排成一队：连点几下时，界面上最后看到的就是最后记下的那一份。 */
+    private val reviewTallyLock = Any()
+
+    fun loadReviewMuted(workId: String) {
+        scope.launch(Dispatchers.IO) {
+            synchronized(reviewTallyLock) {
+                runCatching { ReviewTallies.muted(store.learning(workId)) }.getOrNull()?.let { muted -> _reviewMuted.update { it + (workId to muted) } }
+            }
+        }
+    }
+
+    /** 记一条写法意见的取舍（[before] → [after]，见 [ReviewTallies.decide]），记完刷新 [reviewMuted]。记不下来不打扰作者。 */
+    private fun decideReview(workId: String, key: String, before: Boolean?, after: Boolean?) {
+        if (before == after) return
+        scope.launch(Dispatchers.IO) {
+            synchronized(reviewTallyLock) {
+                runCatching { store.updateLearning(workId) { ReviewTallies.decide(it, key, before, after) } }.getOrNull()
+                    ?.let { data -> _reviewMuted.update { it + (workId to ReviewTallies.muted(data)) } }
+            }
+        }
+    }
+
+    /** AI 腔审读的一条：作者点了“这段不行”（[fixed] 为真）或“忽略”。 */
+    fun decideTone(workId: String, issue: ToneIssue, fixed: Boolean) = decideReview(workId, ReviewTallies.tone(issue.kind), null, fixed)
 
     /** 停下这一章正在审的（已经审完的几道留着，不存）。 */
     fun stopReview(workId: String, chapterId: String) {
@@ -4623,6 +4712,11 @@ data class DraftState(
      * 没拦过为空。不存盘：重开以后再点一次就又有了。
      */
     val referenceIssue: DraftReferenceIssue? = null,
+    /**
+     * 本稿审读里作者标了“不改”的几条（[DraftFinding.key]）：改稿、换版本、重新审读都带着，同一句再被挑出来照旧算不改
+     * （[DraftAssessment.ignored] 是审读时带进去的那一份）。只在本机内存里，不存盘，和审读结果一样重开就没了。
+     */
+    val ignoredFindings: Set<String> = emptySet(),
 )
 
 /**

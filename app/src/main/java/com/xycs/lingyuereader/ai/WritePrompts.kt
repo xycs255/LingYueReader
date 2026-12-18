@@ -962,12 +962,16 @@ object WritePrompts {
     const val LANDING_RULE = "6. 上面“细纲卡要这一章落地的”几项，正文里有没有用场面写出来：只在旁白里一句带过、或者根本没写的，各列一条；" +
         "quote 摘正文里最接近的那一句（真没有就摘本章最后一句），problem 写明是细纲卡的哪一项没落地。写出来了的不要列。"
 
-    /** 写法关：只按作者自己的写作规范审，不用模型自己的口味。 */
-    fun craftReview(text: String, title: String, rules: String): String = buildString {
+    /**
+     * 写法关：只按作者自己的写作规范审，不用模型自己的口味。
+     * [avoid] 是作者常标不改的几类（[com.xycs.lingyuereader.data.ReviewTallies.hint]），没有为空。
+     */
+    fun craftReview(text: String, title: String, rules: String, avoid: String = ""): String = buildString {
         append("下面是作者的写作规范：\n\n").append(rules).append("\n\n")
         append("下面是这一章「").append(title).append("」的正文：\n\n").append(text).append("\n\n")
         append("请只按上面的写作规范审这一章的写法：对白像不像人说话、旁白、场面展开和概述的取舍、重复和套话、节奏。")
         append("规范里没写的不提，不要用你自己的审美标准；不要改动事实。只挑最值得改的，至多 ").append(DraftChecks.STYLE_MAX).append(" 条，没有就返回空列表。")
+        if (avoid.isNotBlank()) append(avoid.trim())
         append("severity 写必改、建议或可选：明确违反规范的写必改，其余写建议或可选。")
         append(CRAFT_JSON)
     }
@@ -1172,22 +1176,30 @@ object WritePrompts {
      * AI 腔审读（问题面板“建议”里点“AI 查 AI 腔”才发）：用一组固定的问题（[ToneKind]）查语义层面的 AI 腔，
      * 都算建议，不算必改。[norms] 是作者的写作规范：规范里明确允许的写法（直写心理、吐槽、旁白点评）不算问题。
      * 求稳：不带温度、能关思考的模型关掉思考，只要 JSON，按 [parseTone] 读。
+     * [local] 是本机已经标出来的套话、高频说法（问题面板里已经有了），告诉 AI 不必再列；[avoid] 是作者常标不改的几类。
      */
-    fun toneReview(text: String, title: String, norms: String = ""): String = buildString {
+    fun toneReview(text: String, title: String, norms: String = "", local: List<String> = emptyList(), avoid: String = ""): String = buildString {
         if (norms.isNotBlank()) append("作者的写作规范（规范里明确要的、允许的写法不算问题，规范优先）：\n\n").append(norms.trim()).append("\n\n")
         append("下面是这一章「").append(title).append("」的正文：\n\n").append(text.take(CHAPTER_CHARS)).append("\n\n")
+        val marked = local.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(LOCAL_MAX)
+        if (marked.isNotEmpty()) append("本机已标出的套话（不必重复列出）：").append(marked.joinToString("、") { "「$it」" }).append("\n\n")
         append("请逐段读，只按下面这几问找“像 AI 写的”地方：\n")
         ToneKind.entries.forEachIndexed { i, k -> append(i + 1).append(". ").append(k.label).append("：").append(k.ask).append("。\n") }
         append("只挑最明显的，至多 ").append(TONE_MAX).append(" 条，没有就给空列表；不提错字、事实和情节安排，不要求换掉作者的风格。")
+        if (avoid.isNotBlank()) append(avoid.trim())
         append("kind 写上面的类别名；quote 摘正文里的原句，一字不差，不超过 40 字；problem 写哪里像 AI 写的；fix 写怎么改，一句话。\n")
         append("只输出 JSON：{\"issues\":[{\"kind\":\"").append(ToneKind.LABEL.label).append("\",\"quote\":\"\",\"problem\":\"\",\"fix\":\"\"}]}")
     }
 
+    /** AI 腔审读里列出本机已标出的套话最多几个（多了请求变长，也没必要）。 */
+    const val LOCAL_MAX = 30
+
     /**
      * AI 腔审读的回答：原句在正文 [text] 里找不到的丢掉（防编造，按 [QuoteMatch] 比），没写问题的丢掉，最多 [TONE_MAX] 条。
+     * 原句和本机已标出的地方（[local]，正文里的位置）重叠的也丢掉：问题面板里已经有那一条了。
      * 回答里找不到 {"issues":[…]} 时返回 null（不能当成“没有 AI 腔”）。
      */
-    fun parseTone(answer: String, text: String): List<ToneIssue>? {
+    fun parseTone(answer: String, text: String, local: List<IntRange> = emptyList()): List<ToneIssue>? {
         val issues = runCatching { json(answer).optJSONArray("issues") }.getOrNull() ?: return null
         return (0 until issues.length()).mapNotNull { i ->
             val o = issues.optJSONObject(i) ?: return@mapNotNull null
@@ -1195,8 +1207,10 @@ object WritePrompts {
             val quote = o.optString("quote").trim().trim('“', '”', '「', '」', '"')
             // 原句按 [QuoteMatch] 找（空白、全半角标点不同也认），存正文里的那一段，问题面板才定位得到。
             val found = if (problem.isEmpty() || quote.length < 2) null else QuoteMatch.locate(text, quote)
-            if (found == null) null
-            else ToneIssue(found, ToneKind.of(o.optString("kind")), problem, o.optString("fix").trim())
+            if (found == null) return@mapNotNull null
+            val at = text.indexOf(found)
+            if (at >= 0 && local.any { it.first <= at + found.length - 1 && at <= it.last }) return@mapNotNull null
+            ToneIssue(found, ToneKind.of(o.optString("kind")), problem, o.optString("fix").trim())
         }.distinctBy { it.key }.take(TONE_MAX)
     }
 

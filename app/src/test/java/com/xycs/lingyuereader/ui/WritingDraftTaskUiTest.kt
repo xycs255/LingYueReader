@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
@@ -146,5 +149,20 @@ class WritingDraftTaskUiTest {
         open { w, c, i, t, check -> store.writingTask(w, c, i, t, check) }
         waitFor("预算预估") { shown("写本章请求预算") }
         waitFor("按拍数算请求") { shown("共 5 次请求：逐拍写 5 拍、每拍 1 次") }
+    }
+
+    /** 开、关“审读后自动修订一轮”：请求数跟着重估，不留着开关前的那个数。 */
+    @Test
+    fun theBudgetFollowsTheAutoReviseToggle() {
+        val store = WorkStore(writingDir)
+        store.saveCard(workId, chapterId, store.card(workId, chapterId).copy(beats = "林月到渡口\n沈默来了\n两人上船\n灯灭了\n老周的信"))
+        open { w, c, i, t, check -> store.writingTask(w, c, i, t, check) }
+        waitFor("按拍数算请求") { shown("共 5 次请求：逐拍写 5 拍、每拍 1 次") }
+        compose.onNodeWithText("创作后自动审读").performScrollTo().performClick()
+        waitFor("开了审读") { shown("共 6 次请求：逐拍写 5 拍、每拍 1 次，审读 1 次") }
+        compose.onNodeWithText("审读后自动修订一轮").performScrollTo().performClick()
+        waitFor("开了自动修订") { shown("共 6～8 次请求：逐拍写 5 拍、每拍 1 次，审读、修订 1～3 次") }
+        compose.onNodeWithText("审读后自动修订一轮").performScrollTo().performClick()
+        waitFor("关了自动修订") { shown("共 6 次请求：逐拍写 5 拍、每拍 1 次，审读 1 次") }
     }
 }

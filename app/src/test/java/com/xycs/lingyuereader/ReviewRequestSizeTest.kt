@@ -116,6 +116,8 @@ class ReviewRequestSizeTest {
         assertTrue("设定包 $total 字", total in 1_000_000..1_500_000)
         store.saveDraft(workId, chapterId, manuscript)
         store.setDraftWorkflow(workId, chapterId, true)
+        // 修订请求也要量：作者开着“审读后自动修订一轮”。
+        store.updateAssist(workId) { it.copy(autoRevise = true) }
         writing.loadDraft(workId, chapterId)
         waitFor("读草稿") { writing.drafts.value[workId to chapterId] != null }
         writing.reviewDraft(workId, chapterId, targetLength = "3000—4000字")

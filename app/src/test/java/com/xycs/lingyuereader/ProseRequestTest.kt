@@ -174,6 +174,8 @@ class ProseRequestTest {
 
     @Test
     fun beatByBeatDraftReviewAndRevisionStayLeanAndSpoilerFree() {
+        // 修订请求也要看：作者开着“审读后自动修订一轮”。
+        store.updateAssist(workId) { it.copy(autoRevise = true) }
         writing.loadDraft(workId, chapterId)
         waitFor("读草稿") { writing.drafts.value[workId to chapterId] != null }
         writing.writeDraft(workId, chapterId, workflow = true)

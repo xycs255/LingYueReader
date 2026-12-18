@@ -24,13 +24,15 @@ data class AiRequestBudgetPreview(
     val createMax: Int = 1,
     /** 一键写本章写之前的小请求：缺细纲先拟一份、缺节拍先拆一次，各一次。 */
     val prepRequests: Int = 0,
+    /** 作品开着“审读后自动修订一轮”（[com.xycs.lingyuereader.data.WorkAssist.autoRevise]）：审读后可能再修订、复审各一次。 */
+    val autoRevise: Boolean = false,
 ) {
     /**
      * 整个流程最少、最多发几次请求（查资料的追加请求另算）：写前准备、写正文（逐拍写一拍一次），
-     * 项目包流程再加审读（至少一次）、修订和复审（最多再两次）。
+     * 项目包流程再加审读一次；开着自动修订时最多再加修订和复审两次。
      */
     val minimumStages: Int get() = prepRequests + createMin + if (workflow) 1 else 0
-    val maximumStages: Int get() = prepRequests + createMax + if (workflow) 3 else 0
+    val maximumStages: Int get() = prepRequests + createMax + if (!workflow) 0 else if (autoRevise) 3 else 1
 }
 
 /** Estimates the exact first-request payload assembled by the caller, including tool schemas. */
@@ -52,6 +54,7 @@ object AiRequestBudget {
         splitBeats: Boolean = false,
         /** 写之前的拟细纲、拆节拍一共几次。 */
         prepRequests: Int = 0,
+        autoRevise: Boolean = false,
     ): AiRequestBudgetPreview {
         // Anthropic's wire builder inserts this default when callers omit maxTokens.
         val effectiveMaxTokens = maxTokens ?: if (config.protocol == AiProtocol.ANTHROPIC) AiWire.MAX_TOKENS else null
@@ -92,6 +95,7 @@ object AiRequestBudget {
             createMin = if (splitBeats) SPLIT_MIN else beats.coerceAtLeast(1),
             createMax = if (splitBeats) SPLIT_MAX else beats.coerceAtLeast(1),
             prepRequests = prepRequests,
+            autoRevise = autoRevise,
         )
     }
 

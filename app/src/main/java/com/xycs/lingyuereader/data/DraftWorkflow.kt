@@ -28,6 +28,20 @@ data class DraftFinding(
     /** 轻重：[required] 为真时总是必改，否则是建议或可选。 */
     val severity: ReviewSeverity = if (required) ReviewSeverity.REQUIRED else ReviewSeverity.SUGGESTED,
 ) {
+    /**
+     * 作者标“不改”认的是这一条：事实还是写法、哪个类别，加原句（按 [QuoteMatch] 比）。重新审读挑出同一句、同一类，照旧算不改；
+     * 同一句上不同类别的两条（比如一条时间线、一条命名与数量）各算各的。不带问题的说法：重新审读时 AI 换个说法，不该就不认了。
+     */
+    val key: String get() = kind + "\u0000" + category?.name.orEmpty() + "\u0000" + QuoteMatch.key(quote)
+
+    /** 界面上的小标签：依据未核实、来源待核、必改，其余写轻重。 */
+    val tag: String get() = when {
+        !quoteLocated -> "依据未核实"
+        sourceLocated == false -> "来源待核"
+        required -> "必改"
+        else -> severity.takeIf { it != ReviewSeverity.REQUIRED }?.label ?: "建议"
+    }
+
     fun render(): String = buildString {
         append(when {
             !quoteLocated -> "依据未核实"
@@ -56,15 +70,23 @@ data class DraftAssessment(
     val localIssues: List<String> = emptyList(),
     val notes: List<String> = emptyList(),
     val round: Int = 0,
+    /** 作者标了“不改”的几条（[DraftFinding.key]）：只在本机、跟着这一稿，重新审读时带过去；不算通过，只是修订时不发给 AI。 */
+    val ignored: Set<String> = emptySet(),
 ) {
     val passed: Boolean get() = missing.isEmpty() && findings.none { it.required } && localIssues.isEmpty()
     fun matches(text: String, fingerprint: String): Boolean = manuscript == DraftChecks.hash(text) && materials == fingerprint
-    fun render(requiredOnly: Boolean = false): String = buildString {
+    fun ignored(finding: DraftFinding): Boolean = finding.key in ignored
+
+    /** 还有可以交给 AI 修订的：没标不改的必改意见，或本机检查要处理的。 */
+    val revisable: Boolean get() = findings.any { it.required && !ignored(it) } || localIssues.isNotEmpty()
+
+    /** [withFindings] 为假时不列一条条意见（草稿页把意见一条一行另列，能逐条处理），其余照旧。 */
+    fun render(requiredOnly: Boolean = false, withFindings: Boolean = true): String = buildString {
         if (!requiredOnly && summary.isNotEmpty()) append("最影响本章的问题：\n").append(summary.joinToString("\n") { "- $it" }).append("\n\n")
         if (missing.isNotEmpty()) append("资料缺项（未判定为事实错误）：\n").append(missing.joinToString("\n") { "- $it" }).append("\n\n")
-        // 必改的列在前面，其余照原来的先后（建议按轻重排过）。
-        val shown = if (requiredOnly) findings.filter { it.required } else findings.sortedByDescending { it.required }
-        shown.forEach { append(it.render()).append("\n\n") }
+        // 必改的列在前面，其余照原来的先后（建议按轻重排过）。修订用的（[requiredOnly]）不带作者标了不改的。
+        val shown = if (requiredOnly) findings.filter { it.required && !ignored(it) } else findings.sortedByDescending { it.required }
+        if (withFindings) shown.forEach { append(it.render()).append("\n\n") }
         if (localIssues.isNotEmpty()) append("本机检查需要处理：\n").append(localIssues.joinToString("\n") { "- $it" }).append("\n\n")
         if (!requiredOnly && notes.isNotEmpty()) append("供作者核对：\n").append(notes.joinToString("\n") { "- $it" }).append('\n')
     }.trim()
@@ -197,7 +219,12 @@ object DraftChecks {
 
 data class DraftWorkflowResult(val text: String, val assessment: DraftAssessment, val stage: DraftStage)
 
-/** Three actual stages. Re-review after a revision; do not reuse the earlier draft's report. */
+/**
+ * Three actual stages. Re-review after a revision; do not reuse the earlier draft's report.
+ * 默认审完就停（[autoRevise] 为假）：有必改意见也等作者一条条看，点了“按必改意见修订”“按这条修订”才改
+ * （[reviseWith] 是交给修订的意见，先按它改 [initial]，再审一遍）。作者开着“审读后自动修订一轮”时照原来，最多自动改一轮。
+ * [ignored] 是作者标了不改的几条（[DraftFinding.key]），审出来照样列着，只是不拿去自动修订。
+ */
 object DraftWorkflow {
     const val MAX_REVISIONS = 1
 
@@ -210,20 +237,31 @@ object DraftWorkflow {
         revise: suspend (String, String) -> String,
         onStage: suspend (DraftStage, String, DraftAssessment?) -> Unit = { _, _, _ -> },
         evidence: ReviewEvidence? = null,
+        autoRevise: Boolean = false,
+        reviseWith: String? = null,
+        ignored: Set<String> = emptySet(),
     ): DraftWorkflowResult {
         require(task.blocking.isEmpty()) { task.blocking.joinToString("；") }
         var text = initial?.takeIf { it.isNotBlank() } ?: run {
+            require(reviseWith == null) { "没有可修订的稿子" }
             onStage(DraftStage.CREATING, "", null)
             create().trim().also { require(it.isNotBlank()) { "AI 没有返回正文" } }
         }
-        for (round in 0..MAX_REVISIONS) {
+        var round = 0
+        if (reviseWith != null) {
+            // 作者点的修订：改完一定再审一遍（改出来和原稿一样也审，给的是这一稿的新结果）。
+            onStage(DraftStage.REVISING, text, null)
+            text = revise(text, reviseWith).trim().also { require(it.isNotBlank()) { "修订未返回完整正文，原稿已保留" } }
+            round = 1
+        }
+        while (true) {
             onStage(DraftStage.CHECKING, text, null)
             val (local, notes) = DraftChecks.local(text, rules, task.targetLength)
             onStage(DraftStage.REVIEWING, text, null)
             val assessment = DraftChecks.parse(review(text), text, task.fingerprint, evidence).let { parsed ->
-                parsed.copy(localIssues = local, notes = (parsed.notes + notes).distinct(), round = round)
+                parsed.copy(localIssues = local, notes = (parsed.notes + notes).distinct(), round = round, ignored = ignored)
             }
-            if (assessment.passed || assessment.missing.isNotEmpty() || round == MAX_REVISIONS) {
+            if (assessment.passed || assessment.missing.isNotEmpty() || !autoRevise || round >= MAX_REVISIONS || !assessment.revisable) {
                 val stage = if (assessment.passed) DraftStage.READY else DraftStage.NEEDS_REVIEW
                 onStage(stage, text, assessment)
                 return DraftWorkflowResult(text, assessment, stage)
@@ -236,7 +274,7 @@ object DraftWorkflow {
                 return DraftWorkflowResult(text, assessment, DraftStage.NEEDS_REVIEW)
             }
             text = revised
+            round++
         }
-        error("无法完成本章流程")
     }
 }

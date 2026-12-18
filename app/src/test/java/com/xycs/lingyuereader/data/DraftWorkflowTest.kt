@@ -2,10 +2,17 @@ package com.xycs.lingyuereader.data
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 
 class DraftWorkflowTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
     private val task = ChapterWritingTask(
         title = "第二章 来客", chapter = 2, volume = 1, instruction = "保留人物的犹豫", targetLength = "依细纲",
         previous = "", previousLabel = "依细纲结果承接", card = ChapterCard(facts = "客人抵达，主人决定开门"),
@@ -33,7 +40,8 @@ class DraftWorkflowTest {
         val initial = "她看见了来客。"
         var reviews = 0
         var revisions = 0
-        val result = DraftWorkflow.run(task, RuleSet(), create = { initial }, review = { text ->
+        // 作者开着“审读后自动修订一轮”时照原来的流程。
+        val result = DraftWorkflow.run(task, RuleSet(), autoRevise = true, create = { initial }, review = { text ->
             reviews++
             if (text == initial) issue(initial) else pass
         }, revise = { text, report ->
@@ -49,12 +57,89 @@ class DraftWorkflowTest {
         assertEquals(1, result.assessment.round)
     }
 
+    /** 默认审完就停：有核实的必改意见也不自动修订，停在“需要核对”等作者逐条看。 */
+    @Test fun byDefaultARequiredFindingStopsAtReviewWithoutRevising() = runBlocking {
+        val initial = "她看见了来客。"
+        var reviews = 0
+        val stages = mutableListOf<DraftStage>()
+        val result = DraftWorkflow.run(task, RuleSet(), create = { initial }, review = { reviews++; issue(initial) },
+            revise = { _, _ -> error("没点修订就不该修订") }, onStage = { s, _, _ -> stages += s })
+        assertEquals(1, reviews)
+        assertEquals(initial, result.text)
+        assertEquals(DraftStage.NEEDS_REVIEW, result.stage)
+        assertTrue(result.assessment.findings.single().required)
+        assertTrue(result.assessment.revisable)
+        assertFalse(DraftStage.REVISING in stages)
+    }
+
+    /** 作者点“按必改意见修订”：按给的意见改已写的这一稿，改完一定再审一遍，不会再自动改第二轮。 */
+    @Test fun authorRequestedRevisionRevisesThenReviewsOnce() = runBlocking {
+        val initial = "她看见了来客。"
+        val stages = mutableListOf<DraftStage>()
+        var asked = ""
+        var reviews = 0
+        val result = DraftWorkflow.run(task, RuleSet(), initial = initial, create = { error("不应重写候选稿") },
+            reviseWith = "必改：补回开门动作", review = { text -> reviews++; assertEquals(clean, text); issue("伸手拨开门闩") },
+            revise = { text, report -> assertEquals(initial, text); asked = report; clean }, onStage = { s, _, _ -> stages += s })
+        assertEquals("必改：补回开门动作", asked)
+        assertEquals(1, reviews)
+        assertEquals(clean, result.text)
+        assertEquals(1, result.assessment.round)
+        assertEquals(DraftStage.NEEDS_REVIEW, result.stage)
+        assertEquals(listOf(DraftStage.REVISING, DraftStage.CHECKING, DraftStage.REVIEWING, DraftStage.NEEDS_REVIEW), stages)
+        // 开着自动修订也只改作者点的这一轮。
+        var revisions = 0
+        DraftWorkflow.run(task, RuleSet(), initial = initial, create = { initial }, autoRevise = true, reviseWith = "必改：补回开门动作",
+            review = { issue("伸手拨开门闩") }, revise = { _, _ -> revisions++; clean })
+        assertEquals(1, revisions)
+    }
+
+    /** 作者标了不改的那一句：重新审读挑出来照旧算不改，自动修订、按必改意见修订都不交给 AI。 */
+    @Test fun ignoredFindingsSurviveAReReviewAndNeverReachTheReviser() = runBlocking {
+        val initial = "她看见了来客。"
+        val first = DraftChecks.parse(issue(initial), initial, task.fingerprint)
+        val key = first.findings.single().key
+        // 原句只差空白、全半角标点也认作同一句。
+        assertEquals(key, DraftChecks.parse(issue("她看见了 来客."), initial, task.fingerprint).findings.single().key)
+        var revised = false
+        val result = DraftWorkflow.run(task, RuleSet(), initial = initial, create = { initial }, autoRevise = true,
+            ignored = setOf(key), review = { issue(initial) }, revise = { _, _ -> revised = true; clean })
+        assertFalse(revised)
+        assertTrue(result.assessment.ignored(result.assessment.findings.single()))
+        assertFalse(result.assessment.revisable)
+        assertFalse("不改不等于通过", result.assessment.passed)
+        assertEquals(DraftStage.NEEDS_REVIEW, result.stage)
+        assertFalse("先开门" in result.assessment.render(requiredOnly = true))
+        assertTrue("先开门" in result.assessment.render())
+        assertFalse("草稿页逐条列意见，这一段不再重复" , "先开门" in result.assessment.render(withFindings = false))
+        assertTrue(result.assessment.render(withFindings = false).contains("人物的选择需要核对"))
+    }
+
+    /** 同一句上两条不同类别的必改意见：标了一条不改，另一条照旧要改、照旧发给修订。 */
+    @Test fun twoFindingsOnOneQuoteAreIgnoredSeparately() = runBlocking {
+        val initial = "林月第三天傍晚见到了七个来客。"
+        val answer = """{"summary":[],"missing":[],"issues":[""" +
+            """{"kind":"FACT","category":"时间线","quote":"$initial","problem":"林月第五天才到渡口","basis":"本章细纲：第五天到","fix":"改成第五天","required":true},""" +
+            """{"kind":"FACT","category":"命名与数量","quote":"$initial","problem":"来客只有三个","basis":"本章细纲：三个来客","fix":"改成三个","required":true}]}"""
+        val first = DraftChecks.parse(answer, initial, task.fingerprint)
+        val (time, count) = first.findings
+        assertNotEquals(time.key, count.key)
+        var sent = ""
+        val result = DraftWorkflow.run(task, RuleSet(), initial = initial, create = { initial }, autoRevise = true,
+            ignored = setOf(time.key), review = { if (it == initial) answer else pass }, revise = { _, r -> sent = r; clean })
+        assertTrue("第五天" !in sent && "三个来客" in sent)
+        val marked = first.copy(ignored = setOf(time.key))
+        assertEquals(listOf(true, false), marked.findings.map { marked.ignored(it) })
+        assertTrue(marked.revisable)
+        assertEquals(DraftStage.READY, result.stage)
+    }
+
     @Test fun fabricatedFactSourceStopsAutomaticRevision() = runBlocking {
         val source = ReviewEvidence.task(task)
         val evidence = ReviewEvidence(listOf(source))
         var revised = false
         val answer = """{"summary":[],"missing":[],"issues":[{"kind":"FACT","quote":"门外响起敲门声。","problem":"人物已经出门","basis":"本章细纲说人物必须出门","source_ref":"${source.ref}","source_quote":"人物必须出门","fix":"让人物出门","required":true}]}"""
-        val result = DraftWorkflow.run(task, RuleSet(), create = { clean }, review = { answer },
+        val result = DraftWorkflow.run(task, RuleSet(), autoRevise = true, create = { clean }, review = { answer },
             revise = { _, _ -> revised = true; clean }, evidence = evidence)
         assertFalse(revised)
         assertEquals(DraftStage.NEEDS_REVIEW, result.stage)
@@ -71,7 +156,7 @@ class DraftWorkflowTest {
         val initial = "她看见了来客。"
         val answer = """{"summary":[],"missing":[],"issues":[{"kind":"FACT","quote":"$initial","problem":"漏了开门动作","basis":"本章事实要求先开门","source_ref":"${source.ref}","source_quote":"客人抵达，主人决定开门","fix":"补开门动作","required":true}]}"""
         var revised = false
-        val result = DraftWorkflow.run(task, RuleSet(), create = { initial },
+        val result = DraftWorkflow.run(task, RuleSet(), autoRevise = true, create = { initial },
             review = { if (it == initial) answer else pass },
             revise = { _, _ -> revised = true; clean }, evidence = evidence)
         assertTrue(revised)
@@ -85,7 +170,7 @@ class DraftWorkflowTest {
         val initial = "她看见了来客。"
         val answer = """{"summary":[],"missing":[],"issues":[{"kind":"CRAFT","quote":"$initial","problem":"对白语气不合规范","basis":"写作规范要求换一种说法","fix":"重写对白","required":true}]}"""
         var revised = false
-        val result = DraftWorkflow.run(task, RuleSet(), create = { initial }, review = { answer },
+        val result = DraftWorkflow.run(task, RuleSet(), autoRevise = true, create = { initial }, review = { answer },
             revise = { _, _ -> revised = true; clean }, evidence = ReviewEvidence(listOf(ReviewEvidence.task(task))))
         assertFalse(revised)
         assertEquals(DraftStage.NEEDS_REVIEW, result.stage)
@@ -100,7 +185,7 @@ class DraftWorkflowTest {
         val evidence = ReviewEvidence(listOf(ReviewEvidence.task(task), style, rules))
         val initial = "她看见了来客。"
         fun answer(kind: String, ref: String, quote: String) = """{"summary":[],"missing":[],"issues":[{"kind":"$kind","quote":"$initial","problem":"写法不合要求","basis":"明确写法规则","source_ref":"$ref","source_quote":"$quote","fix":"局部改写","required":true}]}"""
-        val craft = DraftWorkflow.run(task, RuleSet(), create = { initial },
+        val craft = DraftWorkflow.run(task, RuleSet(), autoRevise = true, create = { initial },
             review = { if (it == initial) answer("CRAFT", style.ref, "对白要避免空泛总结") else pass },
             revise = { _, _ -> clean }, evidence = evidence)
         assertEquals(DraftStage.READY, craft.stage)
@@ -142,7 +227,7 @@ class DraftWorkflowTest {
 
     @Test fun missingMaterialStopsRevisionInsteadOfInventingAFact() = runBlocking {
         var revised = false
-        val result = DraftWorkflow.run(task, RuleSet(), create = { clean }, review = { """{"summary":[],"missing":["尚未给出主人是否有权开门"],"issues":[]}""" }, revise = { _, _ -> revised = true; clean })
+        val result = DraftWorkflow.run(task, RuleSet(), autoRevise = true, create = { clean }, review = { """{"summary":[],"missing":["尚未给出主人是否有权开门"],"issues":[]}""" }, revise = { _, _ -> revised = true; clean })
         assertEquals(DraftStage.NEEDS_REVIEW, result.stage)
         assertFalse(result.assessment.passed)
         assertFalse(revised)
@@ -150,7 +235,7 @@ class DraftWorkflowTest {
 
     @Test fun aestheticSuggestionsDoNotBecomeMandatoryPlotChanges() = runBlocking {
         val suggestion = """{"summary":["此处可以更从容"],"missing":[],"issues":[{"kind":"CRAFT","quote":"门外响起敲门声。","problem":"可以考虑增加一点生活细节","basis":"审美建议，不是细纲事实冲突","fix":"由作者决定","required":false}]}"""
-        val result = DraftWorkflow.run(task, RuleSet(), create = { clean }, review = { suggestion }, revise = { _, _ -> error("建议不能擅自重写") })
+        val result = DraftWorkflow.run(task, RuleSet(), autoRevise = true, create = { clean }, review = { suggestion }, revise = { _, _ -> error("建议不能擅自重写") })
         assertTrue(result.assessment.passed)
         assertEquals(1, result.assessment.findings.size)
     }
@@ -193,7 +278,7 @@ class DraftWorkflowTest {
         assertTrue(report.missing.single().contains("缆绳不该被砍断"))
         assertTrue(report.findings.none { it.required })
         var revised = false
-        val result = DraftWorkflow.run(task, RuleSet(), initial = text, create = { text }, review = { required },
+        val result = DraftWorkflow.run(task, RuleSet(), autoRevise = true, initial = text, create = { text }, review = { required },
             revise = { _, _ -> revised = true; text })
         assertFalse(revised)
         assertEquals(DraftStage.NEEDS_REVIEW, result.stage)
@@ -202,7 +287,7 @@ class DraftWorkflowTest {
     @Test fun localHardRulesStillFailWhenTheModelSaysEverythingIsFine() = runBlocking {
         val rules = CheckRules.parse("禁用：敲门声")
         var calls = 0
-        val result = DraftWorkflow.run(task, rules, create = { clean }, review = { pass }, revise = { text, _ -> calls++; text })
+        val result = DraftWorkflow.run(task, rules, autoRevise = true, create = { clean }, review = { pass }, revise = { text, _ -> calls++; text })
         assertFalse(result.assessment.passed)
         assertEquals(DraftStage.NEEDS_REVIEW, result.stage)
         assertEquals(1, calls)
@@ -294,5 +379,24 @@ class DraftWorkflowTest {
         assertTrue(report.findings.any { it.problem == "门是锁着的" && !it.quoteLocated })
         assertEquals(DraftChecks.STYLE_MAX + 1, report.findings.size)
         assertTrue(report.missing.any { "门是锁着的" in it })
+    }
+
+    /** “审读后自动修订一轮”默认关；只在打开时写进存盘，旧存盘没有这一项读作关。 */
+    @Test fun autoReviseIsAnOptionalOptInWorkSetting() {
+        assertFalse(WorkAssist().autoRevise)
+        val dir = tmp.newFolder("writing")
+        val store = WorkStore(dir)
+        val w = store.create("渡灯")
+        val file = File(dir, "works/${w.id}/assist.json")
+        store.updateAssist(w.id) { it.copy(learned = listOf("对白说完就收住")) }
+        assertFalse(JSONObject(file.readText()).has("autoRevise"))
+        assertFalse(WorkStore(dir).assist(w.id).autoRevise)
+        store.updateAssist(w.id) { it.copy(autoRevise = true) }
+        assertTrue(JSONObject(file.readText()).getBoolean("autoRevise"))
+        assertTrue(WorkStore(dir).assist(w.id).autoRevise)
+        // 备份恢复带上。
+        val other = WorkStore(tmp.newFolder("restored"))
+        assertEquals(1, other.restoreBackup(String(store.backup()!!)))
+        assertTrue(other.assist(w.id).autoRevise)
     }
 }

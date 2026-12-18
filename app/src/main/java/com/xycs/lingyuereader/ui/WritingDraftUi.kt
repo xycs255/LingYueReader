@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -54,11 +55,14 @@ import com.xycs.lingyuereader.data.ProseBudget
 import com.xycs.lingyuereader.data.WordCount
 import com.xycs.lingyuereader.data.ChapterWritingTask
 import com.xycs.lingyuereader.data.DraftStage
+import com.xycs.lingyuereader.data.DraftFinding
+import com.xycs.lingyuereader.data.ReviewTallies
 import com.xycs.lingyuereader.data.FixReason
 import com.xycs.lingyuereader.ParagraphFix
 import com.xycs.lingyuereader.ai.AiPricing
 import com.xycs.lingyuereader.ai.AiRequestBudgetPreview
 import com.xycs.lingyuereader.ui.glass.GlassDialog
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import kotlinx.coroutines.delay
@@ -80,7 +84,7 @@ internal fun draftRequestsLine(p: AiRequestBudgetPreview): String {
     val parts = listOfNotNull(
         p.prepRequests.takeIf { it > 0 }?.let { "写前准备 $it 次" },
         if (p.createMax <= 1) "写正文 1 次" else "逐拍写 ${range(p.createMin, p.createMax)} 拍、每拍 1 次",
-        "审读、修订 1～3 次".takeIf { p.workflow },
+        (if (p.autoRevise) "审读、修订 1～3 次" else "审读 1 次").takeIf { p.workflow },
     )
     return "共 ${range(p.minimumStages, p.maximumStages)} 次请求：" + parts.joinToString("，")
 }
@@ -156,6 +160,17 @@ fun ChapterDraftScreen(vm: AppViewModel, workId: String, chapterId: String) {
     var rejecting by remember(workId, chapterId) { mutableStateOf<Int?>(null) }
     var rejectReasons by remember(workId, chapterId) { mutableStateOf(setOf<FixReason>()) }
     var rejectNote by remember(workId, chapterId) { mutableStateOf("") }
+    // 本稿审读一条条的意见：点了哪一条（弹出能做的事）、正在定位的原句（正文里标出来）、折起来的那几条展开没有。
+    var findingAt by remember(workId, chapterId) { mutableStateOf<DraftFinding?>(null) }
+    // 定位的原句带一个次数：同一句再点一次“定位原句”也要再滚过去。
+    var locating by remember(workId, chapterId) { mutableStateOf<Pair<String, Int>?>(null) }
+    var foldedOpen by rememberSaveable(workId, chapterId) { mutableStateOf(false) }
+    // 作者常标不改的几类写法意见：没处理的折起来。
+    val mutedAll by vm.writingAi.reviewMuted.collectAsStateWithLifecycle()
+    val muted = mutedAll[workId].orEmpty()
+    LaunchedEffect(workId) { vm.writingAi.loadReviewMuted(workId) }
+    // 审读后有必改意见自动修订一轮：作品级开关，默认关（修订要作者点了才做）。
+    val autoRevise = assists[workId]?.autoRevise == true
     val paragraphFixes by vm.writingAi.paragraphFix.collectAsStateWithLifecycle()
     val paragraphFix = paragraphFixes?.takeIf { it.workId == workId && it.chapterId == chapterId }
     LaunchedEffect(workId, chapterId) {
@@ -298,7 +313,8 @@ fun ChapterDraftScreen(vm: AppViewModel, workId: String, chapterId: String) {
         "给走向".takeIf { card?.facts.isNullOrBlank() && assists[workId]?.planOptions == true },
         "拟细纲".takeIf { card?.facts.isNullOrBlank() }, "拆节拍".takeIf { beatsOf(card).isEmpty() })
     // 预估按 [task] 编好时的要求、篇幅算，直接用编好的任务：改要求时等 [task] 重编完再估一次，不另外编。
-    LaunchedEffect(workId, chapterId, taskInput, workflow, referenceId, text,
+    // 开关“审读后自动修订一轮”也要重估：请求数跟着变。
+    LaunchedEffect(workId, chapterId, taskInput, workflow, autoRevise, referenceId, text,
         sourceExcerpt?.fingerprint, task?.fingerprint, aiConfig, loading) {
         budgetPreview = null
         budgetPreviewError = false
@@ -414,7 +430,8 @@ fun ChapterDraftScreen(vm: AppViewModel, workId: String, chapterId: String) {
                         prepNames.isNotEmpty() -> "写本章时，AI 先" + prepNames.joinToString("、") +
                             "，存进细纲卡、标成“AI 拟的”等你确认，再一拍一拍写。也可以先自己写细纲卡。"
                         card?.isEmpty == true -> "这一章还没有细纲卡。项目包写作需要先确定本章事实与章界。"
-                        workflow -> "创作、审读与修订分开进行；最多自动修订一轮，并重新审读。会发起多次 AI 请求，实际用量显示在稿件下方。通过后仍等你采纳，不会自动定稿。"
+                        workflow && autoRevise -> "创作、审读与修订分开进行；有必改意见时自动修订一轮，并重新审读。会发起多次 AI 请求，实际用量显示在稿件下方。通过后仍等你采纳，不会自动定稿。"
+                        workflow -> "写完先审读一遍，可能的问题一条条列在“本稿审读”里，改不改由你定；要修订点“按必改意见修订”或某一条的“按这条修订”。实际用量显示在稿件下方，不会自动定稿。"
                         else -> "按本章资料写一版候选稿。篇幅依本章细纲或这次明确要求；参考样章、规划和未定稿正文不能当成已定前文。"
                     },
                 ) {
@@ -445,8 +462,13 @@ fun ChapterDraftScreen(vm: AppViewModel, workId: String, chapterId: String) {
                         }
                     }
                     row {
-                        ToggleRow("创作后审读、修订", checked = workflow, subtitle = "按项目包核事实、专审对白与语气；审美建议另列，不把报告写进正文。") {
+                        ToggleRow("创作后自动审读", checked = workflow, subtitle = "修订要你点了才做") {
                             workflowChoice = it
+                        }
+                    }
+                    if (workflow) row {
+                        ToggleRow("审读后自动修订一轮", checked = autoRevise, subtitle = "有必改意见时 AI 先改一版再审一次；改前那一版留着，能换回") { on ->
+                            vm.writingAi.updateAssist(workId) { it.copy(autoRevise = on) }
                         }
                     }
                     row {
@@ -540,7 +562,7 @@ fun ChapterDraftScreen(vm: AppViewModel, workId: String, chapterId: String) {
                         // 逐拍写到一半：从下一拍接着写。
                         val nextBeat = draft?.beats?.takeIf { it.total == beatList.size && it.written < it.total }?.written?.plus(1)
                         row { ActionRow(nextBeat?.let { "接着写第 $it 拍" } ?: "接着写", enabled = canWrite) { startDraft(more = true) } }
-                        row { ActionRow("审读并修订此稿", enabled = canReview) { startDraft(reviewOnly = true) } }
+                        row { ActionRow(if (autoRevise) "审读并修订此稿" else "审读此稿", enabled = canReview) { startDraft(reviewOnly = true) } }
                     }
                     if (sent != null && sent?.label in setOf("写本章", "接着写", "本稿审读", "本稿修订")) {
                         row { NavRow("看发给 AI 的内容", value = sent?.let { "${it.size} 字" }) { showSent = true } }
@@ -692,7 +714,7 @@ fun ChapterDraftScreen(vm: AppViewModel, workId: String, chapterId: String) {
                             row {
                                 // 写完、不在审读时每段能点“这段不行”；在写、在审读、在重写别的段时按不了。
                                 DraftRevisionBody(if (counterpart == null) DraftVersionView.CURRENT else versionView,
-                                    text, counterpart, counterpartLabel,
+                                    text, counterpart, counterpartLabel, highlight = locating?.first, highlightSeq = locating?.second ?: 0,
                                     onReject = if (loading) null else { i -> rejectReasons = emptySet(); rejectNote = ""; rejecting = i },
                                     rejectEnabled = !locked && !revisionWriteBlocked && aiConfig.ready && draft?.referenceProvenanceBlocked == false &&
                                         paragraphFix?.loading != true)
@@ -710,14 +732,33 @@ fun ChapterDraftScreen(vm: AppViewModel, workId: String, chapterId: String) {
                                 reviewExpanded = !reviewExpanded
                             }
                         }
-                        if (reviewExpanded) row {
-                            SelectionContainer {
-                                Text(
-                                    report.render().ifBlank { "本次审读未提出必改问题，仍需你通读和采纳。" },
-                                    color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine,
-                                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                                )
+                        if (reviewExpanded) {
+                            // 总评、资料缺项、本机检查、供核对照旧是一段字；意见一条一行，能逐条定位、修订、标不改。
+                            val overview = report.render(withFindings = false)
+                            if (overview.isNotBlank() || report.findings.isEmpty()) row {
+                                SelectionContainer {
+                                    Text(
+                                        overview.ifBlank { "本次审读未提出必改问题，仍需你通读和采纳。" },
+                                        color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine,
+                                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                    )
+                                }
                             }
+                            val ignored = draft.ignoredFindings
+                            // 作者常标不改的那几类写法意见，没处理、不是必改的折起来（事实意见从不折）。
+                            val (folded, listed) = report.findings.sortedByDescending { it.required }.partition { f ->
+                                f.kind == "CRAFT" && !f.required && f.key !in ignored && ReviewTallies.craft(f.category) in muted
+                            }
+                            listed.forEach { f -> row { DraftFindingRow(f, f.key in ignored) { findingAt = f } } }
+                            if (folded.isNotEmpty()) {
+                                if (foldedOpen) folded.forEach { f -> row { DraftFindingRow(f, false) { findingAt = f } } }
+                                else row { NavRow("这类你常标不改，已折叠 ${folded.size} 条") { foldedOpen = true } }
+                            }
+                        }
+                        // 有没标不改的必改意见（或本机检查要处理的）：作者点了才修订，改完再审一遍。
+                        val revisable = report.findings.any { it.required && it.key !in draft.ignoredFindings } || report.localIssues.isNotEmpty()
+                        if (revisable && !loading && text.isNotBlank()) row {
+                            ActionRow("按必改意见修订", enabled = canReview && !locked && !revisionWriteBlocked) { vm.writingAi.reviseDraft(workId, chapterId) }
                         }
                     }
                 }
@@ -825,6 +866,30 @@ fun ChapterDraftScreen(vm: AppViewModel, workId: String, chapterId: String) {
                     vm.writingAi.fixParagraph(workId, chapterId, index, rejectReasons, rejectNote)
                     rejecting = null
                 }, confirmText = "重写这段", confirmEnabled = rejectReasons.isNotEmpty())
+            }
+        }
+        findingAt?.let { f ->
+            val ignoredNow = f.key in draft?.ignoredFindings.orEmpty()
+            GlassDialog(show = true, title = f.problem, summary = f.quote.takeIf { it.isNotBlank() }?.let { "「$it」" },
+                onDismissRequest = { findingAt = null }) {
+                val actions = buildList {
+                    if (f.quote.isNotBlank() && f.quoteLocated) add(DraftFindingAction.LOCATE to "定位原句")
+                    if (canReview && !loading && !locked && !revisionWriteBlocked && text.isNotBlank()) add(DraftFindingAction.REVISE to "按这条修订")
+                    add(if (ignoredNow) DraftFindingAction.UNDO to "改回没处理" else DraftFindingAction.IGNORE to "不改")
+                }
+                DialogOptionList(actions, onPick = { action ->
+                    findingAt = null
+                    when (action) {
+                        DraftFindingAction.LOCATE -> {
+                            versionView = DraftVersionView.CURRENT
+                            locating = f.quote to ((locating?.second ?: 0) + 1)
+                        }
+                        DraftFindingAction.REVISE -> { locating = null; vm.writingAi.reviseDraft(workId, chapterId, f) }
+                        DraftFindingAction.IGNORE -> vm.writingAi.markDraftFinding(workId, chapterId, f, true)
+                        DraftFindingAction.UNDO -> vm.writingAi.markDraftFinding(workId, chapterId, f, false)
+                    }
+                })
+                DialogOkButton("取消", primary = false) { findingAt = null }
             }
         }
         HandoffEditDialog(vm, handoff, scope)
@@ -1044,5 +1109,36 @@ private fun DraftStatusRow(words: Int, status: DraftStatus, over: Int? = null) {
                 s.hits != null -> Tag("${s.hits} 条不合规则", c.warning)
             }
         }
+    }
+}
+
+private enum class DraftFindingAction { LOCATE, REVISE, IGNORE, UNDO }
+
+/**
+ * 本稿审读的一条意见，样子照三道审稿的那一行：问题（标了不改的变灰，右边挂“不改”），一行小标签（必改 / 建议 / 依据未核实 /
+ * 来源待核、事实或写法、类别），下面原句、依据、能定位的来源原文、改法。点了弹出定位原句、按这条修订、不改。
+ */
+@Composable
+private fun DraftFindingRow(finding: DraftFinding, ignored: Boolean, onClick: () -> Unit) {
+    val c = LocalGroupedColors.current
+    GroupedRow(onClick = onClick) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(finding.problem, color = if (ignored) c.secondary else c.label, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, lineHeight = TypeScale.BodyLine)
+            val warn = !ignored && (finding.required || !finding.quoteLocated || finding.sourceLocated == false)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Tag(finding.tag, if (warn) c.warning else c.secondary)
+                Tag(if (finding.kind == "FACT") "事实" else "写法", c.secondary)
+                finding.category?.let { Tag(it.label, c.secondary) }
+            }
+            if (finding.quote.isNotBlank()) Text("原句：「${finding.quote}」", color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine,
+                maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (finding.basis.isNotBlank()) Text("依据：${finding.basis}", color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine,
+                maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (finding.sourceLocated == true && finding.sourceQuote.isNotBlank()) Text("来源（${finding.sourceRef}）：「${finding.sourceQuote}」", color = c.secondary,
+                fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (finding.fix.isNotBlank()) Text("改：${finding.fix}", color = c.tint, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
+        }
+        if (ignored) Tag("不改", c.secondary, Modifier.padding(start = 8.dp))
+        Icon(LingYueIcons.ChevronForward, contentDescription = null, tint = c.tertiary, modifier = Modifier.padding(start = 4.dp).size(16.dp))
     }
 }

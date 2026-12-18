@@ -341,4 +341,26 @@ class WritingReviewUiTest {
         assertTrue(top("林月第五章才知道玉佩来历") < top("门闩上一章就坏了"))
         assertTrue(top("门闩上一章就坏了") < top("沈默这时在城外"))
     }
+
+    /** 写法关里作者常标不改的那一类：没处理、不是必改的折成一行，点了再展开；必改的照常列。 */
+    @Test
+    fun oftenIgnoredCraftIssuesAreFoldedUntilOpened() {
+        val store = WorkStore(writingDir)
+        store.updateLearning(workId) { d ->
+            (1..5).fold(d) { acc, _ -> com.xycs.lingyuereader.data.ReviewTallies.decide(acc, com.xycs.lingyuereader.data.ReviewTallies.craft(com.xycs.lingyuereader.data.ReviewCategory.ADDRESS), null, false) }
+        }
+        val soft = ReviewIssue("把门闩上", "这句可以更利落", category = com.xycs.lingyuereader.data.ReviewCategory.ADDRESS, severity = ReviewSeverity.SUGGESTED)
+        val must = ReviewIssue("林月早就知道玉佩的来历", "违反写作规范里的视角要求", severity = ReviewSeverity.REQUIRED)
+        store.saveReview(workId, chapterId, ChapterReview(chapterText.hashCode(), 1, listOf(
+            GateResult(ReviewGate.FACT, emptyList(), at = 1),
+            GateResult(ReviewGate.CRAFT, listOf(soft, must), at = 1),
+        )))
+        val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
+        compose.runOnUiThread { vm.open(Screen.ChapterReview(workId, chapterId)) }
+        waitForText("违反写作规范里的视角要求")
+        waitForText("这类你常标不改，已折叠 1 条")
+        assertTrue(compose.onAllNodesWithText("这句可以更利落").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("这类你常标不改，已折叠 1 条").performScrollTo().performClick()
+        waitForText("这句可以更利落")
+    }
 }

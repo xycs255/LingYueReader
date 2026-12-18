@@ -37,6 +37,8 @@ import com.xycs.lingyuereader.data.RepeatReport
 import com.xycs.lingyuereader.data.RepeatScan
 import com.xycs.lingyuereader.data.ReviewGate
 import com.xycs.lingyuereader.data.ReviewIssue
+import com.xycs.lingyuereader.data.ReviewSeverity
+import com.xycs.lingyuereader.data.ReviewTallies
 import com.xycs.lingyuereader.data.RuleHit
 import com.xycs.lingyuereader.data.RuleReport
 import top.yukonga.miuix.kmp.basic.Text
@@ -120,6 +122,15 @@ internal sealed interface Problem {
         override val order get() = at ?: Int.MAX_VALUE
     }
 
+    /**
+     * 作者常标不改的那几类写法意见（AI 腔、写法关）折成的一行：[filter] 那一类里折了 [count] 条，点“展开”再列出来。
+     * 见 [com.xycs.lingyuereader.data.ReviewTallies]。
+     */
+    data class Folded(override val filter: ProblemFilter, val count: Int) : Problem {
+        override val key: Any get() = "folded" to filter
+        override val order get() = Int.MAX_VALUE
+    }
+
     /** 审稿里一处还没处理的问题。[at] 是原句在正文里的位置，找不到（改过了）为空。 */
     data class Review(val gate: ReviewGate, val issue: ReviewIssue, val at: Int?) : Problem {
         override val filter get() = ProblemFilter.REVIEW
@@ -134,7 +145,9 @@ internal sealed interface Problem {
  * [review] 是本章最近一次审稿，只取事实关、写法关里没处理的。
  */
 internal fun collectProblems(text: String, report: RuleReport?, suggestions: List<WriteIssue>, review: ChapterReview?, repeats: RepeatReport? = null,
-                             tones: List<ToneIssue> = emptyList(), holds: List<HoldIssue> = emptyList()): List<Problem> {
+                             tones: List<ToneIssue> = emptyList(), holds: List<HoldIssue> = emptyList(),
+                             /** 作者常标不改的几类（[ReviewTallies.muted]）：这几类的 AI 腔审读、写法关不是必改的折成一行，[unfold] 为真时照常列出。 */
+                             muted: Set<String> = emptySet(), unfold: Boolean = false): List<Problem> {
     val out = mutableListOf<Problem>()
     report?.hits.orEmpty().forEach { h ->
         if (AiCliche.isVoice(h)) h.ranges.forEachIndexed { i, r -> out += Problem.Cliche(h, r, i) }
@@ -154,13 +167,27 @@ internal fun collectProblems(text: String, report: RuleReport?, suggestions: Lis
         val at = listOf(h.second, h.first).firstNotNullOfOrNull { e -> e.quote.takeIf { it.isNotBlank() }?.let { q -> text.indexOf(q).takeIf { it >= 0 } } }
         out += Problem.Hold(h, at)
     }
+    if (muted.isNotEmpty() && !unfold) {
+        // 只折写法类的（事实关、本机查出来的都不折）。
+        fun folded(p: Problem): Boolean = when (p) {
+            is Problem.Tone -> ReviewTallies.tone(p.issue.kind) in muted
+            is Problem.Review -> p.gate == ReviewGate.CRAFT && p.issue.severity != ReviewSeverity.REQUIRED && ReviewTallies.craft(p.issue.category) in muted
+            else -> false
+        }
+        val hidden = out.filter(::folded)
+        out.removeAll(hidden)
+        hidden.groupingBy { it.filter }.eachCount().forEach { (f, n) -> out += Problem.Folded(f, n) }
+    }
     // 列表按键认条目，键重复 LazyColumn 直接闪退：上面几个来源各自已经去了重，这里再兜一次（旧盘上的、以后新加的来源）。
     return out.distinctBy { it.key }.sortedWith(compareBy({ it.order }, { it.filter.ordinal }))
 }
 
 /** 每类几条（[ProblemFilter.ALL] 是合计）。 */
-internal fun problemCounts(problems: List<Problem>): Map<ProblemFilter, Int> =
-    ProblemFilter.entries.associateWith { f -> if (f == ProblemFilter.ALL) problems.size else problems.count { it.filter == f } }
+internal fun problemCounts(problems: List<Problem>): Map<ProblemFilter, Int> {
+    // 折起来的那一行按折了几条算。
+    fun n(p: Problem) = if (p is Problem.Folded) p.count else 1
+    return ProblemFilter.entries.associateWith { f -> if (f == ProblemFilter.ALL) problems.sumOf(::n) else problems.filter { it.filter == f }.sumOf(::n) }
+}
 
 /** 审稿问题“按这条让 AI 改”交给 AI 的话：问题和改法，只改这一句（审稿页和问题面板共用）。 */
 internal fun reviewFixInstruction(issue: ReviewIssue): String =
@@ -190,6 +217,8 @@ internal class ProblemActions(
     val jumpQuote: (String) -> Unit = {},
     val rewriteTone: ((ToneIssue) -> Unit)? = null,
     val dropTone: (ToneIssue) -> Unit = {},
+    /** 作者常标不改、折起来的那几类：展开。 */
+    val unfold: () -> Unit = {},
     /** 事实（对账）：去账本看那两条。 */
     val openLedger: () -> Unit = {},
 )
@@ -346,6 +375,7 @@ private fun ProblemRow(p: Problem, text: String, actions: ProblemActions, modifi
                 is Problem.Mono -> Tag(p.mono.kind.label, categoryColor(CategoryTone.PURPLE, c))
                 is Problem.Tone -> Tag(p.issue.kind.label, suggestColor(SuggestKind.CLICHE.name, c))
                 is Problem.Hold -> Tag(ProblemFilter.FACT.label, suggestColor(SuggestKind.CANON.name, c))
+                is Problem.Folded -> Tag("已折叠", c.secondary)
             }
             val head: AnnotatedString = when (p) {
                 is Problem.Rule -> AnnotatedString(p.hit.message)
@@ -360,6 +390,7 @@ private fun ProblemRow(p: Problem, text: String, actions: ProblemActions, modifi
                 is Problem.Mono -> AnnotatedString(p.mono.message)
                 is Problem.Tone -> AnnotatedString(p.issue.problem)
                 is Problem.Hold -> AnnotatedString(p.issue.title)
+                is Problem.Folded -> AnnotatedString("这类你常标不改，已折叠 ${p.count} 条")
             }
             Text(head, color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp))
         }
@@ -388,6 +419,7 @@ private fun ProblemRow(p: Problem, text: String, actions: ProblemActions, modifi
             is Problem.Hold -> listOf(p.issue.first, p.issue.second).joinToString("\n") { e ->
                 (e.from?.let { "第 $it 章" } ?: "开头") + "：" + (e.quote.takeIf { it.isNotBlank() }?.let { "「$it」" } ?: "（没有原句）")
             }
+            is Problem.Folded -> null
         }
         if (detail != null) {
             Text(detail, color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
@@ -436,6 +468,7 @@ private fun ProblemRow(p: Problem, text: String, actions: ProblemActions, modifi
                     if (q != null) PillButton("跳到原文", { actions.jumpQuote(q) })
                     PillButton("去账本", { actions.openLedger() })
                 }
+                is Problem.Folded -> PillButton("展开", { actions.unfold() })
             }
         }
     }
