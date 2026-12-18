@@ -97,6 +97,30 @@ data class ChapterBrief(
     }
 
     /**
+     * 写正文时任务卡最后列的“不可违背”（故事账本，到上一章为止）：出场人物最新的位置、身体、身份，数值与持有，
+     * 人物现在还不知道的事，各类轮着取，最多 [max] 条，每条不超过 [HARD_LINE] 字。只从写定了的账本来（[ledger] 已经筛过，
+     * 见 [StoryLedger.established]），这一章才成立的状态不算；察觉表里的“还不知道”也算上。
+     */
+    fun hardFacts(max: Int = HARD): List<String> {
+        fun short(s: String) = s.trim().let { if (it.length > HARD_LINE) it.take(HARD_LINE - 1) + "…" else it }
+        val states = ledger?.states.orEmpty()
+            .filter { it.subject.isNotBlank() && it.aspect in HARD_ASPECTS && (it.from ?: 0) < chapter }
+            .map { it.subject.trim() + "·" + it.aspect + "：" + it.text.trim().trimEnd('。') }
+        val holds = ledger?.holds.orEmpty().map { Holdings.line(it) }
+        // 误会不写成“还不知道”（那是后面会误以为的事，见 [LedgerSnapshot.render]）。
+        val unknown = ledger?.notYet.orEmpty().filter { it.knowStance != KnowStance.MISTAKEN }
+            .map { it.subject.ifBlank { "人物" }.trim() + "还不知道：" + it.knowText.trim().trimEnd('。') } + notYet
+        val groups = listOf(states, holds, unknown).map { g -> g.map(::short).distinct() }
+        val out = mutableListOf<String>()
+        var round = 0
+        while (out.size < max && groups.any { it.size > round }) {
+            groups.forEach { g -> g.getOrNull(round)?.let { if (out.size < max && it !in out) out += it } }
+            round++
+        }
+        return out
+    }
+
+    /**
      * 拼成给 AI 的文字。[prose] 为真时是写正文用的（见 [ChapterBriefs.build] 的 `ahead`）：开头一句只说这是什么，
      * 不讲优先级——写正文的模型拿到“以前面的为准”这类话，只会多一层核对的心思。
      */
@@ -114,7 +138,18 @@ data class ChapterBrief(
             val text = StringBuilder().apply(build).toString()
             if (text.isNotEmpty()) parts += BriefPart(key, text, item)
         }
+        // 写正文：故事至今、往卷的卷摘要只在收尾时更新，章与章之间多半一样，放在每章都不一样的开头前面（服务商能按相同开头多缓存一段）。
+        val layers = if (!prose) emptySet() else items.indices.filter { items[it].reason == ChapterBriefs.STORY_REASON || items[it].reason == ChapterBriefs.VOLUME_REASON }.toSet()
+        layers.forEachIndexed { k, i ->
+            val it = items[i]
+            part(BriefPart.Key.ITEM, it) {
+                if (k == 0) append(LAYERS_HEAD).append('\n')
+                if (it.reason == ChapterBriefs.STORY_REASON) append(it.text).append('\n')
+                else append("\n【").append(it.title).append("】\n").append(it.text).append('\n')
+            }
+        }
         part(BriefPart.Key.HEAD) {
+            if (layers.isNotEmpty()) append('\n')
             append(
                 if (prose) "写第 $chapter 章用得上的资料（出场人物、设定、到这一章为止的进展）：\n"
                 else "下面是写第 $chapter 章（第 $volume 卷）要用到的设定资料，按优先级排列；资料之间有冲突时，以前面的为准。\n",
@@ -125,6 +160,7 @@ data class ChapterBrief(
         val ledgerText = ledgerText(prose, refs)
         items.forEachIndexed { i, it ->
             if (i == ledgerAt && ledgerText != null) part(BriefPart.Key.LEDGER) { append('\n').append(ledgerText).append('\n') }
+            if (i in layers) return@forEachIndexed
             part(BriefPart.Key.ITEM, it) { append("\n【").append(it.group).append("·").append(it.title).append("】\n").append(it.text).append('\n') }
         }
         if (ledgerAt >= items.size && ledgerText != null) part(BriefPart.Key.LEDGER) { append('\n').append(ledgerText).append('\n') }
@@ -183,6 +219,16 @@ data class ChapterBrief(
 
         /** 本章资料里“埋下还没收的伏笔”最多列几条（见 [waiting]）。 */
         const val WAITING = 30
+
+        /** 写正文时放在本章资料最前面的故事至今、卷摘要的小标题（见 [renderParts]）。 */
+        const val LAYERS_HEAD = "【故事至今】"
+
+        /** 任务卡里“不可违背”最多几条、每条最多几个字（见 [hardFacts]）。 */
+        const val HARD = 8
+        const val HARD_LINE = 60
+
+        /** “不可违背”里列的人物状态方面。 */
+        private val HARD_ASPECTS = setOf("位置", "身体", "身份")
 
         fun foreshadowWhen(f: Foreshadow): String = listOfNotNull(f.planted?.let { "第${it}章埋下" }, f.payoff?.let { "计划第${it}章回收" })
             .joinToString("，").let { if (it.isEmpty()) "" else "（$it）" }
@@ -576,6 +622,12 @@ object ChapterBriefs {
         prep: BriefPrep? = null,
         /** 分层前情：故事至今、往卷的卷摘要（[StoryDigests.layers]，只含本章之前的）。为空时前情照旧只用章摘要。 */
         layers: PastLayers? = null,
+        /**
+         * 写正文时系统提示开头放的写作规范按多少字挑（[styleFor] 不传出场人物，每章一样）：不为空时，写到出场人物、
+         * 开头没挑进去的小节随本章资料带上（[styleForCast]）。[styleDocs] 是开头挑的那几份（为空用 [docs] 里的）。
+         */
+        proseStyle: Int? = null,
+        styleDocs: List<Pair<PackDoc, String>>? = null,
     ): ChapterBrief {
         val items = mutableListOf<BriefItem>()
         val hidden = mutableListOf<String>()
@@ -606,6 +658,14 @@ object ChapterBriefs {
             val rules = styleFor(sorted.filter { it.first.kind in styleKinds }, presentNames, minOf(STYLE_IN_BRIEF, left / 5))
             if (rules.isNotBlank()) {
                 items += BriefItem("写作规范", "节选", rules, "写作规范、称谓与语气")
+                left -= rules.length
+            }
+        }
+        // 写正文：写作规范在系统提示开头，太长按小节挑时不看出场人物（每章一样，能缓存）；写到出场人物、开头没挑进去的小节在这里补上。
+        if (proseStyle != null) {
+            val rules = styleForCast(styleDocs ?: sorted.filter { it.first.kind in styleKinds }, presentNames, proseStyle, minOf(STYLE_IN_BRIEF, left / 4))
+            if (rules.isNotBlank()) {
+                items += BriefItem("写作规范", "节选", rules, "写作规范、称谓与语气里写到出场人物的")
                 left -= rules.length
             }
         }
@@ -798,16 +858,57 @@ object ChapterBriefs {
 
     /**
      * 写作规范、称谓与语气太长时节选：每份不超过剩下的字数就整份带；超了就按小节挑——
-     * 先挑写到出场人物的小节，再从后往前挑（规范后面写的多是新补充、以它为准的），按原来的顺序拼回去。
+     * 先挑写到出场人物（[present]）的小节，再从后往前挑（规范后面写的多是新补充、以它为准的），按原来的顺序拼回去。
+     * 写正文的系统提示开头不传出场人物（每章一样，服务商能按相同开头缓存）：写到出场人物、没挑进去的小节随本章资料带（[styleForCast]）。
      */
-    fun styleFor(docs: List<Pair<PackDoc, String>>, present: Collection<String>, limit: Int = STYLE_LIMIT): String {
+    fun styleFor(docs: List<Pair<PackDoc, String>>, present: Collection<String>, limit: Int = STYLE_LIMIT): String = buildString {
+        stylePicks(docs, present, limit).forEach { p ->
+            if (p.picked == null) {
+                append("【").append(p.doc.title).append("】\n").append(p.text).append("\n\n")
+            } else {
+                append("【").append(p.doc.title).append("（节选）】\n")
+                p.picked.forEach { i -> append("## ").append(p.sections[i].path.joinToString(" › ")).append('\n').append(p.sections[i].text).append("\n\n") }
+            }
+        }
+    }.trim()
+
+    /**
+     * 写作规范、称谓与语气里写到出场人物（[present]）、却没挑进 [styleFor]（不传出场人物、上限 [shown]，即写正文系统提示开头那份）的小节，
+     * 至多 [limit] 字。规范整份都放进开头了就是空的。
+     */
+    fun styleForCast(docs: List<Pair<PackDoc, String>>, present: Collection<String>, shown: Int, limit: Int): String {
+        val names = present.filter { it.length >= 2 }
+        if (names.isEmpty() || limit <= 200) return ""
+        val inHead = stylePicks(docs, emptyList(), shown).associateBy { it.doc.id }
         val out = StringBuilder()
+        var left = limit
+        docs.filter { it.second.isNotBlank() }.sortedBy { it.first.priority }.forEach { (d, t) ->
+            val head = inHead[d.id]
+            if (head != null && head.picked == null) return@forEach
+            val sections = head?.sections ?: PackSections.split(t.trim())
+            val picked = mutableListOf<Int>()
+            sections.indices.filter { i -> i !in head?.picked.orEmpty() && names.any { it in sections[i].text } }.forEach { i ->
+                val n = sections[i].text.length + 20
+                if (n <= left) { picked += i; left -= n }
+            }
+            if (picked.isEmpty()) return@forEach
+            out.append("【").append(d.title).append("（节选）】\n")
+            picked.forEach { i -> out.append("## ").append(sections[i].path.joinToString(" › ")).append('\n').append(sections[i].text).append("\n\n") }
+        }
+        return out.toString().trim()
+    }
+
+    /** [styleFor] 挑出来的一份：整份带（[picked] 为空）或带其中几节（小节的下标，按原来的顺序）。 */
+    private class StylePick(val doc: PackDoc, val text: String, val sections: List<PackSection>, val picked: Set<Int>?)
+
+    private fun stylePicks(docs: List<Pair<PackDoc, String>>, present: Collection<String>, limit: Int): List<StylePick> {
+        val out = mutableListOf<StylePick>()
         var left = limit
         docs.filter { it.second.isNotBlank() }.sortedBy { it.first.priority }.forEach { (d, t) ->
             if (left <= 200) return@forEach
             val text = t.trim()
             if (text.length <= left) {
-                out.append("【").append(d.title).append("】\n").append(text).append("\n\n")
+                out += StylePick(d, text, emptyList(), null)
                 left -= text.length
                 return@forEach
             }
@@ -821,11 +922,10 @@ object ChapterBriefs {
             sections.indices.filter { i -> present.any { it.length >= 2 && it in sections[i].text } }.forEach(::take)
             sections.indices.reversed().forEach(::take)
             if (picked.isEmpty()) return@forEach
-            out.append("【").append(d.title).append("（节选）】\n")
-            picked.forEach { i -> out.append("## ").append(sections[i].path.joinToString(" › ")).append('\n').append(sections[i].text).append("\n\n") }
+            out += StylePick(d, text, sections, picked)
             left = budget
         }
-        return out.toString().trim()
+        return out
     }
 
     /** 写作规范最多带多少字。 */
@@ -927,10 +1027,11 @@ fun ChapterCard.planNumber(): Int? {
  * [style] 为真时带写作规范节选（写正文、写法关另外带全，不用）。
  * [confirmedOnly] 为真时，前情只用已定稿章的摘要，不把未定稿的摘要或细纲计划当作已经发生的事实。
  * [prose] 为真时是写正文用的：只用写正文这一阶段的资料（[ProjectSources.forPhase]，不含工作说明和各阶段的提示词），
- * 不带后文（见 [ChapterBriefs.build] 的 `ahead`），出场人物也从节拍里认。
+ * 不带后文（见 [ChapterBriefs.build] 的 `ahead`），出场人物也从节拍里认；[proseStyle] 不为空时，写作规范里写到出场人物、
+ * 系统提示开头（按 [proseStyle] 字挑）没放进去的小节随本章资料带（见 [ChapterBriefs.styleForCast]）。
  */
 fun WorkStore.brief(workId: String, chapterId: String, text: String? = null, limit: Int? = null, style: Boolean = false, confirmedOnly: Boolean = false,
-                    prose: Boolean = false): ChapterBrief? {
+                    prose: Boolean = false, proseStyle: Int? = null): ChapterBrief? {
     val work = get(workId) ?: return null
     val number = chapterNo(work, chapterId) ?: return null
     val sources = packSources(workId)
@@ -973,8 +1074,12 @@ fun WorkStore.brief(workId: String, chapterId: String, text: String? = null, lim
     // 键里不放整章正文：挑资料只用到正文里各出场人物出现几次（排谁在前）和结尾那段（在 query 里），别的字改了结果一样。
     val presence = ChapterBriefs.presence(ChapterBriefs.characterList(ChapterBriefs.sortDocs(docs), sources.prep), card, body)
         .map { (c, n) -> c.name to n }
-    return sources.brief(listOf("brief", prose, style, presence, card, number, volume, budget, summaries, query, skip, ledger, layers)) {
-        ChapterBriefs.build(docs, body, card, number, volume, budget, summaries, query, skip, style && !prose, ledger, ahead = !prose, prep = sources.prep, layers = layers)
+    // 写正文时系统提示开头那份写作规范（[proseStyle] 字，挑的是设定包里全部的写作规范、称谓与语气）。
+    val styleShown = proseStyle?.takeIf { prose }
+    val styleDocs = styleShown?.let { sources.raw.filter { it.first.kind == PackKind.STYLE || it.first.kind == PackKind.VOICE } }
+    return sources.brief(listOf("brief", prose, style, presence, card, number, volume, budget, summaries, query, skip, ledger, layers, styleShown)) {
+        ChapterBriefs.build(docs, body, card, number, volume, budget, summaries, query, skip, style && !prose, ledger, ahead = !prose, prep = sources.prep, layers = layers,
+            proseStyle = styleShown, styleDocs = styleDocs)
     }
 }
 

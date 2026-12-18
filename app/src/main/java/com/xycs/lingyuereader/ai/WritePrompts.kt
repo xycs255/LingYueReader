@@ -147,6 +147,8 @@ data class ProseTask(
     /** 这一章可以埋的伏笔（[com.xycs.lingyuereader.data.ChapterBrief.seeds]）：只点到为止。 */
     val seeds: List<String> = emptyList(),
     val handoff: Boolean = false,
+    /** 不可违背的（[com.xycs.lingyuereader.data.ChapterBrief.hardFacts]：故事账本到上一章为止的位置、身体、身份、持有、还不知道的事），列在任务卡最后。 */
+    val hard: List<String> = emptyList(),
 )
 
 /** 设定集里 AI 从正文整理出的一条：[existing] 为真时是更新已有的条目。 */
@@ -509,7 +511,15 @@ object WritePrompts {
             t.seeds.forEach { append("- ").append(line(it)).append("（只点到为止）\n") }
         }
         if (facts.isNotEmpty()) append("这些事要写出来，但写成场面和对话，不要列清单式交代。")
+        // 账本里写定了的硬事实放在最后，紧挨着要写的这一次：写岔了就是前后矛盾。
+        if (t.hard.isNotEmpty()) {
+            append('\n').append(HARD_HEAD).append('\n')
+            t.hard.forEach { append("- ").append(line(it)).append('\n') }
+        }
     }.trim()
+
+    /** 任务卡最后“不可违背”一节的开头。 */
+    const val HARD_HEAD = "不可违背（故事账本，到上一章为止）："
 
     /** 任务卡里“本章改变了什么”那一行的开头。 */
     const val CHANGE_HEAD = "这一章过后要变的（人物关系、处境、知道的事，用场面写出来，别靠旁白交代）："

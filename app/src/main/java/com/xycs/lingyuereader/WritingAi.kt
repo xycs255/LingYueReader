@@ -117,6 +117,7 @@ import com.xycs.lingyuereader.data.DraftAssessment
 import com.xycs.lingyuereader.data.DraftChecks
 import com.xycs.lingyuereader.data.DraftStage
 import com.xycs.lingyuereader.data.DraftWorkflow
+import com.xycs.lingyuereader.data.factRecall
 import com.xycs.lingyuereader.data.reviewEvidence
 import com.xycs.lingyuereader.data.reviewTask
 import com.xycs.lingyuereader.data.DraftReferenceProvenance
@@ -1333,7 +1334,10 @@ class WritingAi(
                                        task: ChapterWritingTask? = null, refs: Boolean = false): String? {
         val work = store.get(workId) ?: return null
         val project = task ?: writingTask(workId, chapterId)
-        if (project?.project == true) return if (refs) store.reviewTask(workId, chapterId, project).render() else project.render()
+        if (project?.project == true) return if (!refs) project.render() else store.reviewTask(workId, chapterId, project).let { t ->
+            // 事实关：附上这一章写到的人和物最早写定的样子（[FactRecall]，带来源编号）。
+            store.factRecall(workId, chapterId, text, confirmedOnly = true)?.let { t.copy(context = listOf(t.context, it).filter { c -> c.isNotBlank() }.joinToString("\n\n")) } ?: t
+        }.render()
         val chapters = work.chapters
         val i = chapters.indexOfFirst { it.id == chapterId }
         val prev = chapters.getOrNull(i - 1)
@@ -1498,8 +1502,16 @@ class WritingAi(
             val tools = store.packTools(workId, toolsUpTo, phase = stage, confirmedOnly = confirmedOnly)
             if (lean) "" to tools else store.aiPack(workId, budget, stage).prefix to tools
         }
-        val system = if (lean) rest.trim() + (if (useTools) "\n\n" + (guide ?: WritePrompts.proseToolGuide(proseCatalog(workId))) else "")
-            else prefix + "\n\n=== 这次的工作 ===\n" + rest.trim() + if (useTools) "\n\n" + WritePrompts.TOOL_GUIDE else ""
+        // [lean]：查阅说明和资料清单每次一样，紧跟在稳定的开头（[stable]）后面，缓存边界也跟着往后挪；按章挑的资料放在最后。
+        val toolGuide = if (lean && useTools) guide ?: WritePrompts.proseToolGuide(proseCatalog(workId)) else null
+        val head = if (lean) stable?.trim()?.takeIf { it.isNotEmpty() && rest.trim().startsWith(it) } else null
+        val system = when {
+            !lean -> prefix + "\n\n=== 这次的工作 ===\n" + rest.trim() + if (useTools) "\n\n" + WritePrompts.TOOL_GUIDE else ""
+            toolGuide == null -> rest.trim()
+            head != null -> head + "\n\n" + toolGuide + rest.trim().substring(head.length)
+            else -> rest.trim() + "\n\n" + toolGuide
+        }
+        val leanPrefix = if (head != null && toolGuide != null) head.length + 2 + toolGuide.length else stableLength(system, stable)
         val sent = SentRequest(label, system, prompt, System.currentTimeMillis())
         _lastRequest.value = sent
         checkFits(system, prompt, if (useTools) PackTools.TOOLS else emptyList())
@@ -1513,8 +1525,8 @@ class WritingAi(
                     _lastRequest.update { it?.copy(lookups = tools.lookups.toList()) }
                     out
                 },
-                // 写正文：稳定的开头是身份、作者的说明和写作规范（[stable]）；别的请求是整份设定包。
-                cachePrefix = if (lean) stableLength(system, stable) else prefix.length,
+                // 写正文：稳定的开头是身份、作者的说明和写作规范（[stable]），连同后面的查阅说明；别的请求是整份设定包。
+                cachePrefix = if (lean) leanPrefix else prefix.length,
                 // 系统提示里知识库之后还有一段稳定的文字时（[stable]），Anthropic 上在它后面再标一处缓存。
                 cacheExtra = if (lean) 0 else stable?.let { s -> system.indexOf(s).takeIf { it >= 0 }?.plus(s.length) } ?: 0,
                 whole = whole,
@@ -1600,7 +1612,7 @@ class WritingAi(
 
     private fun proseMaterial(workId: String, chapterId: String, text: String, assist: WorkAssist, project: Boolean, phase: WritingPhase): ProseMaterial {
         val limit = proseBriefLimit(assist)
-        val brief = store.brief(workId, chapterId, text, limit, confirmedOnly = project, prose = true)
+        val brief = store.brief(workId, chapterId, text, limit, confirmedOnly = project, prose = true, proseStyle = proseStyleLimit())
         // 作者的写作规范、称谓与语气、检查规则：只放这一份，去掉整章字数（篇幅只在任务卡里说）。
         return ProseMaterial(ProsePack.instructions(store.packSources(workId).raw, phase), writingRulePieces(workId, chapterId, text), brief, limit)
     }
@@ -1739,7 +1751,7 @@ class WritingAi(
     /** 逐拍写某一拍的任务。 */
     private fun beatTask(kit: ProseKit, title: String, beat: BeatTask, instruction: String) = ProseTask(
         kit.chapter, title, kit.card, ProseScope.BEAT, beat = beat.beat.index, length = WritePrompts.beatLength(beat),
-        previousHook = kit.previousHook, instruction = instruction, seeds = kit.seeds,
+        previousHook = kit.previousHook, instruction = instruction, seeds = kit.seeds, hard = kit.brief?.hardFacts().orEmpty(),
     )
 
     /**
@@ -1751,7 +1763,7 @@ class WritingAi(
         beat = if (written.isBlank()) null
             else beats(kit.card).let { list -> Beats.covered(list, written).takeIf { it > 0 }?.let { minOf(it + 1, list.size + 1) } },
         length = if (written.isBlank()) WritePrompts.chapterLength(kit.length) else WritePrompts.remaining(kit.length, written),
-        previousHook = kit.previousHook, instruction = instruction, seeds = kit.seeds,
+        previousHook = kit.previousHook, instruction = instruction, seeds = kit.seeds, hard = kit.brief?.hardFacts().orEmpty(),
     )
 
     // ---------- 文风范例 ----------
@@ -2320,25 +2332,34 @@ class WritingAi(
         }
     }
 
-    /** 写作规范、称谓与语气（太长时节选：写到本章出场人物的小节、后补的小节优先）。 */
-    private fun styleRules(workId: String, chapterId: String, text: String): String {
-        val docs = store.pack(workId).filter { it.kind == PackKind.STYLE || it.kind == PackKind.VOICE }.map { it to store.packText(workId, it.id) }
+    /**
+     * 写作规范、称谓与语气（太长时节选：写到本章出场人物的小节、后补的小节优先）。[cast] 为假时不看出场人物，只按小节先后挑：
+     * 写正文的系统提示开头用这份，每章一样，服务商能按相同开头缓存；写到出场人物的小节随本章资料带（[proseStyleLimit]）。
+     */
+    private fun styleRules(workId: String, chapterId: String, text: String, cast: Boolean = true): String {
+        val docs = store.packSources(workId).raw.filter { it.first.kind == PackKind.STYLE || it.first.kind == PackKind.VOICE }
         if (docs.none { it.second.isNotBlank() }) return ""
         // 只要出场人物：不再为它另挑一整份本章资料（人物表和写正文那份资料共用设定包这一版的缓存）。
-        val present = store.briefPresent(workId, chapterId, text)
-        return ChapterBriefs.styleFor(docs, present, if (localModel) LOCAL_STYLE_LIMIT else ChapterBriefs.STYLE_LIMIT)
+        val present = if (cast) store.briefPresent(workId, chapterId, text) else emptyList()
+        return ChapterBriefs.styleFor(docs, present, proseStyleLimit())
     }
+
+    /** 写作规范最多带多少字（本机模型另有上限）：写正文系统提示开头那份按它挑，本章资料补写到出场人物的小节时按它对照。 */
+    private fun proseStyleLimit(): Int = if (localModel) LOCAL_STYLE_LIMIT else ChapterBriefs.STYLE_LIMIT
 
     /** 写正文时照着写的：写作规范、称谓与语气（节选），加上检查规则原文。 */
     private fun writingRules(workId: String, chapterId: String, text: String): String =
         writingRulePieces(workId, chapterId, text).joinToString("\n\n") { it.second }
 
-    /** [writingRules] 的各段：（"style" 是写作规范与称谓语气的节选，其余是检查规则的文档 id，这一段的文字），空的不算。 */
+    /**
+     * [writingRules] 的各段：（"style" 是写作规范与称谓语气的节选，其余是检查规则的文档 id，这一段的文字），空的不算。
+     * 规范节选不看出场人物（[styleRules] 的 `cast`）：写正文时它在系统提示开头，每章一样。
+     */
     private fun writingRulePieces(workId: String, chapterId: String, text: String): List<Pair<String, String>> {
         val rules = store.pack(workId).filter { it.kind == PackKind.RULES }
             .map { it.id to "【${it.title}】\n" + store.packText(workId, it.id).trim() }
             .filter { it.second.substringAfter('\n').isNotBlank() }
-        return (listOf("style" to styleRules(workId, chapterId, text)) + rules).filter { it.second.isNotBlank() }
+        return (listOf("style" to styleRules(workId, chapterId, text, cast = false)) + rules).filter { it.second.isNotBlank() }
     }
 
     /** 篇幅要求：检查规则里写了字数就照它，没写按 3000 到 5000 字。 */
@@ -3277,9 +3298,12 @@ class WritingAi(
                         // 按这一稿挑本章资料（出场人物、账本、更早的前情），账本每条带来源编号；写正文用的那份不动。
                         // 只认定稿与否和写正文时一样（[proseMaterial]）：普通作品没定稿的前几章，写的时候给了，审的时候也给。
                         val reviewer = withContext(Dispatchers.IO) {
-                            val brief = store.brief(workId, chapterId, manuscript, proseBriefLimit(assist), confirmedOnly = task.project, prose = true)
+                            val brief = store.brief(workId, chapterId, manuscript, proseBriefLimit(assist), confirmedOnly = task.project, prose = true,
+                                proseStyle = proseStyleLimit())
+                            // 再附上这一稿写到的人和物在前文里最早写定的样子（[FactRecall]），审读意见引它能在本机核对。
+                            val recall = store.factRecall(workId, chapterId, manuscript, confirmedOnly = task.project)
                             WritePrompts.reviewSystem(work.title, assist, reviewAuthor,
-                                task.copy(context = brief?.render(waitingMax = ChapterBrief.WAITING, refs = true).orEmpty()).render())
+                                task.copy(context = listOfNotNull(brief?.render(waitingMax = ChapterBrief.WAITING, refs = true), recall).joinToString("\n\n")).render())
                         }
                         askWithPack(
                             "本稿审读", workId, reviewer, WritePrompts.projectReview(task, manuscript, proseRules, reviewEvidence),
