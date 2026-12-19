@@ -29,6 +29,13 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 /** 闪退记录：上次闪退了，打开时问一次要不要复制；“我的 → 闪退记录”能看、能复制。 */
 @RunWith(AndroidJUnit4::class)
@@ -97,6 +104,36 @@ class CrashLogUiTest {
         assertTrue(copied, copied.contains("界面：Editor"))
         assertTrue(copied, copied.contains("java.lang.IndexOutOfBoundsException: Index 12 out of bounds for length 3"))
         compose.waitUntil(10_000) { compose.onAllNodesWithText("上次灵阅意外退出了").fetchSemanticsNodes().isEmpty() }
+    }
+
+    /**
+     * 点“复制”的那一刻 IO 线程都在忙：对话框先关了，“问过了”也要照样记下（不能随对话框的协程一起被取消，
+     * 不然下次打开又问一遍）。CI 上忙的时候偶发这样丢过。
+     */
+    @Test
+    fun theAnswerIsKeptEvenWhenTheDiskIsBusyAtTheClick() {
+        waitForText("上次灵阅意外退出了")
+        // 把 IO 线程全占住，直到对话框关掉以后再放开。
+        val slots = System.getProperty("kotlinx.coroutines.io.parallelism")?.toIntOrNull()
+            ?: maxOf(64, Runtime.getRuntime().availableProcessors())
+        val started = CountDownLatch(slots)
+        val release = CountDownLatch(1)
+        val busy = (1..slots).map {
+            CoroutineScope(Dispatchers.IO).launch {
+                started.countDown()
+                release.await(30, TimeUnit.SECONDS)
+            }
+        }
+        try {
+            assertTrue("IO 线程没有全占上", started.await(10, TimeUnit.SECONDS))
+            compose.onNodeWithText("复制").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("上次灵阅意外退出了").fetchSemanticsNodes().isEmpty() }
+        } finally {
+            release.countDown()
+        }
+        runBlocking { busy.joinAll() }
+        compose.waitUntil(10_000) { ShadowLooper.idleMainLooper(); CrashLog.unseen() == null }
+        assertTrue(clipboard().orEmpty().startsWith("灵阅闪退记录"))
     }
 
     @Test

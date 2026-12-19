@@ -2809,6 +2809,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 上次闪退问过作者了（复制了或“不用了”）：以后不再弹。在这里（不在对话框里）记：对话框一点就关，
+     * 它的协程跟着取消，排在 IO 上还没开始的这次写盘会被一起丢掉，下次打开又问一遍。
+     */
+    fun markCrashSeen() {
+        viewModelScope.launch(Dispatchers.IO) { com.xycs.lingyuereader.CrashLog.markSeen() }
+    }
+
     /** 在页面底部提示一句。 */
     fun showMessage(text: String) {
         _messages.value = text
