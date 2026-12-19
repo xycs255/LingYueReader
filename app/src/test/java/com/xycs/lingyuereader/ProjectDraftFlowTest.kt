@@ -69,8 +69,8 @@ class ProjectDraftFlowTest {
     private lateinit var styleSourceRef: String
     private val asked = CopyOnWriteArrayList<Request>()
     private val reviews = AtomicInteger()
-    private val reviewEntered = CountDownLatch(1)
-    private val releaseReview = CountDownLatch(1)
+    @Volatile private var reviewEntered = CountDownLatch(1)
+    @Volatile private var releaseReview = CountDownLatch(1)
     @Volatile private var holdReview = false
     /** 只在第几次审读时卡住（0 表示不按轮次卡）。 */
     @Volatile private var holdReviewRound = 0
@@ -813,6 +813,9 @@ class ProjectDraftFlowTest {
             store.saveDraft(workId, chapterId, candidate)
             store.setDraftWorkflow(workId, chapterId, true)
             reviews.set(0)
+            // 闸门只能用一次：上一轮末尾已经放行过，不换新的，复审就卡不住，停止会落在流程走完之后。
+            reviewEntered = CountDownLatch(1)
+            releaseReview = CountDownLatch(1)
             reviewMode = if (stop) ReviewMode.ISSUE_THEN_PASS else ReviewMode.ISSUE_THEN_MALFORMED
             holdReviewRound = if (stop) 2 else 0
             val vm = model()
@@ -821,6 +824,7 @@ class ProjectDraftFlowTest {
             vm.writingAi.reviewDraft(workId, chapterId, targetLength = "10—100字")
             val state = if (stop) {
                 waitUntil("复审请求尚未到达") { reviewEntered.count == 0L }
+                assertEquals("停止要落在复审途中", DraftStage.REVIEWING, vm.writingAi.drafts.value[workId to chapterId]?.stage)
                 vm.writingAi.stopDraft(workId, chapterId)
                 completed(vm)
             } else completed(vm)
