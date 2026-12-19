@@ -62,7 +62,7 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /**
- * 各状态的颜色：细纲用次要色，草稿用强调色，修订用提醒色，定稿用成功色——都从配色里取，深浅色、自选强调色下都读得清。
+ * 各状态的颜色：细纲用次要色，草稿用强调色，修订用提醒色（赭），定稿用墨色——都从配色里取，深浅色、自选强调色下都读得清。
  * 小标签的字画在它自己的淡色底上，按卡片底和淡色底一起调到够对比度（强调色很浅时压深一点）。
  */
 internal fun statusColor(status: ChapterStatus, c: GroupedColors): Color {
@@ -70,7 +70,8 @@ internal fun statusColor(status: ChapterStatus, c: GroupedColors): Color {
         ChapterStatus.OUTLINE -> c.secondary
         ChapterStatus.DRAFT -> c.tint
         ChapterStatus.REVISION -> c.warning
-        ChapterStatus.FINAL -> c.success
+        // 定稿是墨色：写完、定下来的字和正文一个颜色，不再用绿。
+        ChapterStatus.FINAL -> c.label
     }
     // 字压深（或提亮）了，它的淡色底也跟着变：多调两遍，直到在卡片和淡色底上都够。
     var color = base

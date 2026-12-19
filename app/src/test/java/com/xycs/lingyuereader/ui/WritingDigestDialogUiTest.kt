@@ -16,7 +16,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xycs.lingyuereader.data.PulseKind
 import com.xycs.lingyuereader.data.PulseRow
 import com.xycs.lingyuereader.data.PulseState
-import com.xycs.lingyuereader.ui.glass.GlassScaffold
+import com.xycs.lingyuereader.ui.glass.PaperScaffold
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -39,7 +39,7 @@ class WritingDigestDialogUiTest {
         compose.setContent {
             LingYueTheme {
                 ProvideGroupedColors {
-                GlassScaffold {
+                PaperScaffold {
                     DigestEditDialog(
                         title = "故事至今",
                         summary = STORY_SUMMARY,
@@ -99,7 +99,7 @@ class WritingDigestDialogUiTest {
         compose.setContent {
             LingYueTheme {
                 ProvideGroupedColors {
-                GlassScaffold {
+                PaperScaffold {
                     PulseDialog(
                         listOf(PulseRow(PulseKind.THREAD, "铜灯暗线", PulseState.COLD, lastNo = 3, lastTitle = "旧仓", idle = 9)),
                         onDismiss = {},

@@ -5,8 +5,7 @@ import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.layout.Spacer
-import com.xycs.lingyuereader.ui.glass.GlassScaffold
-import com.xycs.lingyuereader.ui.glass.glassBar
+import com.xycs.lingyuereader.ui.glass.PaperScaffold
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
@@ -67,20 +66,14 @@ fun StatsScreen(vm: AppViewModel) {
 
     ProvideGroupedColors {
         val c = LocalGroupedColors.current
-        val scrollBehavior = MiuixScrollBehavior()
-        GlassScaffold(
+        PaperScaffold(
             containerColor = c.background,
             topBar = {
-                TopAppBar(
-                    color = Color.Transparent,
-                    modifier = Modifier.glassBar(),
-                    title = "统计",
-                    scrollBehavior = scrollBehavior,
-                )
+                PageTopBar(title = "统计")
             },
         ) { padding ->
             LazyColumn(
-                Modifier.fillMaxSize().overScrollVertical().nestedScroll(scrollBehavior.nestedScrollConnection),
+                Modifier.fillMaxSize().overScrollVertical(),
                 contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + LocalTabBarInset.current + 24.dp),
                 overscrollEffect = null,
             ) {
@@ -104,8 +97,9 @@ fun StatsScreen(vm: AppViewModel) {
                                     )
                                 }
                                 Text("今天", fontSize = TypeScale.Caption, color = c.secondary)
-                                Text(minutes(days[today]?.millis ?: 0), color = if (empty) c.tertiary else c.label, fontSize = TypeScale.Display, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 2.dp))
-                                Box(Modifier.padding(vertical = 14.dp).fillMaxWidth().height(0.5.dp).background(c.separator))
+                                // 今天读了多久：宋体大数字，和写作首页的今日字数一个样子。
+                                Text(minutes(days[today]?.millis ?: 0), color = if (empty) c.tertiary else c.label, style = TypeScale.display, modifier = Modifier.padding(top = 2.dp))
+                                Hairline(Modifier.padding(vertical = 14.dp))
                                 Row(Modifier.fillMaxWidth()) {
                                     Figure("本周", week, Modifier.weight(1f))
                                     Figure("本月", month, Modifier.weight(1f))
@@ -195,7 +189,8 @@ private val HEAT_LEVELS = listOf(0L, 1L, 10L, 30L, 60L)
 @Composable
 private fun heatColor(level: Int): Color {
     val c = LocalGroupedColors.current
-    return if (level == 0) c.fill else c.tint.copy(alpha = 0.2f + 0.2f * level)
+    // 纸本：从底槽色往朱色走的几档不透明色，不用半透明叠在卡片上（深浅在浅纸、白底上都一样）。
+    return if (level == 0) c.track else lerp(c.track, c.tint, 0.2f + 0.2f * level)
 }
 
 /** 每列一周（周一到周日），最右一列是本周。 */
@@ -260,7 +255,7 @@ private fun GoalSection(vm: AppViewModel, todayMinutes: Int) {
                 val done = todayMinutes >= goal
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
                     Row(verticalAlignment = Alignment.Bottom) {
-                        Text("$todayMinutes", color = c.label, fontSize = TypeScale.Display, fontWeight = FontWeight.SemiBold)
+                        Text("$todayMinutes", color = c.label, style = TypeScale.display)
                         Text(" / $goal 分钟", color = c.secondary, fontSize = TypeScale.Body, modifier = Modifier.padding(bottom = 4.dp))
                         Spacer(Modifier.weight(1f))
                         Text(

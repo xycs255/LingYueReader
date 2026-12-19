@@ -82,8 +82,7 @@ import com.xycs.lingyuereader.data.WorkAssist
 import com.xycs.lingyuereader.data.WorkStore
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.xycs.lingyuereader.ui.glass.GlassDialog
-import com.xycs.lingyuereader.ui.glass.GlassScaffold
-import com.xycs.lingyuereader.ui.glass.glassBar
+import com.xycs.lingyuereader.ui.glass.PaperScaffold
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay

@@ -3,8 +3,7 @@ package com.xycs.lingyuereader.ui
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.text.style.TextOverflow
-import com.xycs.lingyuereader.ui.glass.GlassScaffold
-import com.xycs.lingyuereader.ui.glass.glassBar
+import com.xycs.lingyuereader.ui.glass.PaperScaffold
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column

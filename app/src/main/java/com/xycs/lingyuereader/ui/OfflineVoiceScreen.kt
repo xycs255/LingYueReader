@@ -29,8 +29,7 @@ import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.tts.OfflineModel
 import com.xycs.lingyuereader.tts.OfflineModels
 import com.xycs.lingyuereader.ui.glass.GlassDialog
-import com.xycs.lingyuereader.ui.glass.GlassScaffold
-import com.xycs.lingyuereader.ui.glass.glassBar
+import com.xycs.lingyuereader.ui.glass.PaperScaffold
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar

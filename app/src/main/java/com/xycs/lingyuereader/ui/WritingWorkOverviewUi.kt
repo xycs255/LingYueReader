@@ -135,6 +135,8 @@ internal fun WritingWorkOverview(
                 value = lastChapter?.title ?: "还没有章",
                 icon = LingYueIcons.Write,
                 modifier = Modifier.weight(1f),
+                // 继续写是作品页最常点的：墨色实心，其余三个浅纸卡片。
+                primary = true,
             ) {
                 if (lastChapter == null) actions.newChapter() else actions.openChapter(lastChapter)
             }

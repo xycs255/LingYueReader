@@ -1141,8 +1141,13 @@ private fun DraftFindingRow(finding: DraftFinding, ignored: Boolean, onClick: ()
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(finding.problem, color = if (ignored) c.secondary else c.label, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, lineHeight = TypeScale.BodyLine)
             val warn = !ignored && (finding.required || !finding.quoteLocated || finding.sourceLocated == false)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Tag(finding.tag, if (warn) c.warning else c.secondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                // 轻重靠形状分：要改的必改实心朱，建议赭框，可选虚线框；依据未核实、来源待核、标了不改的照旧小字标签。
+                when {
+                    ignored || !finding.quoteLocated || finding.sourceLocated == false -> Tag(finding.tag, if (warn) c.warning else c.secondary)
+                    finding.required -> SeverityTag(Severity.MUST)
+                    else -> SeverityTag(finding.severity.shape())
+                }
                 Tag(if (finding.kind == "FACT") "事实" else "写法", c.secondary)
                 finding.category?.let { Tag(it.label, c.secondary) }
             }
@@ -1152,7 +1157,7 @@ private fun DraftFindingRow(finding: DraftFinding, ignored: Boolean, onClick: ()
                 maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (finding.sourceLocated == true && finding.sourceQuote.isNotBlank()) Text("来源（${finding.sourceRef}）：「${finding.sourceQuote}」", color = c.secondary,
                 fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            if (finding.fix.isNotBlank()) Text("改：${finding.fix}", color = c.tint, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
+            if (finding.fix.isNotBlank()) SideNote(finding.fix, Modifier.padding(top = 4.dp), seal = "改", label = "改")
         }
         if (ignored) Tag("不改", c.secondary, Modifier.padding(start = 8.dp))
         Icon(LingYueIcons.ChevronForward, contentDescription = null, tint = c.tertiary, modifier = Modifier.padding(start = 4.dp).size(16.dp))

@@ -26,6 +26,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.foundation.border
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.window.Dialog
@@ -66,9 +69,10 @@ internal fun ReaderSidebar(
                     Modifier
                         .width((maxWidth * 0.86f).coerceAtMost(360.dp))
                         .fillMaxHeight()
-                        .shadow(16.dp, RoundedCornerShape(topEnd = Radius.XLarge, bottomEnd = Radius.XLarge))
                         .clip(RoundedCornerShape(topEnd = Radius.XLarge, bottomEnd = Radius.XLarge))
                         .background(background)
+                        // 侧栏不投影：右边一道细线和后面压暗的书页分开。
+                        .border(Spacing.Hairline, lerp(background, if (background.luminance() < 0.5f) Color.White else Color.Black, 0.12f), RoundedCornerShape(topEnd = Radius.XLarge, bottomEnd = Radius.XLarge))
                         .clickable(interactionSource = null, indication = null) {},
                 ) {
                     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) { content() }

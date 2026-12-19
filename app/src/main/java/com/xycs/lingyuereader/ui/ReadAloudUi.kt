@@ -9,8 +9,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
-import com.xycs.lingyuereader.ui.glass.LocalGlassBackdrop
-import com.xycs.lingyuereader.ui.glass.readerGlass
+import com.xycs.lingyuereader.ui.glass.readerSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,7 +58,7 @@ internal fun ReadAloudBar(
             .windowInsetsPadding(WindowInsets.navigationBars)
             .padding(start = 16.dp, end = 16.dp, bottom = 36.dp)
             .fillMaxWidth()
-            .readerGlass(RoundedCornerShape(Radius.XLarge), palette, LocalGlassBackdrop.current)
+            .readerSurface(RoundedCornerShape(Radius.XLarge), palette)
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -36,7 +36,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -183,7 +182,6 @@ internal fun QuoteCardSheet(
                     modifier = Modifier
                         .padding(horizontal = 32.dp, vertical = 12.dp)
                         .fillMaxWidth()
-                        .shadow(8.dp, RoundedCornerShape(Radius.Medium))
                         .clip(RoundedCornerShape(Radius.Medium))
                         .border(0.5.dp, c.separator, RoundedCornerShape(Radius.Medium)),
                 )

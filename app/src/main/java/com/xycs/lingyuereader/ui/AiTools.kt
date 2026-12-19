@@ -52,7 +52,6 @@ import com.xycs.lingyuereader.ai.TalkScope
 import com.xycs.lingyuereader.ai.TalkStyle
 import com.xycs.lingyuereader.ai.TranslateTarget
 import com.xycs.lingyuereader.ui.glass.GlassSheet
-import com.xycs.lingyuereader.ui.glass.glassHighlight
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
@@ -88,7 +87,6 @@ internal fun AiToolSheets(tool: AiTool?, vm: AppViewModel, palette: ReaderPalett
         show = tool != null,
         title = null,
         background = readerGroupedColors(palette, tint).background,
-        highlight = glassHighlight(palette.isDark, big = true),
         onDismissRequest = onClose,
     ) {
         ProvideReaderColors(palette, tint) {

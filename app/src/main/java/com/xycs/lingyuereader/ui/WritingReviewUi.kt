@@ -479,17 +479,23 @@ private fun IssueRow(issue: ReviewIssue, onClick: () -> Unit) {
     GroupedRow(onClick = onClick) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(issue.problem, color = titleColor, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, lineHeight = TypeScale.BodyLine)
-            // 类别、轻重、来源待核：小标签一行（旧存档没有这几项，不显示）。
+            // 轻重靠形状分（必改实心朱、建议赭色实线框、可选虚线框），类别、来源待核跟在后面（旧存档没有这几项，不显示）。
             val tags = listOfNotNull(
                 issue.category?.label?.let { it to c.secondary },
-                issue.severity?.label?.let { it to if (issue.severity == ReviewSeverity.REQUIRED && !issue.pending) c.warning else c.secondary },
                 ("来源待核" to c.warning).takeIf { issue.sourceLocated == false },
             )
-            if (tags.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { tags.forEach { (t, color) -> Tag(t, color) } }
-            if (issue.quote.isNotBlank()) Text("「${issue.quote}」", color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (tags.isNotEmpty() || issue.severity != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // 已经处理过（或来源待核）的必改不再用实心朱：一屏只让还要改的那几条跳出来。
+                    issue.severity?.let { sv -> SeverityTag(if (sv == ReviewSeverity.REQUIRED && (issue.pending || !issue.open)) Severity.SUGGEST else sv.shape(), text = sv.label) }
+                    tags.forEach { (t, color) -> Tag(t, color) }
+                }
+            }
+            if (issue.quote.isNotBlank()) Text("「${issue.quote}」", color = c.secondary, fontFamily = Fonts.Song, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (issue.sourceLocated == true && issue.sourceQuote.isNotBlank()) Text("冲突来源：${issue.sourceLabel}「${issue.sourceQuote}」", color = c.secondary,
                 fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            if (issue.fix.isNotBlank()) Text("改：${issue.fix}", color = c.tint, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
+            // 改法是审读“在旁边说的一句”：朱印“改”加楷体。
+            if (issue.fix.isNotBlank()) SideNote(issue.fix, Modifier.padding(top = 4.dp), seal = "改", label = "改")
         }
         AnimatedVisibility(
             visible = !issue.open,
@@ -501,6 +507,13 @@ private fun IssueRow(issue: ReviewIssue, onClick: () -> Unit) {
         }
         Icon(LingYueIcons.ChevronForward, contentDescription = null, tint = c.tertiary, modifier = Modifier.padding(start = 4.dp).size(16.dp))
     }
+}
+
+/** 审读意见的轻重对应到哪种标签形状。 */
+internal fun ReviewSeverity.shape(): Severity = when (this) {
+    ReviewSeverity.REQUIRED -> Severity.MUST
+    ReviewSeverity.SUGGESTED -> Severity.SUGGEST
+    ReviewSeverity.OPTIONAL -> Severity.OPTIONAL
 }
 
 /** 伏笔统一视图：账本是当前状态，旧表保留为来源；没有导入的旧表条目仍可操作。 */

@@ -13,11 +13,10 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import com.xycs.lingyuereader.ui.glass.GlassCard
+import com.xycs.lingyuereader.ui.glass.PaperCard
 import com.xycs.lingyuereader.ui.glass.GlassDialog
-import com.xycs.lingyuereader.ui.glass.GlassMenu
-import com.xycs.lingyuereader.ui.glass.GlassScaffold
-import com.xycs.lingyuereader.ui.glass.glassBar
+import com.xycs.lingyuereader.ui.glass.PaperMenu
+import com.xycs.lingyuereader.ui.glass.PaperScaffold
 import com.xycs.lingyuereader.data.ShelfPrefs
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.clickable
@@ -167,10 +166,6 @@ fun App(vm: AppViewModel = viewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     LaunchedEffect(settings.eInk) { Effects.reduced = settings.eInk }
     val appearance by vm.appearance.collectAsStateWithLifecycle()
-    LaunchedEffect(appearance.blur, appearance.liquidGlass) {
-        com.xycs.lingyuereader.ui.glass.GlassStyle.blur = appearance.blur
-        com.xycs.lingyuereader.ui.glass.GlassStyle.lens = appearance.liquidGlass
-    }
     // 左右滑动的方向：进到下一层从右边进来，返回从左边进来。
     val depth = remember { object { var last = 1; var forward = true } }
     if (stack.size != depth.last) {
@@ -261,7 +256,6 @@ internal fun ShelfScreen(vm: AppViewModel) {
     val message by vm.messages.collectAsStateWithLifecycle()
     val continueReading = shelf.filter { it.progress != null }.maxByOrNull { it.openedAt }
     val snackbar = remember { SnackbarHostState() }
-    val scrollBehavior = MiuixScrollBehavior()
     var searching by rememberSaveable { mutableStateOf(query.isNotEmpty()) }
     var moreMenu by remember { mutableStateOf(false) }
 
@@ -276,28 +270,23 @@ internal fun ShelfScreen(vm: AppViewModel) {
         }
     }
 
-    GlassScaffold(
+    PaperScaffold(
         topBar = {
-            TopAppBar(
-                color = Color.Transparent,
-                modifier = Modifier.glassBar(),
+            PageTopBar(
                 title = "书架",
-                scrollBehavior = scrollBehavior,
+                // 标题下一行小字：书架上几本、在读几本。
+                summary = if (all.isEmpty()) null else "${all.size} 本　在读 ${all.count { it.progress != null }}",
                 actions = {
-                    IconButton(onClick = {
+                    BarIconButton(LingYueIcons.Search, "搜索书架", {
                         searching = !searching
                         if (!searching) vm.setShelfQuery("")
-                    }) {
-                        Icon(LingYueIcons.Search, contentDescription = "搜索书架")
-                    }
+                    })
                     // “+”：从手机里选文件导入，或到书源（OPDS、WebDAV）里下载。
                     Box {
                         var addMenu by remember { mutableStateOf(false) }
-                        IconButton(onClick = { addMenu = true }, enabled = !busy) {
-                            Icon(LingYueIcons.Add, contentDescription = "添加书")
-                        }
+                        BarIconButton(LingYueIcons.Add, "添加书", { addMenu = true }, enabled = !busy)
                         OverlayListPopup(show = addMenu, alignment = PopupPositionProvider.Align.End, onDismissRequest = { addMenu = false }) {
-                            GlassMenu {
+                            PaperMenu {
                                 ListPopupColumn {
                                     LingYueMenuItem("导入手机里的文件", selected = false) {
                                         addMenu = false
@@ -311,37 +300,40 @@ internal fun ShelfScreen(vm: AppViewModel) {
                             }
                         }
                     }
-                    Box(Modifier.padding(end = 12.dp)) {
-                        IconButton(onClick = { moreMenu = true }) {
-                            Icon(LingYueIcons.Sort, contentDescription = "排序与显示")
-                        }
-                        // 只放排序和显示方式；其他功能在底部的“我的”里。
-                        val options = ShelfSort.entries.map { "按${it.label}" } + (if (shelfPrefs.list) "网格显示" else "列表显示")
-                        OverlayListPopup(
-                            show = moreMenu,
-                            alignment = PopupPositionProvider.Align.End,
-                            onDismissRequest = { moreMenu = false },
-                        ) {
-                            GlassMenu {
-                                ListPopupColumn {
-                                    options.forEachIndexed { index, label ->
-                                        LingYueMenuItem(label, selected = index == shelfPrefs.sort.ordinal) {
-                                            moreMenu = false
-                                            if (index < ShelfSort.entries.size) {
-                                                vm.updateShelfPrefs { it.copy(sort = ShelfSort.entries[index]) }
-                                            } else {
-                                                vm.updateShelfPrefs { it.copy(list = !it.list) }
+                },
+                bottom = {
+                    Column {
+                        // 分组筛选条和排序按钮一行：顶栏右边只留搜索和添加两个图标。
+                        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) {
+                                GroupChips(vm, groups, shelfPrefs.group, hasUngrouped = all.any { it.groups.isEmpty() })
+                            }
+                            Box {
+                                BarIconButton(LingYueIcons.Sort, "排序与显示", { moreMenu = true })
+                                // 只放排序和显示方式；其他功能在底部的“我的”里。
+                                val options = ShelfSort.entries.map { "按${it.label}" } + (if (shelfPrefs.list) "网格显示" else "列表显示")
+                                OverlayListPopup(
+                                    show = moreMenu,
+                                    alignment = PopupPositionProvider.Align.End,
+                                    onDismissRequest = { moreMenu = false },
+                                ) {
+                                    PaperMenu {
+                                        ListPopupColumn {
+                                            options.forEachIndexed { index, label ->
+                                                LingYueMenuItem(label, selected = index == shelfPrefs.sort.ordinal) {
+                                                    moreMenu = false
+                                                    if (index < ShelfSort.entries.size) {
+                                                        vm.updateShelfPrefs { it.copy(sort = ShelfSort.entries[index]) }
+                                                    } else {
+                                                        vm.updateShelfPrefs { it.copy(list = !it.list) }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                },
-                bottomContent = {
-                    Column {
-                        GroupChips(vm, groups, shelfPrefs.group, hasUngrouped = all.any { it.groups.isEmpty() })
                         if (searching) {
                             GroupedTextField(
                                 value = query,
@@ -398,7 +390,6 @@ internal fun ShelfScreen(vm: AppViewModel) {
             .fillMaxSize()
             .scrollEndHaptic()
             .overScrollVertical()
-            .nestedScroll(scrollBehavior.nestedScrollConnection)
         val contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
@@ -495,8 +486,9 @@ private fun GroupChips(vm: AppViewModel, groups: List<String>, selected: String?
             fun Chip(label: String, value: String?, onLongClick: (() -> Unit)? = null) {
                 val on = selected == value
                 val source = remember { MutableInteractionSource() }
-                val fill by animateColorAsState(if (on) c.tint.copy(alpha = 0.12f) else c.fill, Motion.color(), label = "groupChipFill")
-                val text by animateColorAsState(if (on) c.tint else c.label, Motion.color(), label = "groupChipText")
+                // 纸本：选中的墨色实心，其余透明底描一道细边。
+                val fill by animateColorAsState(if (on) c.ink else c.ink.copy(alpha = 0f), Motion.color(), label = "groupChipFill")
+                val text by animateColorAsState(if (on) c.onInk else c.label, Motion.color(), label = "groupChipText")
                 Box(
                     Modifier
                         .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -513,13 +505,14 @@ private fun GroupChips(vm: AppViewModel, groups: List<String>, selected: String?
                     Box(
                         Modifier
                             .pressScale(source, 0.95f)
-                            .heightIn(min = 36.dp)
+                            .heightIn(min = 34.dp)
                             .clip(CircleShape)
                             .background(fill)
-                            .padding(horizontal = 16.dp, vertical = 7.dp),
+                            .then(if (on) Modifier else Modifier.border(Spacing.Hairline, c.outline, CircleShape))
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(label, color = text, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, maxLines = 1)
+                        Text(label, color = text, fontSize = TypeScale.Caption, fontWeight = FontWeight.Medium, maxLines = 1)
                     }
                 }
             }
@@ -533,24 +526,14 @@ private fun GroupChips(vm: AppViewModel, groups: List<String>, selected: String?
         GlassDialog(show = true, title = "分组“$g”", summary = "改名，或删除这个分组（书不会被删除）。", onDismissRequest = { editing = null }) {
             GroupedTextField(value = name, onValueChange = { name = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextButton(
-                    text = "删除分组",
-                    onClick = {
-                        vm.renameGroup(g, null)
-                        editing = null
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    text = "改名",
-                    enabled = name.isNotBlank() && name.trim() != g,
-                    onClick = {
-                        vm.renameGroup(g, name)
-                        editing = null
-                    },
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                    modifier = Modifier.weight(1f),
-                )
+                OutlineButton("删除分组", {
+                    vm.renameGroup(g, null)
+                    editing = null
+                }, Modifier.weight(1f))
+                PrimaryButton("改名", {
+                    vm.renameGroup(g, name)
+                    editing = null
+                }, Modifier.weight(1f), enabled = name.isNotBlank() && name.trim() != g)
             }
         }
     }
@@ -578,14 +561,14 @@ internal fun progressLabel(entry: BookEntry): String {
 @Composable
 private fun ContinueReading(entry: BookEntry, vm: AppViewModel, modifier: Modifier = Modifier) {
     val open = rememberOpenFromCover(entry.id, "featured", generatedCoverTint(entry)) { vm.open(Screen.Reader(entry.id)) }
-    GlassCard(
+    PaperCard(
         modifier.fillMaxWidth(),
-        insideMargin = PaddingValues(12.dp),
+        insideMargin = PaddingValues(Spacing.Card),
         pressFeedbackType = shelfPressFeedback(),
         onClick = open.click,
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(52.dp)) {
+            Box(Modifier.width(64.dp)) {
                 BookCover(
                     entry.title,
                     "",
@@ -594,27 +577,26 @@ private fun ContinueReading(entry: BookEntry, vm: AppViewModel, modifier: Modifi
                     compact = true,
                 )
             }
-            Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                Text("接着读", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.primary)
-                Text(entry.title, style = MiuixTheme.textStyles.title4, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    progressLabel(entry),
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.padding(top = 3.dp),
-                )
-                entry.progress?.chapterTitle?.takeIf { it.isNotBlank() }?.let { chapter ->
-                    Text(
-                        chapter,
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("继续阅读", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.primary)
-                    Icon(LingYueIcons.ChevronForward, contentDescription = null, tint = MiuixTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+            Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                ProvideGroupedColors {
+                    val c = LocalGroupedColors.current
+                    Text("接着读", fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, color = c.secondary)
+                    // 书名宋体，章名和进度黑体小字：一眼先看到是哪本书。
+                    Text(entry.title, color = c.label, style = TypeScale.title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                    entry.progress?.chapterTitle?.takeIf { it.isNotBlank() }?.let { chapter ->
+                        Text(chapter, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(progressLabel(entry), fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, color = c.secondary, modifier = Modifier.weight(1f))
+                        // 整张卡片都能点；这颗墨色胶囊只是告诉你点了会怎样，是书架页唯一的实心按钮。
+                        Text(
+                            "继续阅读",
+                            color = c.onInk,
+                            fontSize = TypeScale.Caption,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.clip(Radius.Full).background(c.ink).padding(horizontal = 14.dp, vertical = 6.dp),
+                        )
+                    }
                 }
             }
         }
@@ -724,7 +706,7 @@ private fun ShelfRow(entry: BookEntry, vm: AppViewModel, modifier: Modifier = Mo
     var menu by remember { mutableStateOf(false) }
     val open = rememberOpenFromCover(entry.id, "list", generatedCoverTint(entry)) { vm.open(Screen.Reader(entry.id)) }
     val haptic = LocalHapticFeedback.current
-    GlassCard(
+    PaperCard(
         modifier = modifier,
         pressFeedbackType = shelfPressFeedback(),
         onClick = open.click,
@@ -783,7 +765,7 @@ private fun BookMenu(entry: BookEntry, vm: AppViewModel, show: Boolean, dialogs:
         "移除" to { dialogs.removing = true },
     )
     OverlayListPopup(show = show, onDismissRequest = onDismiss) {
-        GlassMenu {
+        PaperMenu {
             ListPopupColumn {
                 actions.forEach { (label, action) ->
                     LingYueMenuItem(label, selected = false) {

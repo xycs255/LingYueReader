@@ -131,9 +131,8 @@ import com.xycs.lingyuereader.data.WordCount
 import com.xycs.lingyuereader.data.Work
 import com.xycs.lingyuereader.data.WorkChapter
 import com.xycs.lingyuereader.ui.glass.GlassDialog
-import com.xycs.lingyuereader.ui.glass.GlassMenu
-import com.xycs.lingyuereader.ui.glass.GlassScaffold
-import com.xycs.lingyuereader.ui.glass.glassBar
+import com.xycs.lingyuereader.ui.glass.PaperMenu
+import com.xycs.lingyuereader.ui.glass.PaperScaffold
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.collectLatest
@@ -276,26 +275,19 @@ fun WritingHomeScreen(vm: AppViewModel) {
 
     ProvideGroupedColors {
         val c = LocalGroupedColors.current
-        val scrollBehavior = MiuixScrollBehavior()
-        GlassScaffold(
+        PaperScaffold(
             containerColor = c.background,
             topBar = {
-                TopAppBar(
-                    color = Color.Transparent,
-                    modifier = Modifier.glassBar(),
+                PageTopBar(
                     title = "写作",
-                    scrollBehavior = scrollBehavior,
-                    actions = {
-                        IconButton(onClick = { creating = true }, modifier = Modifier.padding(end = 12.dp)) {
-                            Icon(LingYueIcons.Add, contentDescription = "新建作品")
-                        }
-                    },
+                    summary = if (works.isEmpty()) null else "${works.size} 部作品" + stats.streak(today).let { if (it > 0) "　连续写了 $it 天" else "" },
+                    actions = { BarIconButton(LingYueIcons.Add, "新建作品", { creating = true }) },
                 )
             },
             snackbarHost = { SnackbarHost(snackbar, modifier = Modifier.padding(bottom = LocalTabBarInset.current)) },
         ) { padding ->
             LazyColumn(
-                Modifier.fillMaxSize().overScrollVertical().nestedScroll(scrollBehavior.nestedScrollConnection),
+                Modifier.fillMaxSize().overScrollVertical(),
                 contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + LocalTabBarInset.current + 24.dp),
                 overscrollEffect = null,
             ) {
@@ -310,10 +302,11 @@ fun WritingHomeScreen(vm: AppViewModel) {
                         },
                     ) {
                         row {
-                            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(Spacing.Card)) {
                                 Text("今天", fontSize = TypeScale.Caption, color = c.secondary)
                                 Row(verticalAlignment = Alignment.Bottom) {
-                                    Text("$written", color = c.label, fontSize = TypeScale.Display, fontWeight = FontWeight.SemiBold)
+                                    // 今天写了多少：宋体的大数字，整页只有这一个数是大的。
+                                    Text("$written", color = c.label, style = TypeScale.display)
                                     Text(
                                         if (stats.goal > 0) " / ${stats.goal} 字" else " 字",
                                         color = c.secondary,
@@ -324,7 +317,7 @@ fun WritingHomeScreen(vm: AppViewModel) {
                                 if (stats.goal > 0) {
                                     // 进度条直接画到今天写到的地方，之后写多了平滑长过去；减少动效时直接到位。
                                     val fraction = animatedFraction(written.toFloat() / stats.goal)
-                                    Box(Modifier.padding(top = 10.dp).fillMaxWidth().height(6.dp).clip(Radius.Full).background(c.fill)) {
+                                    Box(Modifier.padding(top = 10.dp).fillMaxWidth().height(6.dp).clip(Radius.Full).background(c.track)) {
                                         Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).clip(Radius.Full).background(c.tint))
                                     }
                                     Text(
@@ -339,6 +332,19 @@ fun WritingHomeScreen(vm: AppViewModel) {
                         row {
                             PickerRow("每天写", GOALS.map { it to if (it == 0) "不设目标" else "$it 字" }, stats.goal) { vm.writing.setGoal(it) }
                         }
+                    }
+                }
+                // 接着写：最近改过的那部作品里最近改过的一章，一键回到编辑器，或者去作品页。
+                val recent = works.maxByOrNull { it.updatedAt }
+                val recentChapter = recent?.chapters?.maxByOrNull { it.updatedAt }
+                if (recent != null && recentChapter != null) {
+                    item(key = "resume") {
+                        ResumeWritingCard(
+                            recent, recentChapter,
+                            onOpen = { vm.open(Screen.Editor(recent.id, recentChapter.id)) },
+                            onWork = { vm.open(Screen.Work(recent.id)) },
+                            modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()),
+                        )
                     }
                 }
                 if (loaded && works.isEmpty()) {
@@ -374,6 +380,42 @@ fun WritingHomeScreen(vm: AppViewModel) {
                     creating = false
                     vm.writing.create(title, author) { vm.open(Screen.Work(it.id)) }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * 写作首页的“接着写”：墨色卡片，纸色字，一页里唯一的深色块。章名宋体，下面一行状态和字数；
+ * 两个按钮：纸色实心的“打开本章”、描边的“作品页”。
+ */
+@Composable
+private fun ResumeWritingCard(work: Work, chapter: WorkChapter, onOpen: () -> Unit, onWork: () -> Unit, modifier: Modifier = Modifier) {
+    val c = LocalGroupedColors.current
+    Column(
+        modifier
+            .padding(horizontal = Spacing.Page)
+            .padding(bottom = Spacing.Section)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Radius.Large))
+            .background(c.ink)
+            .padding(Spacing.Card + 4.dp),
+    ) {
+        Text("接着写 · 《${work.title}》", color = c.onInk.copy(alpha = 0.72f), fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(chapter.title, color = c.onInk, style = TypeScale.title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+        Text(
+            "${chapter.status.label}　${words(chapter.words)}",
+            color = c.onInk.copy(alpha = 0.72f),
+            fontSize = TypeScale.Caption,
+            lineHeight = TypeScale.CaptionLine,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+        Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // 墨底上反过来：主按钮纸色底墨字，次按钮描纸色细边。
+            val inverted = c.copy(ink = c.onInk, onInk = c.ink, outline = c.onInk.copy(alpha = 0.4f), label = c.onInk)
+            ProvideGroupedColorsValue(inverted) {
+                PrimaryButton("打开本章", onOpen, fill = false)
+                OutlineButton("作品页", onWork, fill = false)
             }
         }
     }
@@ -608,7 +650,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
                 val destructive = LocalGroupedColors.current.destructive
                 val divider = LocalGroupedColors.current.separator
                 OverlayListPopup(show = menu, alignment = PopupPositionProvider.Align.End, onDismissRequest = { menu = false }) {
-                    GlassMenu {
+                    PaperMenu {
                         ListPopupColumn {
                             // 分三节：作品、导出、删除（单独一节、红字、放最后）。当书预览、整理没整理的章节在页面上就有，这里不再重复；
                             // 全书排版和排版设置合成一项“排版…”，进全书排版页，那页右上角是“设置”。
@@ -994,7 +1036,7 @@ private fun VolumeRow(
             Icon(LingYueIcons.More, contentDescription = "卷设置", tint = c.tertiary, modifier = Modifier.padding(start = 4.dp).size(16.dp))
         }
         OverlayListPopup(show = showMenu, alignment = PopupPositionProvider.Align.End, onDismissRequest = onDismissMenu) {
-            GlassMenu {
+            PaperMenu {
                 ListPopupColumn {
                     MenuAction("改名", c.label) { onDismissMenu(); onRename() }
                     if (canDelete) MenuAction("删除本卷", c.destructive) { onDismissMenu(); onDelete() }
@@ -1033,7 +1075,7 @@ private fun ChapterRow(
             onClick = onClick,
         )
         OverlayListPopup(show = showMenu, alignment = PopupPositionProvider.Align.End, onDismissRequest = onDismissMenu) {
-            GlassMenu {
+            PaperMenu {
                 ListPopupColumn {
                     MenuAction("改名", c.label) { onDismissMenu(); onRename() }
                     MenuAction("状态：${ch.status.label}", c.label) { onDismissMenu(); onStatus() }
@@ -1634,11 +1676,12 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
 
     ProvideGroupedColors {
         val c = LocalGroupedColors.current
-        GlassScaffold(
+        PaperScaffold(
             containerColor = scheme.surface,
             topBar = {
                 Row(
-                    Modifier.fillMaxWidth().glassBar().statusBarsPadding().padding(vertical = 6.dp),
+                    // 纸色不透明顶栏，下沿一道细线和正文分开。
+                    Modifier.fillMaxWidth().background(c.background).hairlineBottom(c.separator).statusBarsPadding().padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     BackButton(vm)
@@ -1688,7 +1731,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                     Box(Modifier.padding(end = 4.dp)) {
                         IconButton(onClick = { menu = true }) { Icon(LingYueIcons.More, contentDescription = "更多") }
                         OverlayListPopup(show = menu, alignment = PopupPositionProvider.Align.End, onDismissRequest = { menu = false }) {
-                            GlassMenu {
+                            PaperMenu {
                                 ListPopupColumn {
                                     EDITOR_OVERFLOW.forEach { entry ->
                                         LingYueMenuItem(entryLabel(entry, locked), selected = false) {

@@ -106,7 +106,6 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.miuix.ui)
     implementation(libs.miuix.preference)
-    implementation(libs.miuix.blur)
     // 书源（OPDS、WebDAV）：WebDAV 要用 PROPFIND，HttpURLConnection 不支持。
     implementation(libs.okhttp)
     // 离线语音：sherpa-onnx 引擎（Apache-2.0），模型由读者按需下载；模型包是 .tar.bz2，用 commons-compress 解。

@@ -1,8 +1,7 @@
 package com.xycs.lingyuereader.ui
 
-import com.xycs.lingyuereader.ui.glass.GlassCard
-import com.xycs.lingyuereader.ui.glass.GlassScaffold
-import com.xycs.lingyuereader.ui.glass.glassBar
+import com.xycs.lingyuereader.ui.glass.PaperCard
+import com.xycs.lingyuereader.ui.glass.PaperScaffold
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -105,7 +104,7 @@ fun SearchScreen(vm: AppViewModel, bookId: String) {
                 }
             }
             items(search.hits) { hit ->
-                GlassCard(
+                PaperCard(
                     modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 10.dp),
                     pressFeedbackType = pressFeedback(),
                     onClick = { vm.jumpFromSearch(bookId, hit.chapterIndex, hit.blockIndex, hit.charOffset) },
@@ -218,7 +217,7 @@ internal fun LibrarySearchList(
             }
             // 同一段（表格这类按块定位的）可能有几处命中落在同一位置，键带上序号。
             itemsIndexed(book.hits, key = { i, _ -> "hit-${book.entry.id}-$i" }) { _, hit ->
-                GlassCard(
+                PaperCard(
                     modifier = Modifier
                         .animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())
                         .padding(horizontal = 12.dp)

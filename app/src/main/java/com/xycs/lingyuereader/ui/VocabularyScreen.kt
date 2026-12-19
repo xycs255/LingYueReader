@@ -6,9 +6,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextOverflow
 import com.xycs.lingyuereader.data.DictGloss
-import com.xycs.lingyuereader.ui.glass.GlassCard
-import com.xycs.lingyuereader.ui.glass.GlassScaffold
-import com.xycs.lingyuereader.ui.glass.glassBar
+import com.xycs.lingyuereader.ui.glass.PaperCard
+import com.xycs.lingyuereader.ui.glass.PaperScaffold
 import androidx.compose.ui.graphics.Color
 import android.content.Context
 import android.content.Intent
@@ -19,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -117,56 +117,39 @@ fun VocabularyScreen(vm: AppViewModel) {
     val shown = remember(words, mastered) { words.filter { it.mastered == mastered } }
     val anyBlank = remember(words) { words.any { DictGloss.clean(it.gloss).isBlank() } }
 
-    // 和书架、统计、我的一样用大标题，往上滚时收成小标题。
-    val scrollBehavior = MiuixScrollBehavior()
-    GlassScaffold(
+    // 和书架、统计、我的一样用宋体大标题；复习时换成带返回的二级页顶栏。
+    PaperScaffold(
         topBar = {
-            TopAppBar(
-                color = Color.Transparent,
-                modifier = Modifier.glassBar(),
-                title = if (reviewing) "复习生词" else "生词本",
-                scrollBehavior = scrollBehavior,
-                navigationIcon = {
-                    if (reviewing) {
-                        IconButton(onClick = { reviewing = false }, modifier = Modifier.padding(start = 12.dp)) {
-                            Icon(LingYueIcons.Back, contentDescription = "返回")
-                        }
-                    }
-                },
-                actions = {
+            val barActions: @Composable RowScope.() -> Unit = {
                     // 开了 AI 助手、有词还没释义时：一键补上中文释义。
                     if (!reviewing && aiConfig.ready && anyBlank) {
                         if (filling) {
-                            // 顶栏在设置页配色外面，转圈的颜色直接取主题强调色。
                             Spinner(Modifier.padding(horizontal = 14.dp), size = 20.dp, color = MiuixTheme.colorScheme.primary)
                         } else {
-                            IconButton(onClick = vm::fillVocabGlosses) {
-                                Icon(LingYueIcons.Sparkle, contentDescription = "AI 补释义")
-                            }
+                            BarIconButton(LingYueIcons.Sparkle, "AI 补释义", vm::fillVocabGlosses)
                         }
                     }
                     if (!reviewing && words.isNotEmpty()) {
-                        IconButton(
-                            onClick = {
-                                val list = words
-                                scope.launch { shareVocabulary(context) { vm.vocabularyMarkdown(list) }?.let { snackbar.showSnackbar(it) } }
-                            },
-                            modifier = Modifier.padding(end = 12.dp),
-                        ) {
-                            Icon(LingYueIcons.Share, contentDescription = "导出生词本")
-                        }
+                        BarIconButton(LingYueIcons.Share, "导出生词本", {
+                            val list = words
+                            scope.launch { shareVocabulary(context) { vm.vocabularyMarkdown(list) }?.let { snackbar.showSnackbar(it) } }
+                        })
                     }
-                },
-            )
+            }
+            if (reviewing) {
+                ProvideGroupedColors { SubPageTopBar("复习生词", onBack = { reviewing = false }, actions = barActions) }
+            } else {
+                PageTopBar("生词本", actions = barActions)
+            }
         },
         snackbarHost = { top.yukonga.miuix.kmp.basic.SnackbarHost(snackbar, modifier = Modifier.padding(bottom = LocalTabBarInset.current)) },
     ) { padding ->
         if (reviewing) {
             Review(due, Modifier.padding(padding).padding(bottom = LocalTabBarInset.current), onAnswer = { w, known -> vm.reviewWord(w.word, known) }, onDone = { reviewing = false })
-            return@GlassScaffold
+            return@PaperScaffold
         }
         LazyColumn(
-            Modifier.fillMaxSize().overScrollVertical().nestedScroll(scrollBehavior.nestedScrollConnection),
+            Modifier.fillMaxSize().overScrollVertical(),
             contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + LocalTabBarInset.current + 24.dp),
             overscrollEffect = null,
         ) {
@@ -179,20 +162,10 @@ fun VocabularyScreen(vm: AppViewModel) {
                             listOf(false to "学习中 ${learning.size}", true to "已掌握 ${words.size - learning.size}"),
                             mastered,
                             Modifier.padding(horizontal = 12.dp),
-                            height = 36.dp,
                         ) { mastered = it }
                         if (due.isNotEmpty()) {
-                            // 复习是分段控件下面单独的一行操作（和词卡同宽的卡片），不挤在分段控件旁边。
-                            GroupedSection(modifier = Modifier.padding(top = 4.dp)) {
-                                row {
-                                    NavRow(
-                                        "复习 ${due.size}",
-                                        subtitle = "${due.size} 个词今天到期，翻卡片过一遍",
-                                        icon = LingYueIcons.Months,
-                                        iconBackground = c.tint,
-                                    ) { reviewing = true }
-                                }
-                            }
+                            // 复习是分段控件下面单独的一张朱浅卡片：左边宋体大数字，右边“开始 ›”，整张能点。
+                            ReviewBanner(due.size, Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 6.dp)) { reviewing = true }
                         } else if (learning.isNotEmpty()) {
                             val next = learning.minOf { it.due }
                             Text(
@@ -241,6 +214,31 @@ fun VocabularyScreen(vm: AppViewModel) {
     }
 }
 
+/** 今天要复习的词：朱浅底的卡片，左边朱色小方块里是个数，整张是一个按钮。 */
+@Composable
+private fun ReviewBanner(count: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val c = LocalGroupedColors.current
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Radius.Large))
+            .background(c.accentSoft)
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .padding(horizontal = Spacing.Card + 2.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // 要复习几个：朱色小方块里宋体白字，一眼看到数。
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(Radius.Medium)).background(c.tint), contentAlignment = Alignment.Center) {
+            Text("$count", color = c.onTint, style = TypeScale.title, maxLines = 1)
+        }
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text("今天要复习 $count 个词", color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine, fontWeight = FontWeight.Medium)
+            Text("翻卡片过一遍", color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
+        }
+        Text("开始 ›", color = c.tint, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium)
+    }
+}
+
 private val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
 
 /**
@@ -259,11 +257,11 @@ private fun WordCard(
     onAi: (() -> Unit)? = null,
 ) {
     val scheme = MiuixTheme.colorScheme
-    GlassCard(modifier.padding(horizontal = 12.dp, vertical = 6.dp), insideMargin = PaddingValues(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 14.dp)) {
+    PaperCard(modifier.padding(horizontal = 12.dp, vertical = 6.dp), insideMargin = PaddingValues(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(w.word, fontSize = TypeScale.Title, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+            Text(w.word, style = TypeScale.title)
             if (w.reading.isNotBlank()) {
-                Text(w.reading, color = scheme.primary, fontSize = TypeScale.Body, modifier = Modifier.padding(start = 10.dp))
+                Text(w.reading, color = scheme.onSurfaceVariantSummary, fontSize = TypeScale.Caption, modifier = Modifier.padding(start = 10.dp))
             }
             Spacer(Modifier.weight(1f))
             if (onAi != null && ai == null) CardAction(LingYueIcons.Sparkle, if (w.example.isBlank()) "AI 例句" else "重新生成例句", onAi)
@@ -276,11 +274,10 @@ private fun WordCard(
             if (w.context.isNotBlank()) {
                 Row(Modifier.padding(top = 10.dp).height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
                     Box(Modifier.width(2.dp).fillMaxHeight().clip(Radius.Full).background(scheme.primary.copy(alpha = 0.4f)))
+                    // 书里的原句用楷体，和释义（黑体）分得开，像夹在书里的摘抄。
                     Text(
-                        highlighted(w.context, w.word),
-                        fontSize = TypeScale.Body,
-                        lineHeight = TypeScale.BodyLine,
-                        fontFamily = FontFamily.Serif,
+                        highlighted("“${w.context}”", w.word),
+                        style = TypeScale.note,
                         color = scheme.onSurfaceVariantSummary,
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis,
@@ -297,7 +294,8 @@ private fun WordCard(
                     Text("AI 例句", color = scheme.primary, fontSize = TypeScale.Footnote, fontWeight = FontWeight.Medium)
                     when {
                         ai?.error != null -> Text(ai.error, color = scheme.error, fontSize = TypeScale.Caption)
-                        example != null -> Text(example.trim(), fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, modifier = Modifier.padding(top = 2.dp))
+                        // AI 写的字一律楷体。
+                        example != null -> Text(example.trim(), style = TypeScale.note, modifier = Modifier.padding(top = 2.dp))
                         else -> Text("正在生成……", color = scheme.onSurfaceVariantSummary, fontSize = TypeScale.Caption)
                     }
                 }

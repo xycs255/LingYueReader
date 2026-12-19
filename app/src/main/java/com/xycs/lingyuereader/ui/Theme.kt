@@ -1,6 +1,10 @@
 package com.xycs.lingyuereader.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import com.xycs.lingyuereader.R
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalDensity
@@ -30,11 +34,82 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** 阅读页的强调色。界面其余部分默认用纸色，仍可使用 Monet 或自选强调色。 */
+/** 阅读页的强调色。界面其余部分默认用纸本配色（[PaperTokens]），仍可使用 Monet 或自选强调色。 */
 private val Cinnabar = Color(0xFFB5432F)
-internal val PaperAccent = Color(0xFFA94B36)
 /** 夜间强调色用琥珀色：深底上红、绿文字最易累眼（Fan 等，2024）。 */
 private val Amber = Color(0xFFE0905F)
+
+/**
+ * 纸本的色板：一张纸、一种墨、一点朱红（docs/ui.md）。层次靠纸色深浅和 0.5dp 细线，不靠阴影；
+ * 强调色全 App 只有 [accent] 一种，出现的地方就是“这里要你决定”。
+ * 文字色按 [paper] 和 [card] 算都在 4.5:1 以上（见 PaperTokensTest）。
+ */
+@Immutable
+internal data class PaperTokens(
+    /** 纸：所有页面的底。 */
+    val paper: Color,
+    /** 浅纸：卡片、分组、输入框。 */
+    val card: Color,
+    /** 白：卡片里再垫一层（引文、选中的分段），最多三层。 */
+    val raised: Color,
+    /** 细线：分隔线、描边，画 0.5dp。 */
+    val line: Color,
+    /** 次要按钮、标签的描边，比细线深一档。 */
+    val outline: Color,
+    /** 进度条、热力图的底槽。 */
+    val track: Color,
+    /** 墨：正文和唯一的墨色主按钮。 */
+    val ink: Color,
+    /** 次墨：说明、没选中。 */
+    val inkSoft: Color,
+    /** 禁用、占位、小箭头：不必够 4.5:1。 */
+    val inkFaint: Color,
+    /** 朱：唯一的强调色、必改。 */
+    val accent: Color,
+    /** 朱浅：选中行、待处理的底。 */
+    val accentSoft: Color,
+    /** 赭：建议、提醒。 */
+    val ochre: Color,
+) {
+    companion object {
+        val Light = PaperTokens(
+            paper = Color(0xFFFBF8F2),
+            card = Color(0xFFF3EDE2),
+            raised = Color(0xFFFFFFFF),
+            line = Color(0xFFE2DACC),
+            outline = Color(0xFFC9BFAE),
+            track = Color(0xFFDDD5C7),
+            ink = Color(0xFF25201A),
+            inkSoft = Color(0xFF675D51),
+            inkFaint = Color(0xFF8F8475),
+            accent = Color(0xFFA43E2A),
+            accentSoft = Color(0xFFF4E3DC),
+            ochre = Color(0xFF8A5A1E),
+        )
+
+        /** 墨夜：纸 #1A1714、墨 #D8CEBC，朱提亮成琥珀 #DD9660；其余从墨夜样稿（Night）里取。 */
+        val Dark = PaperTokens(
+            paper = Color(0xFF1A1714),
+            card = Color(0xFF26221E),
+            raised = Color(0xFF2F2A25),
+            line = Color(0xFF3A332C),
+            outline = Color(0xFF5A5046),
+            track = Color(0xFF3A332C),
+            ink = Color(0xFFD8CEBC),
+            inkSoft = Color(0xFFA89D8C),
+            inkFaint = Color(0xFF7D7366),
+            accent = Color(0xFFDD9660),
+            accentSoft = Color(0xFF3A2A20),
+            // 赭在深底上提亮、偏黄一点：和琥珀色的朱并排时还分得出（CIEDE2000 色差 ≥ 15）。
+            ochre = Color(0xFFB6A468),
+        )
+
+        fun of(dark: Boolean) = if (dark) Dark else Light
+    }
+}
+
+/** 默认强调色（朱）：Monet、自选强调色以外的情况。 */
+internal val PaperAccent = PaperTokens.Light.accent
 
 @Composable
 fun LingYueTheme(appearance: Appearance = Appearance(), content: @Composable () -> Unit) {
@@ -76,56 +151,80 @@ fun LingYueTheme(appearance: Appearance = Appearance(), content: @Composable () 
     }
 }
 
-/** 全应用默认中性色：纸张承载内容，玻璃只用于导航与浮层。 */
-internal fun paperAppColors(dark: Boolean): Colors = if (dark) darkColorScheme().copy(
-    primary = Amber,
-    onPrimary = Color(0xFF241810),
-    primaryContainer = Color(0xFF493326),
-    onPrimaryContainer = Color(0xFFF4D9BE),
-    secondary = Color(0xFFB9AB99),
-    onSecondary = Color(0xFF221E1A),
-    secondaryContainer = Color(0xFF332E28),
-    onSecondaryContainer = Color(0xFFE6DDCF),
-    background = Color(0xFF191714),
-    onBackground = Color(0xFFE6DDCF),
-    surface = Color(0xFF1E1B18),
-    onSurface = Color(0xFFE6DDCF),
-    surfaceVariant = Color(0xFF332E28),
-    surfaceContainer = Color(0xFF292521),
-    onSurfaceContainer = Color(0xFFE6DDCF),
-    surfaceContainerHigh = Color(0xFF302B26),
-    onSurfaceContainerHigh = Color(0xFFE6DDCF),
-    surfaceContainerHighest = Color(0xFF38322C),
-    onSurfaceContainerHighest = Color(0xFFE6DDCF),
-    onSurfaceVariantSummary = Color(0xFFB9AB99),
-    onSurfaceVariantActions = Color(0xFF9D9081),
-    dividerLine = Color(0xFF4A4036),
-) else lightColorScheme().copy(
-    primary = PaperAccent,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFF1DED2),
-    onPrimaryContainer = Color(0xFF6E2D20),
-    secondary = Color(0xFF75695D),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFEDE7DE),
-    onSecondaryContainer = Color(0xFF292621),
-    background = Color(0xFFF6F2EA),
-    onBackground = Color(0xFF292621),
-    surface = Color(0xFFF6F2EA),
-    onSurface = Color(0xFF292621),
-    surfaceVariant = Color(0xFFEDE7DE),
-    surfaceContainer = Color(0xFFFFFCF7),
-    onSurfaceContainer = Color(0xFF292621),
-    surfaceContainerHigh = Color(0xFFF2ECE3),
-    onSurfaceContainerHigh = Color(0xFF292621),
-    surfaceContainerHighest = Color(0xFFEAE2D8),
-    onSurfaceContainerHighest = Color(0xFF292621),
-    // 删除色偏胭脂红，不用 miuix 的正红 #E94634：正红和朱砂强调色几乎同色，删除键、错字标记和主操作分不开。
-    error = Color(0xFFC92B5B),
-    onSurfaceVariantSummary = Color(0xFF71675C),
-    onSurfaceVariantActions = Color(0xFF84786B),
-    dividerLine = Color(0xFFE4DBD0),
-)
+/**
+ * 全应用默认的纸本配色，按 [PaperTokens] 填进 miuix 的配色方案。
+ * 压暗（弹层、面板后面那层）用 24% 的墨色（docs/motion.md 的 SCRIM）。
+ */
+internal fun paperAppColors(dark: Boolean): Colors {
+    val t = PaperTokens.of(dark)
+    // 浅色压 24% 的墨；深底上浅色的墨压不暗，换成 40% 的黑。
+    val dim = if (dark) Color.Black.copy(alpha = 0.4f) else t.ink.copy(alpha = Motion.SCRIM)
+    return if (dark) darkColorScheme().copy(
+        primary = t.accent,
+        onPrimary = t.paper,
+        primaryContainer = t.accentSoft,
+        onPrimaryContainer = Color(0xFFF4D9BE),
+        // 浅米色：miuix 拿它当开关关着的轨道之类，这里自己的组件不读它。
+        secondary = Color(0xFFB9AB99),
+        onSecondary = Color(0xFF221E1A),
+        secondaryContainer = t.card,
+        onSecondaryContainer = t.ink,
+        background = t.paper,
+        onBackground = t.ink,
+        surface = t.paper,
+        onSurface = t.ink,
+        surfaceVariant = t.card,
+        surfaceContainer = t.card,
+        onSurfaceContainer = t.ink,
+        surfaceContainerHigh = t.raised,
+        onSurfaceContainerHigh = t.ink,
+        surfaceContainerHighest = t.track,
+        onSurfaceContainerHighest = t.ink,
+        onSurfaceVariantSummary = t.inkSoft,
+        onSurfaceVariantActions = t.inkFaint,
+        outline = t.outline,
+        dividerLine = t.line,
+        windowDimming = dim,
+    ) else lightColorScheme().copy(
+        primary = t.accent,
+        onPrimary = Color.White,
+        primaryContainer = t.accentSoft,
+        onPrimaryContainer = Color(0xFF6E2D20),
+        secondary = Color(0xFF75695D),
+        onSecondary = Color.White,
+        secondaryContainer = t.card,
+        onSecondaryContainer = t.ink,
+        background = t.paper,
+        onBackground = t.ink,
+        surface = t.paper,
+        onSurface = t.ink,
+        surfaceVariant = t.card,
+        surfaceContainer = t.card,
+        onSurfaceContainer = t.ink,
+        surfaceContainerHigh = t.raised,
+        onSurfaceContainerHigh = t.ink,
+        surfaceContainerHighest = t.track,
+        onSurfaceContainerHighest = t.ink,
+        // 删除色偏胭脂红，不用 miuix 的正红 #E94634：正红和朱几乎同色，删除键、错字标记和主操作分不开。
+        error = Color(0xFFC92B5B),
+        onSurfaceVariantSummary = t.inkSoft,
+        onSurfaceVariantActions = t.inkFaint,
+        outline = t.outline,
+        dividerLine = t.line,
+        windowDimming = dim,
+    )
+}
+
+/**
+ * 三种声音（docs/ui.md）：宋体给页面标题、书名、正文；黑体给工具、按钮、列表、数字；楷体给 AI 说的话、批注、审读意见。
+ * 宋、黑用系统字体（Noto Serif / Sans CJK），不打包；楷体打包霞鹜文楷的 GB2312 子集（SIL OFL 1.1，许可在 assets/licenses），
+ * 子集外的字退回系统字体。
+ */
+internal object Fonts {
+    val Song: FontFamily = FontFamily.Serif
+    val Hei: FontFamily = FontFamily.SansSerif
+    val Kai: FontFamily = FontFamily(Font(R.font.lxgw_wenkai))
+}
 
 data class ReaderPalette(
     val background: Color,
