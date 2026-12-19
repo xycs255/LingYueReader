@@ -439,11 +439,11 @@ internal fun ShelfScreen(vm: AppViewModel) {
                 ) {
                     if (continueReading != null) {
                         item(key = "continue-reading") {
-                            ContinueReading(continueReading, vm, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem()))
+                            ContinueReading(continueReading, vm, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()))
                         }
                     }
                     items(shelf, key = { it.id }) { entry ->
-                        ShelfRow(entry, vm, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem()))
+                        ShelfRow(entry, vm, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()))
                     }
                 }
                 // 手机竖屏一行三本，平板、横屏按宽度多放几本。
@@ -457,12 +457,12 @@ internal fun ShelfScreen(vm: AppViewModel) {
                 ) {
                     if (continueReading != null) {
                         item(key = "continue-reading", span = { GridItemSpan(maxLineSpan) }) {
-                            ContinueReading(continueReading, vm, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem()))
+                            ContinueReading(continueReading, vm, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()))
                         }
                     }
                     items(shelf, key = { it.id }) { entry ->
                         // 排序、分组筛选、删书时各本书挪到新位置，而不是一下子跳过去。
-                        ShelfItem(entry, vm, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem()))
+                        ShelfItem(entry, vm, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()))
                     }
                 }
             }
@@ -495,8 +495,8 @@ private fun GroupChips(vm: AppViewModel, groups: List<String>, selected: String?
             fun Chip(label: String, value: String?, onLongClick: (() -> Unit)? = null) {
                 val on = selected == value
                 val source = remember { MutableInteractionSource() }
-                val fill by animateColorAsState(if (on) c.tint.copy(alpha = 0.12f) else c.fill, Motion.standard(Motion.SHORT), label = "groupChipFill")
-                val text by animateColorAsState(if (on) c.tint else c.label, Motion.standard(Motion.SHORT), label = "groupChipText")
+                val fill by animateColorAsState(if (on) c.tint.copy(alpha = 0.12f) else c.fill, Motion.color(), label = "groupChipFill")
+                val text by animateColorAsState(if (on) c.tint else c.label, Motion.color(), label = "groupChipText")
                 Box(
                     Modifier
                         .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -577,7 +577,7 @@ internal fun progressLabel(entry: BookEntry): String {
 /** 当前筛选结果里最近读过的书，提供一眼能找到的继续阅读入口。 */
 @Composable
 private fun ContinueReading(entry: BookEntry, vm: AppViewModel, modifier: Modifier = Modifier) {
-    val open = rememberOpenFromCover(entry.id, "featured") { vm.open(Screen.Reader(entry.id)) }
+    val open = rememberOpenFromCover(entry.id, "featured", generatedCoverTint(entry)) { vm.open(Screen.Reader(entry.id)) }
     GlassCard(
         modifier.fillMaxWidth(),
         insideMargin = PaddingValues(12.dp),
@@ -629,12 +629,12 @@ private class OpenFromCover(val track: Modifier, val click: () -> Unit)
 private var activeCoverSource: String? = null
 
 @Composable
-private fun rememberOpenFromCover(bookId: String, source: String, open: () -> Unit): OpenFromCover {
+private fun rememberOpenFromCover(bookId: String, source: String, tint: Color?, open: () -> Unit): OpenFromCover {
     // 用根视图的大小（和 boundsInWindow 同一坐标系）。
     val view = LocalView.current
     val bounds = remember { object { var rect = androidx.compose.ui.geometry.Rect.Zero } }
     val current by rememberUpdatedState(open)
-    return remember(bookId, source) {
+    return remember(bookId, source, tint) {
         OpenFromCover(
             track = Modifier.onGloballyPositioned {
                 bounds.rect = it.boundsInWindow()
@@ -646,6 +646,7 @@ private fun rememberOpenFromCover(bookId: String, source: String, open: () -> Un
             click = {
                 activeCoverSource = source
                 OpenFrom.set(bookId, bounds.rect, view.width.toFloat(), view.height.toFloat())
+                OpenFrom.coverTint = tint
                 current()
             },
         )
@@ -657,7 +658,7 @@ private fun rememberOpenFromCover(bookId: String, source: String, open: () -> Un
 private fun ShelfItem(entry: BookEntry, vm: AppViewModel, modifier: Modifier = Modifier) {
     val dialogs = remember { BookDialogState() }
     var menu by remember { mutableStateOf(false) }
-    val open = rememberOpenFromCover(entry.id, "grid") { vm.open(Screen.Reader(entry.id)) }
+    val open = rememberOpenFromCover(entry.id, "grid", generatedCoverTint(entry)) { vm.open(Screen.Reader(entry.id)) }
     val haptic = LocalHapticFeedback.current
     Column(modifier) {
         BookCover(
@@ -721,7 +722,7 @@ internal fun shelfProgress(entry: BookEntry): String {
 private fun ShelfRow(entry: BookEntry, vm: AppViewModel, modifier: Modifier = Modifier) {
     val dialogs = remember { BookDialogState() }
     var menu by remember { mutableStateOf(false) }
-    val open = rememberOpenFromCover(entry.id, "list") { vm.open(Screen.Reader(entry.id)) }
+    val open = rememberOpenFromCover(entry.id, "list", generatedCoverTint(entry)) { vm.open(Screen.Reader(entry.id)) }
     val haptic = LocalHapticFeedback.current
     GlassCard(
         modifier = modifier,
@@ -886,6 +887,12 @@ private val coverColors = listOf(
     Color(0xFF5B5274), Color(0xFF3F6B6A), Color(0xFF7B4A5E), Color(0xFF5A5A50),
 )
 
+/** 生成的封面按书名取的底色。 */
+private fun coverTint(title: String): Color = coverColors[Math.floorMod(title.hashCode(), coverColors.size)]
+
+/** 打开书时阅读页先铺的封面色：生成的封面才有；用图片封面的取不到一种颜色，不铺。 */
+private fun generatedCoverTint(entry: BookEntry): Color? = if (entry.cover == null) coverTint(entry.title) else null
+
 /**
  * 没有封面图时按书名生成一张：布面色块、左边一道书脊、上方衬线书名和一道短线、下方作者。
  * [compact] 是列表里的小封面，只写书名第一个字。
@@ -900,7 +907,7 @@ fun BookCover(
     onClick: (() -> Unit)? = null,
     onLongPress: (() -> Unit)? = null,
 ) {
-    val color = coverColors[Math.floorMod(title.hashCode(), coverColors.size)]
+    val color = coverTint(title)
     val ink = Color(0xFFF6EEDF)
     Card(
         modifier = modifier.fillMaxWidth().aspectRatio(0.7f),
@@ -1027,9 +1034,9 @@ private fun ImportModeChoice(
     val accent = MiuixTheme.colorScheme.primary
     val surface = MiuixTheme.colorScheme.secondaryContainer
     val fill by animateColorAsState(if (selected) lerp(surface, accent, 0.08f) else surface,
-        Motion.standard(Motion.SHORT), label = "importModeFill")
+        Motion.color(), label = "importModeFill")
     val outline by animateColorAsState(if (selected) accent else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f),
-        Motion.standard(Motion.SHORT), label = "importModeOutline")
+        Motion.color(), label = "importModeOutline")
     val shape = RoundedCornerShape(Radius.Large)
     Column(
         modifier

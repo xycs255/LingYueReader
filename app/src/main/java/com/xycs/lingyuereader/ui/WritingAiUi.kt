@@ -211,14 +211,19 @@ internal fun applyEdit(state: TextFieldState, task: WriteAiTask.Edit, result: St
     return EditApply.DONE
 }
 
+/** 一条写作建议要换的字在正文 [text] 里从哪开始；那段或那几个字已经不在了返回空。 */
+internal fun issueAt(text: String, issue: WriteIssue): Int? {
+    val p = text.indexOf(issue.paragraph)
+    if (p < 0) return null
+    val w = issue.paragraph.indexOf(issue.wrong)
+    if (w < 0) return null
+    return p + w
+}
+
 /** 采纳一条写作建议：在那段里把错的换成对的。段落已经改掉时返回假。 */
 internal fun applyIssue(state: TextFieldState, issue: WriteIssue): Boolean {
-    val text = state.text.toString()
-    val p = text.indexOf(issue.paragraph)
-    if (p < 0) return false
-    val w = issue.paragraph.indexOf(issue.wrong)
-    if (w < 0) return false
-    state.edit { replace(p + w, p + w + issue.wrong.length, issue.right) }
+    val at = issueAt(state.text.toString(), issue) ?: return false
+    state.edit { replace(at, at + issue.wrong.length, issue.right) }
     return true
 }
 
@@ -238,7 +243,7 @@ private fun copy(context: Context, text: String) {
     cm.setPrimaryClip(ClipData.newPlainText("灵阅", text))
 }
 
-/** 面板里的一行“正在……”：行内小转圈加次要色的字（减少动效时转圈换成不动的三个点）。 */
+/** 面板里的一行“正在……”：行内呼吸的小墨点加次要色的字（减少动效时墨点不动）。 */
 @Composable
 internal fun PanelBusy(text: String, modifier: Modifier = Modifier) {
     val c = LocalGroupedColors.current

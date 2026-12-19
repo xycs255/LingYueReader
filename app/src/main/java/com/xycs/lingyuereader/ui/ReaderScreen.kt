@@ -135,6 +135,7 @@ import com.xycs.lingyuereader.data.BookEntry
 import com.xycs.lingyuereader.data.BookFormat
 import com.xycs.lingyuereader.data.MarkColor
 import com.xycs.lingyuereader.data.PageMode
+import com.xycs.lingyuereader.data.PageTransition
 import com.xycs.lingyuereader.data.ReaderSettings
 import com.xycs.lingyuereader.data.ReaderTheme
 import com.xycs.lingyuereader.data.ReadingOrientation
@@ -230,17 +231,44 @@ fun ReaderScreen(vm: AppViewModel, screen: Screen.Reader) {
         snackbarHost = { SnackbarHost(snackbar, modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 96.dp)) },
     ) {
         val loaded = book?.takeIf { it.entry.id == screen.bookId }
-        if (loaded == null) {
-            SystemBars(darkBackground = palette.isDark, hidden = false)
-            Box(Modifier.fillMaxSize()) {
-                // 减少动效时是不动的三个点（墨水屏上一直转只会留残影）。
-                Spinner(Modifier.align(Alignment.Center), size = 28.dp, color = palette.secondary)
+        val pageTransition = vm.appearance.collectAsStateWithLifecycle().value.transition
+        Box(Modifier.fillMaxSize()) {
+            if (loaded == null) {
+                SystemBars(darkBackground = palette.isDark, hidden = false)
+                Box(Modifier.fillMaxSize()) {
+                    // 等待时一个呼吸的小墨点；减少动效时不动（墨水屏上一直变只会留残影）。
+                    Spinner(Modifier.align(Alignment.Center), size = 28.dp, color = palette.secondary)
+                }
+            } else {
+                CompositionLocalProvider(LocalAmbientLight provides ambient) {
+                    Reader(vm, screen, loaded.entry, loaded.content, loaded.sourceContent, settings, palette)
+                }
             }
-        } else {
-            CompositionLocalProvider(LocalAmbientLight provides ambient) {
-                Reader(vm, screen, loaded.entry, loaded.content, loaded.sourceContent, settings, palette)
-            }
+            CoverToPaper(screen.bookId, palette.background, enabled = !Effects.noMotion && pageTransition != PageTransition.NONE)
         }
+    }
+}
+
+/**
+ * 从书架的封面点开书：整页从封面放大（App.kt，[Motion.LONG] 强调缓动）时，上面先铺着封面色，跟着放大褪成纸色；
+ * 放大到八成时纸色这层再用 [Motion.MEDIUM] 揭开，正文淡出来。不是从封面点开的（或封面是图片、关了动画）不画。
+ * 只画不排版，读的是动画值，不让阅读页重组。
+ */
+@Composable
+private fun CoverToPaper(bookId: String, paper: Color, enabled: Boolean) {
+    val tint = remember(bookId) { OpenFrom.takeCoverTint(bookId)?.takeIf { enabled } } ?: return
+    val cover = remember(bookId) { Animatable(1f) }
+    val veil = remember(bookId) { Animatable(1f) }
+    var done by remember(bookId) { mutableStateOf(false) }
+    LaunchedEffect(bookId) {
+        launch { cover.animateTo(0f, tween(Motion.LONG, easing = Motion.Emphasized)) }
+        veil.animateTo(0f, tween(Motion.MEDIUM, delayMillis = Motion.LONG * 4 / 5, easing = Motion.Standard))
+        done = true
+    }
+    if (done) return
+    Canvas(Modifier.fillMaxSize()) {
+        drawRect(paper, alpha = veil.value)
+        drawRect(tint, alpha = cover.value)
     }
 }
 
@@ -1770,8 +1798,8 @@ private fun BarButton(
         active -> palette.accent
         else -> palette.text
     }
-    val color by animateColorAsState(target, Motion.standard(Motion.SHORT), label = "barButton")
-    val fill by animateColorAsState(palette.accent.copy(alpha = if (active) 0.1f else 0f), Motion.standard(Motion.SHORT), label = "barButtonFill")
+    val color by animateColorAsState(target, Motion.color(), label = "barButton")
+    val fill by animateColorAsState(palette.accent.copy(alpha = if (active) 0.1f else 0f), Motion.color(), label = "barButtonFill")
     val source = remember { MutableInteractionSource() }
     // 一格：上面图标（“外观”是衬线的 Aa），下面小字；开着的那项底下铺一层淡强调色。
     Column(

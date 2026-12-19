@@ -326,7 +326,7 @@ fun AiScreen(vm: AppViewModel) {
 
 /** 开关、选项带出的一整组：高度从 0 长出来并淡入（标准缓动 [Motion.MEDIUM]），收起反过来；减少动效时直接出现、消失。 */
 private fun sectionEnter() = Effects.enter(expandVertically(Motion.standard(), expandFrom = Alignment.Top) + fadeIn(Motion.standard(Motion.SHORT)))
-private fun sectionExit() = Effects.exit(shrinkVertically(Motion.standard(), shrinkTowards = Alignment.Top) + fadeOut(Motion.exit()))
+private fun sectionExit() = Effects.exit(shrinkVertically(Motion.exit(Motion.MEDIUM), shrinkTowards = Alignment.Top) + fadeOut(Motion.exit()))
 
 /**
  * AI 朗读：听书、讲书用的语音合成服务商（OpenAI 兼容的 /audio/speech）。

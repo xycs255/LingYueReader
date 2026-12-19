@@ -34,17 +34,20 @@ import kotlin.math.max
 
 /**
  * 换主题的圆形扩散：先把当前画面拍成一张图盖在上面，换好主题后，从手指点的地方挖一个越来越大的圆，
- * 新主题从圆里露出来，旧画面在圆外收走。拍不下来（比如测试环境）或省电时直接换。
+ * 新主题从圆里露出来，旧画面在圆外收走（[Motion.REVEAL]，标准缓动，像墨在纸上洇开）。
+ * 换回浅色（[shrink]）反过来：旧的深色画面缩成一个圆、收回到手指点的地方。拍不下来（比如测试环境）或省电时直接换。
  */
 class ThemeReveal internal constructor(private val scope: CoroutineScope) {
     internal var layer: GraphicsLayer? = null
     internal var snapshot by mutableStateOf<ImageBitmap?>(null)
     internal var center = Offset.Unspecified
+    /** 这一次是收回：旧画面留在越来越小的圆里，不是新主题从越来越大的圆里露出来。 */
+    internal var shrinking = false
     internal val progress = Animatable(0f)
     /** 最近一次按下的位置，[change] 不传位置时从这里扩散。 */
     internal var lastTouch = Offset.Unspecified
 
-    fun change(apply: () -> Unit) {
+    fun change(shrink: Boolean = false, apply: () -> Unit) {
         val layer = layer
         if (Effects.noMotion || layer == null || snapshot != null) {
             apply()
@@ -57,11 +60,12 @@ class ThemeReveal internal constructor(private val scope: CoroutineScope) {
                 return@launch
             }
             center = lastTouch
+            shrinking = shrink
             progress.snapTo(0f)
             snapshot = shot
             apply()
             try {
-                progress.animateTo(1f, tween(Motion.REVEAL, easing = Motion.Emphasized))
+                progress.animateTo(1f, tween(Motion.REVEAL, easing = Motion.Standard))
             } finally {
                 snapshot = null
             }
@@ -96,9 +100,15 @@ fun ThemeRevealHost(content: @Composable () -> Unit) {
                 val c = if (reveal.center.isSpecified) reveal.center else Offset(size.width / 2, size.height / 2)
                 // 扩到最远的角为止。
                 val reach = max(max(hypot(c.x, c.y), hypot(size.width - c.x, c.y)), max(hypot(c.x, size.height - c.y), hypot(size.width - c.x, size.height - c.y)))
-                val r = reach * reveal.progress.value
-                val hole = Path().apply { addOval(Rect(c, r)) }
-                clipPath(hole, ClipOp.Difference) { drawImage(shot) }
+                val f = reveal.progress.value
+                if (reveal.shrinking) {
+                    // 收回：旧画面只留在圆里，圆越缩越小。
+                    val hole = Path().apply { addOval(Rect(c, reach * (1f - f))) }
+                    clipPath(hole, ClipOp.Intersect) { drawImage(shot) }
+                } else {
+                    val hole = Path().apply { addOval(Rect(c, reach * f)) }
+                    clipPath(hole, ClipOp.Difference) { drawImage(shot) }
+                }
             },
     ) {
         CompositionLocalProvider(LocalThemeReveal provides reveal) { content() }

@@ -133,7 +133,7 @@ fun WorkAiLogScreen(vm: AppViewModel, workId: String) {
                 else -> {
                     // 一条一格，连成一张卡片；删掉一条时淡出，下面的平滑补上来。
                     items(all, key = { it.id }, contentType = { "record" }) { r ->
-                        GroupedListCell(r === all.first(), r === all.last(), Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem()), gap = 8.dp) {
+                        GroupedListCell(r === all.first(), r === all.last(), Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()), gap = 8.dp) {
                             NavRow(
                                 r.kind + (if (r.chapterTitle.isNotBlank()) " · ${r.chapterTitle}" else ""),
                                 value = when (r.rating) {
@@ -151,7 +151,7 @@ fun WorkAiLogScreen(vm: AppViewModel, workId: String) {
                         GroupedListFooter(
                             if (rated.isEmpty()) "点开一条，可以标“有用”或“没用”。攒多了能看出哪类请求 AI 做得好、哪类不行。"
                             else "标过的 ${rated.size} 条里，有用 ${rated.count { it.rating > 0 }} 条，没用 ${rated.count { it.rating < 0 }} 条。",
-                            Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem()),
+                            Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()),
                         )
                     }
                 }

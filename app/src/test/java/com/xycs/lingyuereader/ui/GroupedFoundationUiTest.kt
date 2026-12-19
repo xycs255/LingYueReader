@@ -42,7 +42,7 @@ import org.robolectric.annotation.GraphicsMode
 import top.yukonga.miuix.kmp.basic.Text
 import kotlin.math.abs
 
-/** Grouped.kt 的公共组件：配色要在提供者里读、转圈在减少动效时不转、删除确认键是红的、卡片长高不在首帧播。 */
+/** Grouped.kt 的公共组件：配色要在提供者里读、墨点在减少动效时不动、删除确认键是红的、卡片长高不在首帧播。 */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36], qualifiers = "w411dp-h891dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -198,7 +198,7 @@ class GroupedFoundationUiTest {
 
     @Test
     fun spinnerStandsStillWithReducedMotion() {
-        // 测试里无限动画只在手动推时钟时才跑：推两次时钟各截一张，转圈会变，减少动效时不变。
+        // 测试里无限动画只在手动推时钟时才跑：推两次时钟各截一张，呼吸的墨点会变，减少动效时不变。
         fun frames(reduced: Boolean): Pair<Bitmap, Bitmap> {
             Effects.reduced = reduced
             compose.mainClock.advanceTimeBy(100)
@@ -212,7 +212,7 @@ class GroupedFoundationUiTest {
         compose.setContent {
             LingYueTheme {
                 ProvideGroupedColors {
-                    // 换一次 key 让转圈按当前的减少动效设置重新组合。
+                    // 换一次 key 让墨点按当前的减少动效设置重新组合。
                     androidx.compose.runtime.key(reduced.intValue) {
                         Box(Modifier.testTag("spinner").background(Color.White).padding(8.dp)) { Spinner(size = 32.dp) }
                     }
@@ -220,10 +220,10 @@ class GroupedFoundationUiTest {
             }
         }
         val (a, b) = frames(reduced = false)
-        assertFalse("正常时转圈在转", a.sameAs(b))
+        assertFalse("正常时墨点在呼吸", a.sameAs(b))
         compose.runOnUiThread { reduced.intValue = 1 }
         val (c, d) = frames(reduced = true)
-        assertTrue("减少动效时转圈不动", c.sameAs(d))
+        assertTrue("减少动效时墨点不动", c.sameAs(d))
     }
 
     @Test

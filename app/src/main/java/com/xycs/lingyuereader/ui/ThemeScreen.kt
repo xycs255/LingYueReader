@@ -31,6 +31,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -47,6 +49,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /**
@@ -61,6 +64,17 @@ fun ThemeScreen(vm: AppViewModel) {
     val reveal = LocalThemeReveal.current
     val update = vm::updateAppearance
     val recolor: ((Appearance) -> Appearance) -> Unit = { t -> reveal?.change { update(t) } ?: update(t) }
+    // 深色换回浅色：旧的深色画面收回到点的地方，不是浅色从点的地方铺开。
+    val nowDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
+    val systemDark = isSystemInDarkTheme()
+    val remode: (ThemeMode) -> Unit = { m ->
+        val toDark = when (m) {
+            ThemeMode.SYSTEM -> systemDark
+            ThemeMode.LIGHT -> false
+            ThemeMode.DARK -> true
+        }
+        reveal?.change(shrink = nowDark && !toDark) { update { it.copy(mode = m) } } ?: update { it.copy(mode = m) }
+    }
 
     SubPageScaffold(
         title = "主题设置",
@@ -74,7 +88,7 @@ fun ThemeScreen(vm: AppViewModel) {
         ) {
             item {
                 GroupedSection(header = "外观") {
-                    row { AppearancePicker(a) { m -> if (m != a.mode) recolor { it.copy(mode = m) } } }
+                    row { AppearancePicker(a) { m -> if (m != a.mode) remode(m) } }
                 }
                 GroupedSection(header = "强调色") {
                     row { AccentDots(a.accent) { color -> if (color != a.accent) recolor { it.copy(accent = color) } } }

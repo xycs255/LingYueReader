@@ -4,6 +4,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
@@ -129,7 +134,6 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Slider
@@ -688,7 +692,7 @@ internal fun CheckRow(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val titleColor by animateColorAsState(if (selected) c.tint else c.label, Motion.standard(Motion.SHORT), label = "checkTitle")
+        val titleColor by animateColorAsState(if (selected) c.tint else c.label, Motion.color(), label = "checkTitle")
         RowTitle(title, titleColor, enabled, subtitle)
         // 勾从小弹出来，取消时淡掉。
         AnimatedVisibility(
@@ -778,7 +782,7 @@ internal fun MarkedOptionRow(
                 done -> c.tertiary
                 else -> c.label
             },
-            Motion.standard(Motion.SHORT), label = "markedTitle",
+            Motion.color(), label = "markedTitle",
         )
         Text(title, color = titleColor, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(start = 8.dp))
@@ -944,8 +948,8 @@ internal fun LingYueSwitch(checked: Boolean, enabled: Boolean = true) {
 @Composable
 internal fun LingYueCheckbox(checked: Boolean, onClick: (() -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val c = LocalGroupedColors.current
-    val fill by animateColorAsState(if (checked) c.tint else c.tint.copy(alpha = 0f), Motion.standard(Motion.SHORT), label = "checkFill")
-    val ring by animateColorAsState(if (checked) c.tint else c.tertiary, Motion.standard(Motion.SHORT), label = "checkRing")
+    val fill by animateColorAsState(if (checked) c.tint else c.tint.copy(alpha = 0f), Motion.color(), label = "checkFill")
+    val ring by animateColorAsState(if (checked) c.tint else c.tertiary, Motion.color(), label = "checkRing")
     val toggle = if (onClick != null) {
         Modifier.toggleable(value = checked, enabled = enabled, role = Role.Checkbox) { onClick() }
     } else Modifier
@@ -1032,7 +1036,7 @@ internal fun <T> SegmentedControl(
         Row(Modifier.fillMaxSize()) {
             options.forEachIndexed { i, (value, label) ->
                 val source = remember { MutableInteractionSource() }
-                val color by animateColorAsState(if (i == index) c.segmentLabel else c.segmentIdle, Motion.standard(Motion.SHORT), label = "segmentText")
+                val color by animateColorAsState(if (i == index) c.segmentLabel else c.segmentIdle, Motion.color(), label = "segmentText")
                 Box(
                     Modifier
                         .weight(1f)
@@ -1070,11 +1074,11 @@ internal fun GroupedColumn(modifier: Modifier = Modifier, content: @Composable C
     Column(modifier.fillMaxWidth().background(c.background), content = content)
 }
 
-/** 行按下时的灰底：按下 / 松开都在 [Motion.SHORT] 里渐变，不是一闪。 */
+/** 行按下时的灰底：按下 [Motion.PRESS] 渐显、松开 [Motion.SHORT] 渐隐，不是一闪。 */
 @Composable
 internal fun pressHighlight(pressed: Boolean): Color {
     val c = LocalGroupedColors.current
-    return animateColorAsState(if (pressed) c.pressed else c.pressed.copy(alpha = 0f), Motion.standard(Motion.SHORT), label = "press").value
+    return animateColorAsState(if (pressed) c.pressed else c.pressed.copy(alpha = 0f), Motion.color(if (pressed) Motion.PRESS else Motion.SHORT), label = "press").value
 }
 
 /** 读屏时把一组子元素合成一个节点。 */
@@ -1244,7 +1248,7 @@ internal fun NumberStepper(
 private fun StepperButton(icon: ImageVector, description: String, enabled: Boolean, onClick: () -> Unit) {
     val c = LocalGroupedColors.current
     val source = remember { MutableInteractionSource() }
-    val tint by animateColorAsState(if (enabled) c.label else c.tertiary, Motion.standard(Motion.SHORT), label = "stepper")
+    val tint by animateColorAsState(if (enabled) c.label else c.tertiary, Motion.color(), label = "stepper")
     Box(
         Modifier
             .size(48.dp)
@@ -1417,7 +1421,7 @@ private fun FieldDecoration(
 ) {
     val c = currentGroupedColorsOrTheme()
     val focused by source.collectIsFocusedAsState()
-    val border by animateColorAsState(if (focused && enabled) c.tint else c.tint.copy(alpha = 0f), Motion.standard(Motion.SHORT), label = "fieldBorder")
+    val border by animateColorAsState(if (focused && enabled) c.tint else c.tint.copy(alpha = 0f), Motion.color(), label = "fieldBorder")
     val shape = RoundedCornerShape(Radius.Medium)
     Row(
         Modifier
@@ -1465,8 +1469,8 @@ internal fun PrimaryButton(
     val c = LocalGroupedColors.current
     val source = remember { MutableInteractionSource() }
     val (fill, text) = buttonColors(c, filled = true, enabled = enabled, destructive = destructive)
-    val background by animateColorAsState(fill, Motion.standard(Motion.SHORT), label = "primaryFill")
-    val content by animateColorAsState(text, Motion.standard(Motion.SHORT), label = "primaryText")
+    val background by animateColorAsState(fill, Motion.color(), label = "primaryFill")
+    val content by animateColorAsState(text, Motion.color(), label = "primaryText")
     Box(
         modifier
             .fillMaxWidth()
@@ -1520,8 +1524,8 @@ internal fun PillButton(
         style == PillStyle.Tinted -> accent.copy(alpha = 0.12f) to accent
         else -> c.fill to (if (destructive) c.destructive else c.label)
     }
-    val background by animateColorAsState(fill, Motion.standard(Motion.SHORT), label = "pillFill")
-    val content by animateColorAsState(text, Motion.standard(Motion.SHORT), label = "pillText")
+    val background by animateColorAsState(fill, Motion.color(), label = "pillFill")
+    val content by animateColorAsState(text, Motion.color(), label = "pillText")
     Box(
         modifier
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -1805,8 +1809,9 @@ internal fun DialogSectionLabel(text: String, modifier: Modifier = Modifier) {
 // ---------- 加载、空、出错 ----------
 
 /**
- * 转圈（miuix 的）。减少动效时（墨水屏 / 省电、系统关了动画）换成不动的三个点：一直转的圈在墨水屏上只会留残影，也费电。
- * 默认 16dp、强调色；阅读页的书页上传书页的次要色。
+ * 在等：一个呼吸的小墨点（强调色，透明度 1 ↔ 0.3，一呼一吸 [Motion.BREATH] 毫秒），不转圈。[size] 是它占的地方（排版不变），
+ * 墨点本身 6–8dp。减少动效时（墨水屏 / 省电、系统关了动画）墨点不动：一直变的东西在墨水屏上只会留残影，也费电。
+ * 默认 16dp、强调色；阅读页的书页上传书页的次要色。读屏照旧报“进度不确定”。
  */
 @Composable
 internal fun Spinner(
@@ -1815,18 +1820,22 @@ internal fun Spinner(
     color: Color = LocalGroupedColors.current.tint,
 ) {
     val busy = Modifier.semantics { progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate }
+    val dot = (size * 0.4f).coerceIn(6.dp, 8.dp).coerceAtMost(size)
     if (Effects.noMotion) {
-        Canvas(modifier.then(busy).size(size)) {
-            val radius = this.size.minDimension / 10f
-            val gap = this.size.width / 3.2f
-            for (i in -1..1) drawCircle(color, radius, center + Offset(i * gap, 0f))
-        }
+        Canvas(modifier.then(busy).size(size)) { drawCircle(color, dot.toPx() / 2) }
     } else {
-        InfiniteProgressIndicator(modifier.then(busy), color = color, size = size)
+        val breath = rememberInfiniteTransition(label = "inkDot")
+        // 透明度在绘制时读：只重画，不重组。
+        val alpha = breath.animateFloat(
+            1f, 0.3f,
+            infiniteRepeatable(tween(Motion.BREATH / 2, easing = Motion.Breath), RepeatMode.Reverse),
+            label = "inkDotAlpha",
+        )
+        Canvas(modifier.then(busy).size(size)) { drawCircle(color, dot.toPx() / 2, alpha = alpha.value) }
     }
 }
 
-/** 卡片里（或面板里）的一行“正在加载”：16dp 转圈、次要色的字。 */
+/** 卡片里（或面板里）的一行“正在加载”：呼吸的小墨点（[Spinner]）、次要色的字。 */
 @Composable
 internal fun LoadingRow(text: String, modifier: Modifier = Modifier) {
     val c = LocalGroupedColors.current
@@ -1840,7 +1849,7 @@ internal fun LoadingRow(text: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** 整页的“正在加载”：放得下时在中间（在列表里时离顶 72dp），转圈下面一行次要色的字。 */
+/** 整页的“正在加载”：放得下时在中间（在列表里时离顶 72dp），墨点下面一行次要色的字。 */
 @Composable
 internal fun LoadingState(text: String, modifier: Modifier = Modifier) {
     val c = LocalGroupedColors.current
@@ -2092,7 +2101,7 @@ internal fun LabeledIconButton(
     val c = LocalGroupedColors.current
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
-    val color by animateColorAsState(if (selected) c.tint else c.secondary, Motion.standard(Motion.SHORT), label = "labeledIcon")
+    val color by animateColorAsState(if (selected) c.tint else c.secondary, Motion.color(), label = "labeledIcon")
     Column(
         modifier
             .widthIn(min = 48.dp)
@@ -2136,8 +2145,8 @@ internal fun TextTab(
 ) {
     val c = LocalGroupedColors.current
     val source = remember { MutableInteractionSource() }
-    val text by animateColorAsState(if (selected) c.tint else c.secondary, Motion.standard(Motion.SHORT), label = "textTab")
-    val back by animateColorAsState(if (selected) c.tint.copy(alpha = 0.12f) else c.tint.copy(alpha = 0f), Motion.standard(Motion.SHORT), label = "textTabBack")
+    val text by animateColorAsState(if (selected) c.tint else c.secondary, Motion.color(), label = "textTab")
+    val back by animateColorAsState(if (selected) c.tint.copy(alpha = 0.12f) else c.tint.copy(alpha = 0f), Motion.color(), label = "textTabBack")
     Box(
         modifier
             .widthIn(min = 48.dp)
@@ -2169,7 +2178,7 @@ internal fun TextTab(
 internal fun StepIconButton(icon: ImageVector, description: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = LocalGroupedColors.current
     val source = remember { MutableInteractionSource() }
-    val tint by animateColorAsState(if (enabled) c.label else c.tertiary.copy(alpha = 0.5f), Motion.standard(Motion.SHORT), label = "stepIcon")
+    val tint by animateColorAsState(if (enabled) c.label else c.tertiary.copy(alpha = 0.5f), Motion.color(), label = "stepIcon")
     Box(
         modifier
             .size(width = 32.dp, height = 48.dp)
@@ -2322,24 +2331,19 @@ internal fun GroupedListFooter(text: String, modifier: Modifier = Modifier) {
 // ---------- 进度与入口卡片 ----------
 
 /**
- * 一个比例第一次出现时从 0 填到 [target]（[Motion.LONG] 标准缓动），之后变了用 [Motion.MEDIUM] 过去；减少动效、墨水屏时直接到位。
- * 记在可保存状态里：放在懒列表的行里，滚出去再滚回来不再从 0 填一遍。
+ * 一个比例：第一次出现就画在 [target]，不从 0 长出来；之后变了用 [Motion.MEDIUM] 标准缓动过去；减少动效、墨水屏时直接到位。
  */
 @Composable
 internal fun animatedFraction(target: Float): Float {
     val goal = target.coerceIn(0f, 1f)
-    var filled by rememberSaveable { mutableStateOf(false) }
-    val value = remember { Animatable(if (filled || Effects.noMotion) goal else 0f) }
-    LaunchedEffect(goal) {
-        value.animateTo(goal, Motion.standard(if (filled) Motion.MEDIUM else Motion.LONG))
-        filled = true
-    }
+    val value = remember { Animatable(goal) }
+    LaunchedEffect(goal) { value.animateTo(goal, Motion.standard(Motion.MEDIUM)) }
     return value.value
 }
 
 /**
  * 进度环：底圈是 [GroupedColors.fill]，进度用 [color]（默认强调色）、圆头，从 12 点顺时针；中间放 [content]（总字数这类）。
- * 第一次出现填一次（[animatedFraction]）。读屏念 [description]，并按进度条报比例。
+ * 进度变了平滑过去（[animatedFraction]），第一次出现不从 0 填。读屏念 [description]，并按进度条报比例。
  */
 @Composable
 internal fun ProgressRing(

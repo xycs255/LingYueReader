@@ -184,7 +184,7 @@ internal fun FormatPanel(
         val added = c.success
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 220.dp).padding(vertical = 4.dp)) {
             items(included.take(MAX_SHOWN), key = { "${it.kind}:${it.start}:${it.end}:${it.after}" }) { ch ->
-                Row(Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem()).fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.Top) {
+                Row(Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()).fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.Top) {
                     Tag(ch.kind.label, c.tint, Modifier.padding(top = 2.dp))
                     Text(changeSnippet(result.original, ch, removed, added), color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine, modifier = Modifier.padding(start = 8.dp))
                 }
@@ -307,7 +307,7 @@ fun WorkFormatSettingsScreen(vm: AppViewModel, workId: String) {
             }
             if (moreOpen) {
                 item(key = "space") {
-                    GroupedSection(header = "一键排版", modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem())) {
+                    GroupedSection(header = "一键排版", modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
                         row {
                             ToggleRow("段首段尾空白", f.trim, subtitle = "去掉段尾的空白和段首普通的缩进（1–2 个全角空格或几个半角空格），段首缩进是编辑器显示时加的，不存进正文；诗歌、落款那样排的留着") { on ->
                                 update { it.copy(trim = on) }
@@ -323,12 +323,12 @@ fun WorkFormatSettingsScreen(vm: AppViewModel, workId: String) {
                 }
                 item(key = "blank") {
                     GroupedSection(header = "空行", footer = "压成一行：连续几个空行只留一个；不留：段与段之间一个空行也不留。全文开头结尾的空行都去掉。",
-                        modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem())) {
+                        modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
                         row { SegmentedRow(BlankLines.entries.map { it to it.label }, f.blankLines) { v -> update { it.copy(blankLines = v) } } }
                     }
                 }
                 item(key = "punct") {
-                    GroupedSection(header = "标点", modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem())) {
+                    GroupedSection(header = "标点", modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
                         row {
                             ToggleRow("标点换全角", f.punct, subtitle = "中文里的 , . ? ! : ; ( ) 换成 ，。？！：；（）；小数、时间、“1.”这类编号、网址、文件名、代码、:) 和英文句子不动") { on ->
                                 update { it.copy(punct = on) }
@@ -351,7 +351,7 @@ fun WorkFormatSettingsScreen(vm: AppViewModel, workId: String) {
                     }
                 }
                 item(key = "quote") {
-                    GroupedSection(header = "引号", modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem())) {
+                    GroupedSection(header = "引号", modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
                         row {
                             ToggleRow("统一引号", f.quotes, subtitle = "中文里的直引号按前后的引号和位置换成开引号或闭引号；已有的中文引号不改方向，「」风格下按里外层换成「」『』；判断不了、配不上的不动，预览里标出来") { on ->
                                 update { it.copy(quotes = on) }
@@ -462,7 +462,7 @@ fun WorkFormatScreen(vm: AppViewModel, workId: String) {
                 item(key = "chaptersHeader") { GroupedListHeader("要改的章") }
                 items(todo, key = { it.chapter.id }) { ch ->
                     val n = ch.result.changes.count { it.kind !in skip }
-                    GroupedListCell(ch === todo.first(), ch === todo.last(), Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem())) {
+                    GroupedListCell(ch === todo.first(), ch === todo.last(), Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
                         NavRow(ch.chapter.title, value = "$n 处") { vm.open(Screen.Editor(workId, ch.chapter.id)) }
                     }
                 }
