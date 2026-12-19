@@ -112,6 +112,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -412,6 +414,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _shelf = MutableStateFlow<List<BookEntry>>(emptyList())
     val shelf: StateFlow<List<BookEntry>> = _shelf.asStateFlow()
+    /** 读书架的几次排队进行，见 [loadShelf]。要在 init 之前建好：init 里一开始就读书架。 */
+    private val shelfLoad = Mutex()
 
     private val _shelfPrefs = MutableStateFlow(prefs.shelf())
     val shelfPrefs: StateFlow<ShelfPrefs> = _shelfPrefs.asStateFlow()
@@ -683,12 +687,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 重新读书架。索引整份损坏时书架保持原样并提示（[Library] 已停止写入、保留原文件）；
      * 个别条目读不出时照常显示其余的书，同样提示。读失败不往外抛，免得在协程里让应用崩溃。
+     * 读和写回 [_shelf] 一起排队（[shelfLoad]）：几次同时读时，先读完旧索引、却晚回到主线程的那次
+     * （比如启动时的这次赶上了“用灵阅打开”的导入）不能把刚导入后读到的书架盖回去，
+     * 否则书架上没了这本书，阅读页也找不到它、一直转圈。
      */
     private suspend fun loadShelf() {
         try {
-            val (shelf, damaged) = withContext(Dispatchers.IO) { library.list() to library.damagedEntries() }
-            _shelf.value = shelf
-            if (damaged > 0) _messages.value = "书架索引里有 $damaged 本书的记录读不出，已暂停改动书架，原文件已保留"
+            shelfLoad.withLock {
+                val (shelf, damaged) = withContext(Dispatchers.IO) { library.list() to library.damagedEntries() }
+                _shelf.value = shelf
+                if (damaged > 0) _messages.value = "书架索引里有 $damaged 本书的记录读不出，已暂停改动书架，原文件已保留"
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
