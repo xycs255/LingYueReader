@@ -2,8 +2,8 @@ package com.xycs.lingyuereader.ai
 
 import com.xycs.lingyuereader.data.Block
 import com.xycs.lingyuereader.data.BookContent
+import com.xycs.lingyuereader.data.Bm25Windows
 import com.xycs.lingyuereader.data.spokenText
-import kotlin.math.ln
 
 /** 已读边界：[char] 是当前块可见原文（去掉格式标记）的 UTF-16 坐标。旧调用默认包含整块。 */
 data class ReadPos(val chapter: Int, val block: Int, val char: Int = Int.MAX_VALUE)
@@ -124,43 +124,25 @@ object AiPrompts {
  */
 class BookIndex private constructor(
     private val passages: List<Passage>,
-    private val avgLength: Double,
 ) {
     /**
-     * 一段原文。只存文字和词数，不存每段的词表：读到几百万字时，每段一张词表要几百 MB 内存。
-     * 问的时候只数问句里那几个词在各段出现几次。
+     * 一段原文。只存文字和位置，不存每段的词表：读到几百万字时，每段一张词表要几百 MB 内存。
+     * 问的时候只数问句里那几个词在各段出现几次（见 [Bm25Windows]）。
      */
-    private class Passage(val chapter: Int, val chapterTitle: String, val block: Int, val text: String, val length: Int)
+    private class Passage(val chapter: Int, val chapterTitle: String, val block: Int, val text: String)
+
+    private val bm25 = Bm25Windows(passages.map { it.text })
 
     val size: Int get() = passages.size
 
     /** 各段原文（建向量索引用）。 */
-    val texts: List<String> get() = passages.map { it.text }
+    val texts: List<String> get() = bm25.texts
 
     /** 和 [question] 最相关的至多 [limit] 段，按在书中的先后排好、编号从 1 起。 */
     fun search(question: String, limit: Int = 8): List<AiSource> = sources(ranked(question, limit))
 
     /** 按 BM25 分数从高到低，至多 [limit] 段的下标。 */
-    fun ranked(question: String, limit: Int = 30): List<Int> {
-        // 一般按两字词找；问的只有一个字（“伞”）时才按单字找。
-        val all = terms(question).keys
-        val query = all.filter { it.length >= 2 && it !in STOP }.ifEmpty { all.filter { it.length == 1 } }
-        if (query.isEmpty() || passages.isEmpty()) return emptyList()
-        val n = passages.size.toDouble()
-        val scores = DoubleArray(passages.size)
-        for (t in query) {
-            val freq = IntArray(passages.size) { count(passages[it].text, t) }
-            val d = freq.count { it > 0 }
-            if (d == 0) continue
-            val idf = ln(1 + (n - d + 0.5) / (d + 0.5))
-            for (i in passages.indices) {
-                val f = freq[i]
-                if (f == 0) continue
-                scores[i] += idf * f * (K1 + 1) / (f + K1 * (1 - B + B * passages[i].length / avgLength))
-            }
-        }
-        return scores.indices.filter { scores[it] > 0 }.sortedByDescending { scores[it] }.take(limit)
-    }
+    fun ranked(question: String, limit: Int = 30): List<Int> = bm25.ranked(question, limit)
 
     /** 把选出的段落按在书中的先后排好、编号从 1 起。 */
     fun sources(indices: List<Int>): List<AiSource> = indices.distinct().sorted().mapIndexed { k, i ->
@@ -169,12 +151,7 @@ class BookIndex private constructor(
     }
 
     companion object {
-        private const val K1 = 1.2
-        private const val B = 0.75
         private const val PASSAGE = 400
-
-        /** 问句里常见、不说明问的是什么的两字词。 */
-        private val STOP = setOf("什么", "为什", "么要", "怎么", "怎样", "哪里", "哪个", "这个", "那个", "是不", "不是", "有没", "没有", "一下", "现在", "到底", "为何", "如何", "他们", "我们", "这里", "那里", "的是", "了吗", "是谁", "谁是")
 
         fun build(content: BookContent, pos: ReadPos): BookIndex {
             val passages = ArrayList<Passage>()
@@ -188,7 +165,7 @@ class BookIndex private constructor(
                 fun flush() {
                     if (buf.isNotBlank()) {
                         val text = buf.toString().trim()
-                        passages += Passage(ch, chapter.title, start, text, termCount(text))
+                        passages += Passage(ch, chapter.title, start, text)
                     }
                     buf.setLength(0)
                     start = -1
@@ -204,88 +181,16 @@ class BookIndex private constructor(
                 }
                 flush()
             }
-            val avg = if (passages.isEmpty()) 1.0 else passages.sumOf { it.length }.toDouble() / passages.size
-            return BookIndex(passages, avg.coerceAtLeast(1.0))
+            return BookIndex(passages)
         }
-
-        private fun isHan(c: Char) = Character.UnicodeScript.of(c.code) == Character.UnicodeScript.HAN
 
         /** [text] 里按 [terms] 的切法共有几个词（BM25 的段长），不建词表。 */
-        internal fun termCount(text: String): Int {
-            var n = 0
-            var prevHan = false
-            var word = 0
-            for (c in text) {
-                when {
-                    isHan(c) -> {
-                        if (word >= 2) n++
-                        word = 0
-                        n += if (prevHan) 2 else 1
-                        prevHan = true
-                    }
-                    c.isLetterOrDigit() -> {
-                        prevHan = false
-                        word++
-                    }
-                    else -> {
-                        if (word >= 2) n++
-                        word = 0
-                        prevHan = false
-                    }
-                }
-            }
-            if (word >= 2) n++
-            return n
-        }
+        internal fun termCount(text: String): Int = Bm25Windows.termCount(text)
 
-        /**
-         * 词 [t] 在 [text] 里出现几次，和 [terms] 的数法一致：汉字词数子串（单字、相邻两字），
-         * 拉丁字母和数字按整词、不分大小写。
-         */
-        internal fun count(text: String, t: String): Int {
-            if (t.isEmpty()) return 0
-            val han = isHan(t[0])
-            var n = 0
-            var i = text.indexOf(t, 0, ignoreCase = !han)
-            while (i >= 0) {
-                val end = i + t.length
-                val whole = han || ((i == 0 || !text[i - 1].isLetterOrDigit() || isHan(text[i - 1])) &&
-                    (end == text.length || !text[end].isLetterOrDigit() || isHan(text[end])))
-                if (whole) n++
-                i = text.indexOf(t, if (han) i + 1 else end, ignoreCase = !han)
-            }
-            return n
-        }
+        /** 词 [t] 在 [text] 里出现几次，和 [terms] 的数法一致。 */
+        internal fun count(text: String, t: String): Int = Bm25Windows.count(text, t)
 
         /** 中文按单字和相邻两字，拉丁字母和数字按整词（小写）。 */
-        internal fun terms(text: String): Map<String, Int> {
-            val out = HashMap<String, Int>()
-            var prev: Char? = null
-            val word = StringBuilder()
-            fun endWord() {
-                if (word.length >= 2) word.toString().lowercase().let { out[it] = (out[it] ?: 0) + 1 }
-                word.setLength(0)
-            }
-            for (c in text) {
-                when {
-                    Character.UnicodeScript.of(c.code) == Character.UnicodeScript.HAN -> {
-                        endWord()
-                        c.toString().let { out[it] = (out[it] ?: 0) + 1 }
-                        prev?.let { p -> "$p$c".let { out[it] = (out[it] ?: 0) + 1 } }
-                        prev = c
-                    }
-                    c.isLetterOrDigit() -> {
-                        prev = null
-                        word.append(c)
-                    }
-                    else -> {
-                        endWord()
-                        prev = null
-                    }
-                }
-            }
-            endWord()
-            return out
-        }
+        internal fun terms(text: String): Map<String, Int> = Bm25Windows.terms(text)
     }
 }

@@ -46,7 +46,7 @@ class ProblemKeysTest {
 
     @Test
     fun parseReviewDropsRepeats() {
-        val issues = WritePrompts.parseReview(twiceAnswer)!!
+        val issues = WritePrompts.parseReview(twiceAnswer, text)!!
         assertEquals(listOf("林月这时还没到客栈", "老周这时不在场"), issues.map { it.problem })
     }
 
@@ -98,5 +98,25 @@ class ProblemKeysTest {
         compose.waitForIdle()
         assertEquals(1, compose.onAllNodesWithText("林月这时还没到客栈").fetchSemanticsNodes().size)
         assertTrue(compose.onAllNodesWithText("「大概」", substring = true).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    /** 作者常标不改的几类写法意见折成一行（按折了几条计数，键也唯一）；事实关、必改的写法意见不折；展开以后照常列。 */
+    @Test
+    fun oftenIgnoredStyleCategoriesFoldIntoOneRow() {
+        val craft = ReviewIssue("老周大概也累了", "口头禅重复", category = com.xycs.lingyuereader.data.ReviewCategory.ADDRESS, severity = com.xycs.lingyuereader.data.ReviewSeverity.SUGGESTED)
+        val must = ReviewIssue("推开客栈的门", "违反写作规范", severity = com.xycs.lingyuereader.data.ReviewSeverity.REQUIRED)
+        val fact = ReviewIssue("推开客栈的门", "林月这时还没到客栈", category = com.xycs.lingyuereader.data.ReviewCategory.TIMELINE)
+        val review = ChapterReview(1, 2, listOf(GateResult(ReviewGate.FACT, listOf(fact)), GateResult(ReviewGate.CRAFT, listOf(craft, must))))
+        val tone = com.xycs.lingyuereader.data.ToneIssue("大概是累了", com.xycs.lingyuereader.data.ToneKind.LABEL, "情绪直说")
+        val muted = setOf(com.xycs.lingyuereader.data.ReviewTallies.craft(com.xycs.lingyuereader.data.ReviewCategory.ADDRESS), com.xycs.lingyuereader.data.ReviewTallies.tone(com.xycs.lingyuereader.data.ToneKind.LABEL),
+            com.xycs.lingyuereader.data.ReviewTallies.craft(com.xycs.lingyuereader.data.ReviewCategory.TIMELINE))
+        val folded = collectProblems(text, null, emptyList(), review, tones = listOf(tone), muted = muted)
+        keysUnique(folded)
+        assertEquals(setOf(Problem.Folded(ProblemFilter.REVIEW, 1), Problem.Folded(ProblemFilter.SUGGEST, 1)), folded.filterIsInstance<Problem.Folded>().toSet())
+        assertEquals(listOf("林月这时还没到客栈", "违反写作规范"), folded.filterIsInstance<Problem.Review>().map { it.issue.problem }.sorted())
+        assertEquals(4, problemCounts(folded)[ProblemFilter.ALL])
+        val all = collectProblems(text, null, emptyList(), review, tones = listOf(tone), muted = muted, unfold = true)
+        assertTrue(all.none { it is Problem.Folded })
+        assertEquals(4, all.size)
     }
 }

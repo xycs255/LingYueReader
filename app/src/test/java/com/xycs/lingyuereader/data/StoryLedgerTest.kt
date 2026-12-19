@@ -335,4 +335,90 @@ class StoryLedgerTest {
         assertEquals(1, s.restoreBackup(again.toString()))
         assertEquals(versions, s.ledgerVersions(w.id).size)
     }
+
+    @Test
+    fun reviewRefsAreOnlyAddedWhenAsked() {
+        val arm = LedgerEntry(id = "arm", kind = LedgerKind.STATE, subject = "林月", aspect = "身体", text = "右臂断了", from = 3,
+            quote = "林月的右臂在渡口摔断了。")
+        val spy = LedgerEntry(id = "spy", kind = LedgerKind.EVENT, text = "沈默是朝廷派来的卧底", secret = true)
+        val snap = StoryLedger.snapshot(listOf(arm, spy), chapter = 40)
+        assertFalse("[来源" in snap.render()!!)
+        assertFalse("[来源" in snap.render(prose = true)!!)
+        val review = snap.render(refs = true)!!
+        assertTrue("林月·身体：右臂断了（第 3 章起） 原句「林月的右臂在渡口摔断了。」 [来源 ${ReviewEvidence.ledgerRef(arm)}]" in review)
+        // 只有作者知道的不带编号（不能当事实依据）。
+        assertTrue("沈默是朝廷派来的卧底" in review)
+        assertFalse(ReviewEvidence.ledgerRef(spy) in review)
+        // 很长的原句截短，编号照旧在行尾。
+        val long = arm.copy(id = "long", aspect = "位置", text = "在渡口", quote = "长".repeat(300))
+        val cut = StoryLedger.snapshot(listOf(long), chapter = 40).render(refs = true)!!
+        assertTrue("……」 [来源 ${ReviewEvidence.ledgerRef(long)}]" in cut)
+    }
+
+    @Test
+    fun aMisbeliefIsKeptAsAStanceAndOldPrefixedEntriesStillRead() {
+        val wrong = know("林月", "老周是内鬼", 4).copy(stance = KnowStance.MISTAKEN)
+        // 存进去、读回来一样；知道了的不写 stance。
+        val o = wrong.toJson()
+        assertEquals("MISTAKEN", o.getString("stance"))
+        assertEquals(wrong, LedgerEntry.fromJson(JSONObject(o.toString())))
+        assertFalse(know("林月", "老周是内鬼", 4).toJson().has("stance"))
+        // 旧账本：没有 stance 这一项，误会写在内容前面。照样读，读出来是误会，内容去掉前缀。
+        val raw = "{\"format\":1,\"entries\":[{\"id\":\"k\",\"kind\":\"KNOW\",\"text\":\"（误会）老周是内鬼\",\"subject\":\"林月\",\"from\":4}," +
+            "{\"id\":\"h\",\"kind\":\"KNOW\",\"text\":\"（瞒着杜娘）沈默的伤\",\"subject\":\"顾长风\",\"from\":4}]}"
+        val (old, kept) = StoryLedger.parse(raw)
+        assertNull(old.stance)
+        assertEquals("（误会）老周是内鬼", old.text)
+        assertEquals(KnowStance.MISTAKEN, old.knowStance)
+        assertEquals("老周是内鬼", old.knowText)
+        // 带了别的字的前缀不当成误会、隐瞒，内容照旧。
+        assertEquals(KnowStance.KNOWS, kept.knowStance)
+        assertEquals("（瞒着杜娘）沈默的伤", kept.knowText)
+        // 写正文：误会写成“某某以为……（其实不是）”；给审读看的照旧标“（误会）”。新旧两种写法一样。
+        for (e in listOf(wrong, old)) {
+            val snap = StoryLedger.snapshot(listOf(e), 6)
+            assertTrue(snap.render(prose = true)!!, "林月以为老周是内鬼（其实不是）" in snap.render(prose = true)!!)
+            assertTrue("林月：（误会）老周是内鬼" in snap.render()!!)
+        }
+        // 知道了和误会了是两条，不当成重复。
+        val (both, added) = StoryLedger.apply(listOf(know("林月", "老周是内鬼", 4)), listOf(LedgerOp.Add(wrong.copy(id = "w"))), 1L)
+        assertEquals(1, added)
+        assertEquals(2, both.size)
+        // 旧版写的“（误会）老周是内鬼”和现在记了 stance 的是同一条，不再加一条。
+        val (same, none) = StoryLedger.apply(listOf(old), listOf(LedgerOp.Add(wrong.copy(id = "w"))), 1L)
+        assertEquals(0, none)
+        assertEquals(listOf(old), same)
+    }
+
+    @Test
+    fun aMisbeliefStillToComeIsNotToldAsTheTruth() {
+        // 第 20 章林月才误会老周是内鬼；写第 15 章时它不能写成“林月还不知道的事”，那等于告诉模型这是真的。
+        val wrong = know("林月", "老周是内鬼", 20).copy(stance = KnowStance.MISTAKEN)
+        val hiding = know("顾长风", "沈默的伤", 20).copy(stance = KnowStance.HIDING)
+        for (e in listOf(wrong, know("林月", "（误会）老周是内鬼", 20))) {
+            val snap = StoryLedger.snapshot(listOf(e, hiding), 15)
+            val prose = snap.render(prose = true)!!
+            assertTrue(prose, "林月后面会误以为老周是内鬼（其实不是）" in prose)
+            assertFalse(prose, "老周是内鬼——这件事林月现在还不知道" in prose)
+            assertTrue(prose, "沈默的伤——这件事顾长风现在还不知道，后面才会知道，知道后会瞒着别人" in prose)
+            val review = snap.render()!!
+            assertTrue(review, "林月要到第 20 章才会误以为：老周是内鬼（其实不是）" in review)
+            assertTrue(review, "顾长风要到第 20 章才知道：（隐瞒）沈默的伤" in review)
+        }
+        // 知道了的照旧。
+        val plain = StoryLedger.snapshot(listOf(know("林月", "老周是内鬼", 20)), 15)
+        assertTrue("林月要到第 20 章才知道：老周是内鬼" in plain.render()!!)
+    }
+
+    @Test
+    fun aMisbeliefSurvivesBackupAndRestore() {
+        val dirs = listOf(tmp.newFolder("a"), tmp.newFolder("b"))
+        val a = WorkStore(dirs[0])
+        val w = a.create("渡灯")
+        val wrong = know("林月", "老周是内鬼", 1).copy(stance = KnowStance.MISTAKEN)
+        a.applyLedger(w.id, listOf(LedgerOp.Add(wrong)), "手动添加")
+        val b = WorkStore(dirs[1])
+        assertEquals(1, b.restoreBackup(String(a.backup()!!)))
+        assertEquals(KnowStance.MISTAKEN, b.ledger(w.id).single().stance)
+    }
 }

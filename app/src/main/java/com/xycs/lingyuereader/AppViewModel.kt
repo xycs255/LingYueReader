@@ -112,6 +112,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -151,7 +153,7 @@ sealed interface Screen {
     data object LibrarySearch : Screen
     data class Detail(val bookId: String) : Screen
     data object Dictionaries : Screen
-    /** AI 助手设置：服务商、模型、密钥。 */
+    /** AI 服务（全局）：服务商、模型、密钥。这部书怎么写在 [WorkAi]。 */
     data object Ai : Screen
     /** 离线语音：下载模型、选声音。 */
     data object OfflineVoice : Screen
@@ -174,14 +176,28 @@ sealed interface Screen {
     data class WorkHistory(val workId: String, val chapterId: String, val docId: String? = null) : Screen
     /** 一部作品的 AI 设置：首屏只放最常用的几项（服务商、温度、口味、黑名单、文风……）。 */
     data class WorkAi(val workId: String) : Screen
-    /** 作品 AI 设置的“高级设置”：设定包、写作范本、上限、文风范例、查 AI 腔、写作建议、学你的改法、AI 记录与用量、最近一次发给 AI 的内容。 */
+    /** 作品 AI 设置的“高级设置”：上限、文风范例、查 AI 腔、写作建议、学你的改法、AI 用量、最近一次发给 AI 的内容。 */
     data class WorkAiAdvanced(val workId: String) : Screen
     /** 一部作品的设定包：总纲、细纲、人物档案、规范等分类文档。 */
     data class WorkPack(val workId: String) : Screen
-    /** 一部作品的故事账本；从编辑器进来时带着 [chapterId]，直接翻到这一章。 */
-    data class WorkLedger(val workId: String, val chapterId: String? = null) : Screen
-    /** 设定包里的一份文档。 */
-    data class PackDoc(val workId: String, val docId: String) : Screen
+    /**
+     * 一部作品的故事账本；从编辑器进来时带着 [chapterId]，直接翻到这一章。[promises] 为真时打开“伏笔”标签
+     * （原来单独的“伏笔”页并进了这里：该回收了、还没回收、已回收、来源文档）。
+     * [tab] 是指定打开哪个标签（LedgerVisualTab 的名字），[person] 是“只看谁”：离开账本去别的页时把当时的标签和筛选写回来
+     * （[keepState]），返回时照着恢复，不回到入口的默认。
+     */
+    data class WorkLedger(
+        val workId: String,
+        val chapterId: String? = null,
+        val promises: Boolean = false,
+        val tab: String? = null,
+        val person: String? = null,
+    ) : Screen
+    /**
+     * 设定包里的一份文档。[draft] 不为空时打开就让 AI 按这句要求起草（新建对话框里勾了“让 AI 起草”）；
+     * [condense] 为真时打开就弹“精简”（设定包首页放不下的文档旁边的“精简”）。
+     */
+    data class PackDoc(val workId: String, val docId: String, val draft: String? = null, val condense: Boolean = false) : Screen
     /** 一章的细纲卡。 */
     data class ChapterCard(val workId: String, val chapterId: String) : Screen
     /** 一部作品的变更登记。 */
@@ -192,8 +208,6 @@ sealed interface Screen {
     data class ChapterBrief(val workId: String, val chapterId: String) : Screen
 
     data class ChapterReview(val workId: String, val chapterId: String) : Screen
-
-    data class Foreshadows(val workId: String) : Screen
 
     data class ChapterDraft(val workId: String, val chapterId: String) : Screen
 
@@ -400,6 +414,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _shelf = MutableStateFlow<List<BookEntry>>(emptyList())
     val shelf: StateFlow<List<BookEntry>> = _shelf.asStateFlow()
+    /** 读书架的几次排队进行，见 [loadShelf]。要在 init 之前建好：init 里一开始就读书架。 */
+    private val shelfLoad = Mutex()
 
     private val _shelfPrefs = MutableStateFlow(prefs.shelf())
     val shelfPrefs: StateFlow<ShelfPrefs> = _shelfPrefs.asStateFlow()
@@ -671,12 +687,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 重新读书架。索引整份损坏时书架保持原样并提示（[Library] 已停止写入、保留原文件）；
      * 个别条目读不出时照常显示其余的书，同样提示。读失败不往外抛，免得在协程里让应用崩溃。
+     * 读和写回 [_shelf] 一起排队（[shelfLoad]）：几次同时读时，先读完旧索引、却晚回到主线程的那次
+     * （比如启动时的这次赶上了“用灵阅打开”的导入）不能把刚导入后读到的书架盖回去，
+     * 否则书架上没了这本书，阅读页也找不到它、一直转圈。
      */
     private suspend fun loadShelf() {
         try {
-            val (shelf, damaged) = withContext(Dispatchers.IO) { library.list() to library.damagedEntries() }
-            _shelf.value = shelf
-            if (damaged > 0) _messages.value = "书架索引里有 $damaged 本书的记录读不出，已暂停改动书架，原文件已保留"
+            shelfLoad.withLock {
+                val (shelf, damaged) = withContext(Dispatchers.IO) { library.list() to library.damagedEntries() }
+                _shelf.value = shelf
+                if (damaged > 0) _messages.value = "书架索引里有 $damaged 本书的记录读不出，已暂停改动书架，原文件已保留"
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -2797,6 +2818,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 上次闪退问过作者了（复制了或“不用了”）：以后不再弹。在这里（不在对话框里）记：对话框一点就关，
+     * 它的协程跟着取消，排在 IO 上还没开始的这次写盘会被一起丢掉，下次打开又问一遍。
+     */
+    fun markCrashSeen() {
+        viewModelScope.launch(Dispatchers.IO) { com.xycs.lingyuereader.CrashLog.markSeen() }
+    }
+
     /** 在页面底部提示一句。 */
     fun showMessage(text: String) {
         _messages.value = text
@@ -3142,6 +3171,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         _stack.update { stack ->
             stack.dropLastWhile { it !is Screen.Reader }.dropLast(1) + Screen.Reader(bookId, chapterIndex, blockIndex, char = charOffset, highlight = true)
+        }
+    }
+
+    /**
+     * 一页上面又压了一页、这一页的界面被收掉时，把它当时的状态写回栈里的那一项（[old] 换成 [now]），返回时照着重建。
+     * 只换不在栈顶的那一项：已经返回（弹出栈）的不再写回；还在栈顶（比如转屏）时界面自己存着，不用换。
+     */
+    fun keepState(old: Screen, now: Screen) {
+        if (old == now) return
+        _stack.update { stack ->
+            val i = stack.lastIndexOf(old)
+            if (i in 0 until stack.lastIndex) stack.toMutableList().also { it[i] = now } else stack
         }
     }
 

@@ -194,4 +194,17 @@ class TaskCardTest {
         val fresh = WritePrompts.taskCard(ProseTask(3, "第3章 空船", card.copy(beatsDone = emptyList()), ProseScope.CHAPTER))
         assertFalse("（已写）" in fresh)
     }
+
+    /** 账本里写定的硬事实（位置、身体、持有、还不知道的）列在任务卡最后，紧挨着这一次要写的；没有就不出这一节。 */
+    @Test
+    fun hardFactsCloseTheCard() {
+        val hard = listOf("杜娘·身体：左手缺了一根小指", "林月·随身：半张药方（第 1 章）", "林月还不知道：沈默是朝廷暗探")
+        val c = WritePrompts.taskCard(task(ProseScope.BEAT, 2, "约 900 字").copy(hard = hard))
+        assertTrue(c, c.endsWith(WritePrompts.HARD_HEAD + "\n" + hard.joinToString("\n") { "- $it" }))
+        assertTrue(c.indexOf("本章必须成立的事：") < c.indexOf(WritePrompts.HARD_HEAD))
+        assertEquals("不可违背（故事账本，到上一章为止）：", WritePrompts.HARD_HEAD)
+        // 修订也带：改稿时同样不能改岔。
+        assertTrue(WritePrompts.taskCard(task(ProseScope.REVISE).copy(hard = hard)).endsWith("- 林月还不知道：沈默是朝廷暗探"))
+        assertFalse(WritePrompts.HARD_HEAD in WritePrompts.taskCard(task(ProseScope.BEAT, 2)))
+    }
 }

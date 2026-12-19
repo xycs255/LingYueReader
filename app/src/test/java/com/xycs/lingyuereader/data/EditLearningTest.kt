@@ -414,4 +414,84 @@ class EditLearningTest {
         assertFalse(WritePrompts.LEARNED_HEADER in WritePrompts.proseTail(WorkAssist(), null))
         assertFalse(WritePrompts.LEARNED_HEADER in WritePrompts.voiceTail(WorkAssist(), null))
     }
+
+    /**
+     * 写法类审读意见按类记取舍：来回改主意按最后一次算；定过 5 条以上、不改的占七成以上才算“常标不改”，
+     * 审读请求里加一句；事实类的类名不认。只在有数时写进 learn.json，旧文件没有这一项照常读，备份恢复带上。
+     */
+    @Test
+    fun reviewTalliesCountStyleDecisionsAndMuteOnlyOftenIgnoredStyleCategories() {
+        val label = ReviewTallies.tone(ToneKind.LABEL)
+        val craft = ReviewTallies.craft(ReviewCategory.ADDRESS)
+        var d = LearnData()
+        // 4 条不改：还不够 5 条，不算。
+        repeat(4) { d = ReviewTallies.decide(d, label, null, false) }
+        assertTrue(ReviewTallies.muted(d).isEmpty())
+        // 改主意：一条从不改变成改了，另一条改回没处理，再标回不改。
+        d = ReviewTallies.decide(d, label, false, true)
+        d = ReviewTallies.decide(d, label, false, null)
+        d = ReviewTallies.decide(d, label, null, false)
+        assertEquals(1 to 3, d.reviewTallies[label])
+        d = ReviewTallies.decide(d, label, null, false)
+        d = ReviewTallies.decide(d, label, null, false)
+        // 5 不改、1 改：83%，折起来。
+        assertEquals(setOf(label), ReviewTallies.muted(d))
+        // 写法意见改得多：不折。
+        repeat(3) { d = ReviewTallies.decide(d, craft, null, true) }
+        repeat(3) { d = ReviewTallies.decide(d, craft, null, false) }
+        assertEquals(setOf(label), ReviewTallies.muted(d))
+        assertEquals("作者多次不采纳「情绪贴标签」类意见，除非很明显不要提。", ReviewTallies.hint(d, tone = true))
+        assertEquals("", ReviewTallies.hint(d, tone = false))
+        assertTrue(ReviewTallies.hint(d, tone = true) in WritePrompts.toneReview("林月推开门。", "第一章", avoid = ReviewTallies.hint(d, tone = true)))
+        val craftMuted = ReviewTallies.decide(ReviewTallies.decide(ReviewTallies.decide(ReviewTallies.decide(d, craft, true, false), craft, true, false), craft, true, false), craft, null, false)
+        assertEquals("作者多次不采纳「写法·称谓不一致」类意见，除非很明显不要提。", ReviewTallies.hint(craftMuted, tone = false))
+        assertTrue(ReviewTallies.hint(craftMuted, tone = false) in WritePrompts.craftReview("林月推开门。", "第一章", "对白要短。", ReviewTallies.hint(craftMuted, tone = false)))
+        // 事实类的不认：记不进去。
+        assertEquals(d, ReviewTallies.decide(d, "fact:TIMELINE", null, false))
+        assertFalse(ReviewTallies.valid("craft:NOPE"))
+
+        // 存盘：写了才有这一项，读回一样；旧文件没有这一项照常读。
+        val json = EditLearning.toJson(d)
+        assertEquals(d.reviewTallies, EditLearning.fromJson(JSONObject(json.toString())).reviewTallies)
+        assertFalse(EditLearning.toJson(LearnData()).has("reviewTallies"))
+        val old = JSONObject(json.toString()).apply { remove("reviewTallies") }
+        assertTrue(EditLearning.fromJson(old).reviewTallies.isEmpty())
+        assertEquals(1, old.getInt("format"))
+        // 认不出的类、坏的条目丢掉，不连累别的。
+        val odd = JSONObject(json.toString()).apply { getJSONObject("reviewTallies").put("fact:TIMELINE", JSONObject().put("ignored", 9)).put(craft, "坏的") }
+        assertEquals(setOf(label), EditLearning.fromJson(odd).reviewTallies.keys)
+
+        // 备份恢复带上。
+        val dirs = listOf(tmp.newFolder("ta"), tmp.newFolder("tb"))
+        val a = WorkStore(dirs[0])
+        val w = a.create("渡灯")
+        a.updateLearning(w.id) { d }
+        assertEquals(d.reviewTallies, WorkStore(dirs[0]).learning(w.id).reviewTallies)
+        val b = WorkStore(dirs[1])
+        assertEquals(1, b.restoreBackup(String(a.backup()!!)))
+        assertEquals(d.reviewTallies, b.learning(w.id).reviewTallies)
+    }
+
+    /**
+     * 写法关的意见不分类，作者怎么定都记在没分类的那一堆里：那一堆不折、不进审读请求，
+     * 不然标多了不改，整个写法关就等于关了。说得出类的照常折。
+     */
+    @Test
+    fun uncategorisedStyleDecisionsNeverMuteTheWholeCraftGate() {
+        val other = ReviewTallies.craft(null)
+        assertEquals(other, ReviewTallies.craft(ReviewCategory.OTHER))
+        var d = LearnData()
+        repeat(4) { d = ReviewTallies.decide(d, other, null, false) }
+        d = ReviewTallies.decide(d, other, null, true)
+        repeat(5) { d = ReviewTallies.decide(d, other, null, false) }
+        assertEquals(1 to 9, d.reviewTallies[other])
+        assertTrue(ReviewTallies.muted(d).isEmpty())
+        assertEquals("", ReviewTallies.hint(d, tone = false))
+        assertFalse("「写法」" in ReviewTallies.hint(d, tone = false))
+        // 同样的取舍落在说得出的一类上：照常折、照常提。
+        val pov = ReviewTallies.craft(ReviewCategory.POV)
+        repeat(5) { d = ReviewTallies.decide(d, pov, null, false) }
+        assertEquals(setOf(pov), ReviewTallies.muted(d))
+        assertEquals("作者多次不采纳「写法·视角漂移」类意见，除非很明显不要提。", ReviewTallies.hint(d, tone = false))
+    }
 }

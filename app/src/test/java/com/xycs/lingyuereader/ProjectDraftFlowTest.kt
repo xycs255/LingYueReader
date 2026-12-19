@@ -15,6 +15,7 @@ import com.xycs.lingyuereader.data.ChapterStatus
 import com.xycs.lingyuereader.data.LedgerEntry
 import com.xycs.lingyuereader.data.LedgerKind
 import com.xycs.lingyuereader.data.LedgerOp
+import com.xycs.lingyuereader.data.LedgerOrigin
 import com.xycs.lingyuereader.data.PackKind
 import com.xycs.lingyuereader.data.ReferenceAnalysis
 import com.xycs.lingyuereader.data.ReferencePart
@@ -65,10 +66,11 @@ class ProjectDraftFlowTest {
     private lateinit var chapterId: String
     private lateinit var reviewTemplateId: String
     private lateinit var outlineSourceRef: String
+    private lateinit var styleSourceRef: String
     private val asked = CopyOnWriteArrayList<Request>()
     private val reviews = AtomicInteger()
-    private val reviewEntered = CountDownLatch(1)
-    private val releaseReview = CountDownLatch(1)
+    @Volatile private var reviewEntered = CountDownLatch(1)
+    @Volatile private var releaseReview = CountDownLatch(1)
     @Volatile private var holdReview = false
     /** 只在第几次审读时卡住（0 表示不按轮次卡）。 */
     @Volatile private var holdReviewRound = 0
@@ -83,7 +85,8 @@ class ProjectDraftFlowTest {
     @Volatile private var createEntered = CountDownLatch(1)
     @Volatile private var releaseFirstToken = CountDownLatch(1)
 
-    private enum class ReviewMode { ISSUE_THEN_PASS, PASS, MALFORMED, ISSUE_THEN_MALFORMED }
+    private enum class ReviewMode { ISSUE_THEN_PASS, PASS, MALFORMED, ISSUE_THEN_MALFORMED, ISSUE, CRAFT }
+    @Volatile private var failRevise = false
     /** [temperature] 是请求体里的温度（没有为空）。 */
     private data class Request(val phase: String, val system: String, val user: String, val temperature: Double? = null) {
         val all: String get() = "$system\n$user"
@@ -123,7 +126,7 @@ class ProjectDraftFlowTest {
                     else -> "UNEXPECTED"
                 }
                 asked += Request(phase, system, user, if (body.has("temperature")) body.getDouble("temperature") else null)
-                if (phase == "CREATE" && failCreate) {
+                if ((phase == "CREATE" && failCreate) || (phase == "REVISE" && failRevise)) {
                     exchange.sendResponseHeaders(503, -1)
                     exchange.close()
                     return@createContext
@@ -162,6 +165,8 @@ class ProjectDraftFlowTest {
                             reviewMode == ReviewMode.MALFORMED -> "这份稿子很好，可以直接使用。"
                             reviewMode == ReviewMode.ISSUE_THEN_MALFORMED -> if (round == 1) finding() else "这份稿子很好，可以直接使用。"
                             reviewMode == ReviewMode.ISSUE_THEN_PASS && round == 1 -> finding()
+                            reviewMode == ReviewMode.ISSUE -> finding()
+                            reviewMode == ReviewMode.CRAFT -> craftFinding()
                             else -> pass
                         }
                     }
@@ -189,7 +194,9 @@ class ProjectDraftFlowTest {
         store.saveText(workId, chapterId, original)
         val outline = store.addPackDoc(workId, PackKind.VOLUME, "第一卷细纲", outlineText)
         outlineSourceRef = ReviewEvidence.ref("P", outline.id, outlineText.trim())
-        store.addPackDoc(workId, PackKind.STYLE, "写作规范", "$styleMarker\n对白保持人物的自然语气，不写讲义。")
+        val styleText = "$styleMarker\n对白保持人物的自然语气，不写讲义。"
+        val style = store.addPackDoc(workId, PackKind.STYLE, "写作规范", styleText)
+        styleSourceRef = ReviewEvidence.ref("P", style.id, styleText.trim())
         store.addPackDoc(workId, PackKind.INSTRUCTION, "完整正文创作提示词", "$createMarker\n只输出本章完整正文。")
         reviewTemplateId = store.addPackDoc(workId, PackKind.INSTRUCTION, "章节审读提示词", "$reviewMarker\n只给有原句和资料依据的问题。").id
         store.addPackDoc(workId, PackKind.INSTRUCTION, "章节修订提示词", "$reviseMarker\n只按核实的必改意见修订。")
@@ -198,6 +205,8 @@ class ProjectDraftFlowTest {
             listOf(LedgerOp.Add(LedgerEntry(kind = LedgerKind.EVENT, text = "合成账本：旧城在天黑前关了门。", from = 1))),
             "合成样本",
         )
+        // 这一组多数测的是自动修订那条路（作者开着“审读后自动修订一轮”）；默认不自动修订的另有测试，测试里关掉。
+        store.updateAssist(workId) { it.copy(autoRevise = true) }
     }
 
     @After
@@ -221,6 +230,16 @@ class ProjectDraftFlowTest {
                 .put("source_ref", outlineSourceRef)
                 .put("source_quote", "陈青先打开门，再看清来客")
                 .put("fix", "在看清来客之前补回开门动作").put("required", true),
+        )).toString()
+
+    /** 一条写法上的必改意见（称谓不一致），原句在稿子里。 */
+    private fun craftFinding(): String = JSONObject()
+        .put("summary", JSONArray()).put("missing", JSONArray())
+        .put("issues", JSONArray().put(
+            JSONObject().put("kind", "CRAFT").put("category", "称谓不一致").put("quote", candidate)
+                .put("problem", "陈青前文一直叫来客先生，这里没有称呼").put("basis", "写作规范：对白保持人物的自然语气")
+                .put("source_ref", styleSourceRef).put("source_quote", "对白保持人物的自然语气")
+                .put("fix", "补上称呼").put("required", true),
         )).toString()
 
     private fun waitUntil(message: String, condition: () -> Boolean) {
@@ -281,6 +300,65 @@ class ProjectDraftFlowTest {
         assertTrue(candidate in revision.user)
         assertTrue("开门动作" in revision.user)
         assertTrue(asked.last { it.phase == "REVIEW" }.user.contains(revised))
+    }
+
+    /** 默认审完就停：有必改意见也等作者看；点“按必改意见修订”才修订，改完再审一遍，改前那一版留底。 */
+    @Test
+    fun byDefaultTheReviewStopsAndTheAuthorAsksForTheRevision() {
+        store.updateAssist(workId) { it.copy(autoRevise = false) }
+        val vm = model()
+        vm.writingAi.writeDraft(workId, chapterId, workflow = true, targetLength = "10—100字")
+        val reviewed = completed(vm)
+        assertEquals(reviewed.error, DraftStage.NEEDS_REVIEW, reviewed.stage)
+        assertEquals(candidate, reviewed.text)
+        assertTrue(reviewed.assessment!!.findings.single().required)
+        assertCounts(create = 1, review = 1, revise = 0)
+
+        vm.writingAi.reviseDraft(workId, chapterId)
+        val state = completed(vm)
+        assertEquals(state.error, DraftStage.READY, state.stage)
+        assertEquals(revised, state.text)
+        assertEquals(revised, store.draft(workId, chapterId))
+        assertEquals("修订前把审读的这一版留底", candidate, state.initialText)
+        assertTrue(state.assessment!!.matches(revised, state.task!!.fingerprint))
+        assertCounts(create = 1, review = 2, revise = 1)
+        val revision = asked.single { it.phase == "REVISE" }
+        assertTrue(candidate in revision.user)
+        assertTrue("开门动作" in revision.user)
+        assertTrue(asked.last { it.phase == "REVIEW" }.user.contains(revised))
+    }
+
+    /** 本稿审读的一条标“不改”：重新审读挑出同一句照旧不改，“按必改意见修订”不再拿它去改；点了“按这条修订”才改它。 */
+    @Test
+    fun anIgnoredFindingStaysIgnoredOnReReviewUntilTheAuthorRevisesByIt() {
+        store.updateAssist(workId) { it.copy(autoRevise = false) }
+        reviewMode = ReviewMode.ISSUE
+        val vm = model()
+        vm.writingAi.writeDraft(workId, chapterId, workflow = true, targetLength = "10—100字")
+        val finding = completed(vm).assessment!!.findings.single()
+        vm.writingAi.markDraftFinding(workId, chapterId, finding, true)
+        vm.writingAi.reviewDraft(workId, chapterId, targetLength = "10—100字")
+        val again = completed(vm)
+        assertEquals(DraftStage.NEEDS_REVIEW, again.stage)
+        val same = again.assessment!!.findings.single()
+        assertTrue(same.key in again.ignoredFindings)
+        assertTrue(again.assessment.ignored(same))
+        assertFalse(again.assessment.revisable)
+        assertCounts(create = 1, review = 2, revise = 0)
+
+        // 没有没标不改的必改意见：不发请求。
+        vm.writingAi.reviseDraft(workId, chapterId)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertCounts(create = 1, review = 2, revise = 0)
+
+        vm.writingAi.reviseDraft(workId, chapterId, same)
+        val state = completed(vm)
+        assertEquals(revised, state.text)
+        assertCounts(create = 1, review = 3, revise = 1)
+        assertTrue(same.problem in asked.single { it.phase == "REVISE" }.user)
+        assertFalse("点了按这条修订就不再算不改", same.key in state.ignoredFindings)
+        // 事实意见的取舍不记进“常标不改”。
+        assertTrue(store.learning(workId).reviewTallies.isEmpty())
     }
 
     /** 作品设了写正文的温度：创作和修订（写出来的都是正文）带上，审读求稳，不带。 */
@@ -735,6 +813,9 @@ class ProjectDraftFlowTest {
             store.saveDraft(workId, chapterId, candidate)
             store.setDraftWorkflow(workId, chapterId, true)
             reviews.set(0)
+            // 闸门只能用一次：上一轮末尾已经放行过，不换新的，复审就卡不住，停止会落在流程走完之后。
+            reviewEntered = CountDownLatch(1)
+            releaseReview = CountDownLatch(1)
             reviewMode = if (stop) ReviewMode.ISSUE_THEN_PASS else ReviewMode.ISSUE_THEN_MALFORMED
             holdReviewRound = if (stop) 2 else 0
             val vm = model()
@@ -743,6 +824,7 @@ class ProjectDraftFlowTest {
             vm.writingAi.reviewDraft(workId, chapterId, targetLength = "10—100字")
             val state = if (stop) {
                 waitUntil("复审请求尚未到达") { reviewEntered.count == 0L }
+                assertEquals("停止要落在复审途中", DraftStage.REVIEWING, vm.writingAi.drafts.value[workId to chapterId]?.stage)
                 vm.writingAi.stopDraft(workId, chapterId)
                 completed(vm)
             } else completed(vm)
@@ -832,5 +914,98 @@ class ProjectDraftFlowTest {
         restarted.writingAi.loadDraft(workId, chapterId)
         waitUntil("重启后没有读到候选稿") { restarted.writingAi.drafts.value.containsKey(workId to chapterId) }
         assertEquals("重启前后判定一致", before, runBlocking { restarted.writingAi.draftBlocked(workId, chapterId) })
+    }
+
+    /** 本稿审读按待审的这一稿挑本章资料：细纲卡没写、稿子里写到的人物，审读也拿到人物卡和账本里的状态（带来源编号）。 */
+    @Test
+    fun theReviewPicksItsMaterialFromTheManuscriptNotOnlyFromTheCard() {
+        reviewMode = ReviewMode.PASS
+        store.addPackDoc(workId, PackKind.CHARACTER, "人物档案", "| 人物 | 身份 |\n|---|---|\n| 陈青 | 守城门的 |\n| 杜娘 | 渡口茶馆老板娘，左耳缺了半边 |")
+        store.applyLedger(workId, listOf(LedgerOp.Add(LedgerEntry(kind = LedgerKind.STATE, subject = "杜娘", aspect = "位置",
+            text = "杜娘守着渡口的茶馆", from = 1, quote = "杜娘一年到头守着渡口的茶馆。"))), "合成样本")
+        val draft = "门外响起敲门声。\n陈青拨开门闩，杜娘提着灯笼站在门口。"
+        store.saveDraft(workId, chapterId, draft)
+        store.setDraftWorkflow(workId, chapterId, true)
+        val vm = model()
+        vm.writingAi.loadDraft(workId, chapterId)
+        waitUntil("候选稿没有载入") { vm.writingAi.drafts.value[workId to chapterId]?.text == draft }
+        vm.writingAi.reviewDraft(workId, chapterId, targetLength = "10—100字")
+        val state = completed(vm)
+        assertEquals(state.error, DraftStage.READY, state.stage)
+        val review = asked.single { it.phase == "REVIEW" }
+        assertTrue("稿子里写到的人物要有人物卡", "左耳缺了半边" in review.system)
+        assertTrue("杜娘·位置：杜娘守着渡口的茶馆" in review.system)
+        // 审读看的账本带来源编号，写正文的从来不带。
+        assertTrue("[来源 L_" in review.system)
+        assertTrue("独立审读员" in review.system)
+        assertFalse("帮作者写" in review.system)
+    }
+
+    /** 普通作品（没有项目包）开着创作后审读：没定稿的前一章整理进账本的，写的时候给了，审的时候也给。 */
+    @Test
+    fun anOrdinaryWorkReviewSeesTheSameUnfinalisedEarlierLedgerAsTheWriter() {
+        reviewMode = ReviewMode.PASS
+        store.pack(workId).filter { it.kind != PackKind.STYLE }.forEach { store.deletePackDoc(workId, it.id) }
+        val (_, two) = store.addChapter(workId, store.get(workId)!!.volumes.single().id, "第二章 渡口")!!
+        store.applyLedger(workId, listOf(LedgerOp.Add(LedgerEntry(kind = LedgerKind.STATE, subject = "杜娘", aspect = "位置",
+            text = "杜娘守着渡口的茶馆", from = 1, quote = "杜娘一年到头守着渡口的茶馆。", chapterId = chapterId,
+            origin = LedgerOrigin.SYNC))), "整理第一章")
+        val draft = "天亮了。\n杜娘推开茶馆的门，渡口上一个人也没有。"
+        store.saveDraft(workId, two.id, draft)
+        store.setDraftWorkflow(workId, two.id, true)
+        val vm = model()
+        vm.writingAi.loadDraft(workId, two.id)
+        waitUntil("候选稿没有载入") { vm.writingAi.drafts.value[workId to two.id]?.text == draft }
+        vm.writingAi.reviewDraft(workId, two.id, targetLength = "10—100字")
+        waitUntil("章节流程尚未结束") { vm.writingAi.drafts.value[workId to two.id]?.loading == false }
+        val review = asked.single { it.phase == "REVIEW" }
+        assertTrue("杜娘·位置：杜娘守着渡口的茶馆" in review.system)
+    }
+
+    /** 重写一版是新的一稿：上一稿标的不改不带过去，同一句再被挑出来也照常要改。 */
+    @Test
+    fun aRewriteStartsWithoutTheLastDraftsIgnoredFindings() {
+        store.updateAssist(workId) { it.copy(autoRevise = false) }
+        reviewMode = ReviewMode.ISSUE
+        val vm = model()
+        vm.writingAi.writeDraft(workId, chapterId, workflow = true, targetLength = "10—100字")
+        val finding = completed(vm).assessment!!.findings.single()
+        vm.writingAi.markDraftFinding(workId, chapterId, finding, true)
+        assertTrue(finding.key in vm.writingAi.drafts.value.getValue(workId to chapterId).ignoredFindings)
+
+        vm.writingAi.writeDraft(workId, chapterId, workflow = true, targetLength = "10—100字")
+        val rewritten = completed(vm)
+        assertCounts(create = 2, review = 2, revise = 0)
+        val same = rewritten.assessment!!.findings.single()
+        assertEquals(finding.key, same.key)
+        assertTrue(rewritten.ignoredFindings.isEmpty())
+        assertFalse(rewritten.assessment.ignored(same))
+        assertTrue(rewritten.assessment.revisable)
+    }
+
+    /** 写法意见按最后一次取舍记：修订没成、再点一次不多记；之后改成不改，原来记的“改了”换成“不改”。 */
+    @Test
+    fun aFailedRevisionAndAChangeOfMindCountOneDecision() {
+        store.updateAssist(workId) { it.copy(autoRevise = false) }
+        reviewMode = ReviewMode.CRAFT
+        failRevise = true
+        val vm = model()
+        vm.writingAi.writeDraft(workId, chapterId, workflow = true, targetLength = "10—100字")
+        val finding = completed(vm).assessment!!.findings.single()
+        assertEquals("CRAFT", finding.kind)
+        assertTrue(finding.required)
+        val key = com.xycs.lingyuereader.data.ReviewTallies.craft(finding.category)
+        vm.writingAi.reviseDraft(workId, chapterId)
+        waitUntil("第一次修订没有发出") { asked.count { it.phase == "REVISE" } == 1 }
+        val failed = completed(vm)
+        assertEquals(candidate, failed.text)
+        waitUntil("交给修订没记成改了") { store.learning(workId).reviewTallies[key] == (1 to 0) }
+        // 修订没成，再点一次：同一条不再多记。
+        vm.writingAi.reviseDraft(workId, chapterId)
+        waitUntil("第二次修订没有发出") { asked.count { it.phase == "REVISE" } == 2 }
+        val again = completed(vm)
+        // 改主意标不改：原来的“改了”换成“不改”。
+        vm.writingAi.markDraftFinding(workId, chapterId, again.assessment!!.findings.single(), true)
+        waitUntil("改了主意没按最后一次算：${store.learning(workId).reviewTallies}") { store.learning(workId).reviewTallies[key] == (0 to 1) }
     }
 }

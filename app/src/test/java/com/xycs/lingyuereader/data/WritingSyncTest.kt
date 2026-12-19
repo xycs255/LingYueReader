@@ -1114,4 +1114,70 @@ class WritingSyncTest {
         assertEquals(manual, versions.last())
         assertEquals(2, s.ledgerVersion(w.id, versions.first().at)!!.size)
     }
+
+    @Test
+    fun aMisbeliefIsRecordedAsAStanceAndEndsWhenTheTruthComesOut() {
+        val s = store()
+        val w = s.create("渡灯")
+        val c = w.chapters[0].id
+        val first = "林月一直以为老周是内鬼，见了他就躲。"
+        s.saveText(w.id, c, first, count = false)
+        // 第 4 章：AI 回的察觉类型是“误会”，记成误会（内容不再带“（误会）”前缀）。
+        val parsed = com.xycs.lingyuereader.ai.WritePrompts.parseSync(
+            """{"awareness":[{"who":"林月","what":"老周是内鬼","type":"误会","since":"第4章","quote":"林月一直以为老周是内鬼"}]}""", first, c, 4,
+        ).items.single()
+        assertEquals("林月：（误会）老周是内鬼", parsed.title)
+        assertEquals("老周是内鬼", parsed.text)
+        assertEquals(KnowStance.MISTAKEN, parsed.entry?.stance)
+        val docs = s.pack(w.id).map { it to s.packText(w.id, it.id) }
+        val planned = PackSync.plan(listOf(parsed), docs, s.ledger(w.id)).single()
+        s.applySyncWithSnapshot(w.id, listOf(planned))
+        val wrong = s.ledger(w.id).single()
+        assertEquals(Triple("老周是内鬼", KnowStance.MISTAKEN, 4), Triple(wrong.text, wrong.stance, wrong.from))
+        // 已经知道了这件事的人不算记过这条误会；再整理一次同样的误会不再提。
+        assertTrue(PackSync.plan(listOf(parsed), docs, s.ledger(w.id)).isEmpty())
+
+        // 第 9 章整理时：账本把误会单独列出来，带编号。
+        val view = ChapterSyncs.ledgerView(s.ledger(w.id), 9, present = listOf("林月"))
+        val code = view.codes.entries.single { it.value.id == wrong.id }.key
+        assertEquals("B1", code)
+        assertTrue(view.text, "B1：林月以为老周是内鬼（其实不是）" in view.text)
+        val p = com.xycs.lingyuereader.ai.WritePrompts.sync("第九章 夜渡", 9, "", ledger = view.text)
+        assertTrue("beliefs_corrected" in p && "误会解开" in p)
+        // AI 回 beliefs_corrected：用编号指认，原句要找得到；编的编号、拿误会编号去收伏笔的都丢掉。
+        val ninth = "老周掀开衣襟，林月这才明白他一直在护着自己。"
+        val answer = """{"beliefs_corrected":[{"id":"B1","quote":"林月这才明白他一直在护着自己"},{"id":"B7","quote":"老周掀开衣襟"}],
+            "threads_closed":[{"id":"B1","quote":"老周掀开衣襟"}]}"""
+        val corrected = com.xycs.lingyuereader.ai.WritePrompts.parseSync(answer, ninth, c, 9, view.codes).items.single()
+        assertEquals(wrong, corrected.corrects)
+        assertTrue(corrected.writable && corrected.defaultOn)
+        // 记进账本：那条误会到第 9 章止，第 9 章起不再算误会着。
+        val ops = PackSync.ledgerOps(corrected, s.ledger(w.id))
+        // 连同是哪一章、哪一句解开的一起记下（重写那一章时不算解开，原句没了能改回去）。
+        assertTrue("林月这才明白他一直在护着自己" in corrected.quote)
+        assertEquals(listOf(LedgerOp.Update(wrong.copy(until = 9, correctedIn = c, correctedQuote = corrected.quote))), ops)
+        val after = StoryLedger.apply(s.ledger(w.id), ops, 2L).first
+        assertTrue(StoryLedger.snapshot(after, 8).known.any { it.id == wrong.id })
+        assertTrue(StoryLedger.snapshot(after, 9).known.none { it.id == wrong.id })
+        assertTrue(PackSync.inLedger(corrected, after))
+    }
+
+    @Test
+    fun aMisbeliefWrittenByTheOldVersionIsNotProposedAgain() {
+        // 旧版整理写的误会：内容前面带“（误会）”，没有 stance。重新整理第 4 章，AI 回同样的误会，不再提。
+        val legacy = LedgerEntry(id = "old", kind = LedgerKind.KNOW, text = "（误会）老周是内鬼", subject = "林月", from = 4, origin = LedgerOrigin.SYNC)
+        val first = "林月一直以为老周是内鬼，见了他就躲。"
+        val parsed = com.xycs.lingyuereader.ai.WritePrompts.parseSync(
+            """{"awareness":[{"who":"林月","what":"老周是内鬼","type":"误会","since":"第4章","quote":"林月一直以为老周是内鬼"}]}""", first, "c", 4,
+        ).items.single()
+        assertTrue(PackSync.inLedger(parsed.copy(place = SyncPlace.LEDGER), listOf(legacy)))
+        assertTrue(PackSync.plan(listOf(parsed), emptyList(), listOf(legacy)).isEmpty())
+        // 短的内容也一样（以前查重比不上，又默认勾上）。
+        val short = com.xycs.lingyuereader.ai.WritePrompts.parseSync(
+            """{"awareness":[{"who":"林月","what":"他是贼","type":"误会","since":"第4章","quote":"林月一直以为老周是内鬼"}]}""", first, "c", 4,
+        ).items.single()
+        assertTrue(PackSync.plan(listOf(short), emptyList(), listOf(legacy.copy(id = "old2", text = "（误会）他是贼"))).isEmpty())
+        // 同一件事知道了的照旧是另一条。
+        assertEquals(1, PackSync.plan(listOf(parsed), emptyList(), listOf(legacy.copy(text = "老周是内鬼"))).size)
+    }
 }

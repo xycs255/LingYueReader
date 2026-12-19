@@ -6,6 +6,7 @@ import com.xycs.lingyuereader.ai.AiClient
 import com.xycs.lingyuereader.ai.AiConfig
 import com.xycs.lingyuereader.ai.AiPresets
 import com.xycs.lingyuereader.ai.AiProtocol
+import com.xycs.lingyuereader.data.FactRecall
 import com.xycs.lingyuereader.data.LargePack
 import com.xycs.lingyuereader.data.WorkStore
 import kotlinx.coroutines.CoroutineScope
@@ -116,6 +117,8 @@ class ReviewRequestSizeTest {
         assertTrue("设定包 $total 字", total in 1_000_000..1_500_000)
         store.saveDraft(workId, chapterId, manuscript)
         store.setDraftWorkflow(workId, chapterId, true)
+        // 修订请求也要量：作者开着“审读后自动修订一轮”。
+        store.updateAssist(workId) { it.copy(autoRevise = true) }
         writing.loadDraft(workId, chapterId)
         waitFor("读草稿") { writing.drafts.value[workId to chapterId] != null }
         writing.reviewDraft(workId, chapterId, targetLength = "3000—4000字")
@@ -140,6 +143,9 @@ class ReviewRequestSizeTest {
         assertTrue(first.system.contains("read_doc"))
         assertTrue("能查的资料清单", first.system.contains("《世界设定》"))
         assertTrue("不再整份放知识库", !first.system.contains("=== 知识库（整份） ==="))
+        // 这一稿写到的人和物：前面定稿章里最早写到的那一段带来源编号附在本章任务里，大小仍在上限内（上面量过）。
+        val recall = first.system.substringAfter(FactRecall.HEADER, "")
+        assertTrue("最早写定的回查", recall.isNotEmpty() && Regex("最早写到：.+\\[来源 C_[0-9a-f]+]").containsMatchIn(recall))
         // 伏笔表几百条：只列 30 条，其余说一句有多少条（写正文那份资料同样）。
         assertTrue(Regex("另有 \\d+ 条埋下还没收的伏笔没列出").containsMatchIn(first.system))
         assertTrue(Regex("另有 \\d+ 条埋下还没收的伏笔没列出").containsMatchIn(revise.single().system))

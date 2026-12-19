@@ -17,6 +17,8 @@ import com.xycs.lingyuereader.ai.AiTruncatedException
 import com.xycs.lingyuereader.ai.AiUsage
 import com.xycs.lingyuereader.ai.AiWire
 import com.xycs.lingyuereader.ai.BibleProposal
+import com.xycs.lingyuereader.ai.DocAiKind
+import com.xycs.lingyuereader.ai.PackDocAi
 import com.xycs.lingyuereader.ai.IdeaKind
 import com.xycs.lingyuereader.ai.ProseCut
 import com.xycs.lingyuereader.ai.ProseCutoff
@@ -31,7 +33,23 @@ import com.xycs.lingyuereader.data.Beats
 import com.xycs.lingyuereader.data.ChapterBrief
 import com.xycs.lingyuereader.data.ChapterBriefs
 import com.xycs.lingyuereader.data.ChapterCard
+import com.xycs.lingyuereader.data.StoryDigest
+import com.xycs.lingyuereader.data.StoryDigests
+import com.xycs.lingyuereader.data.VolumeDigest
 import com.xycs.lingyuereader.data.ChapterReview
+import com.xycs.lingyuereader.data.ChapterStatus
+import com.xycs.lingyuereader.data.Foreshadows
+import com.xycs.lingyuereader.data.PromiseState
+import com.xycs.lingyuereader.data.VolumeForeshadowReview
+import com.xycs.lingyuereader.data.applyVolumeReview
+import com.xycs.lingyuereader.data.PendingSync
+import com.xycs.lingyuereader.data.SyncDeclined
+import com.xycs.lingyuereader.data.SyncPendingState
+import com.xycs.lingyuereader.data.forgetSyncPending
+import com.xycs.lingyuereader.data.keepSyncPending
+import com.xycs.lingyuereader.data.restorableSyncPending
+import com.xycs.lingyuereader.data.ToneIssue
+import com.xycs.lingyuereader.data.volumeNumber
 import com.xycs.lingyuereader.data.beats
 import com.xycs.lingyuereader.data.plannedCard
 import com.xycs.lingyuereader.data.withBeatDone
@@ -44,6 +62,7 @@ import com.xycs.lingyuereader.data.AiPack
 import com.xycs.lingyuereader.data.PackBudget
 import com.xycs.lingyuereader.data.PackBudgets
 import com.xycs.lingyuereader.data.PackKnowledge
+import com.xycs.lingyuereader.data.PackImport
 import com.xycs.lingyuereader.data.ProseBudget
 import com.xycs.lingyuereader.data.ProseLengths
 import com.xycs.lingyuereader.data.ProsePack
@@ -56,6 +75,7 @@ import com.xycs.lingyuereader.data.CheckRule
 import com.xycs.lingyuereader.data.CheckRules
 import com.xycs.lingyuereader.data.GateResult
 import com.xycs.lingyuereader.data.PackKind
+import com.xycs.lingyuereader.data.ReviewEvidence
 import com.xycs.lingyuereader.data.ReviewGate
 import com.xycs.lingyuereader.data.ReviewIssue
 import com.xycs.lingyuereader.data.RuleSet
@@ -69,9 +89,12 @@ import com.xycs.lingyuereader.data.HandoffOrigin
 import com.xycs.lingyuereader.data.Handoffs
 import com.xycs.lingyuereader.data.LedgerKind
 import com.xycs.lingyuereader.data.EditLearning
+import com.xycs.lingyuereader.data.DraftFinding
+import com.xycs.lingyuereader.data.ReviewTallies
 import com.xycs.lingyuereader.data.FixReason
 import com.xycs.lingyuereader.data.LearnCandidate
 import com.xycs.lingyuereader.data.LearnKind
+import com.xycs.lingyuereader.data.Work
 import com.xycs.lingyuereader.data.WorkAssist
 import com.xycs.lingyuereader.data.WordCount
 import com.xycs.lingyuereader.data.WorkStore
@@ -94,7 +117,9 @@ import com.xycs.lingyuereader.data.DraftAssessment
 import com.xycs.lingyuereader.data.DraftChecks
 import com.xycs.lingyuereader.data.DraftStage
 import com.xycs.lingyuereader.data.DraftWorkflow
+import com.xycs.lingyuereader.data.factRecall
 import com.xycs.lingyuereader.data.reviewEvidence
+import com.xycs.lingyuereader.data.reviewTask
 import com.xycs.lingyuereader.data.DraftReferenceProvenance
 import com.xycs.lingyuereader.data.DraftContent
 import com.xycs.lingyuereader.data.DraftBeats
@@ -103,6 +128,7 @@ import com.xycs.lingyuereader.data.DraftRevisionSnapshot
 import com.xycs.lingyuereader.data.WritingPhase
 import com.xycs.lingyuereader.data.writingTask
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -112,6 +138,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -453,7 +480,7 @@ class WritingAi(
      */
     fun run(workId: String, chapterId: String, text: String, task: WriteAiTask) {
         if (!ready) {
-            message("先在“我的 → AI 助手”里开启并填好服务商和密钥")
+            message("先在“我的 → AI 服务”里开启并填好服务商和密钥")
             return
         }
         job?.cancel()
@@ -761,7 +788,7 @@ class WritingAi(
      */
     fun decliche(workId: String, chapterId: String, text: String, ranges: List<IntRange>) {
         if (!ready) {
-            message("先在“我的 → AI 助手”里开启并填好服务商和密钥")
+            message("先在“我的 → AI 服务”里开启并填好服务商和密钥")
             return
         }
         val picked = AiCliche.paragraphs(text, ranges, CLICHE_BATCH)
@@ -851,7 +878,7 @@ class WritingAi(
     fun writeInline(workId: String, chapterId: String, text: String, at: Int, mode: InlineMode, instruction: String = "", referenceAnalysisId: String? = null, beat: Int? = null,
                     variants: Boolean = false) {
         if (!ready) {
-            message("先在“我的 → AI 助手”里开启并填好服务商和密钥")
+            message("先在“我的 → AI 服务”里开启并填好服务商和密钥")
             return
         }
         cancelInline()
@@ -1078,7 +1105,7 @@ class WritingAi(
             return
         }
         if (!ready) {
-            message("先在“我的 → AI 助手”里开启并填好服务商和密钥")
+            message("先在“我的 → AI 服务”里开启并填好服务商和密钥")
             return
         }
         val slot = d.selected
@@ -1145,7 +1172,7 @@ class WritingAi(
 
     /** 让 AI 从最近写的正文里整理人物，返回建议（作者勾选后才加进设定集）。 */
     suspend fun extractCharacters(workId: String): List<BibleProposal> {
-        if (!ready) throw IllegalStateException("先在“我的 → AI 助手”里开启并填好服务商和密钥")
+        if (!ready) throw IllegalStateException("先在“我的 → AI 服务”里开启并填好服务商和密钥")
         val (title, text) = withContext(Dispatchers.IO) {
             val work = store.get(workId) ?: throw IllegalStateException("作品不在了")
             // 从后往前取，最近写的优先，够 EXTRACT_CHARS 字为止。
@@ -1170,7 +1197,7 @@ class WritingAi(
 
     /** 让 AI 从写作规范、称谓与语气文档里整理出检查规则，返回规则文本（作者看过、改过再存）。 */
     suspend fun draftRules(workId: String): String {
-        if (!ready) throw IllegalStateException("先在“我的 → AI 助手”里开启并填好服务商和密钥")
+        if (!ready) throw IllegalStateException("先在“我的 → AI 服务”里开启并填好服务商和密钥")
         val (title, docs) = withContext(Dispatchers.IO) {
             val work = store.get(workId) ?: throw IllegalStateException("作品不在了")
             val text = store.pack(workId).filter { it.kind == PackKind.STYLE || it.kind == PackKind.VOICE }
@@ -1184,6 +1211,116 @@ class WritingAi(
         return WritePrompts.cleanRules(answer)
     }
 
+    // ---------- 设定文档：起草、按要求改、精简 ----------
+
+    /** 写一份设定文档时带给 AI 的资料（[docMaterial]）。 */
+    internal class DocMaterial(
+        val doc: com.xycs.lingyuereader.data.PackDoc,
+        val system: String,
+        val sameKind: String,
+        val plan: String,
+        /** 人物档案里的人名（精简后核对专名用）。 */
+        val names: List<String>,
+    )
+
+    /**
+     * 起草、改一份设定文档要带的资料：作品信息；按知识库上限挑的常用设定（和审稿、整理同一个预算，见 [PackKnowledge]），
+     * 不含这份文档自己；同类的其余文档（知识库里没整份放进去的，按 [DOC_SAME_KIND_CHARS] 截）；规划树和已写章节的摘要。
+     * 设定是全书范围的，不按章防剧透；正文全文一概不带。[related] 为假时（精简）只要作品信息。
+     */
+    private suspend fun docMaterial(workId: String, docId: String, related: Boolean): DocMaterial {
+        val budget = if (localModel) LOCAL_BRIEF_LIMIT else knowledgeBudget(workId)
+        return withContext(Dispatchers.IO) {
+            val work = store.get(workId) ?: throw IllegalStateException("作品不在了")
+            val raw = store.packSources(workId).raw
+            val doc = raw.firstOrNull { it.first.id == docId }?.first ?: throw IllegalStateException("设定文档不在了")
+            val names = raw.filter { it.first.kind == PackKind.CHARACTER }.flatMap { WritePrompts.characterNames(it.second) }.distinct()
+            if (!related) return@withContext DocMaterial(doc, WritePrompts.packSystem(work.title, work.synopsis, ""), "", "", names)
+            val others = raw.filter { it.first.id != docId }
+            val knowledge = PackKnowledge.build(others, budget)
+            val inKnowledge = (knowledge.instructions + knowledge.knowledge).map { it.id }.toSet()
+            val sameKind = StringBuilder()
+            others.filter { it.first.kind == doc.kind && it.first.id !in inKnowledge && it.second.isNotBlank() }.forEach { (d, t) ->
+                val left = DOC_SAME_KIND_CHARS - sameKind.length
+                if (left <= 0) return@forEach
+                val piece = "【${d.title}】\n${t.trim()}"
+                sameKind.append(if (piece.length > left) piece.take(left) + "……（后面省略）" else piece).append("\n\n")
+            }
+            DocMaterial(doc, WritePrompts.packSystem(work.title, work.synopsis, knowledge.prefix), sameKind.toString().trim(), planDigest(work), names)
+        }
+    }
+
+    /**
+     * 规划树和已写章节的摘要：按卷列每一章的章名、写了多少，跟着本章摘要（没有摘要用细纲卡里“发生了什么”）。
+     * 只取细纲卡，不读正文；超过 [DOC_PLAN_CHARS] 时后面的章只列章名。
+     */
+    private fun planDigest(work: Work): String = buildString {
+        work.volumes.forEach { v ->
+            if (work.volumes.size > 1) append("【").append(v.title).append("】\n")
+            v.chapters.forEach { c ->
+                append("- ").append(c.title).append(if (c.words > 0) "（已写 ${c.words} 字）" else "（未写）")
+                if (length < DOC_PLAN_CHARS) {
+                    val card = store.card(work.id, c.id)
+                    val gist = card.summary.ifBlank { card.facts }.replace('\n', ' ').trim()
+                    if (gist.isNotEmpty()) append("：").append(gist.take(DOC_PLAN_LINE))
+                }
+                append('\n')
+            }
+        }
+    }.trim()
+
+    /** 设定文档三种请求的名字（用量记在“设定文档”，见 [featureOf]）。 */
+    private fun docLabel(kind: DocAiKind) = when (kind) {
+        DocAiKind.DRAFT -> "起草设定"
+        DocAiKind.REVISE -> "改设定"
+        DocAiKind.CONDENSE -> "精简设定"
+    }
+
+    /**
+     * 发一次设定文档的请求，结果先清理、过格式检查（[PackDocAi.problem]），不合格的抛出原因，界面上如实报、不写入。
+     * 不带温度；能开关思考的官方 V4 上关掉思考（和整理、摘要一样：要完整的一份文档，思考会吃掉输出上限）。
+     */
+    private suspend fun askDoc(kind: DocAiKind, workId: String, system: String, prompt: String, request: String, onText: (String) -> Unit): String {
+        if (!ready) throw IllegalStateException("先在“我的 → AI 服务”里开启并填好服务商和密钥")
+        val label = docLabel(kind)
+        val meter = AiMeter(featureOf(label), workId)
+        val answer = PackDocAi.clean(ask(label, workId, system, prompt, whole = true, meter = meter, noThinking = true, onText = onText))
+        PackDocAi.problem(answer)?.let { throw AiException(it) }
+        log(workId, "", label, request, answer, meter)
+        return answer
+    }
+
+    /** 起草一份设定文档（新建时、空文档）：返回全文，作者点“用这个”才写入。 */
+    suspend fun draftDoc(workId: String, docId: String, request: String, onText: (String) -> Unit = {}): String {
+        val m = docMaterial(workId, docId, related = true)
+        val current = withContext(Dispatchers.IO) { store.packText(workId, docId) }.takeUnless { PackDocAi.isBlank(it, m.doc.kind) }.orEmpty()
+        val prompt = WritePrompts.packDraft(m.doc.kind, m.doc.title, request, WritePrompts.packFormat(m.doc.kind, PackImport.template(m.doc.kind)), m.sameKind, m.plan, current)
+        return askDoc(DocAiKind.DRAFT, workId, m.system, prompt, request, onText)
+    }
+
+    /**
+     * 按要求改一份设定文档：[text] 是编辑器里现在的全文，[selection] 不为空时只改这一段。返回改好的全文（只改一段时把这一段换掉）。
+     */
+    suspend fun reviseDoc(workId: String, docId: String, text: String, request: String, selection: IntRange? = null, onText: (String) -> Unit = {}): String {
+        val m = docMaterial(workId, docId, related = true)
+        val part = selection?.takeIf { !it.isEmpty() && it.first >= 0 && it.last < text.length }
+        val prompt = WritePrompts.packRevise(m.doc.kind, m.doc.title, text, request, part?.let { text.substring(it) })
+        val answer = askDoc(DocAiKind.REVISE, workId, m.system, prompt, request, onText)
+        return if (part == null) answer else text.replaceRange(part, answer.trim())
+    }
+
+    /** 精简结果：新稿，和核对出来新稿里找不到的专名、数字。 */
+    data class Condensed(val text: String, val missing: List<String>)
+
+    /** 精简一份设定文档到约 [target] 字，精简后在本机核对专名、数字（[PackDocAi.missing]）。 */
+    suspend fun condenseDoc(workId: String, docId: String, text: String, target: Int, onText: (String) -> Unit = {}): Condensed {
+        val m = docMaterial(workId, docId, related = false)
+        val keep = PackDocAi.keyTerms(text, m.names).take(PackDocAi.KEEP_MAX)
+        val prompt = WritePrompts.packCondense(m.doc.kind, m.doc.title, text, target, keep)
+        val answer = askDoc(DocAiKind.CONDENSE, workId, m.system, prompt, "精简到约 $target 字", onText)
+        return Condensed(answer, PackDocAi.missing(text, answer, m.names))
+    }
+
     private fun characterDocs(workId: String) = store.pack(workId).filter { it.kind == PackKind.CHARACTER }
 
     private fun characterNames(workId: String): List<String> =
@@ -1194,17 +1331,22 @@ class WritingAi(
      * [task] 是调用方刚编好的本章任务（不带要求、篇幅的那份）：有就直接用，不再编一次。
      */
     private suspend fun chapterContext(workId: String, chapterId: String, text: String, style: Boolean = false, upTo: Boolean = false,
-                                       task: ChapterWritingTask? = null): String? {
+                                       task: ChapterWritingTask? = null, refs: Boolean = false): String? {
         val work = store.get(workId) ?: return null
         val project = task ?: writingTask(workId, chapterId)
-        if (project?.project == true) return project.render()
+        if (project?.project == true) return if (!refs) project.render() else store.reviewTask(workId, chapterId, project).let { t ->
+            // 事实关：附上这一章写到的人和物最早写定的样子（[FactRecall]，带来源编号）。
+            store.factRecall(workId, chapterId, text, confirmedOnly = true)?.let { t.copy(context = listOf(t.context, it).filter { c -> c.isNotBlank() }.joinToString("\n\n")) } ?: t
+        }.render()
         val chapters = work.chapters
         val i = chapters.indexOfFirst { it.id == chapterId }
         val prev = chapters.getOrNull(i - 1)
         val card = WritePrompts.card(store.plannedCard(workId, chapterId).card, prev?.title, prev?.let { store.plannedCard(workId, it.id).card })
         // 能查设定包的模型：设定包整份在前面，这里只给本章提示（细纲原文、察觉、伏笔、前情、章目录）；
         // 本机模型：按章挑选的资料。
-        val brief = if (canUsePack) store.chapterHints(workId, chapterId, text, upTo) else store.brief(workId, chapterId, text, if (localModel) LOCAL_BRIEF_LIMIT else null, style)?.render()
+        // [refs]：事实关用，账本每条带来源编号，审读意见引账本时本机能核对。
+        val brief = if (canUsePack) store.chapterHints(workId, chapterId, text, upTo, refs = refs)
+            else store.brief(workId, chapterId, text, if (localModel) LOCAL_BRIEF_LIMIT else null, style)?.render(refs = refs)
         return listOfNotNull(brief, card).filter { it.isNotBlank() }.joinToString("\n\n").ifEmpty { null }
     }
 
@@ -1281,11 +1423,12 @@ class WritingAi(
         "去 AI 腔" -> AiFeature.CLICHE
         "在编辑器里写" -> AiFeature.INLINE
         "写本章", "接着写" -> AiFeature.DRAFT
-        "事实关", "写法关" -> AiFeature.REVIEW
-        "整理本章", "从改稿学", "整理交接" -> AiFeature.SYNC
+        "事实关", "写法关", "AI 腔审读" -> AiFeature.REVIEW
+        "整理本章", "从改稿学", "整理交接", "整理前情" -> AiFeature.SYNC
         "重写这段" -> AiFeature.DRAFT
-        "拟细纲", "章节摘要", "拆节拍" -> AiFeature.PLAN
+        "拟细纲", "章节摘要", "拆节拍", "给走向" -> AiFeature.PLAN
         "整理人物", "整理检查规则" -> AiFeature.PACK
+        "起草设定", "改设定", "精简设定" -> AiFeature.SETTING
         else -> AiFeature.OTHER
     }
 
@@ -1359,8 +1502,16 @@ class WritingAi(
             val tools = store.packTools(workId, toolsUpTo, phase = stage, confirmedOnly = confirmedOnly)
             if (lean) "" to tools else store.aiPack(workId, budget, stage).prefix to tools
         }
-        val system = if (lean) rest.trim() + (if (useTools) "\n\n" + (guide ?: WritePrompts.proseToolGuide(proseCatalog(workId))) else "")
-            else prefix + "\n\n=== 这次的工作 ===\n" + rest.trim() + if (useTools) "\n\n" + WritePrompts.TOOL_GUIDE else ""
+        // [lean]：查阅说明和资料清单每次一样，紧跟在稳定的开头（[stable]）后面，缓存边界也跟着往后挪；按章挑的资料放在最后。
+        val toolGuide = if (lean && useTools) guide ?: WritePrompts.proseToolGuide(proseCatalog(workId)) else null
+        val head = if (lean) stable?.trim()?.takeIf { it.isNotEmpty() && rest.trim().startsWith(it) } else null
+        val system = when {
+            !lean -> prefix + "\n\n=== 这次的工作 ===\n" + rest.trim() + if (useTools) "\n\n" + WritePrompts.TOOL_GUIDE else ""
+            toolGuide == null -> rest.trim()
+            head != null -> head + "\n\n" + toolGuide + rest.trim().substring(head.length)
+            else -> rest.trim() + "\n\n" + toolGuide
+        }
+        val leanPrefix = if (head != null && toolGuide != null) head.length + 2 + toolGuide.length else stableLength(system, stable)
         val sent = SentRequest(label, system, prompt, System.currentTimeMillis())
         _lastRequest.value = sent
         checkFits(system, prompt, if (useTools) PackTools.TOOLS else emptyList())
@@ -1374,8 +1525,8 @@ class WritingAi(
                     _lastRequest.update { it?.copy(lookups = tools.lookups.toList()) }
                     out
                 },
-                // 写正文：稳定的开头是身份、作者的说明和写作规范（[stable]）；别的请求是整份设定包。
-                cachePrefix = if (lean) stableLength(system, stable) else prefix.length,
+                // 写正文：稳定的开头是身份、作者的说明和写作规范（[stable]），连同后面的查阅说明；别的请求是整份设定包。
+                cachePrefix = if (lean) leanPrefix else prefix.length,
                 // 系统提示里知识库之后还有一段稳定的文字时（[stable]），Anthropic 上在它后面再标一处缓存。
                 cacheExtra = if (lean) 0 else stable?.let { s -> system.indexOf(s).takeIf { it >= 0 }?.plus(s.length) } ?: 0,
                 whole = whole,
@@ -1455,9 +1606,13 @@ class WritingAi(
     }
 
     /** 读盘、挑资料，在调用方的线程上做（[proseKit] 已在 IO 线程）。 */
+    /** 写正文、本稿审读时本章资料的上限：作品设的本章资料上限的一半（本机模型另有上限）。 */
+    private fun proseBriefLimit(assist: WorkAssist): Int =
+        if (localModel) LOCAL_BRIEF_LIMIT else (assist.briefLimit / 2).coerceIn(PROSE_BRIEF_MIN, PROSE_BRIEF_MAX)
+
     private fun proseMaterial(workId: String, chapterId: String, text: String, assist: WorkAssist, project: Boolean, phase: WritingPhase): ProseMaterial {
-        val limit = if (localModel) LOCAL_BRIEF_LIMIT else (assist.briefLimit / 2).coerceIn(PROSE_BRIEF_MIN, PROSE_BRIEF_MAX)
-        val brief = store.brief(workId, chapterId, text, limit, confirmedOnly = project, prose = true)
+        val limit = proseBriefLimit(assist)
+        val brief = store.brief(workId, chapterId, text, limit, confirmedOnly = project, prose = true, proseStyle = proseStyleLimit())
         // 作者的写作规范、称谓与语气、检查规则：只放这一份，去掉整章字数（篇幅只在任务卡里说）。
         return ProseMaterial(ProsePack.instructions(store.packSources(workId).raw, phase), writingRulePieces(workId, chapterId, text), brief, limit)
     }
@@ -1475,7 +1630,8 @@ class WritingAi(
         val knowledgeLimit = knowledgeBudget(workId)
         return withContext(Dispatchers.Default) {
             val work = store.get(workId) ?: throw IllegalStateException("作品不在了")
-            val chapter = work.chapters.maxByOrNull { it.updatedAt }
+            // 最近写的一章；同一毫秒存的（快手机上连着存两章就会撞上）按书里靠后的那章算，不看列表先后碰运气。
+            val chapter = work.chapters.withIndex().maxWithOrNull(compareBy({ it.value.updatedAt }, { it.index }))?.value
             val sources = store.packSources(workId)
             val key = listOf(workId, sources.version, chapter?.id, chapter?.updatedAt, chapter?.words, assist.briefLimit, knowledgeLimit, localModel)
             budgetMemo?.takeIf { it.first == key }?.let { return@withContext it.second }
@@ -1596,7 +1752,7 @@ class WritingAi(
     /** 逐拍写某一拍的任务。 */
     private fun beatTask(kit: ProseKit, title: String, beat: BeatTask, instruction: String) = ProseTask(
         kit.chapter, title, kit.card, ProseScope.BEAT, beat = beat.beat.index, length = WritePrompts.beatLength(beat),
-        previousHook = kit.previousHook, instruction = instruction, seeds = kit.seeds,
+        previousHook = kit.previousHook, instruction = instruction, seeds = kit.seeds, hard = kit.brief?.hardFacts().orEmpty(),
     )
 
     /**
@@ -1608,7 +1764,7 @@ class WritingAi(
         beat = if (written.isBlank()) null
             else beats(kit.card).let { list -> Beats.covered(list, written).takeIf { it > 0 }?.let { minOf(it + 1, list.size + 1) } },
         length = if (written.isBlank()) WritePrompts.chapterLength(kit.length) else WritePrompts.remaining(kit.length, written),
-        previousHook = kit.previousHook, instruction = instruction, seeds = kit.seeds,
+        previousHook = kit.previousHook, instruction = instruction, seeds = kit.seeds, hard = kit.brief?.hardFacts().orEmpty(),
     )
 
     // ---------- 文风范例 ----------
@@ -1758,17 +1914,29 @@ class WritingAi(
                             if (!ready) GateResult(gate, error = "没有设置 AI，跳过", at = System.currentTimeMillis())
                             else {
                                 val taskSnapshot = writingTask(workId, chapterId)
-                                val (pack, previous, project) = withContext(Dispatchers.IO) {
-                                    val i = work.chapters.indexOfFirst { it.id == chapterId }
-                                    Triple(chapterContext(workId, chapterId, text, task = taskSnapshot),
-                                        if (taskSnapshot?.project == true) taskSnapshot.previous.takeLast(1_500)
-                                        else work.chapters.getOrNull(i - 1)?.let { store.text(workId, it.id).takeLast(1_500) }.orEmpty(),
-                                        taskSnapshot?.project == true)
+                                val project = taskSnapshot?.project == true
+                                val i = work.chapters.indexOfFirst { it.id == chapterId }
+                                val prior = work.chapters.getOrNull(i - 1)
+                                val previous = withContext(Dispatchers.IO) {
+                                    if (project) taskSnapshot!!.previous.takeLast(1_500)
+                                    else prior?.let { store.text(workId, it.id).takeLast(1_500) }.orEmpty()
                                 }
-                                val answer = askWithPack("事实关", workId, WritePrompts.system(work.title, assist, pack),
-                                    WritePrompts.factReview(text, title, previous), whole = true, toolsUpTo = chapterId,
+                                // 能核对的资料（本章任务、设定、已定正文、故事账本）：意见里的冲突来源在这里面找得到原文才算定位了。
+                                // 普通作品给的上一章结尾不一定定稿了（本章任务里只有定稿的）：没定稿时单算一个来源，编号告诉模型。
+                                val draftEnding = prior?.takeIf { !project && previous.isNotBlank() && it.status != ChapterStatus.FINAL }
+                                    ?.let { ReviewEvidence.ending(it, previous) }
+                                val evidence = taskSnapshot?.let { t ->
+                                    withContext(Dispatchers.IO) { store.reviewEvidence(workId, chapterId, t) }.let { e ->
+                                        if (draftEnding == null) e else ReviewEvidence(e.sources + draftEnding)
+                                    }
+                                }
+                                val pack = withContext(Dispatchers.IO) { chapterContext(workId, chapterId, text, task = taskSnapshot, refs = evidence != null) }
+                                // 细纲卡写了“本章改变了什么”“伏笔动作”的，事实关顺带核对它们落没落到正文里。
+                                val planned = withContext(Dispatchers.IO) { runCatching { store.plannedCard(workId, chapterId).card }.getOrNull() }
+                                val answer = askWithPack("事实关", workId, WritePrompts.reviewerSystem(work.title, assist, pack),
+                                    WritePrompts.factReview(text, title, previous, planned, evidence, draftEnding?.ref ?: evidence?.taskRef), whole = true, toolsUpTo = chapterId,
                                     phase = WritingPhase.REVIEW, confirmedOnly = true, requireTools = project)
-                                reviewResult(gate, answer)
+                                reviewResult(gate, answer, text, evidence)
                             }
                         }
                         ReviewGate.CRAFT -> {
@@ -1777,8 +1945,10 @@ class WritingAi(
                                 !ready -> GateResult(gate, error = "没有设置 AI，跳过", at = System.currentTimeMillis())
                                 rules.isBlank() -> GateResult(gate, error = "设定包里没有写作规范，跳过", at = System.currentTimeMillis())
                                 else -> {
-                                    val answer = ask("写法关", workId, WritePrompts.system(work.title, assist), WritePrompts.craftReview(text, title, rules), whole = true)
-                                    reviewResult(gate, answer)
+                                    // 作者常标不改的几类写法意见：告诉 AI 除非很明显不要提。
+                                    val avoid = withContext(Dispatchers.IO) { runCatching { ReviewTallies.hint(store.learning(workId), tone = false) }.getOrDefault("") }
+                                    val answer = ask("写法关", workId, WritePrompts.reviewerSystem(work.title, assist), WritePrompts.craftReview(text, title, rules, avoid), whole = true)
+                                    reviewResult(gate, answer, text)
                                 }
                             }
                         }
@@ -1809,9 +1979,9 @@ class WritingAi(
         return job
     }
 
-    /** AI 的回答读不出问题列表时如实报错：不能当成“没发现问题”。 */
-    private fun reviewResult(gate: ReviewGate, answer: String): GateResult {
-        val issues = WritePrompts.parseReview(answer)
+    /** AI 的回答读不出问题列表时如实报错：不能当成“没发现问题”。原句、冲突来源对着 [text]、[evidence] 核（见 [WritePrompts.parseReview]）。 */
+    private fun reviewResult(gate: ReviewGate, answer: String, text: String, evidence: ReviewEvidence? = null): GateResult {
+        val issues = WritePrompts.parseReview(answer, text, gate, evidence)
         return if (issues == null) GateResult(gate, error = "AI 的回答不是要求的格式，没读懂。可以重新审稿，或换个模型。", at = System.currentTimeMillis())
         else GateResult(gate, issues, at = System.currentTimeMillis())
     }
@@ -1820,7 +1990,7 @@ class WritingAi(
 
     /** 让 AI 概括一章（存盘的正文），返回摘要文字，不存（作者看过、改过再存进细纲卡）。 */
     suspend fun summarize(workId: String, chapterId: String): String {
-        if (!ready) throw IllegalStateException("先在“我的 → AI 助手”里开启并填好服务商和密钥")
+        if (!ready) throw IllegalStateException("先在“我的 → AI 服务”里开启并填好服务商和密钥")
         val (work, text) = withContext(Dispatchers.IO) { store.get(workId) to store.text(workId, chapterId) }
         if (work == null) throw IllegalStateException("作品不在了")
         if (text.isBlank()) throw IllegalStateException("这一章还没有正文")
@@ -1835,17 +2005,11 @@ class WritingAi(
      * 防剧透：只用本章和以前的。不带下一章的细纲、后面章节的细纲和全书结局（[chapterHints] 的 `noAhead`），
      * 不放整份设定包、不给查阅工具（整份设定包、read_doc 都能读到后面章节的细纲）。求稳：不带写正文的温度和思考开关。
      */
-    suspend fun planCard(workId: String, chapterId: String): ChapterCard {
-        if (!ready) throw IllegalStateException("先在“我的 → AI 助手”里开启并填好服务商和密钥")
+    suspend fun planCard(workId: String, chapterId: String, direction: String = ""): ChapterCard {
+        if (!ready) throw IllegalStateException("先在“我的 → AI 服务”里开启并填好服务商和密钥")
         val (system, prompt) = withContext(Dispatchers.IO) {
-            val work = store.get(workId) ?: throw IllegalStateException("作品不在了")
-            val chapter = work.chapter(chapterId) ?: throw IllegalStateException("章节不在了")
-            val i = work.chapters.indexOfFirst { it.id == chapterId }
-            val previous = work.chapters.getOrNull(i - 1)?.let { store.text(workId, it.id).takeLast(1_500) }.orEmpty()
-            val text = store.text(workId, chapterId)
-            val pack = if (canUsePack) store.chapterHints(workId, chapterId, text, upTo = true, noAhead = true)
-                else store.brief(workId, chapterId, text, if (localModel) LOCAL_BRIEF_LIMIT else null, prose = true)?.render()
-            WritePrompts.system(work.title, assistOf(workId), pack) to WritePrompts.plan(chapter.title, previous, null, null, text)
+            val m = planMaterial(workId, chapterId)
+            m.system to WritePrompts.plan(m.title, m.previous, null, null, m.text, m.request, m.stale, direction)
         }
         val meter = AiMeter(AiFeature.PLAN, workId)
         val answer = askWithPack("拟细纲", workId, system, prompt, whole = true, useTools = false, toolsUpTo = chapterId, lean = true, meter = meter)
@@ -1855,13 +2019,90 @@ class WritingAi(
         return card
     }
 
+    /** 拟细纲、给走向共用的材料：系统提示（本章资料，防剧透）、上一章结尾、已写的开头、作者这次的要求、可以推进或回收的旧伏笔。 */
+    private class PlanMaterial(val system: String, val title: String, val previous: String, val text: String, val request: String, val stale: List<String>)
+
+    /** 在后台线程里调（读盘）。 */
+    private suspend fun planMaterial(workId: String, chapterId: String): PlanMaterial {
+        val work = store.get(workId) ?: throw IllegalStateException("作品不在了")
+        val chapter = work.chapter(chapterId) ?: throw IllegalStateException("章节不在了")
+        val i = work.chapters.indexOfFirst { it.id == chapterId }
+        val previous = work.chapters.getOrNull(i - 1)?.let { store.text(workId, it.id).takeLast(1_500) }.orEmpty()
+        val text = store.text(workId, chapterId)
+        val pack = if (canUsePack) store.chapterHints(workId, chapterId, text, upTo = true, noAhead = true)
+            else store.brief(workId, chapterId, text, if (localModel) LOCAL_BRIEF_LIMIT else null, prose = true)?.render()
+        // 作者在草稿页写的“作者这次的要求”（体检表里带进来的“推进某条线”也在这里）拟细纲时一并照办。
+        val request = store.draftIntent(workId, chapterId)?.instruction.orEmpty()
+        return PlanMaterial(WritePrompts.system(work.title, assistOf(workId), pack), chapter.title, previous, text, request, staleForeshadows(work, chapterId))
+    }
+
+    /**
+     * 写 [chapterId] 时可以推进或回收的旧伏笔（[Foreshadows.stale]，最多 3 条，写成一行一条）。防剧透：只看本章之前埋下的，
+     * 细纲卡的伏笔动作只认本章之前、已经写了正文的章。账本里没有开着的伏笔时不读细纲卡。
+     */
+    private fun staleForeshadows(work: Work, chapterId: String): List<String> = runCatching {
+        val ledger = store.ledger(work.id)
+        if (ledger.none { it.kind == LedgerKind.PROMISE && !it.done }) return@runCatching emptyList()
+        val number = store.chapterNo(work, chapterId) ?: return@runCatching emptyList()
+        val cards = work.chapters.filter { it.words > 0 && it.id != chapterId }.mapNotNull { c ->
+            val card = store.card(work.id, c.id)
+            work.chapterNo(c.id, card)?.let { it to card.moves }
+        }
+        Foreshadows.stale(ledger, number, Foreshadows.cardAdvances(cards, before = number), work.volumeNumber(chapterId),
+            after = (_assists.value[work.id] ?: store.assist(work.id)).staleForeshadow).map(Foreshadows::planLine)
+    }.getOrDefault(emptyList())
+
+    /**
+     * 拟细纲之前先给 3 个走向（作品开着 [WorkAssist.planOptions] 时，细纲卡页、一键写本章用）：材料同拟细纲（防剧透照旧），
+     * 一次小请求，不带温度、能关思考的关掉思考，用量记在“拟细纲”类。作者挑一个，再按 [planCard] 展开。
+     */
+    suspend fun planOptions(workId: String, chapterId: String): List<WritePrompts.PlanOption> {
+        if (!ready) throw IllegalStateException("先在“我的 → AI 服务”里开启并填好服务商和密钥")
+        val (system, prompt) = withContext(Dispatchers.IO) {
+            val m = planMaterial(workId, chapterId)
+            m.system to WritePrompts.planOptions(m.title, m.previous, m.text, m.request, m.stale)
+        }
+        val meter = AiMeter(AiFeature.PLAN, workId)
+        val answer = askWithPack("给走向", workId, system, prompt, whole = true, useTools = false, toolsUpTo = chapterId, lean = true, meter = meter, noThinking = true)
+        val options = try {
+            WritePrompts.parsePlanOptions(answer)
+        } catch (e: AiException) {
+            throw IllegalStateException("AI 没按格式回，换个模型或再试一次")
+        }
+        log(workId, chapterId, "给走向", "", answer.trim(), meter)
+        return options
+    }
+
+    /**
+     * AI 查 AI 腔（问题面板“建议”里点了才发，默认不跑）：按固定问题（[com.xycs.lingyuereader.data.ToneKind]）查这一章 [text] 的语义层 AI 腔，
+     * 带上作者的写作规范（规范优先）。不带温度，能关思考的官方 V4 关掉思考，只要 JSON，用量记在“审稿”类。结果只是建议。
+     * [local] 是本机已经在 [text] 里标出来的套话、高频说法的位置（问题面板里的 AI 腔、本书高频）：
+     * 告诉 AI 不必再列，AI 列了和它们重叠的也丢掉，免得一处问题出两条。作者常标不改的几类，请求里叫 AI 除非很明显不要提。
+     */
+    suspend fun toneReview(workId: String, chapterId: String, text: String, local: List<IntRange> = emptyList()): List<ToneIssue> {
+        if (!ready) throw IllegalStateException("先在“我的 → AI 服务”里开启并填好服务商和密钥")
+        if (text.isBlank()) throw IllegalStateException("这一章还没有正文")
+        val (work, norms) = withContext(Dispatchers.IO) { store.get(workId) to styleRules(workId, chapterId, text) }
+        if (work == null) throw IllegalStateException("作品不在了")
+        val avoid = withContext(Dispatchers.IO) { runCatching { ReviewTallies.hint(store.learning(workId), tone = true) }.getOrDefault("") }
+        val ranges = local.filter { it.first >= 0 && it.last < text.length && it.first <= it.last }
+        val phrases = ranges.map { text.substring(it.first, it.last + 1) }
+        val title = work.chapter(chapterId)?.title.orEmpty()
+        val meter = AiMeter(AiFeature.REVIEW, workId)
+        val answer = ask("AI 腔审读", workId, WritePrompts.reviewerSystem(work.title, assistOf(workId)), WritePrompts.toneReview(text, title, norms, phrases, avoid),
+            whole = true, noThinking = true, meter = meter)
+        val issues = WritePrompts.parseTone(answer, text, ranges) ?: throw IllegalStateException("AI 的回答不是要求的格式，没读懂。可以再查一次，或换个模型。")
+        log(workId, chapterId, "AI 腔审读", "", answer.trim(), meter)
+        return issues
+    }
+
     /**
      * AI 拆节拍：按 [card]（细纲卡页上现在的，可能还没存）的其他几项、本章资料和本章目标篇幅，拆成 3 到 8 拍。
      * 返回一行一拍的文字，交给作者改过再存，不直接存。请求方式和记账照拟细纲。
      * [compiled] 是调用方刚编好的本章任务（一键写本章时）：有就拿它的篇幅，不再另编一次。
      */
     suspend fun splitBeats(workId: String, chapterId: String, card: ChapterCard, compiled: ChapterWritingTask? = null): String {
-        if (!ready) throw IllegalStateException("先在“我的 → AI 助手”里开启并填好服务商和密钥")
+        if (!ready) throw IllegalStateException("先在“我的 → AI 服务”里开启并填好服务商和密钥")
         val task = compiled ?: writingTask(workId, chapterId)
         var chapterLength = ""
         val (system, prompt) = withContext(Dispatchers.IO) {
@@ -1889,7 +2130,7 @@ class WritingAi(
     /** 给有正文、还没有摘要的章依次写摘要，写一章存一章（作者之后可以在细纲卡里改）。 */
     fun summarizeAll(workId: String) {
         if (!ready) {
-            message("先在“我的 → AI 助手”里开启并填好服务商和密钥")
+            message("先在“我的 → AI 服务”里开启并填好服务商和密钥")
             return
         }
         if (summaryJob?.isActive == true) return
@@ -2092,25 +2333,34 @@ class WritingAi(
         }
     }
 
-    /** 写作规范、称谓与语气（太长时节选：写到本章出场人物的小节、后补的小节优先）。 */
-    private fun styleRules(workId: String, chapterId: String, text: String): String {
-        val docs = store.pack(workId).filter { it.kind == PackKind.STYLE || it.kind == PackKind.VOICE }.map { it to store.packText(workId, it.id) }
+    /**
+     * 写作规范、称谓与语气（太长时节选：写到本章出场人物的小节、后补的小节优先）。[cast] 为假时不看出场人物，只按小节先后挑：
+     * 写正文的系统提示开头用这份，每章一样，服务商能按相同开头缓存；写到出场人物的小节随本章资料带（[proseStyleLimit]）。
+     */
+    private fun styleRules(workId: String, chapterId: String, text: String, cast: Boolean = true): String {
+        val docs = store.packSources(workId).raw.filter { it.first.kind == PackKind.STYLE || it.first.kind == PackKind.VOICE }
         if (docs.none { it.second.isNotBlank() }) return ""
         // 只要出场人物：不再为它另挑一整份本章资料（人物表和写正文那份资料共用设定包这一版的缓存）。
-        val present = store.briefPresent(workId, chapterId, text)
-        return ChapterBriefs.styleFor(docs, present, if (localModel) LOCAL_STYLE_LIMIT else ChapterBriefs.STYLE_LIMIT)
+        val present = if (cast) store.briefPresent(workId, chapterId, text) else emptyList()
+        return ChapterBriefs.styleFor(docs, present, proseStyleLimit())
     }
+
+    /** 写作规范最多带多少字（本机模型另有上限）：写正文系统提示开头那份按它挑，本章资料补写到出场人物的小节时按它对照。 */
+    private fun proseStyleLimit(): Int = if (localModel) LOCAL_STYLE_LIMIT else ChapterBriefs.STYLE_LIMIT
 
     /** 写正文时照着写的：写作规范、称谓与语气（节选），加上检查规则原文。 */
     private fun writingRules(workId: String, chapterId: String, text: String): String =
         writingRulePieces(workId, chapterId, text).joinToString("\n\n") { it.second }
 
-    /** [writingRules] 的各段：（"style" 是写作规范与称谓语气的节选，其余是检查规则的文档 id，这一段的文字），空的不算。 */
+    /**
+     * [writingRules] 的各段：（"style" 是写作规范与称谓语气的节选，其余是检查规则的文档 id，这一段的文字），空的不算。
+     * 规范节选不看出场人物（[styleRules] 的 `cast`）：写正文时它在系统提示开头，每章一样。
+     */
     private fun writingRulePieces(workId: String, chapterId: String, text: String): List<Pair<String, String>> {
         val rules = store.pack(workId).filter { it.kind == PackKind.RULES }
             .map { it.id to "【${it.title}】\n" + store.packText(workId, it.id).trim() }
             .filter { it.second.substringAfter('\n').isNotBlank() }
-        return (listOf("style" to styleRules(workId, chapterId, text)) + rules).filter { it.second.isNotBlank() }
+        return (listOf("style" to styleRules(workId, chapterId, text, cast = false)) + rules).filter { it.second.isNotBlank() }
     }
 
     /** 篇幅要求：检查规则里写了字数就照它，没写按 3000 到 5000 字。 */
@@ -2241,9 +2491,11 @@ class WritingAi(
         var changed = false
         try {
             if (task.card.facts.isBlank()) {
+                // 开着“先给 3 个走向”：先出走向，停下来等作者挑一个（停止照常能停），挑好了按它拟细纲。
+                val direction = if (assistOf(workId).planOptions) chooseDirection(key, run) else ""
                 updateDraft(key, run) { it.copy(prep = DraftPrep.PLAN) }
                 val planned = task.card
-                val proposal = prepStep("拟细纲") { planCard(workId, chapterId) }
+                val proposal = prepStep("拟细纲") { planCard(workId, chapterId, direction) }
                 withContext(draftDisk) {
                     store.updateCard(workId, chapterId) { stored -> if (stored.facts.isNotBlank()) stored else stored.withAiOutline(planned, proposal) }
                 }
@@ -2264,6 +2516,34 @@ class WritingAi(
             updateDraft(key, run) { it.copy(prep = null, prepared = if (changed) task else it.prepared) }
         }
         return task
+    }
+
+    /** 一键写本章停在“挑走向”上等作者：按草稿（作品、章）记着，挑了（[pickDirection]）就往下走。 */
+    private val directionWaits = HashMap<Pair<String, String>, CompletableDeferred<Int>>()
+
+    /**
+     * 一键写本章里“先给 3 个走向”这一步：请 AI 出走向（[planOptions]），草稿页上列出来，停在这里等作者挑。
+     * 停止（取消）时一起停，挑的走向写成一句交给拟细纲。
+     */
+    private suspend fun chooseDirection(key: Pair<String, String>, run: Int): String {
+        val (workId, chapterId) = key
+        updateDraft(key, run) { it.copy(prep = DraftPrep.OPTIONS) }
+        val options = prepStep("给走向") { planOptions(workId, chapterId) }
+        val wait = CompletableDeferred<Int>()
+        synchronized(directionWaits) { directionWaits[key]?.cancel(); directionWaits[key] = wait }
+        updateDraft(key, run) { it.copy(prep = DraftPrep.CHOOSE, directions = options) }
+        val picked = try {
+            wait.await()
+        } finally {
+            synchronized(directionWaits) { if (directionWaits[key] === wait) directionWaits.remove(key) }
+            updateDraft(key, run) { it.copy(directions = null) }
+        }
+        return options.getOrNull(picked)?.text().orEmpty()
+    }
+
+    /** 草稿页上挑了第 [index] 个走向：一键写本章接着往下拟细纲、拆节拍、写。没在等时什么都不做。 */
+    fun pickDirection(workId: String, chapterId: String, index: Int) {
+        synchronized(directionWaits) { directionWaits[workId to chapterId] }?.complete(index)
     }
 
     /** 写前准备的一步出错：说清楚是哪一步没成（停下、程序的毛病照原样往外抛）。 */
@@ -2306,7 +2586,7 @@ class WritingAi(
             return
         }
         if (!ready) {
-            message("先在“我的 → AI 助手”里开启并填好服务商和密钥")
+            message("先在“我的 → AI 服务”里开启并填好服务商和密钥")
             return
         }
         val key = workId to chapterId
@@ -2626,7 +2906,8 @@ class WritingAi(
         return withContext(Dispatchers.Default) {
             AiRequestBudget.preview(ai.currentConfig, system, fullPrompt, PackTools.TOOLS, draftTokens, workflow,
                 cachePrefix = stableLength(system, kit.stable), prose = proseOf(assist),
-                beats = plan.size, splitBeats = split, prepRequests = listOf(planning, split).count { it })
+                beats = plan.size, splitBeats = split, prepRequests = listOf(planning, split, planning && assist.planOptions).count { it },
+                autoRevise = assist.autoRevise)
         }
     }
 
@@ -2764,8 +3045,11 @@ class WritingAi(
         return writingTask(workId, chapterId, d.taskInstruction ?: d.instruction, d.taskTargetLength ?: d.targetLength)
     }
 
-    /** Validate the manuscript and material versions immediately before the author adopts a candidate. */
-    suspend fun draftBlocked(workId: String, chapterId: String): String? {
+    /**
+     * Validate the manuscript and material versions immediately before the author adopts a candidate.
+     * [review] 为 false：作者看过审读没过（或过时）的稿，自己决定采纳，只查稿件和范本来源，不再拿审读拦。
+     */
+    suspend fun draftBlocked(workId: String, chapterId: String, review: Boolean = true): String? {
         val d = _drafts.value[workId to chapterId] ?: return "没有可采纳的草稿"
         if (d.loading) return "本章流程还在进行，请先等它完成或停止"
         if (d.revisionWarning?.contains("无法安全留底") == true) return d.revisionWarning
@@ -2782,7 +3066,8 @@ class WritingAi(
             catch (e: Exception) { return e.message ?: "范本来源已变化，请重新选择后写一版" }
         }
         val task = reviewTask(workId, chapterId) ?: return "作品或章节不在了"
-        // 项目章一律要审读才能采纳，和重开后 loadDraft 的判定一致；“创作后审读、修订”开关只决定写完要不要自动走流程。
+        if (!review) return null
+        // 项目章一律要审读才能采纳，和重开后 loadDraft 的判定一致；“创作后自动审读”开关只决定写完要不要自动走流程。
         if (!d.workflow && !task.project) return null
         if (task.blocking.isNotEmpty()) return task.blocking.joinToString("；")
         val report = d.assessment ?: return "本稿尚未完成审读，请先审读此稿"
@@ -2790,10 +3075,55 @@ class WritingAi(
         return if (report.passed && d.stage == DraftStage.READY) null else "本稿仍有必改问题或资料缺项，请核对后重新审读"
     }
 
+    /**
+     * “按必改意见修订”（[finding] 为空：所有没标不改的必改意见，和自动修订交给 AI 的一样）、“按这条修订”（只这一条）：
+     * 拿这一稿的审读意见让 AI 改一版，再审一遍。改前那一版照旧留底，能换回；交给修订的写法意见按类记一次“改了”。
+     */
+    fun reviseDraft(workId: String, chapterId: String, finding: DraftFinding? = null) {
+        val key = workId to chapterId
+        val d = _drafts.value[key]?.takeIf { !it.loading && it.text.isNotBlank() } ?: return
+        val report = d.assessment ?: return
+        val picked = if (finding != null) listOf(finding) else report.findings.filter { it.required && it.key !in d.ignoredFindings }
+        if (picked.isEmpty() && report.localIssues.isEmpty()) { message("没有要改的必改意见"); return }
+        val asked = if (finding != null) finding.render() else report.copy(ignored = d.ignoredFindings).render(requiredOnly = true)
+        // 按这一稿记下的上一次取舍改记（[DraftState.reviewDecisions]）：修订没成、再点一次不会多记，之后改成不改也把“改了”换掉。
+        val decisions = d.reviewDecisions.toMutableMap()
+        picked.forEach { f ->
+            if (f.kind == "CRAFT") decideReview(workId, ReviewTallies.craft(f.category), decisions[f.key], true)
+            decisions[f.key] = true
+        }
+        // 标过不改又点了按这条修订：以作者最后一次为准。
+        _drafts.update { m -> m[key]?.let { m + (key to it.copy(reviewDecisions = decisions,
+            ignoredFindings = if (finding != null) it.ignoredFindings - finding.key else it.ignoredFindings)) } ?: m }
+        writeProjectDraft(workId, chapterId, d.taskInstruction ?: d.instruction, d.taskTargetLength ?: d.targetLength,
+            reviewOnly = true, referenceAnalysisId = d.referenceAnalysisId, revise = asked)
+    }
+
+    /**
+     * 本稿审读的一条标“不改”（[ignored] 为假是改回没处理）：重新审读挑出同一句照旧算不改，修订时不交给 AI。
+     * 写法意见的取舍按类记下（事实意见不记）。
+     */
+    fun markDraftFinding(workId: String, chapterId: String, finding: DraftFinding, ignored: Boolean) {
+        val key = workId to chapterId
+        val d = _drafts.value[key] ?: return
+        val was = finding.key in d.ignoredFindings
+        if (was == ignored) return
+        // 上一次记下的取舍（标过不改，或者交给过修订）换成这一次的：改主意按最后一次算。
+        val previous = d.reviewDecisions[finding.key]
+        val now = if (ignored) false else null
+        _drafts.update { m -> m[key]?.let { state ->
+            val next = if (ignored) state.ignoredFindings + finding.key else state.ignoredFindings - finding.key
+            val decisions = if (now == null) state.reviewDecisions - finding.key else state.reviewDecisions + (finding.key to now)
+            m + (key to state.copy(ignoredFindings = next, assessment = state.assessment?.copy(ignored = next), reviewDecisions = decisions))
+        } ?: m }
+        if (finding.kind == "CRAFT") decideReview(workId, ReviewTallies.craft(finding.category), previous, now)
+    }
+
+    /** [revise] 不为空：不写、不先审，按这些意见修订已写的这一稿再审读（见 [reviseDraft]）。 */
     private fun writeProjectDraft(workId: String, chapterId: String, instruction: String, targetLength: String, more: Boolean = false, reviewOnly: Boolean = false, referenceAnalysisId: String? = null,
-                                  prepare: Boolean = false) {
+                                  prepare: Boolean = false, revise: String? = null) {
         if (!ready) {
-            message("先在“我的 → AI 助手”里开启并填好服务商和密钥")
+            message("先在“我的 → AI 服务”里开启并填好服务商和密钥")
             return
         }
         val key = workId to chapterId
@@ -2805,7 +3135,12 @@ class WritingAi(
         }
         rememberDraftBaseline(key, run, before)
         val previousCandidate = before?.text.orEmpty()
+        // 标的不改、记下的取舍跟着这一稿：审读、修订、接着写都带着；重写一版是新的一稿，不带过去（失败、停下时连同上一版换回来）。
+        val keepDecisions = reviewOnly || more
+        val ignoredFindings = if (keepDecisions) before?.ignoredFindings.orEmpty() else emptySet()
         _drafts.update { it + (key to (before ?: DraftState(workId, chapterId, "")).copy(
+            ignoredFindings = ignoredFindings,
+            reviewDecisions = if (keepDecisions) before?.reviewDecisions.orEmpty() else emptyMap(),
             text = previousCandidate,
             loading = true, error = null, workflow = before?.workflow == true, stage = DraftStage.PREPARING,
             assessment = null, instruction = instruction, targetLength = targetLength, workflowChoice = true, notice = null,
@@ -2868,8 +3203,8 @@ class WritingAi(
                 // 审读照写正文瘦身：作者的说明和审读提示词、本章任务（含本章资料、账本快照）只放一份，不再整份放知识库；
                 // 其余资料列成带来源编号的清单，模型核对时用工具查（真机上大设定包审读一次发了 34 万字）。
                 val reviewAuthor = withContext(Dispatchers.IO) { ProsePack.instructions(store.packSources(workId).raw, WritingPhase.REVIEW) }
-                // 本章资料用写正文挑的那份（[ProseKit.brief]，不带后文），不再另带任务里按整份上限挑的那份。
-                val reviewer = WritePrompts.reviewSystem(work.title, assist, reviewAuthor, task.copy(context = kit.brief?.render(waitingMax = ChapterBrief.WAITING).orEmpty()).render())
+                // 本章资料和写正文一样不带后文、一样的上限，但按待审的这一稿挑（见下面 review）：写正文那份是按空正文挑的，
+                // 正文里写到、细纲卡没写的人物和东西挑不进来。
                 val reviewStable = WritePrompts.reviewSystem(work.title, assist, reviewAuthor, "")
                 val reviewGuide = WritePrompts.reviewToolGuide(withContext(Dispatchers.IO) { ProsePack.catalog(store.packSources(workId).raw, WritingPhase.REVIEW) })
                 val saved = before?.text?.takeIf { it.isNotBlank() } ?: withContext(Dispatchers.IO) {
@@ -2890,6 +3225,9 @@ class WritingAi(
                 val beatFrom = Beats.resume(plan.size, more, saved, before?.beats)
                 val result = DraftWorkflow.run(
                     task = task, rules = rules, evidence = reviewEvidence, initial = saved.takeIf { reviewOnly },
+                    // 默认审完就停，等作者逐条看；作品开着“审读后自动修订一轮”才照原来自动改。
+                    autoRevise = assist.autoRevise, reviseWith = revise?.takeIf { reviewOnly },
+                    ignored = ignoredFindings,
                     create = create@{
                         if (beatFrom != null) {
                             beatsInProgress = true
@@ -2969,6 +3307,16 @@ class WritingAi(
                         if (reference != null) {
                             verifyOffMain(manuscript, reference)
                             withContext(Dispatchers.IO) { ReferenceWriting.ensureCurrent(store, workId, chapterId, reference) }
+                        }
+                        // 按这一稿挑本章资料（出场人物、账本、更早的前情），账本每条带来源编号；写正文用的那份不动。
+                        // 只认定稿与否和写正文时一样（[proseMaterial]）：普通作品没定稿的前几章，写的时候给了，审的时候也给。
+                        val reviewer = withContext(Dispatchers.IO) {
+                            val brief = store.brief(workId, chapterId, manuscript, proseBriefLimit(assist), confirmedOnly = task.project, prose = true,
+                                proseStyle = proseStyleLimit())
+                            // 再附上这一稿写到的人和物在前文里最早写定的样子（[FactRecall]），审读意见引它能在本机核对。
+                            val recall = store.factRecall(workId, chapterId, manuscript, confirmedOnly = task.project)
+                            WritePrompts.reviewSystem(work.title, assist, reviewAuthor,
+                                task.copy(context = listOfNotNull(brief?.render(waitingMax = ChapterBrief.WAITING, refs = true), recall).joinToString("\n\n")).render())
                         }
                         askWithPack(
                             "本稿审读", workId, reviewer, WritePrompts.projectReview(task, manuscript, proseRules, reviewEvidence),
@@ -3054,7 +3402,7 @@ class WritingAi(
                 ) }
                 val totalMeter = AiMeter(AiFeature.DRAFT, workId)
                 totalMeter.add(meters.fold(AiUsage()) { all, m -> all + m.usage }, meters.fold(AiCost()) { all, m -> all + m.cost })
-                log(workId, chapterId, if (reviewOnly) "本稿审读" else "项目包写作", instruction, result.text, totalMeter)
+                log(workId, chapterId, if (revise != null) "本稿修订" else if (reviewOnly) "本稿审读" else "项目包写作", instruction, result.text, totalMeter)
             } catch (e: CancellationException) {
                 val kept = beatsCommitted?.takeIf { beatsInProgress }
                 if (kept != null && draftRuns[key] == run) {
@@ -3158,7 +3506,8 @@ class WritingAi(
                 notice = d.beats?.let { beatNotice("已停止", it) } ?: "已停止")
             else d.copy(loading = false, stage = if (d.workflow) DraftStage.STOPPED else d.stage, assessment = null,
                 notice = REVISION_SAVED.takeIf { revisionSaved })
-        _drafts.update { it + (key to kept) }
+        // 写前准备的那一步（停在挑走向上也是）跟着停：换了编号，准备那边收尾时清不掉，这里清。
+        _drafts.update { it + (key to kept.copy(prep = null, directions = null)) }
         if (kept.text.isNotBlank()) scope.launch {
             try {
                 withContext(NonCancellable) {
@@ -3178,7 +3527,7 @@ class WritingAi(
      */
     fun condenseDraft(workId: String, chapterId: String, length: String) {
         if (!ready) {
-            message("先在“我的 → AI 助手”里开启并填好服务商和密钥")
+            message("先在“我的 → AI 服务”里开启并填好服务商和密钥")
             return
         }
         val key = workId to chapterId
@@ -3260,7 +3609,7 @@ class WritingAi(
      */
     fun fixParagraph(workId: String, chapterId: String, index: Int, reasons: Set<FixReason>, note: String = "") {
         if (!ready) {
-            message("先在“我的 → AI 助手”里开启并填好服务商和密钥")
+            message("先在“我的 → AI 服务”里开启并填好服务商和密钥")
             return
         }
         val d = _drafts.value[workId to chapterId] ?: return
@@ -3401,7 +3750,46 @@ class WritingAi(
         val next = review.copy(gates = review.gates.map { g -> if (g.gate != gate) g else g.copy(issues = g.issues.map { if (it == issue) it.copy(state = state) else it }) })
         _reviews.update { it + (key to run.copy(review = next)) }
         if (run.running == null) scope.launch { withContext(Dispatchers.IO) { runCatching { store.saveReview(workId, chapterId, next) } } }
+        // 写法关的取舍按类记下（事实关不记）。
+        if (gate == ReviewGate.CRAFT) decideReview(workId, ReviewTallies.craft(issue.category), decision(issue.state), decision(state))
     }
+
+    private fun decision(state: String): Boolean? = when (state) {
+        ReviewIssue.FIXED -> true
+        ReviewIssue.IGNORED -> false
+        else -> null
+    }
+
+    private val _reviewMuted = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+
+    /** 各作品里作者常标不改的几类写法意见（[ReviewTallies.muted]）：界面上没处理的这类折起来。先 [loadReviewMuted]。 */
+    val reviewMuted: StateFlow<Map<String, Set<String>>> = _reviewMuted.asStateFlow()
+
+    /** 读写取舍和刷新 [reviewMuted] 排成一队：连点几下时，界面上最后看到的就是最后记下的那一份。 */
+    private val reviewTallyLock = Any()
+
+    fun loadReviewMuted(workId: String) {
+        scope.launch(Dispatchers.IO) {
+            synchronized(reviewTallyLock) {
+                runCatching { ReviewTallies.muted(store.learning(workId)) }.getOrNull()?.let { muted -> _reviewMuted.update { it + (workId to muted) } }
+            }
+        }
+    }
+
+    /** 记一条写法意见的取舍（[before] → [after]，见 [ReviewTallies.decide]），记完刷新 [reviewMuted]。记不下来不打扰作者。 */
+    private fun decideReview(workId: String, key: String, before: Boolean?, after: Boolean?) {
+        if (before == after) return
+        scope.launch(Dispatchers.IO) {
+            synchronized(reviewTallyLock) {
+                runCatching { store.updateLearning(workId) { ReviewTallies.decide(it, key, before, after) } }.getOrNull()
+                    ?.let { data -> _reviewMuted.update { it + (workId to ReviewTallies.muted(data)) } }
+            }
+        }
+    }
+
+    /** AI 腔审读的一条：作者点了“这段不行”（[fixed] 为真）或“忽略”；[previous] 是这一条上一次记下的（没记过为空），改主意按最后一次算。 */
+    fun decideTone(workId: String, issue: ToneIssue, fixed: Boolean, previous: Boolean? = null) =
+        decideReview(workId, ReviewTallies.tone(issue.kind), previous, fixed)
 
     /** 停下这一章正在审的（已经审完的几道留着，不存）。 */
     fun stopReview(workId: String, chapterId: String) {
@@ -3451,6 +3839,52 @@ class WritingAi(
     val sync: StateFlow<SyncSession?> = _sync.asStateFlow()
     private var syncJob: Job? = null
 
+    /** 暂存整理结果（sync-pending.json）的队列：一次只写一份，和别的写盘分开。 */
+    private val pendingDisk = Dispatchers.IO.limitedParallelism(1)
+    /** 还没落盘的暂存（整理页一份、收尾一份）：连着改几下只存最后那一次。 */
+    private val pendingJobs = HashMap<String, Job>()
+
+    /**
+     * 把还没写进去的整理结果存下来（[WorkStore.keepSyncPending]）：进程被杀以后回到整理页、收尾确认页还在，不用再花一次钱。
+     * [slot] 分开整理页和收尾的两份；连着勾、改几下，隔 [PENDING_DELAY_MS] 毫秒只存最后那一次。存不下只是到时候要重新整理，不报错。
+     */
+    private fun keepPending(slot: String, session: SyncSession?) {
+        val s = session ?: return
+        val list = s.pending(System.currentTimeMillis()).ifEmpty { return }
+        pendingJobs.remove(slot)?.cancel()
+        pendingJobs[slot] = scope.launch(pendingDisk) {
+            delay(PENDING_DELAY_MS)
+            runCatching { store.keepSyncPending(s.workId, list) }
+        }
+    }
+
+    /** 写进去之前：还没落盘的暂存先停下、等它写完，免得写进去以后又把这几章存回去。 */
+    private suspend fun settlePending() {
+        val jobs = pendingJobs.values.toList()
+        pendingJobs.clear()
+        jobs.forEach { it.cancelAndJoin() }
+    }
+
+    /** 这一章上次整理（正文没改过）时作者没要的条目（[SyncPendingState.declinedOf]）；读不出当没有。 */
+    private suspend fun declinedOf(workId: String, result: ChapterSyncResult): Set<String> =
+        if (result.error != null) emptySet()
+        else withContext(pendingDisk) { runCatching { store.syncPending(workId).declinedOf(result.chapterId, result.hash) }.getOrDefault(emptySet()) }
+
+    /**
+     * 打开整理页：内存里没有整理结果（进程被杀过）时，把暂存的、正文没改过的各章恢复回来（连同勾选和改动）。
+     * 内存里已经有（正在整理、刚整理完）的不动。
+     */
+    fun restoreSync(workId: String) {
+        if (_sync.value != null || syncJob?.isActive == true) return
+        scope.launch {
+            val (list, declined) = withContext(pendingDisk) {
+                runCatching { store.restorableSyncPending(workId) }.getOrDefault(emptyList<PendingSync>() to emptySet())
+            }
+            if (list.isEmpty()) return@launch
+            _sync.update { s -> s ?: SyncSession.restored(workId, list, declined) }
+        }
+    }
+
     /**
      * 整理一章：读这一章（[text] 是编辑框里现在的正文），带上设定包，一次请求，最多查两轮。
      * 太长的章（超过 [WritePrompts.CHAPTER_CHARS] 字）在段落处分几段，每段一次请求（带上前一段的末尾），合起来去重；
@@ -3467,6 +3901,8 @@ class WritingAi(
         val system = WritePrompts.system(work.title, assistOf(workId), hints)
         // 到上一章为止的账本：开着的伏笔带编号，收伏笔时 AI 用编号指认。人名：核对原句不能只是人名。
         val (ledger, names) = withContext(Dispatchers.IO) { store.syncLedger(workId, chapterId, number, text) to store.syncNames(workId) }
+        // 数值与持有：作品打开了这一类才让 AI 提、才认。
+        val holdings = assistOf(workId).holdings
         // 这一章在第几卷：账本里只写了“第几卷起”的知情按卷号判断到没到。
         val volume = work.volumeNumber(chapterId)
         val parts = WritePrompts.syncParts(text)
@@ -3485,12 +3921,12 @@ class WritingAi(
                 // 不要求工具：设定包的常用部分整份在系统提示里，本章资料也带着，模型不支持工具时去掉工具照样能整理；
                 // 只是没法按需查，结果页提示“没能查设定包”，由作者勾选前核对。
                 val answer = askWithPack(
-                    "整理本章", workId, system, WritePrompts.sync(chapter.title, number, part, i + 1, parts.size, before, ledger.text, summary = withSummary),
+                    "整理本章", workId, system, WritePrompts.sync(chapter.title, number, part, i + 1, parts.size, before, ledger.text, summary = withSummary, holdings = holdings),
                     whole = true, maxTokens = if (withSummary) SYNC_TOKENS + SUMMARY_TOKENS else SYNC_TOKENS, maxRounds = SYNC_ROUNDS, toolsUpTo = chapterId,
                     meter = meter, onToolsDropped = { noTools = true }, noThinking = true,
                 )
                 // 原句在整章里核对（可能落在和前一段接上的那几百字里）。
-                val parsed = WritePrompts.parseSync(answer, text, chapterId, number, ledger.codes, names)
+                val parsed = WritePrompts.parseSync(answer, text, chapterId, number, ledger.codes, names, holdings)
                 found += parsed.items.map { it.copy(volume = volume) }
                 dropped += parsed.dropped
                 if (withSummary) summaryText = parsed.summary
@@ -3507,8 +3943,10 @@ class WritingAi(
         val (docs, entries) = withContext(Dispatchers.IO) { store.pack(workId).map { it to store.packText(workId, it.id) } to store.ledger(workId) }
         // 查重要和账本几千条比：不放在主线程上。
         val planned = withContext(Dispatchers.Default) { PackSync.plan(merged, docs, entries) }
+        // 改过稿再整理：这一章以前记进账本、原句现在找不到了的，列出来让作者决定撤不撤（默认不勾）。
+        val retracts = withContext(Dispatchers.Default) { PackSync.retractions(text, chapterId, number, entries, volume) }
         return base.copy(
-            items = planned, dropped = dropped, known = merged.size - planned.size, parts = parts.size, noTools = noTools, summary = summaryText,
+            items = planned + retracts, dropped = dropped, known = merged.size - planned.size, parts = parts.size, noTools = noTools, summary = summaryText,
             error = failed?.let { (i, e) -> "第 $i 段（共 ${parts.size} 段）没整理成：${e.message ?: "请求失败"}；这一章先不记为已整理" },
         )
     }
@@ -3516,7 +3954,7 @@ class WritingAi(
     /** 现在不能整理的原因（没设 AI、用的是本机模型）；能整理时为空。 */
     val syncBlocked: String?
         get() = when {
-            !ready -> "先在“我的 → AI 助手”里开启并填好服务商和密钥"
+            !ready -> "先在“我的 → AI 服务”里开启并填好服务商和密钥"
             !canUsePack -> "本机模型上下文太小、不能查设定包，整理进设定包要用联网的 AI 服务商"
             else -> null
         }
@@ -3551,7 +3989,9 @@ class WritingAi(
             } catch (e: Exception) {
                 ChapterSyncResult(chapterId, title, 0, ChapterSyncs.hash(body), error = e.message ?: "请求失败", sourceDigest = ChapterSyncs.digest(body))
             }
-            _sync.update { s -> s?.takeIf { it.workId == workId }?.with(result)?.let { it.copy(running = null, done = it.results.size, total = it.results.size) } ?: s }
+            val declined = declinedOf(workId, result)
+            _sync.update { s -> s?.takeIf { it.workId == workId }?.with(result, declined)?.let { it.copy(running = null, done = it.results.size, total = it.results.size) } ?: s }
+            keepPending(PENDING_SYNC, _sync.value)
         }
     }
 
@@ -3586,7 +4026,9 @@ class WritingAi(
                         failed++
                         ChapterSyncResult(c.id, c.title, 0, ChapterSyncs.hash(text), error = e.message ?: "请求失败", sourceDigest = ChapterSyncs.digest(text))
                     }
-                    _sync.update { it?.with(result) }
+                    val declined = declinedOf(workId, result)
+                    _sync.update { it?.with(result, declined) }
+                    keepPending(PENDING_SYNC, _sync.value)
                     if (failed >= 3) throw IllegalStateException(result.error)
                 }
                 val s = _sync.value
@@ -3607,31 +4049,40 @@ class WritingAi(
         _sync.update { s -> s?.copy(running = null) }
     }
 
-    /** 不要这次的结果了。 */
+    /** 不要这次的结果了：暂存的也去掉（上次没要的照旧记着）。 */
     fun clearSync() {
         syncJob?.cancel()
+        val dropped = _sync.value
         _sync.value = null
+        pendingJobs.remove(PENDING_SYNC)?.cancel()
+        if (dropped != null && dropped.results.isNotEmpty()) scope.launch(pendingDisk) {
+            runCatching { store.forgetSyncPending(dropped.workId, dropped.results.map { it.chapterId }) }
+        }
     }
 
     /** 勾上、取消一条。 */
     fun toggleSync(key: String, on: Boolean) {
         if (on && _sync.value?.results?.any { result -> result.error != null && result.items.any { it.key == key } } == true) return
         _sync.update { s -> s?.copy(picked = if (on) s.picked + key else s.picked - key) }
+        keepPending(PENDING_SYNC, _sync.value?.takeIf { it.running == null })
     }
 
     /** 改一条要写进去的文字。 */
     fun editSync(key: String, text: String) {
         _sync.update { s -> s?.copy(edits = s.edits + (key to text)) }
+        keepPending(PENDING_SYNC, _sync.value?.takeIf { it.running == null })
     }
 
     /** 改一条人物状态是哪一方面。 */
     fun editSyncAspect(key: String, aspect: String) {
         _sync.update { s -> s?.copy(aspects = s.aspects + (key to aspect)) }
+        keepPending(PENDING_SYNC, _sync.value?.takeIf { it.running == null })
     }
 
     /** 改一条新伏笔计划第几章收（空着是没定）。 */
     fun editSyncPayoff(key: String, payoff: Int?) {
         _sync.update { s -> s?.copy(payoffs = s.payoffs + (key to payoff)) }
+        keepPending(PENDING_SYNC, _sync.value?.takeIf { it.running == null })
     }
 
     /**
@@ -3679,11 +4130,40 @@ class WritingAi(
         val marks = currentResults.associate { it.chapterId to SyncMark(it.hash, now) }
         val staleCount = successful.size - currentResults.size
         updateAssist(workId) { it.copy(synced = it.synced + marks) }
+        // 写进去了：暂存的这几章去掉；记为已整理的各章记下这次没要的条目（正文没改又整理一次时默认不勾）。存不下不拦写入。
+        settlePending()
+        val declined = currentResults.associate { r ->
+            r.chapterId to SyncDeclined(r.hash, r.items.filter { it.writable && it.key !in session.picked }.map { it.key }.toSet())
+        }
+        withContext(pendingDisk) { runCatching { store.forgetSyncPending(workId, session.results.map { it.chapterId }, declined) } }
         val summary = if (counts.isEmpty()) "没有写进设定包，${marks.size} 章记为已整理"
             else "写进了 ${counts.values.sum()} 条：" + counts.entries.joinToString("、") { (k, n) ->
                 if (k == PackSync.LEDGER) "$k $n 条" else "《$k》$n 条"
             }
         return summary + if (staleCount > 0) "；$staleCount 章正文已变化，未记为已整理" else ""
+    }
+
+    /**
+     * 撤回这一章的整理（规划树章菜单）：按整理记录把这一章记进账本的倒回去，这一章不再算已整理（[WorkStore.revertChapterSync]）。
+     * 账本之后又改过就整批不撤，提示从历史版本核对。成了调 [then]。
+     */
+    fun revertChapterSync(workId: String, chapterId: String, then: () -> Unit = {}) {
+        scope.launch {
+            try {
+                val assist = withContext(Dispatchers.IO) {
+                    store.revertChapterSync(workId, chapterId)
+                    store.assist(workId)
+                }
+                _assists.update { it + (workId to assist) }
+                ledgerChanged(workId)
+                then()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message("撤回失败：${e.message ?: "写入出错"}")
+                ledgerChanged(workId)
+            }
+        }
     }
 
     // ---------- 交接卡 ----------
@@ -3801,7 +4281,7 @@ class WritingAi(
 
     /** 收尾里能不能写摘要、审稿（要 AI）：不能时是原因，能时为空。整理入账另看 [syncBlocked]。 */
     val finishAiBlocked: String?
-        get() = if (!ready) "没设置 AI：先在“我的 → AI 助手”里填好服务商和密钥" else null
+        get() = if (!ready) "没设置 AI：先在“我的 → AI 服务”里填好服务商和密钥" else null
 
     /** 这次实际能做的：AI 没配置（或本机模型不能整理）时去掉做不了的；这章没有 AI 原稿时不学。 */
     private fun usable(options: FinishOptions, learnable: Boolean) = options.copy(
@@ -3811,6 +4291,9 @@ class WritingAi(
         learn = options.learn && learnable,
         handoff = options.handoff && ready && !localModel,
     )
+
+    /** 整理前情（故事至今、卷摘要）跟着“写本章摘要”走：要联网的服务商，本机模型不做。 */
+    private fun digestOn(o: FinishOptions) = o.summary && ready && !localModel
 
     /** 这章有没有采纳进正文的 AI 原稿（读盘，在后台读）。 */
     private suspend fun hasOriginals(workId: String, chapterId: String): Boolean =
@@ -3859,7 +4342,8 @@ class WritingAi(
         val o = usable(run.options, run.learnable)
         fun state(on: Boolean) = if (on) StepState.WAITING else StepState.SKIPPED
         val next = FinishRun(run.workId, run.chapterId, o, FinishStage.RUNNING, state(o.review), state(o.sync), state(o.summary),
-            learnable = run.learnable, learn = state(o.learn), handoff = state(o.handoff))
+            learnable = run.learnable, learn = state(o.learn), handoff = state(o.handoff), digest = state(digestOn(o)),
+            digestNote = DIGEST_LATER.takeIf { digestOn(o) })
         _finish.value = next
         finishJob = scope.launch {
             if (o.review && !finishReview(next.workId, next.chapterId)) return@launch
@@ -3882,7 +4366,8 @@ class WritingAi(
             throw e
         }
         val review = _reviews.value[workId to chapterId]?.review
-        val open = review?.gates.orEmpty().sumOf { g -> g.issues.count { it.open } }
+        // 原句在正文里对不上的待核意见不拦着收尾，只在审稿页上列着（冲突来源找不到的照旧算）。
+        val open = review?.gates.orEmpty().sumOf { g -> g.issues.count { it.open && !it.pending } }
         // 某一道没审成（不是“没设置、没规范”那种跳过）：记下来给作者看，不拦着收尾。
         val failed = review?.gates.orEmpty().filter { g -> g.error?.let { "跳过" !in it } == true }
         updateFinish(workId, chapterId) {
@@ -3936,14 +4421,22 @@ class WritingAi(
                     summary = if (needSummary) StepState.RUNNING else it.summary, summaryError = if (needSummary) null else it.summaryError,
                 )
             }
-            val text = withContext(Dispatchers.IO) { store.text(workId, chapterId) }
             try {
-                val result = syncOne(workId, chapterId, text, summary = needSummary)
+                // 上次整理好、还没写进去的（进程被杀过）：正文没改过就接着用，不再花一次钱。
+                val (saved, savedDeclined) = withContext(pendingDisk) {
+                    runCatching { store.restorableSyncPending(workId, chapterId) }.getOrDefault(emptyList<PendingSync>() to emptySet())
+                }
+                val restored = saved.singleOrNull()?.takeIf { !needSummary || it.result.summary.isNotBlank() }
+                val text = if (restored == null) withContext(Dispatchers.IO) { store.text(workId, chapterId) } else ""
+                val result = restored?.result ?: syncOne(workId, chapterId, text, summary = needSummary)
                 summaryText = result.summary.takeIf { it.isNotBlank() }
+                val session = restored?.let { SyncSession.restored(workId, listOf(it), savedDeclined) }
+                    ?: SyncSession(workId, total = 1, done = 1).with(result, declinedOf(workId, result))
                 updateFinish(workId, chapterId) {
                     if (result.error != null) it.copy(sync = StepState.FAILED, syncError = result.error)
-                    else it.copy(sync = StepState.DONE, session = SyncSession(workId, total = 1, done = 1).with(result))
+                    else it.copy(sync = StepState.DONE, session = session)
                 }
+                if (result.error == null) keepPending(PENDING_FINISH, session)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -3970,14 +4463,38 @@ class WritingAi(
         if (o.learn && run.learn != StepState.DONE) finishLearn(workId, chapterId)
         // 整理交接卡：给下一章接着写。没成不拦收尾，原因写在确认页上。
         if (o.handoff && run.handoff != StepState.DONE) finishHandoff(workId, chapterId)
+        // 整理前情（故事至今、卷摘要）不在这里做：要等作者确认摘要、定稿以后，用写进细纲卡的那份摘要（见 [applyFinish]）。
         val now = _finish.value?.takeIf { it.workId == workId && it.chapterId == chapterId } ?: return
         if (now.sync == StepState.FAILED || now.summary == StepState.FAILED) {
             updateFinish(workId, chapterId) { it.copy(stage = FinishStage.AI_FAILED) }
             return
         }
         // 确认前读一次细纲卡：已经有摘要的，确认页上给“用新的 / 留旧的”，默认留旧的，不盖掉作者写的。
-        val old = if (o.summary) withContext(Dispatchers.IO) { runCatching { store.card(workId, chapterId).summary }.getOrDefault("") } else ""
-        updateFinish(workId, chapterId) { it.copy(stage = FinishStage.CONFIRM, oldSummary = old, keepOld = old.isNotBlank()) }
+        // 旧摘要标了过期（定稿后又改过，见 [com.xycs.lingyuereader.data.FinalCascade]）：默认用新的，作者还能选留旧的。
+        val card = if (o.summary) withContext(Dispatchers.IO) { runCatching { store.card(workId, chapterId) }.getOrNull() } else null
+        val old = card?.summary.orEmpty()
+        // 写完一卷：还开着的伏笔在确认页上逐条盘点（重试时留着上次选的）。读不出账本就不盘点，不拦收尾。
+        val review = now.volumeReview ?: withContext(Dispatchers.IO) { runCatching { volumeReviewFor(workId, chapterId) }.getOrNull() }
+        updateFinish(workId, chapterId) {
+            it.copy(stage = FinishStage.CONFIRM, oldSummary = old, keepOld = old.isNotBlank() && card?.summaryStale != true, volumeReview = review)
+        }
+    }
+
+    /** 收尾 [chapterId] 时这一卷写完了（[StoryDigests.volumeEnd]）：到这一章还开着的伏笔，没有就是空的。 */
+    private fun volumeReviewFor(workId: String, chapterId: String): VolumeForeshadowReview? {
+        val work = store.get(workId) ?: return null
+        val volume = StoryDigests.volumeEnd(work, chapterId) ?: return null
+        val number = store.chapterNo(work, chapterId) ?: return null
+        val volumeNo = work.volumeNumber(chapterId)
+        val rows = Foreshadows.volumeOpen(store.ledger(workId), number, volumeNo).ifEmpty { return null }
+        return VolumeForeshadowReview(volumeNo, volume.title, number, rows)
+    }
+
+    /** 确认页上本卷伏笔盘点里定一条（[to] 为空是不动）；写进去以后不能再改。 */
+    fun pickFinishForeshadow(id: String, to: PromiseState?) = _finish.update { r ->
+        val review = r?.volumeReview
+        if (r != null && review != null && r.stage == FinishStage.CONFIRM && FinishWrite.FORESHADOW !in r.wrote && review.rows.any { it.id == id })
+            r.copy(volumeReview = review.copy(picks = if (to == null) review.picks - id else review.picks + (id to to))) else r
     }
 
     /**
@@ -4041,6 +4558,57 @@ class WritingAi(
         }
     }
 
+    /**
+     * 收尾里的“整理前情”：按 [StoryDigests.plan] 看这一次要不要更新故事至今、要不要汇总本卷的卷摘要，要的话合成一次小请求。
+     * 只给章摘要和旧梗概（[WritePrompts.digest]），不带温度，能关思考的官方 V4 关掉思考，只要 JSON，用量记在“整理”类。
+     * 整理好就存下；作者改过的不盖掉（整理途中改了也不盖）。没成只记原因，不拦收尾，下次收尾时没并进去的章一起补上。
+     * 在定稿（连同改定稿后的级联核对）之后做，用细纲卡里最终的摘要：作者在确认页改过的、选了留旧的，都以写进去的为准；
+     * 停下收尾就什么都不写。只用定稿章的摘要（和项目包流程只认定稿的前情一个标准）。
+     */
+    private suspend fun finishDigest(workId: String, chapterId: String) {
+        updateFinish(workId, chapterId) { it.copy(digest = StepState.RUNNING, digestError = null, digestNote = null) }
+        try {
+            val (work, job) = withContext(Dispatchers.IO) {
+                val w = store.get(workId) ?: error("作品不在了")
+                val summaries = w.chapters.filter { it.status == ChapterStatus.FINAL }.associate { c -> c.id to store.card(workId, c.id).summary }
+                val summary = summaries[chapterId].orEmpty()
+                w to StoryDigests.plan(w, chapterId, summary, summaries, store.digests(workId), store.chapterNo(w, chapterId))
+            }
+            if (job.isEmpty) {
+                // 这次不用整理（章还少、旧章重收尾）就不占一行；作者改过的故事至今照实说一句留着了。
+                val note = digestSkipNote(workId)
+                updateFinish(workId, chapterId) { it.copy(digest = if (note == null) StepState.SKIPPED else StepState.DONE, digestNote = note) }
+                return
+            }
+            val answer = ask("整理前情", workId, WritePrompts.system(work.title, assistOf(workId)), WritePrompts.digest(job), whole = true, noThinking = true)
+            val (story, volume) = StoryDigests.parse(answer, job.story, job.volumeId != null)
+            // 故事至今写到哪一章：一般是收尾的这一章；过期重整时可能是原来写到的更后面那一章。
+            val throughId = job.throughId.ifEmpty { chapterId }
+            val number = withContext(Dispatchers.IO) { store.chapterNo(work, throughId) } ?: 0
+            val now = System.currentTimeMillis()
+            withContext(draftDisk) {
+                store.updateDigests(workId) { d ->
+                    var next = d
+                    if (story != null && d.story?.edited != true) next = next.copy(story = StoryDigest(story, throughId, number, at = now))
+                    val vid = job.volumeId
+                    if (volume != null && vid != null && d.volumes[vid]?.edited != true) next = next.copy(volumes = next.volumes + (vid to VolumeDigest(volume, job.volumeChapterIds, at = now)))
+                    next
+                }
+            }
+            val notes = listOfNotNull("故事至今更新到这一章".takeIf { story != null }, "《${job.volumeTitle}》的卷摘要汇总好了".takeIf { volume != null })
+            updateFinish(workId, chapterId) { it.copy(digest = StepState.DONE, digestNote = notes.joinToString("；") + "，写后面的章时当前情带上") }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            updateFinish(workId, chapterId) { it.copy(digest = StepState.FAILED, digestError = "前情没整理成：${finishError(e, "请求失败")}；下次收尾再补") }
+        }
+    }
+
+    /** 这次不用整理前情时：故事至今是作者改过的，说一句留着了；别的情况（章还少、旧章重收尾）不用说。 */
+    private suspend fun digestSkipNote(workId: String): String? = withContext(Dispatchers.IO) {
+        if (store.digests(workId).story?.edited == true) "故事至今你改过，留着你改的" else null
+    }
+
     /** 请 AI 归纳改法：不走写正文的路径，不带温度，能关思考的官方 V4 关掉思考（[quiet]）。回的不是约定的 JSON 就照实报错。 */
     private suspend fun learnByAi(workId: String, pairs: List<Pair<String, String>>, assist: WorkAssist): List<LearnCandidate> {
         val title = withContext(Dispatchers.IO) { store.get(workId)?.title.orEmpty() }
@@ -4092,9 +4660,12 @@ class WritingAi(
     fun keepOldSummary(keep: Boolean) = _finish.update { r -> r?.takeIf { it.stage == FinishStage.CONFIRM }?.copy(keepOld = keep) ?: r }
 
     /** 确认页上改整理结果（勾选、改文字、改方面、改计划收章），和整理页一样的几样；已经写进去了就不能再改。 */
-    private fun editFinishSync(transform: (SyncSession) -> SyncSession) = _finish.update { r ->
-        val s = r?.session
-        if (r != null && s != null && r.stage == FinishStage.CONFIRM && FinishWrite.SYNC !in r.wrote) r.copy(session = transform(s)) else r
+    private fun editFinishSync(transform: (SyncSession) -> SyncSession) {
+        _finish.update { r ->
+            val s = r?.session
+            if (r != null && s != null && r.stage == FinishStage.CONFIRM && FinishWrite.SYNC !in r.wrote) r.copy(session = transform(s)) else r
+        }
+        keepPending(PENDING_FINISH, _finish.value?.takeIf { it.stage == FinishStage.CONFIRM && FinishWrite.SYNC !in it.wrote }?.session)
     }
 
     fun toggleFinishSync(key: String, on: Boolean) = editFinishSync { s ->
@@ -4123,9 +4694,18 @@ class WritingAi(
                 if (step in run.wrote) continue
                 // 没勾“从这章的改稿里学”：这一步不算做过。
                 if (step == FinishWrite.LEARN && !run.options.learn) continue
+                // 不是卷末（没有本卷伏笔盘点）：这一步也不算做过。
+                if (step == FinishWrite.FORESHADOW && run.volumeReview == null) continue
                 try {
                     when (step) {
                         FinishWrite.SYNC -> run.session?.takeIf { run.options.sync }?.let { notes += commitSync(workId, it) }
+                        FinishWrite.FORESHADOW -> run.volumeReview?.takeIf { it.picks.isNotEmpty() }?.let { review ->
+                            val n = withContext(Dispatchers.IO) { store.applyVolumeReview(workId, review) }
+                            if (n > 0) {
+                                ledgerChanged(workId)
+                                notes += "本卷伏笔盘点记进账本 $n 条"
+                            }
+                        }
                         FinishWrite.SUMMARY -> if (run.options.summary && !run.keepOld && run.draft.isNotBlank()) {
                             val text = run.draft.trim()
                             withContext(Dispatchers.IO) {
@@ -4162,12 +4742,27 @@ class WritingAi(
                 }
                 updateFinish(workId, chapterId) { it.copy(wrote = it.wrote + step) }
             }
+            // 定稿以后整理前情：没成不拦收尾，原因记在收尾结果里。
+            if (digestOn(run.options) && run.digest != StepState.DONE) {
+                finishDigest(workId, chapterId)
+                _finish.value?.takeIf { it.workId == workId && it.chapterId == chapterId }?.let { r ->
+                    (r.digestError ?: r.digestNote)?.let { notes += it }
+                }
+            }
             updateFinish(workId, chapterId) { it.copy(stage = FinishStage.DONE) }
             then((listOf("这一章定稿了") + notes).joinToString("；"))
         }
     }
 
     companion object {
+        /** 暂存整理结果：连着勾、改几下，隔这么久只存最后那一次。 */
+        const val PENDING_DELAY_MS = 400L
+        private const val PENDING_SYNC = "sync"
+        private const val PENDING_FINISH = "finish"
+
+        /** 收尾进行中“整理前情”这一步的说明：前情要等确认、定稿以后用最终的摘要整理。 */
+        const val DIGEST_LATER = "确认、定稿以后用最终的摘要整理"
+
         /** 写作建议一次最多发几段。 */
         const val REALTIME_BATCH = 6
         /** 去 AI 腔一次最多发几段。 */
@@ -4175,6 +4770,12 @@ class WritingAi(
         /** 太短的段（一两个字、一句短对话）不查。 */
         const val MIN_PARAGRAPH = 8
         const val EXTRACT_CHARS = 15_000
+
+        /** 起草、改设定文档时同类文档最多带多少字（其余的常用设定按知识库上限另算）。 */
+        const val DOC_SAME_KIND_CHARS = 12_000
+        /** 起草、改设定文档时规划树和摘要最多多少字、每章摘要最多多少字。 */
+        const val DOC_PLAN_CHARS = 6_000
+        const val DOC_PLAN_LINE = 120
 
         /** 整理检查规则时最多带多少字的规范。 */
         const val RULE_SOURCE_CHARS = 30_000
@@ -4284,6 +4885,8 @@ data class DraftState(
     val beatsText: String? = null,
     /** 一键写本章正在做的写前准备（拟细纲、拆节拍）；只在写的时候有意义，见 [DraftPrep]。 */
     val prep: DraftPrep? = null,
+    /** 一键写本章停在“挑走向”上（[DraftPrep.CHOOSE]）时的 3 个走向；挑了、停了就清掉。 */
+    val directions: List<WritePrompts.PlanOption>? = null,
     /**
      * 一键写本章刚补过细纲卡（拟了细纲或拆了节拍）以后的本章任务：草稿页拿它刷新细纲卡和任务，不再自己另编一次；
      * 用过就清掉（[WritingAi.preparedSeen]）。
@@ -4294,6 +4897,16 @@ data class DraftState(
      * 没拦过为空。不存盘：重开以后再点一次就又有了。
      */
     val referenceIssue: DraftReferenceIssue? = null,
+    /**
+     * 本稿审读里作者标了“不改”的几条（[DraftFinding.key]）：改稿、换版本、重新审读都带着，同一句再被挑出来照旧算不改
+     * （[DraftAssessment.ignored] 是审读时带进去的那一份）。只在本机内存里，不存盘，和审读结果一样重开就没了。
+     */
+    val ignoredFindings: Set<String> = emptySet(),
+    /**
+     * 本稿审读的各条作者最后一次记下的取舍（[DraftFinding.key] → 真是交给修订、假是标了不改）：写法意见按类记数时拿它当上一次，
+     * 改主意按最后一次算、来回点不会越记越多。和 [ignoredFindings] 一样跟着这一稿、只在内存里。
+     */
+    val reviewDecisions: Map<String, Boolean> = emptyMap(),
 )
 
 /**
@@ -4304,7 +4917,9 @@ data class DraftState(
 data class HandoffView(val chapterId: String, val chapterTitle: String, val card: ChapterHandoff, val stale: Boolean = false, val outdated: Boolean = false)
 
 /** 一键写本章写之前多出来的几步（进度里显示）。 */
-enum class DraftPrep(val label: String) { PLAN("正在拟细纲……"), BEATS("正在拆节拍……"), HANDOFF("正在整理上一章的交接…") }
+enum class DraftPrep(val label: String) {
+    OPTIONS("正在想 3 个走向……"), CHOOSE("挑一个走向，再往下写"), PLAN("正在拟细纲……"), BEATS("正在拆节拍……"), HANDOFF("正在整理上一章的交接…"),
+}
 
 /** 发给 AI 的一次请求：做什么、系统提示、请求正文。 */
 data class SentRequest(
@@ -4353,6 +4968,7 @@ data class ChapterSyncResult(
 /**
  * 一次整理（一章，或批量的几章）：[running] 是正在整理的章名（整理完是 null）；
  * [picked] 是勾上的提议（按 [SyncItem.key]），[edits] 是作者改过的文字，[aspects] 是改过的人物状态方面，[payoffs] 是改过的新伏笔计划第几章收。
+ * [declined] 是上次整理这一章（正文没改过）时作者没要的：默认不勾，标“上次没要”。
  */
 data class SyncSession(
     val workId: String,
@@ -4365,8 +4981,15 @@ data class SyncSession(
     val edits: Map<String, String> = emptyMap(),
     val aspects: Map<String, String> = emptyMap(),
     val payoffs: Map<String, Int?> = emptyMap(),
+    val declined: Set<String> = emptySet(),
 ) {
     val items: List<SyncItem> get() = results.flatMap { it.items }
+
+    /** 存起来的样子（[PendingSync]）：没出错、有原文指纹的各章，连同这一章条目上的勾选和改动。 */
+    fun pending(at: Long): List<PendingSync> = results.filter { it.error == null && it.sourceDigest.matches(Regex("[0-9a-f]{64}")) }.map { r ->
+        val keys = r.items.map { it.key }.toSet()
+        PendingSync(r, picked.intersect(keys), edits.filterKeys { it in keys }, aspects.filterKeys { it in keys }, payoffs.filterKeys { it in keys }, at)
+    }
 
     /** 一条按作者改过的样子：文字、人物状态的方面、新伏笔计划第几章收。 */
     fun edited(item: SyncItem): SyncItem {
@@ -4400,14 +5023,27 @@ data class SyncSession(
      * 加上一章的结果（同一章再整理一次的换掉原来的）：默认勾上新设定和记进账本的，前面章已有的不勾；
      * 并进来的是更前面的章时，后面章因此变成重复的几条也取消勾选。
      */
-    fun with(r: ChapterSyncResult): SyncSession {
-        val next = copy(results = results.filterNot { it.chapterId == r.chapterId } + r)
+    fun with(r: ChapterSyncResult, declined: Set<String> = emptySet()): SyncSession {
+        val next = copy(results = results.filterNot { it.chapterId == r.chapterId } + r,
+            declined = this.declined.filterNot { it.startsWith(r.chapterId + "|") }.toSet() + declined)
         val repeats = next.repeats
         val writableKeys = next.results.filter { it.error == null }.flatMap { result -> result.items.map { it.key } }.toSet()
         // 后补了中间一章后，原先判重的状态也可能变成了真正的新变化，恢复默认勾选。
         val restored = this.repeats - repeats
-        val defaults = next.items.filter { it.key in writableKeys && it.defaultOn && it.key !in repeats && (it.key in restored || it.chapterId == r.chapterId) }.map { it.key }
+        val defaults = next.items.filter {
+            it.key in writableKeys && it.defaultOn && it.key !in repeats && it.key !in next.declined && (it.key in restored || it.chapterId == r.chapterId)
+        }.map { it.key }
         return next.copy(picked = picked.intersect(writableKeys) - (repeats - this.repeats) + defaults)
+    }
+
+    companion object {
+        /** 从暂存恢复（[WorkStore.restorableSyncPending]）：各章的结果连同当时的勾选和改动。 */
+        fun restored(workId: String, list: List<PendingSync>, declined: Set<String> = emptySet()): SyncSession = SyncSession(
+            workId, results = list.map { it.result }, done = list.size, total = list.size, batch = list.size > 1,
+            picked = list.flatMap { it.picked }.toSet(), edits = list.fold(emptyMap()) { m, p -> m + p.edits },
+            aspects = list.fold(emptyMap()) { m, p -> m + p.aspects }, payoffs = list.fold(emptyMap()) { m, p -> m + p.payoffs },
+            declined = declined,
+        )
     }
 }
 

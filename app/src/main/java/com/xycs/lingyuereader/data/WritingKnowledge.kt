@@ -138,25 +138,44 @@ object PackOutline {
 
 /**
  * AI 查设定包用的工具：读文档（或其中一节）、搜关键词、读某一章正文。都在本机读，不联网。
- * 一次请求查到的总字数有上限，到了就请 AI 用已有的资料作答。
+ * 一次请求查到的总字数有上限，到了就请 AI 用已有的资料作答；读正文、搜索各有次数上限（[maxReads]、[maxSearches]），
+ * 一模一样的查法再来一次不再查，只说刚查过。
  */
 class PackTools(
     private val docs: List<Pair<PackDoc, String>>,
     private val chapters: List<Pair<WorkChapter, () -> String>>,
     /** Original chapter numbers before FINAL-only filtering; null preserves the legacy ordinal lookup. */
     private val chapterNumbers: Map<String, Int>? = null,
+    /** 一次请求最多读几次正文（read_chapter）。 */
+    private val maxReads: Int = MAX_READS,
+    /** 一次请求最多搜几次（search）。 */
+    private val maxSearches: Int = MAX_SEARCHES,
+    /** 一次搜索最多给几条：设定包的段落、正文的窗口各至多这么多。 */
+    private val maxHits: Int = MAX_HITS,
 ) {
     private var used = 0
+    private var reads = 0
+    private var searches = 0
+    private val asked = mutableSetOf<String>()
 
     /** AI 查了什么（给作者看）。 */
     val lookups = mutableListOf<String>()
 
+    /** 已写各章切好的窗口（搜正文用）：一次请求里搜几次只建一次，同样的正文跨请求也只切一次（[ChapterArchive.build]）。 */
+    private val archive by lazy {
+        ChapterArchive.build(chapters.mapIndexed { i, (c, text) ->
+            Triple(c, chapterNumbers?.get(c.id) ?: ChapterRefs.number(c.title) ?: (i + 1), text())
+        })
+    }
+
     fun run(call: AiToolCall): String {
         val a = call.arguments
+        // 一模一样的查法（同一个工具、同样的参数）：结果已经在上文里了，不再查、不算次数。
+        if (!asked.add(call.name + "\u0000" + a.toString())) return REPEATED
         val out = when (call.name) {
             READ_DOC -> readDoc(a.optString("title"), a.optString("section"), a.optInt("offset", 0))
-            SEARCH -> search(a.optString("query"))
-            READ_CHAPTER -> readChapter(a.optString("chapter"), a.optInt("offset", 0))
+            SEARCH -> if (++searches > maxSearches) LIMITED else search(a.optString("query"))
+            READ_CHAPTER -> if (++reads > maxReads) LIMITED else readChapter(a.optString("chapter"), a.optInt("offset", 0))
             else -> "没有这个工具：${call.name}"
         }
         if (used >= TOTAL) return "这次能查的已经到上限了，请根据已经查到的资料作答。"
@@ -210,18 +229,15 @@ class PackTools(
                     snippet(p, words) + " [来源 $sourceRef]", n * 10 - p.length / 2_000)
             }
         }
-        chapters.forEach { (c, text) ->
-            val chapterText = text()
-            val sourceRef = ReviewEvidence.ref("C", c.id, chapterText)
-            paragraphs(chapterText).forEach { (_, p) ->
-                val n = words.count { it in p }
-                if (n > 0) hits += Hit("正文 ${c.title}", snippet(p, words) + " [来源 $sourceRef]",
-                    n * 10 - p.length / 2_000)
-            }
-        }
-        val top = hits.sortedByDescending { it.score }.take(MAX_HITS)
-        if (top.isEmpty()) return "没搜到“${words.joinToString(" ")}”。"
-        return top.joinToString("\n\n") { "${it.where}：${it.text}" }
+        val top = hits.sortedByDescending { it.score }.take(maxHits)
+        // 正文按窗口用 BM25 打分（少见的词算得多，常见的人名不占便宜），取最相关的几段，标明第几章和来源编号。
+        val windows = if (chapters.isEmpty()) emptyList() else archive.search(words.joinToString(" "), maxHits)
+        if (top.isEmpty() && windows.isEmpty()) return "没搜到“${words.joinToString(" ")}”。"
+        return (top.map { "${it.where}：${it.text}" } + windows.map { w ->
+            val head = if (w.start > 0) "…" else ""
+            val tail = if (w.start + w.text.length < w.chapterLength) "…" else ""
+            "正文 ${w.label}：$head${w.text.trim()}$tail [来源 ${w.ref}]"
+        }).joinToString("\n\n")
     }
 
     /** 按段落、列表项、表格行切开：（起始行号，内容）。 */
@@ -284,7 +300,16 @@ class PackTools(
         /** 一次请求最多查到多少字。 */
         const val TOTAL = 60_000
 
-        private const val MAX_HITS = 12
+        /** 一次请求最多读几次正文、搜几次，一次搜索最多给几条（见 [PackTools] 的构造参数）。 */
+        const val MAX_READS = 3
+        const val MAX_SEARCHES = 5
+        const val MAX_HITS = 8
+
+        /** 同一个查法又来一次。 */
+        const val REPEATED = "刚查过，结果见上文。"
+
+        /** 这一类查阅次数用完了。 */
+        const val LIMITED = "这一类查阅次数到上限了，请用已查到的资料作答。"
         private const val SNIPPET = 300
 
         private fun schema(vararg props: Triple<String, String, String>, required: List<String>) = JSONObject()
@@ -402,10 +427,11 @@ fun WorkStore.packTools(workId: String, upTo: String? = null, phase: WritingPhas
  * 写某一章时随请求带的（每次不一样的部分，放在设定包后面）：这一章是第几章、细纲里写这一章的原文、出场人物、
  * 前情、故事账本到这一章为止的快照、伏笔、到这一章还不该知道的事、只有作者知道的，以及已写的章目录（用 read_chapter 读）。
  * [upTo] 为真时章目录只列到这一章为止（和只能读到这一章的查阅工具一致，防剧透）。
+ * [refs] 为真时账本每条带来源编号，并附上这一章写到的人和物最早写定的样子（[FactRecall]；事实关核对用，写正文从不带）。
  * [noAhead] 为真时本章资料也不带后文（拟细纲用）：后面章节的细纲、全书结局、“只有作者知道的”、察觉表里后面才发生的都不给，
  * 只剩本章和以前的，加上设定包里写这一章的原文（见 [brief] 的 `prose`）。
  */
-fun WorkStore.chapterHints(workId: String, chapterId: String, text: String, upTo: Boolean = false, noAhead: Boolean = false): String {
+fun WorkStore.chapterHints(workId: String, chapterId: String, text: String, upTo: Boolean = false, noAhead: Boolean = false, refs: Boolean = false): String {
     val work = get(workId) ?: return ""
     val b = brief(workId, chapterId, text, limit = 4_000, prose = noAhead)
     val entries = outlineEntries(workId)
@@ -427,16 +453,19 @@ fun WorkStore.chapterHints(workId: String, chapterId: String, text: String, upTo
         val past = b.items.filter { it.group == "前情" }
         if (past.isNotEmpty()) {
             out.append("\n【前情】\n")
-            past.sortedBy { ChapterRefs.number(it.title) ?: 0 }.forEach { out.append("- ").append(it.title).append("：").append(it.text).append('\n') }
+            past.sortedBy { ChapterBriefs.pastOrder(it) }.forEach { out.append("- ").append(it.title).append("：").append(it.text).append('\n') }
         }
         // 账本是最新进展：放在前情之后、伏笔和察觉之前。
-        b.ledgerText?.let { out.append('\n').append(it).append('\n') }
+        // [refs]：事实关用，账本每条带来源编号（见 [LedgerSnapshot.render]）。
+        b.ledgerText(prose = false, refs = refs)?.let { out.append('\n').append(it).append('\n') }
         if (b.due.isNotEmpty()) out.append("\n【计划在这一章回收的伏笔】\n").append(b.due.joinToString("\n") { "- " + it.what + ChapterBrief.foreshadowWhen(it) }).append('\n')
         val waiting = b.open - b.due.toSet()
         if (waiting.isNotEmpty()) out.append("\n【已经埋下、还没回收的伏笔（别忘了，也别提前揭开）】\n").append(waiting.joinToString("\n") { "- " + it.what + ChapterBrief.foreshadowWhen(it) }).append('\n')
         if (b.notYet.isNotEmpty()) out.append("\n【按察觉表，到这一章为止还没发生、人物还不知道的事（不要让人物提前知道或说破）】\n").append(b.notYet.joinToString("\n") { "- $it" }).append('\n')
         if (b.hidden.isNotEmpty()) out.append("\n【只有作者知道的（结局、后文走向、对手底牌）：只用来把握方向，不能写进正文】\n").append(b.hidden.joinToString("\n") { "- $it" }).append('\n')
     }
+    // 事实关（[refs]）：这一章写到的人和物在前文里最早写定的样子，带来源编号（[FactRecall]）。
+    if (refs) factRecall(workId, chapterId, text, confirmedOnly = false)?.let { out.append('\n').append(it).append('\n') }
     out.append("\n【已写的章（用 read_chapter 读全文）】\n")
     val listed = if (upTo) work.chapters.indexOfFirst { it.id == chapterId }.let { i -> if (i >= 0) work.chapters.take(i + 1) else work.chapters } else work.chapters
     out.append(listed.joinToString("；") { c -> c.title + "（" + c.words + " 字" + (if (c.id == chapterId) "，就是这一章" else "") + "）" }.take(4_000)).append('\n')

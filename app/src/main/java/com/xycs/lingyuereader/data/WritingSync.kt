@@ -15,7 +15,11 @@ data class SyncMark(val hash: Int, val at: Long)
 
 /** 整理结果的几组：前两组写进设定包，后面几组记进故事账本。 */
 enum class SyncGroup(val label: String) {
-    NEW("新设定"), CONFLICT("冲突"), STATE("人物状态"), EVENT("发生的事"), AWARENESS("察觉"), PROMISE("伏笔"), TIME("时间");
+    NEW("新设定"), CONFLICT("冲突"), STATE("人物状态"), EVENT("发生的事"), AWARENESS("察觉"), PROMISE("伏笔"), TIME("时间"),
+    /** 数值与持有：只在作品打开了这一类（[WorkAssist.holdings]）时才有。 */
+    HOLD("数值与持有"),
+    /** 这一章以前整理进账本、改稿后原句在正文里找不到了的（[SyncItem.retracts]）：勾上从账本撤掉。 */
+    RETRACT("原来记的，正文里找不到了");
 
     /** 记进故事账本的组（冲突里也可能有改账本的，看 [SyncItem.place]）。 */
     val ledger: Boolean get() = this != NEW && this != CONFLICT
@@ -70,17 +74,25 @@ data class SyncItem(
     val maybeSame: LedgerEntry? = null,
     /** 揭晓：正文里这个人知道了账本里只有作者知道的那一条（[LedgerEntry.secret]）。 */
     val reveals: LedgerEntry? = null,
+    /** 推进伏笔：推进的是账本里的哪一条（AI 引用了它的编号、附了原句）。 */
+    val advances: LedgerEntry? = null,
+    /** 数值与持有：这一条的期初和账本里同一人同一项最新记的期末（这一条）对不上。照常列出，默认不勾。 */
+    val holdMismatch: LedgerEntry? = null,
+    /** 撤掉账本里这一条（[SyncGroup.RETRACT]）：这一章以前整理进去的，改稿后原句找不到了。默认不勾。 */
+    val retracts: LedgerEntry? = null,
+    /** 误会解开：账本里这一条误会（[KnowStance.MISTAKEN]），这一章这个人弄清了真相，记到这一章止。 */
+    val corrects: LedgerEntry? = null,
 ) {
     /** 能写进去的（“正文写错了”的冲突只提示）。 */
     val writable: Boolean
         get() = when (place) {
             SyncPlace.NONE -> false
-            SyncPlace.LEDGER -> closes != null || (entry != null && text.isNotBlank())
+            SyncPlace.LEDGER -> closes != null || advances != null || retracts != null || corrects != null || (entry != null && text.isNotBlank())
             else -> text.isNotBlank()
         }
 
-    /** 默认勾不勾：新设定和记进账本的勾上，冲突、可能和账本里某条重复的要作者自己看过再勾。 */
-    val defaultOn: Boolean get() = writable && group != SyncGroup.CONFLICT && maybeSame == null
+    /** 默认勾不勾：新设定和记进账本的勾上，冲突、可能和账本里某条重复的、要从账本撤掉的要作者自己看过再勾。 */
+    val defaultOn: Boolean get() = writable && group != SyncGroup.CONFLICT && maybeSame == null && holdMismatch == null && retracts == null
 
     /** 认这一条（勾选、改过的文字按它记）。 */
     val key: String get() = "$chapterId|${group.name}|$title|$quote"
@@ -91,7 +103,12 @@ data class SyncItem(
     val where: String
         get() = when (place) {
             SyncPlace.NONE -> if (fixText) "正文写错了，只提示，不改设定包" else "不写进设定包"
-            SyncPlace.LEDGER -> "记进故事账本"
+            SyncPlace.LEDGER -> when {
+                retracts == null -> "记进故事账本"
+                LedgerCommits.uncorrects(retracts, chapterId) -> "在账本里改回还没解开"
+                LedgerCommits.reopens(retracts, chapter) -> "在账本里改回还开着"
+                else -> "从故事账本撤掉"
+            }
             else -> (if (docId == null) "新建《${docTitle}》" else "写进《${docTitle}》") + " · " + when (place) {
                 SyncPlace.ROW -> "表格追加一行"
                 SyncPlace.SECTION -> "追加到“$anchor”"
@@ -139,13 +156,19 @@ object ChapterSyncs {
      * 出场人物 [present] 此刻的状态、他们已经知道的事。不给这一章和后面的（防剧透），也不给只有作者知道的。
      * 最多 [limit] 字，放不下的省略并注明；伏笔放最前面。账本里没有可给的返回空的。
      */
-    fun ledgerView(entries: List<LedgerEntry>, chapter: Int, volume: Int? = null, present: Collection<String> = emptyList(), limit: Int = LEDGER_CHARS): SyncLedger {
+    fun ledgerView(entries: List<LedgerEntry>, chapter: Int, volume: Int? = null, present: Collection<String> = emptyList(), limit: Int = LEDGER_CHARS,
+                   holdings: Boolean = false): SyncLedger {
         val names = present.filter { it.isNotBlank() }.toSet()
         val snap = StoryLedger.snapshot(entries, chapter - 1, volume, names)
         // 没有出场人物时 snapshot 不按人物筛：这里人物状态、知情都不给。
         val states = if (names.isEmpty()) emptyList() else snap.states.filter { it.subject in names }
-        val known = if (names.isEmpty()) emptyList() else snap.known
-        if (snap.open.isEmpty() && states.isEmpty() && known.isEmpty()) return SyncLedger("", emptyMap())
+        val knownAll = if (names.isEmpty()) emptyList() else snap.known
+        // 误会着的单独列、带编号：这一章弄清了真相的，AI 用编号指认（beliefs_corrected）。
+        val mistaken = knownAll.filter { it.knowStance == KnowStance.MISTAKEN }
+        val known = knownAll - mistaken.toSet()
+        // 数值与持有：开着这一类时给出场人物的当前值，AI 写期初照它写。
+        val holds = if (!holdings || names.isEmpty()) emptyList() else snap.holds
+        if (snap.open.isEmpty() && states.isEmpty() && known.isEmpty() && mistaken.isEmpty() && holds.isEmpty()) return SyncLedger("", emptyMap())
         val out = StringBuilder("【故事账本：到上一章（第 ${chapter - 1} 章）为止】\n")
         val codes = LinkedHashMap<String, LedgerEntry>()
         var skipped = 0
@@ -171,10 +194,19 @@ object ChapterSyncs {
             }
         }
         // 伏笔列出了才给编号：编号连着，没列出的没有编号。
-        section("开着的伏笔（收伏笔时用这里的编号指认）：", snap.open, listed = { codes["P${codes.size + 1}"] = it }) { e -> "P${codes.size + 1}：${e.text}${at(e)}" }
+        section("开着的伏笔（推进、收伏笔时用这里的编号指认）：", snap.open, listed = { codes["P${codes.size + 1}"] = it }) { e ->
+            "P${codes.size + 1}：${e.text}${at(e)}" + (e.lastAdvanced?.takeIf { it < chapter }?.let { "（最近推进：第 $it 章）" }.orEmpty())
+        }
         section("这一章出场人物此刻的状态：", states) { e -> e.subject + (if (e.aspect.isNotBlank()) "·" + e.aspect else "") + "：" + e.text + at(e) }
+        section("出场人物现在的数值与持有（期初照这里写）：", holds) { e -> Holdings.line(e) }
         section("已有的知情：", known) { e ->
-            (if (e.subject.isNotBlank()) e.subject + "：" else "") + e.text + at(e) + (if (e.via.isNotBlank()) "，消息来自" + e.via else "")
+            (if (e.subject.isNotBlank()) e.subject + "：" else "") + e.knowStance.takeIf { it != KnowStance.KNOWS }?.let { "（${it.label}）" }.orEmpty() +
+                e.knowText + at(e) + (if (e.via.isNotBlank()) "，消息来自" + e.via else "")
+        }
+        // 误会列出了才给编号（B1、B2……），和伏笔的编号分开。
+        var beliefs = 0
+        section("人物现在误会着的（这一章弄清了真相的，用这里的编号写进 beliefs_corrected）：", mistaken, listed = { codes["B${++beliefs}"] = it }) { e ->
+            "B${beliefs + 1}：" + e.subject.ifBlank { "有人" } + "以为" + e.knowText.trimEnd('。') + "（其实不是）" + at(e)
         }
         if (skipped > 0) out.append("（账本太长，还有 $skipped 条没列出；没列出的伏笔不要收）\n")
         return SyncLedger(out.toString().trim(), codes)
@@ -199,7 +231,7 @@ fun WorkStore.syncLedger(workId: String, chapterId: String, number: Int, text: S
     val docs = pack(workId).filter { it.kind == PackKind.CHARACTER }.map { it.title to packText(workId, it.id) }
     val people = ChapterBriefs.characters(docs).filter { c -> c.names.any { it.length >= 2 && it in text } }.flatMap { it.names }
     val present = (people + entries.map { it.subject }.filter { it.length >= 2 && it in text }).toSet()
-    return ChapterSyncs.ledgerView(entries, number, work.volumeNumber(chapterId), present)
+    return ChapterSyncs.ledgerView(entries, number, work.volumeNumber(chapterId), present, holdings = assist(workId).holdings)
 }
 
 /** 这部作品里的人名：人物档案里的人（连同别名）、账本里记过的人。整理时核对原句“不能只是人名”用。 */
@@ -312,11 +344,19 @@ object PackSync {
                 val n = clean(a.name)
                 n.isNotEmpty() && n == clean(b.name) && (a.kind == PackKind.CHARACTER) == (b.kind == PackKind.CHARACTER) && !supplement(a) && !supplement(b)
             }
-            SyncGroup.AWARENESS -> whoOf(a).let { it.isNotEmpty() && it == whoOf(b) } && similar(a.field("知道什么"), b.field("知道什么"))
+            SyncGroup.AWARENESS -> if (a.corrects != null || b.corrects != null) a.corrects?.id == b.corrects?.id
+                else whoOf(a).let { it.isNotEmpty() && it == whoOf(b) } && similar(a.field("知道什么"), b.field("知道什么")) &&
+                    a.entry?.knowStance == b.entry?.knowStance
             SyncGroup.STATE -> stateWho(a).let { it.isNotEmpty() && it == stateWho(b) } && a.entry?.aspect.orEmpty() == b.entry?.aspect.orEmpty() && sameState(a.text, b.text)
             SyncGroup.EVENT -> similar(a.text, b.text)
-            SyncGroup.PROMISE -> if (a.closes != null || b.closes != null) a.closes?.id == b.closes?.id else similar(a.text, b.text)
+            SyncGroup.PROMISE -> when {
+                a.closes != null || b.closes != null -> a.closes?.id == b.closes?.id
+                a.advances != null || b.advances != null -> a.advances?.id == b.advances?.id && a.chapterId == b.chapterId
+                else -> similar(a.text, b.text)
+            }
+            SyncGroup.HOLD -> a.entry?.let { x -> b.entry?.let { y -> x.subject == y.subject && x.aspect == y.aspect && a.chapterId == b.chapterId } } == true
             SyncGroup.TIME -> a.chapterId == b.chapterId
+            SyncGroup.RETRACT -> a.retracts?.id == b.retracts?.id
             SyncGroup.CONFLICT -> false
         }
     }
@@ -342,6 +382,7 @@ object PackSync {
 
     /**
      * 同一章分段整理时几段提的同一个人、同一件事并成一条：留前面那条；人物的称呼、身份、关系空着的用后面的补上，本章经历接在后面。
+     * 数值与持有例外：期初用前一段的、期末用后一段的，变化接起来，记的是这一章从头到尾的账。
      */
     fun merge(items: List<SyncItem>): List<SyncItem> {
         val out = mutableListOf<SyncItem>()
@@ -352,6 +393,10 @@ object PackSync {
                 return@forEach
             }
             val first = out[i]
+            if (first.group == SyncGroup.HOLD) {
+                out[i] = holdMerged(first, item)
+                return@forEach
+            }
             if (first.kind != PackKind.CHARACTER || first.group != SyncGroup.NEW) return@forEach
             val names = (first.fields.map { it.first } + item.fields.map { it.first }).distinct()
             out[i] = first.copy(fields = names.map { k ->
@@ -366,6 +411,16 @@ object PackSync {
             })
         }
         return out
+    }
+
+    /** 同一章前后两段记的同一人同一项：期初取前一段，期末（和依据）取后一段，变化按先后接起来。 */
+    private fun holdMerged(first: SyncItem, later: SyncItem): SyncItem {
+        val a = first.entry ?: return later
+        val b = later.entry ?: return first
+        val before = a.before.ifBlank { b.before }
+        val delta = listOf(a.delta, b.delta).map { it.trim() }.filter { it.isNotEmpty() }.joinToString("；")
+        val title = "${b.subject}·${b.aspect}：" + listOf(before, delta, b.text).filter { it.isNotEmpty() }.joinToString(" → ")
+        return later.copy(title = title, entry = b.copy(before = before, delta = delta))
     }
 
     /** 比较用的写法：去掉开头的“知道了”这类字、标点和空白。 */
@@ -421,7 +476,8 @@ object PackSync {
      */
     internal class LedgerIndex(val ledger: List<LedgerEntry>, names: Collection<String> = emptyList()) {
         private val keyNames = names.filter { it.length >= 2 }.distinct()
-        private val norms: Array<String> = Array(ledger.size) { norm(ledger[it].text) }
+        // 知情按去掉旧账本“（误会）”“（隐瞒）”前缀的内容比（[LedgerEntry.knowText]）：旧版写的误会和现在记了 stance 的认成同一条。
+        private val norms: Array<String> = Array(ledger.size) { norm(ledger[it].knowText) }
         private val exact: Map<String, List<Int>> by lazy { ledger.indices.filter { norms[it].isNotEmpty() }.groupBy { norms[it] } }
         private val groups: Map<List<Any>, List<Int>> by lazy { ledger.indices.filter { norms[it].isNotEmpty() }.groupBy { signature(norms[it]) } }
 
@@ -474,11 +530,15 @@ object PackSync {
         return items.mapNotNull { item ->
             when (item.group) {
                 SyncGroup.NEW -> planNew(item, docs, people, characterText, allText)
-                SyncGroup.AWARENESS -> planAwareness(item, docs, index)
+                SyncGroup.AWARENESS -> if (item.corrects != null) item.takeIf { !inLedger(it, index) }?.copy(place = SyncPlace.LEDGER)
+                    else planAwareness(item, docs, index)
                 SyncGroup.CONFLICT -> planConflict(item, docs)
                 SyncGroup.STATE, SyncGroup.EVENT, SyncGroup.PROMISE, SyncGroup.TIME ->
-                    item.takeIf { (it.entry != null || it.closes != null) && !inLedger(it, index) }
+                    item.takeIf { (it.entry != null || it.closes != null || it.advances != null) && !inLedger(it, index) }
                         ?.let { it.copy(place = SyncPlace.LEDGER, maybeSame = alike(it, index)) }
+                SyncGroup.HOLD -> item.takeIf { it.entry != null && !inLedger(it, index) }
+                    ?.let { it.copy(place = SyncPlace.LEDGER, holdMismatch = holdMismatch(it, ledger)) }
+                SyncGroup.RETRACT -> item.takeIf { it.retracts != null && !inLedger(it, index) }?.copy(place = SyncPlace.LEDGER)
             }
         }.distinctBy { it.key }
     }
@@ -574,13 +634,14 @@ object PackSync {
             via = item.field("消息从哪来"), quote = item.quote, chapterId = item.chapterId, origin = LedgerOrigin.SYNC,
         )
         val planned = item.copy(place = SyncPlace.LEDGER, text = what, entry = entry, docId = null, docTitle = LEDGER)
+        val stance = entry.knowStance
         val later = index.firstSimilar(what) {
-            it.kind == LedgerKind.KNOW && !it.secret && sameWho(it.subject, who) && !it.reached(item.chapter, item.volume)
+            it.kind == LedgerKind.KNOW && !it.secret && sameWho(it.subject, who) && !it.reached(item.chapter, item.volume) && it.knowStance == stance
         }
         if (later == null) {
             if (inLedger(planned, index)) return null
-            // 账本里记着这件事只有作者知道（导入时察觉表“真相”那一格）：这一章他知道了。
-            val secret = index.firstSimilar(what) {
+            // 账本里记着这件事只有作者知道（导入时察觉表“真相”那一格）：这一章他知道了。误会了不算知道。
+            val secret = if (stance == KnowStance.MISTAKEN) null else index.firstSimilar(what) {
                 it.kind == LedgerKind.KNOW && it.secret && (it.subject.isBlank() || sameWho(it.subject, who)) && it.validAt(item.chapter, item.volume)
             }
             if (secret != null) return planned.copy(title = "${who}从第${entry.from ?: item.chapter}章起知道了（这条原本只有作者知道）", reveals = secret)
@@ -614,9 +675,21 @@ object PackSync {
     private fun inLedger(item: SyncItem, index: LedgerIndex): Boolean {
         val ledger = index.ledger
         item.closes?.let { c -> return ledger.firstOrNull { it.id == c.id }?.done ?: true }
+        // 撤掉：账本里已经没有那一条，或者它整理以后又被改过（已经撤了、作者自己改过）：不再动它。
+        item.retracts?.let { r -> return ledger.firstOrNull { it.id == r.id } != r }
+        // 误会解开：账本里没有那一条了，或者已经记到这一章或更早止。
+        item.corrects?.let { m ->
+            val now = ledger.firstOrNull { it.id == m.id } ?: return true
+            return now.until != null && now.until <= item.chapter
+        }
+        // 推进：那一条已经记到这一章或更后面推进过了、已经收了，或者账本里没有那一条了。
+        item.advances?.let { a ->
+            val now = ledger.firstOrNull { it.id == a.id } ?: return true
+            return now.done || (now.lastAdvanced ?: Int.MIN_VALUE) >= item.chapter
+        }
         val e = item.entry ?: return true
         ledger.firstOrNull { it.id == e.id }?.let { return it.from == e.from && it.volume == e.volume }
-        val text = item.text.ifBlank { e.text }
+        val text = item.text.ifBlank { e.knowText }
         val n = item.chapter
         return when (e.kind) {
             LedgerKind.STATE -> {
@@ -625,10 +698,26 @@ object PackSync {
                 else same.filter { it.aspect == e.aspect }.maxWithOrNull(compareBy<LedgerEntry>({ it.from ?: -1 }, { it.updatedAt }))?.let { sameState(it.text, text) } == true
             }
             LedgerKind.EVENT -> index.anySame(text) { it.kind == LedgerKind.EVENT }
-            LedgerKind.KNOW -> index.anySame(text) { it.kind == LedgerKind.KNOW && !it.secret && sameWho(it.subject, e.subject) }
+            LedgerKind.KNOW -> index.anySame(text) { it.kind == LedgerKind.KNOW && !it.secret && sameWho(it.subject, e.subject) && it.knowStance == e.knowStance }
             LedgerKind.PROMISE -> index.anySame(text) { it.kind == LedgerKind.PROMISE }
             LedgerKind.TIME -> index.anySame(text) { it.kind == LedgerKind.TIME && it.from == e.from }
+            // 数值与持有：同一人同一项这一章已经记过一样的期末。
+            LedgerKind.HOLD -> ledger.any { it.kind == LedgerKind.HOLD && clean(it.subject) == clean(e.subject) && it.aspect == e.aspect && it.from == e.from && sameState(it.text, text) }
         }
+    }
+
+    /**
+     * 数值与持有的一条提议，期初对不上账本里同一人同一项、这一章之前最新的那一条的期末：返回那一条（确认页上标出来，默认不勾）。
+     * 账本里还没有这一项、提议没写期初的不比。
+     */
+    internal fun holdMismatch(item: SyncItem, ledger: List<LedgerEntry>): LedgerEntry? {
+        val e = item.entry ?: return null
+        if (e.before.isBlank()) return null
+        val last = ledger.filter {
+            it.kind == LedgerKind.HOLD && clean(it.subject) == clean(e.subject) && it.aspect == e.aspect && (it.from ?: 0) < item.chapter
+        }.maxWithOrNull(compareBy<LedgerEntry>({ it.from ?: -1 }, { it.updatedAt })) ?: return null
+        val differs = if (e.item && last.item) Holdings.held(last) != Holdings.held(last.copy(text = e.before)) else Holdings.norm(last.text) != Holdings.norm(e.before)
+        return last.takeIf { differs }
     }
 
     /**
@@ -640,15 +729,16 @@ object PackSync {
     private fun alike(item: SyncItem, index: LedgerIndex): LedgerEntry? {
         if (item.closes != null) return null
         val e = item.entry ?: return null
-        val text = item.text.ifBlank { e.text }
+        val text = item.text.ifBlank { e.knowText }
         return when (e.kind) {
             LedgerKind.STATE -> null
             LedgerKind.EVENT -> index.firstSimilar(text) { it.kind == LedgerKind.EVENT }
             LedgerKind.KNOW -> index.firstSimilar(text) {
-                it.kind == LedgerKind.KNOW && !it.secret && sameWho(it.subject, e.subject) && it.reached(item.chapter, item.volume)
+                it.kind == LedgerKind.KNOW && !it.secret && sameWho(it.subject, e.subject) && it.reached(item.chapter, item.volume) && it.knowStance == e.knowStance
             }
             LedgerKind.PROMISE -> index.firstSimilar(text) { it.kind == LedgerKind.PROMISE }
             LedgerKind.TIME -> index.firstSimilar(text) { it.kind == LedgerKind.TIME && it.from == e.from }
+            LedgerKind.HOLD -> null
         }
     }
 
@@ -658,7 +748,20 @@ object PackSync {
      * 揭晓（[SyncItem.reveals]）还要把那一条只有作者知道的设成到这一章止：这个人从这一章起知道了，它对他不再是秘密。
      */
     fun ledgerOps(item: SyncItem, ledger: List<LedgerEntry>): List<LedgerOp> {
+        // 撤掉：删掉（人物状态删了，同一人同一方面更早的那条重新算数）；收在这一章的旧伏笔改回开着（[LedgerCommits.retract]）。
+        item.retracts?.let { r ->
+            val now = ledger.firstOrNull { it.id == r.id } ?: return emptyList()
+            return listOf(LedgerCommits.retract(now, item.chapter, item.chapterId))
+        }
+        // 误会解开：那一条误会记到这一章止（从这一章起不再误会）。
+        item.corrects?.let { m ->
+            val now = ledger.firstOrNull { it.id == m.id } ?: return emptyList()
+            if (item.chapter <= 0 || (now.until != null && now.until <= item.chapter)) return emptyList()
+            // 记下是哪一章、哪一句解开的：重写那一章时不算解开（[StoryLedger.established]），原句没了能改回去（[retractions]）。
+            return listOf(LedgerOp.Update(now.copy(until = item.chapter, correctedIn = item.chapterId, correctedQuote = item.quote)))
+        }
         item.closes?.let { return listOf(LedgerOp.Close(it.id, item.chapter.takeIf { n -> n > 0 }, item.quote, item.chapterId)) }
+        item.advances?.let { return if (item.chapter > 0) listOf(LedgerOp.Advance(it.id, item.chapter, item.quote)) else emptyList() }
         val e = item.entry ?: return emptyList()
         val text = item.text.trim().ifEmpty { return emptyList() }
         ledger.firstOrNull { it.id == e.id }?.let { current ->
@@ -670,6 +773,29 @@ object PackSync {
             ?.takeIf { it.secret && sameWho(it.subject, e.subject) && (it.until == null || it.until > from) }
             ?: return listOf(add)
         return listOf(add, LedgerOp.Update(secret.copy(until = from)))
+    }
+
+    /**
+     * 重新整理第 [chapter] 章（[chapterId]）时，这一章以前整理进账本、原句在现在的正文 [text] 里找不到了的
+     * （和改定稿后的核对同一个判法，[FinalCascade.check]；已经标了待复核的也算），列成“撤掉”的提议，默认不勾。
+     */
+    fun retractions(text: String, chapterId: String, chapter: Int, ledger: List<LedgerEntry>, volume: Int? = null): List<SyncItem> {
+        val gone = FinalCascade.check(text, chapterId, chapter, ledger).recheck +
+            ledger.filter { it.chapterId == chapterId && it.recheck && it.quote.isNotBlank() && !FinalCascade.quoteKept(text, it.quote) } +
+            // 前面章的误会在这一章解开的：解开它的那一句没了，提议改回还没解开。
+            ledger.filter { LedgerCommits.uncorrects(it, chapterId) && it.until != null && it.correctedQuote.isNotBlank() && !FinalCascade.quoteKept(text, it.correctedQuote) }
+        return gone.distinctBy { it.id }.map { e ->
+            val what = (if (e.subject.isNotBlank()) e.subject + (if (e.aspect.isNotBlank()) "·" + e.aspect else "") + "：" else "") + e.text
+            // 标题照实说勾上会怎样：收在这一章的旧伏笔是改回还开着、解开的误会是改回还误会着，不是删掉。
+            val title = when {
+                LedgerCommits.uncorrects(e, chapterId) -> "改回没解开：$what"
+                LedgerCommits.reopens(e, chapter) -> "改回没收：$what"
+                else -> "撤掉：$what"
+            }
+            val quote = if (LedgerCommits.uncorrects(e, chapterId)) e.correctedQuote else e.quote
+            SyncItem(SyncGroup.RETRACT, title, quote, PackKind.CANON, text = e.text, chapterId = chapterId, chapter = chapter, volume = volume,
+                place = SyncPlace.LEDGER, retracts = e)
+        }
     }
 
     /** [ledgerOps] 的第一条（收伏笔、加一条、改一条）。 */
@@ -797,7 +923,7 @@ object PackSync {
  * 写的时候用已经写进去的文字再查一遍（[PackSync.apply]）：前几章写过的同一个人、上次写到一半出错已经写进去的，跳过、不计数，
  * 所以出错以后重试不会写出两份。
  * 记进账本的：按章号先后，用账本现在的样子（连同前面刚记的）逐条再查一遍（[PackSync.inLedger]，完全一样才算有），已经有的跳过，
- * 所以重试、几章提了同一件事都只记一次。整次一批写进去（[WorkStore.applyLedger]），只存一个历史版本：
+ * 所以重试、几章提了同一件事都只记一次。整次一批写进去（[WorkStore.applyLedgerByChapter]，每章另记一笔能撤回的整理记录），只存一个历史版本：
  * 批量整理几十章也只留“整理前”那一版，不会把更早的版本挤掉。账本有自己的历史版本，不再记变更登记。
  */
 fun WorkStore.applySync(workId: String, items: List<SyncItem>, sourceResults: List<com.xycs.lingyuereader.ChapterSyncResult>): Map<String, Int> = withProcessLock {
@@ -862,7 +988,8 @@ fun WorkStore.applySync(workId: String, items: List<SyncItem>, sourceResults: Li
         addChange(workId, ChangeEntry(WorkStore.newId(), System.currentTimeMillis(), ChangeKind.CANON, item.chapterId, chapterTitle, "整理第${item.chapter}章：${item.title}（《$title》）", canon = true, synced = true))
     }
     var working = ledger(workId)
-    val ops = mutableListOf<LedgerOp>()
+    // 一章一组：整批一起写，每章另记一笔能撤回的整理记录（[WorkStore.revertChapterSync]）。
+    val groups = LinkedHashMap<String, MutableList<LedgerOp>>()
     val written = mutableListOf<SyncItem>()
     items.filter { it.writable && it.place == SyncPlace.LEDGER }.sortedBy { it.chapter }.forEach { item ->
         if (PackSync.inLedger(item, working)) return@forEach
@@ -871,13 +998,14 @@ fun WorkStore.applySync(workId: String, items: List<SyncItem>, sourceResults: Li
         val next = StoryLedger.apply(working, more, 0).first
         if (next == working) return@forEach
         working = next
-        ops += more
+        groups.getOrPut(item.chapterId) { mutableListOf() } += more
         written += item
     }
-    if (ops.isNotEmpty()) {
+    if (groups.isNotEmpty()) {
         val chapters = written.map { it.chapter }.distinct()
         val label = if (chapters.size == 1) "整理第 ${chapters.single()} 章" else "批量整理第 ${chapters.first()}–${chapters.last()} 章（${chapters.size} 章）"
-        applyLedger(workId, ops, label)
+        val numbers = written.associate { it.chapterId to it.chapter }
+        applyLedgerByChapter(workId, groups.map { (id, ops) -> ChapterLedgerOps(id, numbers.getValue(id), "整理第 ${numbers.getValue(id)} 章", ops) }, label)
         counts[PackSync.LEDGER] = written.size
     }
     counts

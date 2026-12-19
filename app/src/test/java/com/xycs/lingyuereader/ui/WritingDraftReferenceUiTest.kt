@@ -38,7 +38,7 @@ import java.net.InetSocketAddress
 import java.util.Collections
 
 /**
- * 草稿页：照范本写的一稿“已核验”的标记丢了（改过、压过篇幅、写到一半停下），或范本变了，点“审读并修订此稿”不再只说
+ * 草稿页：照范本写的一稿“已核验”的标记丢了（改过、压过篇幅、写到一半停下），或范本变了，点“审读此稿”不再只说
  * “请从头重写”：可以重新核验范本，或者不用范本直接审读（先查一遍有没有照抄），实在不行才从头重写。
  */
 @RunWith(AndroidJUnit4::class)
@@ -126,7 +126,7 @@ class WritingDraftReferenceUiTest {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         vm.chooseCompanionReference(workId, chapterId, analysisId)
         compose.runOnUiThread { vm.open(Screen.ChapterDraft(workId, chapterId)) }
-        waitForText("审读并修订此稿")
+        waitForText("审读此稿")
         return vm
     }
 
@@ -138,17 +138,17 @@ class WritingDraftReferenceUiTest {
         val store = WorkStore(writingDir)
         // 标记丢了：页面上直接给出“重新核验范本”，不用先撞一次错。
         waitForText("重新核验范本")
-        click("审读并修订此稿")
+        click("审读此稿")
         waitForText("点“重新核验范本”就行")
         assertEquals("拦下时不发请求", 0, asked.size)
         click("重新核验范本")
         waitForText("范本核验通过")
         waitFor { store.draftContent(workId, chapterId).reference?.verified == true }
         assertTrue("核验通过以后不再显示出路", !shown("不用范本，直接审读这一稿"))
-        click("审读并修订此稿")
+        click("审读此稿")
         waitFor { reviews() == 1 && vm.writingAi.drafts.value[workId to chapterId]?.loading == false }
         assertNull(vm.writingAi.drafts.value[workId to chapterId]?.error)
-        waitForText("可供采纳")
+        waitForText("待你采纳")
         // 稿子还挂着原来的范本。
         assertEquals(analysisId, store.draftContent(workId, chapterId).reference?.analysisId)
     }
@@ -178,7 +178,7 @@ class WritingDraftReferenceUiTest {
         assertEquals(draft, d.text)
         waitFor { store.draftContent(workId, chapterId).let { it.text == draft && it.reference == null } }
         assertNull(vm.companionReference(workId, chapterId))
-        waitForText("可供采纳")
+        waitForText("待你采纳")
         waitForText("来源：本章任务资料 · 未使用范本")
         assertTrue(!shown("范本核验"))
     }

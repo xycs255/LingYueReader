@@ -229,6 +229,31 @@ class LedgerBriefTest {
         assertTrue(b.items.any { it.group == "察觉" && fact in it.text })
     }
 
+    /**
+     * 审读按同一上限带来源编号再拼一遍账本，每条长出原句和编号，末尾的知情可能放不下：这时察觉表里那一条不能当重复去掉，
+     * 不然审读两头都看不到。不带编号的拼法里有这一条，带编号的里也一定有（账本里或察觉表里）。
+     */
+    @Test
+    fun theAwarenessRowStaysWhenTheReviewRenderingWithRefsCannotFitTheLedgerLine() {
+        val fact = "老周夜里出过城"
+        val quote = "林月在渡口的雾里站了很久，看见老周提着灯从城门那边回来，鞋上全是泥。"
+        val states = (1..6).map { n ->
+            LedgerEntry(id = "s$n", kind = LedgerKind.STATE, text = "第${n}处伤口还没好", subject = "林月", aspect = "身体$n", from = 1,
+                quote = "林月低头看了看第${n}处伤口，血已经止住了，可一碰还是疼得直吸气，她把袖子放了下来。")
+        }
+        val ledger = states + know("林月", fact, 1).copy(quote = quote)
+        val docs = awarenessDocs("| 林月 | $fact | 第1章 |")
+        var squeezed = 0
+        (600..4_000 step 10).forEach { limit ->
+            val b = ChapterBriefs.build(docs, "小月走进茶馆。", "", 3, 1, limit = limit, ledger = ledger)
+            val plain = b.render() ?: return@forEach
+            if (b.ledgerText?.contains(fact) == true && b.ledgerText(prose = false, refs = true)?.contains(fact) != true) squeezed++
+            if (fact in plain) assertTrue("上限 $limit：带编号的审读资料里没有「$fact」", fact in b.render(refs = true)!!)
+        }
+        // 确实碰到了带编号放不下、不带编号放得下的上限。
+        assertTrue(squeezed > 0)
+    }
+
     @Test
     fun confirmedContextUsesOnlyFinalSummariesAndNeverFallsBackToPlans() {
         val store = WorkStore(tmp.newFolder())
@@ -393,5 +418,113 @@ class LedgerBriefTest {
         assertEquals(1, s.pack(w.id).count { it.title == LEDGER_EXPORT_TITLE })
         assertTrue("在京城" in s.packText(w.id, doc.id))
         assertEquals("# $LEDGER_EXPORT_TITLE\n\n故事账本还是空的。\n", LedgerExport.markdown(emptyList()))
+    }
+
+    /** 三章：第一章定稿、第二章草稿、写第三章；账本里各章整理进来的、手加的、待复核的、在第三章收的伏笔。 */
+    private fun establishedWork(): Triple<WorkStore, String, List<String>> {
+        val s = WorkStore(tmp.newFolder())
+        val w = s.create("渡灯")
+        val one = w.chapters[0].id
+        s.renameChapter(w.id, one, "第一章 夜渡")
+        val (_, two) = s.addChapter(w.id, w.volumes[0].id, "第二章 茶馆")!!
+        val (_, three) = s.addChapter(w.id, w.volumes[0].id, "第三章 对岸")!!
+        s.saveText(w.id, one, "老周在渡口受了伤。", count = false)
+        s.setStatus(w.id, one, ChapterStatus.FINAL)
+        fun event(id: String, text: String, from: Int, chapterId: String, origin: LedgerOrigin = LedgerOrigin.SYNC, recheck: Boolean = false) =
+            LedgerEntry(id = id, kind = LedgerKind.EVENT, text = text, from = from, quote = text, chapterId = chapterId, origin = origin, recheck = recheck)
+        s.applyLedger(w.id, listOf(
+            event("e1", "老周在渡口受了伤", 1, one),
+            event("e2", "杜娘烧了自家的茶馆", 2, two.id),
+            event("e3", "林月离开了渡灯镇", 3, three.id),
+            event("e4", "顾长风丢了一把刀", 1, one, recheck = true),
+            event("e5", "沈默替老周付了药钱", 1, "", LedgerOrigin.MANUAL),
+            // 第一章埋、旧稿的第三章收了：重写第三章时它还开着。
+            LedgerEntry(id = "p1", kind = LedgerKind.PROMISE, text = "老周的断指", from = 1, done = true, closed = 3,
+                chapterId = three.id, origin = LedgerOrigin.IMPORT),
+        ).map { LedgerOp.Add(it) }, "测试")
+        return Triple(s, w.id, listOf(one, two.id, three.id))
+    }
+
+    @Test
+    fun onlyEstablishedLedgerEntriesGoIntoTheBrief() {
+        val (s, workId, ids) = establishedWork()
+        val confirmed = s.brief(workId, ids[2], "林月推开门。", confirmedOnly = true)!!.render()!!
+        assertTrue("老周在渡口受了伤" in confirmed)
+        assertTrue("沈默替老周付了药钱" in confirmed)
+        // 没定稿的第二章整理进来的、这一章自己的、待复核的，都不当已经写定的事给 AI。
+        assertFalse("杜娘烧了自家的茶馆" in confirmed)
+        assertFalse("林月离开了渡灯镇" in confirmed)
+        assertFalse("顾长风丢了一把刀" in confirmed)
+        // 旧稿里收的伏笔照旧开着。
+        assertTrue("埋下了还没收的伏笔" in confirmed && "老周的断指" in confirmed)
+        val ordinary = s.brief(workId, ids[2], "林月推开门。")!!.render()!!
+        assertTrue("杜娘烧了自家的茶馆" in ordinary)
+        assertFalse("林月离开了渡灯镇" in ordinary)
+        assertFalse("顾长风丢了一把刀" in ordinary)
+        // 第二章定稿以后就算数了（键里放的是筛过的账本，不会拿旧的结果）。
+        s.setStatus(workId, ids[1], ChapterStatus.FINAL)
+        assertTrue("杜娘烧了自家的茶馆" in s.brief(workId, ids[2], "林月推开门。", confirmedOnly = true)!!.render()!!)
+    }
+
+    @Test
+    fun establishedKeepsImportAndManualAndReopensPromisesClosedInAChapterThatDoesNotCount() {
+        val (s, workId, ids) = establishedWork()
+        val work = s.get(workId)!!
+        val kept = StoryLedger.established(s.ledger(workId), work, ids[2], confirmedOnly = true)
+        assertEquals(setOf("e1", "e5", "p1"), kept.map { it.id }.toSet())
+        val promise = kept.single { it.id == "p1" }
+        assertFalse(promise.done)
+        assertNull(promise.closed)
+        // 写第二章时：第三章收的伏笔也不算（没定稿），第三章自己的事更不算。
+        assertEquals(setOf("e1", "e5", "p1"), StoryLedger.established(s.ledger(workId), work, ids[1], confirmedOnly = true).map { it.id }.toSet())
+        assertEquals(setOf("e1", "e3", "e5", "p1"), StoryLedger.established(s.ledger(workId), work, ids[1], confirmedOnly = false).map { it.id }.toSet())
+    }
+
+    @Test
+    fun aRecheckStateDoesNotBringBackTheStateItReplaced() {
+        val s = WorkStore(tmp.newFolder())
+        val w = s.create("渡灯")
+        val one = w.chapters[0].id
+        s.renameChapter(w.id, one, "第一章 夜渡")
+        val (_, two) = s.addChapter(w.id, w.volumes[0].id, "第二章 京城")!!
+        val (_, three) = s.addChapter(w.id, w.volumes[0].id, "第三章 回信")!!
+        listOf(one, two.id).forEach { s.setStatus(w.id, it, ChapterStatus.FINAL) }
+        fun state(id: String, text: String, from: Int, chapterId: String, recheck: Boolean = false) =
+            LedgerEntry(id = id, kind = LedgerKind.STATE, subject = "林月", aspect = "位置", text = text, from = from,
+                quote = text, chapterId = chapterId, origin = LedgerOrigin.SYNC, recheck = recheck)
+        val hold = LedgerEntry(id = "h1", kind = LedgerKind.HOLD, subject = "林月", aspect = "青铜灯", text = "持有", item = true, from = 1,
+            chapterId = one, origin = LedgerOrigin.SYNC)
+        s.applyLedger(w.id, listOf(
+            state("s1", "在渡口", 1, one),
+            // 第二章改过、定稿后原句找不到了：待复核。
+            state("s2", "去了京城", 2, two.id, recheck = true),
+            hold, hold.copy(id = "h2", text = "交给了杜娘", from = 2, chapterId = two.id, recheck = true),
+        ).map { LedgerOp.Add(it) }, "测试")
+        val work = s.get(w.id)!!
+        // 写第三章：第二章那条待复核，被它取代的第一章旧状态也不能当成现在的。
+        val kept = StoryLedger.established(s.ledger(w.id), work, three.id, confirmedOnly = true).map { it.id }
+        assertTrue(kept.isEmpty())
+        val brief = s.brief(w.id, three.id, "林月推开门。", confirmedOnly = true)?.render().orEmpty()
+        assertFalse("在渡口" in brief)
+        assertFalse("去了京城" in brief)
+        // 写第二章（待复核的那一章之前的事）时，第一章的状态照旧算。
+        assertEquals(setOf("s1", "h1"), StoryLedger.established(s.ledger(w.id), work, two.id, confirmedOnly = true).map { it.id }.toSet())
+    }
+
+    @Test
+    fun castEventsOfAnyAgeComeBeforeRecentOnes() {
+        val old = LedgerEntry(id = "old", kind = LedgerKind.EVENT, text = "第三章老周把断指的来历告诉了林月", subject = "老周", from = 3)
+        val later = (1..60).map { n ->
+            LedgerEntry(id = "n$n", kind = LedgerKind.EVENT, text = "第 ${n + 10} 章镇上又换了一位里正，城门口贴了新的告示，渡口加了两条船，茶馆门前的石狮子被人挪到了河边，夜里打更的换成了外乡来的哑巴", from = n + 10)
+        }
+        val snap = StoryLedger.snapshot(later + old, chapter = 80, present = listOf("林月", "老周"))
+        assertEquals("old", snap.events.first().id)
+        // 后面没主语的大事照旧按近的先放。
+        assertEquals("n60", snap.events[1].id)
+        val rendered = snap.render(4_000)!!
+        assertTrue("还有" in rendered && "放不下" in rendered)
+        assertTrue("第三章老周把断指的来历告诉了林月" in rendered)
+        // 不按出场人物筛时（账本页），照旧按离这一章近的先放。
+        assertEquals("n60", StoryLedger.snapshot(later + old, chapter = 80).events.first().id)
     }
 }

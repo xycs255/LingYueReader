@@ -26,6 +26,11 @@ data class ChapterWritingTask(
     val fingerprint: String,
     val context: String = "",
     val previousDraft: String = "",
+    /**
+     * 账本落后的提醒（前面定稿了、还没整理进故事账本的章，见 [WorkStore.ledgerLag]）；也在 [warnings] 里，但不进 [fingerprint]：
+     * 只整理前面的章、账本没变时，旧的审读不因为这句提醒变了而失效。空的是没落后。
+     */
+    val ledgerLag: String = "",
 ) {
     companion object {
         /** 未定稿的上一章结尾在请求里的标题。 */
@@ -60,6 +65,8 @@ data class ChapterWritingTask(
         field("时间与倒计时", card.countdown)
         field("章末钩子", card.hook)
         field("本章推进的线", card.threads)
+        field("本章要改变的（人物关系、处境、知道的事）", card.change)
+        field("伏笔动作", ForeshadowMoves.format(card.moves))
         if (previous.isNotBlank()) field("用户已定前章结尾（正文事实）", previous)
         if (previous.isBlank() && previousDraft.isNotBlank()) field(PREVIOUS_DRAFT, previousDraft)
         if (context.isNotBlank()) field("按本章挑选的资料（其中规划只用于约束，不冒充已发生）", context)
@@ -254,23 +261,10 @@ fun WorkStore.writingTask(
         ?: docs.filter { it.first.kind == PackKind.RULES }.asSequence().flatMap { CheckRules.parse(it.second).rules.asSequence() }
             .filterIsInstance<CheckRule.Length>().firstOrNull()?.let(ProjectLengths::of)
         ?: "依本章细纲；未规定时写足关键选择与后果，不为统一字数注水"
-    val confirmedSummaries = work.chapters.take(index).filter { it.status == ChapterStatus.FINAL }.mapNotNull { c ->
-        val summary = this.card(workId, c.id).summary
-        if (summary.isBlank()) null else chapterNo(work, c.id)?.let { ChapterSummary(it, c.title, summary) }
-    }
     val currentLedger = ledger(workId)
-    checkpoint()
-    val briefCard = listOf(card.facts, card.boundary, card.pov, card.hook, card.threads).joinToString("\n")
-    val briefChapter = number ?: index + 1
-    // 挑本章资料要把设定包切块、算二元组，是最费内存的一步：同样的输入（设定包同一版）只挑一次。
-    val context = material.brief(listOf("task", briefCard, briefChapter, volume, writingAssist.briefLimit, confirmedSummaries, currentLedger)) {
-        ChapterBriefs.build(
-            docs.filter { it.first.kind != PackKind.INSTRUCTION && ProjectSources.phaseOf(it.first.title) == null },
-            text = "", card = briefCard,
-            chapter = briefChapter, volume = volume, limit = writingAssist.briefLimit,
-            summaries = confirmedSummaries, style = true, ledger = currentLedger, prep = material.prep,
-        )
-    }.render().orEmpty()
+    // 账本只记到前面某一章：只提醒（写进资料提示、草稿页的依据里），不拦；指纹算完再加进提示（见 [ChapterWritingTask.ledgerLag]）。
+    val ledgerLag = ledgerLag(work, index, writingAssist, currentLedger)
+    val context = taskBrief(work, chapterId, material, docs, card, number, volume, project, writingAssist, currentLedger, checkpoint).render().orEmpty()
     checkpoint()
     val sources = (found.map { it.doc } + docs.filter { it.first.kind != PackKind.REFERENCE && it.first.kind != PackKind.TECHNIQUE }.map { it.first.title }).distinct()
     val (sampleSources, sampleFallback) = StyleSamples.sources(work.chapters, index, writingAssist.sampleFallback)
@@ -278,6 +272,9 @@ fun WorkStore.writingTask(
     val state = listOf(work.title, chapter.title, number.toString(), volume.toString(), instruction.trim(), length, card.facts, card.boundary, card.pov, card.countdown, card.hook, card.threads, previous, context) +
         // 只在带了未定稿结尾时才进指纹：没有它的任务指纹和以前一样，旧的审读不因升级失效。
         listOfNotNull(previousDraft.takeIf { it.isNotBlank() }?.let { "previousDraft\u0000$it" }) +
+        // 本章改变了什么、伏笔动作同理：写了才进指纹。
+        listOfNotNull(card.change.takeIf { it.isNotBlank() }?.let { "change\u0000$it" },
+            card.moves.takeIf { it.isNotEmpty() }?.let { "moves\u0000" + ForeshadowMoves.format(it) }) +
         warnings + blocking + listOf(
             // 润色的采纳、不采纳记录只是文风范例，与审读依据无关：不进指纹，免得改别章时让所有章的审读失效。
             StoryLedger.toJson(currentLedger).toString(), writingAssist.style, sampleSignature,
@@ -288,8 +285,79 @@ fun WorkStore.writingTask(
     // 和以前把整串拼起来再算的指纹一模一样，只是边读边算：设定包的正文不再拼成一整串、转成一整块字节。
     val fingerprint = sha256Joined(state.asSequence() +
         material.fingerprintSources.asSequence().flatMap { sequenceOf(it.first.title, it.first.kind.name, it.second) })
+    if (ledgerLag.isNotEmpty()) warnings += ledgerLag
     return ChapterWritingTask(chapter.title, number, volume, instruction.trim(), length, previous, previousLabel, card, sources, warnings, blocking, project, fingerprint, context,
-        previousDraft)
+        previousDraft, ledgerLag)
+}
+
+/**
+ * 账本落后了：目录里第 [index] 章前面已定稿、却还没整理进故事账本的章（整理以后正文改过的也算，见 [ChapterSyncs.unsynced]），
+ * 拼成一句提醒；没落后为空。账本空着、也从没整理过的作品不提（作者不用账本）。只提醒，不拦。
+ */
+internal fun WorkStore.ledgerLag(work: Work, index: Int, assist: WorkAssist, ledger: List<LedgerEntry>): String {
+    if (index <= 0 || (ledger.isEmpty() && assist.synced.isEmpty())) return ""
+    val finals = work.chapters.take(index).filter { it.status == ChapterStatus.FINAL }
+    val behind = ChapterSyncs.unsynced(finals, assist.synced) { text(work.id, it) }
+    if (behind.isEmpty()) return ""
+    fun numberOf(c: WorkChapter) = chapterNo(work, c.id) ?: (work.chapters.indexOfFirst { it.id == c.id } + 1)
+    val numbers = behind.map(::numberOf)
+    val list = numbers.take(5).joinToString("、") + if (numbers.size > 5) " 等 ${numbers.size} 章" else " 章"
+    // 账本记到哪一章：只在没整理的是定稿章的最后一段（从第一章没整理的起，后面定稿的全没整理）时才说得准；
+    // 中间夹着整理过的章（改了前面一章重新定稿）不说记到第几章。
+    val counted = finals.filter { it.words > 0 }
+    val first = counted.indexOfFirst { it.id == behind.first().id }
+    val reach = when {
+        first < 0 || counted.size - first != behind.size -> ""
+        first > 0 -> "账本只记到第 ${numberOf(counted[first - 1])} 章"
+        assist.synced.keys.none { id -> work.chapter(id) != null && behind.none { it.id == id } } -> "账本里还没有整理过的章"
+        else -> ""
+    }
+    return "第 ${list}已定稿但还没整理进故事账本" + (if (reach.isNotEmpty()) "：$reach，" else "，") +
+        "后面的人物状态、伏笔可能没跟上；可以先点作品页进度卡上的“章待整理”。"
+}
+
+/**
+ * 本章任务里那份本章资料（[ChapterWritingTask.context] 就是它拼的）：前情只认定稿章的摘要和分层前情；账本只带写定了的
+ * （[StoryLedger.established]，指纹照旧用整本账本，账本一改审读就失效）。
+ */
+private fun WorkStore.taskBrief(
+    work: Work, chapterId: String, material: PackSources, docs: List<Pair<PackDoc, String>>, card: ChapterCard,
+    number: Int?, volume: Int, project: Boolean, assist: WorkAssist, ledger: List<LedgerEntry>, checkpoint: () -> Unit = {},
+): ChapterBrief {
+    val workId = work.id
+    val index = work.chapters.indexOfFirst { it.id == chapterId }
+    val volumeOf = work.volumes.flatMap { v -> v.chapters.map { it.id to v.id } }.toMap()
+    val confirmedSummaries = work.chapters.take(index).filter { it.status == ChapterStatus.FINAL }.mapNotNull { c ->
+        val summary = this.card(workId, c.id).summary
+        if (summary.isBlank()) null else chapterNo(work, c.id)?.let { ChapterSummary(it, c.title, summary, volumeOf[c.id].orEmpty(), c.id) }
+    }
+    // 分层前情只认定稿：故事至今写到的那章、卷摘要用到的各章都得是定稿（见 [StoryDigests.layers]）。
+    val layers = StoryDigests.layers(work, chapterId, number ?: (index + 1), digests(workId), confirmedOnly = true)
+    val established = StoryLedger.established(ledger, work, chapterId, confirmedOnly = project)
+    checkpoint()
+    val briefCard = listOf(card.facts, card.boundary, card.pov, card.hook, card.threads).joinToString("\n")
+    val briefChapter = number ?: index + 1
+    // 挑本章资料要把设定包切块、算二元组，是最费内存的一步：同样的输入（设定包同一版）只挑一次。
+    return material.brief(listOf("task", briefCard, briefChapter, volume, assist.briefLimit, confirmedSummaries, established, layers)) {
+        ChapterBriefs.build(
+            docs.filter { it.first.kind != PackKind.INSTRUCTION && ProjectSources.phaseOf(it.first.title) == null },
+            text = "", card = briefCard,
+            chapter = briefChapter, volume = volume, limit = assist.briefLimit,
+            summaries = confirmedSummaries, style = true, ledger = established, prep = material.prep, layers = layers,
+        )
+    }
+}
+
+/**
+ * 事实关看的本章任务：和 [task]（[writingTask] 刚编的）一样，只是本章资料里的账本每条带来源编号（[ChapterBrief.render] 的 refs），
+ * 审读意见引账本时本机能核对。挑资料的输入和编任务时一样，挑过的直接拿来用。
+ */
+fun WorkStore.reviewTask(workId: String, chapterId: String, task: ChapterWritingTask): ChapterWritingTask {
+    val work = get(workId) ?: return task
+    val material = packSources(workId)
+    val brief = taskBrief(work, chapterId, material, material.forPhase(WritingPhase.CREATE), task.card, task.chapter, task.volume,
+        task.project, assist(workId), ledger(workId))
+    return task.copy(context = brief.render(refs = true).orEmpty())
 }
 
 /** Read a scoped length, never treat a book-wide opening exception as the length for every chapter. */

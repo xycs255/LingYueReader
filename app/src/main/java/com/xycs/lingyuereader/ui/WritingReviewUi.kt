@@ -35,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.ReviewFix
@@ -53,6 +52,8 @@ import com.xycs.lingyuereader.data.LedgerSnapshot
 import com.xycs.lingyuereader.data.PackKind
 import com.xycs.lingyuereader.data.ReviewGate
 import com.xycs.lingyuereader.data.ReviewIssue
+import com.xycs.lingyuereader.data.ReviewSeverity
+import com.xycs.lingyuereader.data.ReviewTallies
 import com.xycs.lingyuereader.ui.glass.GlassDialog
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
@@ -83,8 +84,8 @@ internal fun TwoLine(title: String, subtitle: String?, maxLines: Int = 3, traili
     val c = LocalGroupedColors.current
     GroupedRow {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, color = c.label, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            if (!subtitle.isNullOrBlank()) Text(subtitle, color = c.secondary, fontSize = 13.sp, lineHeight = 18.sp, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+            Text(title, color = c.label, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium)
+            if (!subtitle.isNullOrBlank()) Text(subtitle, color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
         }
         if (trailing != null) Box(Modifier.padding(start = 8.dp)) { trailing() }
     }
@@ -120,9 +121,7 @@ fun ChapterBriefScreen(vm: AppViewModel, workId: String, chapterId: String) {
             if (p != null && (p.instructions.isNotEmpty() || p.knowledge.isNotEmpty() || p.onDemand.isNotEmpty())) {
                 GroupedSection(
                     header = "AI 拿到的设定包",
-                    footer = "照你在设定包里写的工作说明办：工作说明和知识库整份放在每次请求的最前面（文档不改就不变，DeepSeek 这类服务商会缓存，" +
-                        "后面几次便宜很多）；没整份给出的文档，AI 看目录自己读、按关键词搜，已写的章也能读全文。" +
-                        "知识库按模型的上下文最多放约 ${p.budget / 10_000} 万字，放不下时从最大的一份起改成按需查；上限可以在作品的 AI 设置里改。",
+                    footer = "照设定包里的工作说明办：工作说明和知识库（最多约 ${p.budget / 10_000} 万字）放在每次请求的最前面，放不下的 AI 按需查。",
                 ) {
                     p.instructions.forEach { d -> row { TwoLine(d.title, "工作说明 · 放在最前面") } }
                     p.knowledge.forEach { d -> row { TwoLine(d.title, "知识库 · 整份 · ${d.kind.label}") } }
@@ -157,8 +156,8 @@ fun ChapterBriefScreen(vm: AppViewModel, workId: String, chapterId: String) {
                 ) {
                     row {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("第 ${b.chapter} 章 · 第 ${b.volume} 卷", color = c.label, fontSize = 17.sp)
-                            Text(if (b.present.isEmpty()) "正文和细纲卡里还没认出人物" else "出场：" + b.present.joinToString("、"), color = c.secondary, fontSize = 14.sp, lineHeight = 20.sp)
+                            Text("第 ${b.chapter} 章 · 第 ${b.volume} 卷", color = c.label, fontSize = TypeScale.Headline)
+                            Text(if (b.present.isEmpty()) "正文和细纲卡里还没认出人物" else "出场：" + b.present.joinToString("、"), color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
                         }
                     }
                 }
@@ -174,8 +173,7 @@ fun ChapterBriefScreen(vm: AppViewModel, workId: String, chapterId: String) {
                     val rows = ledgerRows(s)
                     GroupedSection(
                         header = "故事账本 · 到第 ${s.chapter} 章为止",
-                        footer = "账本里到这一章为止的进展，放在前情后面带给 AI（约 ${b.ledgerText?.length ?: 0} 字，放不下的按离这一章远近省略）；" +
-                            "和察觉表、伏笔表重复的条目以账本为准，只有作者知道的另列，不进正文。",
+                        footer = "账本里到这一章的进展放在前情后面带给 AI（约 ${b.ledgerText?.length ?: 0} 字，远的先省）；和察觉表、伏笔表重复的以账本为准。",
                     ) {
                         rows.take(LEDGER_ROWS).forEach { r -> row { TwoLine(r.title, r.subtitle, trailing = r.tag?.let { t -> { Tag(t, c.warning) } }) } }
                         if (rows.size > LEDGER_ROWS) row { EmptyRow("还有 ${rows.size - LEDGER_ROWS} 条没列出") }
@@ -201,7 +199,7 @@ fun ChapterBriefScreen(vm: AppViewModel, workId: String, chapterId: String) {
         open?.let { item ->
             GlassDialog(show = true, title = item.title, summary = item.reason, onDismissRequest = { open = null }) {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                    Text(item.text, color = c.label, fontSize = 14.sp, lineHeight = 21.sp)
+                    Text(item.text, color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine)
                 }
                 DialogOkButton("好") { open = null }
             }
@@ -230,6 +228,9 @@ internal fun ledgerRows(s: LedgerSnapshot): List<LedgerRow> {
     s.notYet.forEach { out += LedgerRow(who(it) + it.text, "还不知道" + at(it)) }
     return out
 }
+
+/** AI 审过以后的一句提醒：别把“没挑出问题”当成通过。 */
+internal const val AI_REVIEW_NOTE = "AI 审读约能发现一半的问题，仍请自己通读。"
 
 /** 审稿问题对话框里的动作。 */
 private enum class IssueAction { JUMP, AI_FIX }
@@ -261,8 +262,13 @@ fun ChapterReviewScreen(vm: AppViewModel, workId: String, chapterId: String) {
     val scope = rememberCoroutineScope()
     LaunchedEffect(workId, chapterId) {
         vm.writingAi.loadReview(workId, chapterId)
+        vm.writingAi.loadReviewMuted(workId)
         savedHash = vm.writing.savedText(workId, chapterId).hashCode()
     }
+    // 作者常标不改的几类写法意见：写法关里没处理的这类折起来，点了再展开。
+    val mutedAll by vm.writingAi.reviewMuted.collectAsStateWithLifecycle()
+    val muted = mutedAll[workId].orEmpty()
+    var craftUnfolded by remember(workId, chapterId) { mutableStateOf(false) }
     val mine = runs[workId to chapterId]
     val review = mine?.review
     val running = mine?.running
@@ -272,7 +278,9 @@ fun ChapterReviewScreen(vm: AppViewModel, workId: String, chapterId: String) {
     fun ordered(gate: ReviewGate, issues: List<ReviewIssue>): List<ReviewIssue> {
         val ident = issues.map { it.quote to it.problem }
         val kept = orders[gate]?.takeIf { it.first == ident }?.second
-        val order = kept ?: issues.indices.sortedBy { !issues[it].open }.also { orders[gate] = ident to it }
+        // 没处理的在前，再按轻重（必改、建议、可选；待核的排在同轻重的后面）。
+        val order = kept ?: issues.indices.sortedWith(compareBy({ !issues[it].open }, { ReviewSeverity.rank(issues[it].severity) }, { issues[it].pending }))
+            .also { orders[gate] = ident to it }
         return order.map { issues[it] }
     }
 
@@ -304,7 +312,7 @@ fun ChapterReviewScreen(vm: AppViewModel, workId: String, chapterId: String) {
             GroupedSection {
                 row {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(chapter?.title.orEmpty(), color = c.label, fontSize = 17.sp)
+                        Text(chapter?.title.orEmpty(), color = c.label, fontSize = TypeScale.Headline)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (running != null) Spinner(size = 12.dp)
                             Text(
@@ -314,7 +322,7 @@ fun ChapterReviewScreen(vm: AppViewModel, workId: String, chapterId: String) {
                                     else -> "还没有审过"
                                 },
                                 color = c.secondary,
-                                fontSize = 13.sp,
+                                fontSize = TypeScale.Caption,
                             )
                         }
                     }
@@ -343,21 +351,27 @@ fun ChapterReviewScreen(vm: AppViewModel, workId: String, chapterId: String) {
                 }
             } else ReviewGate.entries.forEachIndexed { i, gate ->
                 val result = review?.gate(gate)
-                val open = result?.issues.orEmpty().count { it.open }
+                // 原句对不上的待核意见另算，不算“没处理的问题”；冲突来源找不到的照旧算，只挂“来源待核”。
+                val open = result?.issues.orEmpty().count { it.open && !it.pending }
+                val pending = result?.issues.orEmpty().count { it.open && it.pending }
                 val status = when {
                     result != null && result.error != null ->
                         if ("跳过" in result.error) GateStatus("跳过", GateStatusKind.SKIPPED) else GateStatus("出错", GateStatusKind.ERROR)
                     result != null -> when {
-                        result.issues.isEmpty() -> GateStatus("没发现问题", GateStatusKind.DONE)
+                        // AI 没挑出来不等于没有问题：用中性的颜色，不用“通过”的绿色。
+                        result.issues.isEmpty() -> GateStatus("没挑出问题", if (gate == ReviewGate.RULES) GateStatusKind.DONE else GateStatusKind.SKIPPED)
+                        open == 0 && pending > 0 -> GateStatus("$pending 处待核", GateStatusKind.SKIPPED)
                         open == 0 -> GateStatus("都处理了", GateStatusKind.DONE)
-                        open == result.issues.size -> GateStatus("$open 处", GateStatusKind.OPEN)
+                        open + pending == result.issues.size -> GateStatus("$open 处" + (if (pending > 0) "，$pending 处待核" else ""), GateStatusKind.OPEN)
                         else -> GateStatus("$open 处没处理", GateStatusKind.OPEN)
                     }
                     running == gate -> GateStatus("审稿中……", GateStatusKind.RUNNING)
                     else -> null
                 }
                 // 组名只写是哪一道；结果写在卡片第一行（规范：组名不拿来写状态）。
-                GroupedSection(header = "${"一二三"[i]}、${gate.label}", footer = gate.hint) {
+                // AI 审过的两关：提醒作者 AI 挑不全。
+                val footer = if (gate != ReviewGate.RULES && result != null && result.error == null) "${gate.hint}。\n$AI_REVIEW_NOTE" else gate.hint
+                GroupedSection(header = "${"一二三"[i]}、${gate.label}", footer = footer) {
                     if (status != null) row { GateStatusRow(gate, status) }
                     if (result?.error != null) {
                         row {
@@ -379,8 +393,14 @@ fun ChapterReviewScreen(vm: AppViewModel, workId: String, chapterId: String) {
                             }
                         }
                     } else {
-                        result?.issues?.let { ordered(gate, it) }?.forEach { issue ->
-                            row { IssueRow(issue) { acting = gate to issue } }
+                        val issues = result?.issues?.let { ordered(gate, it) }.orEmpty()
+                        // 写法关里作者常标不改的那几类：没处理、不是必改的折起来（事实关从不折）。
+                        val (folded, listed) = if (gate != ReviewGate.CRAFT) emptyList<ReviewIssue>() to issues
+                            else issues.partition { it.open && it.severity != ReviewSeverity.REQUIRED && ReviewTallies.craft(it.category) in muted }
+                        listed.forEach { issue -> row { IssueRow(issue) { acting = gate to issue } } }
+                        if (folded.isNotEmpty()) {
+                            if (craftUnfolded) folded.forEach { issue -> row { IssueRow(issue) { acting = gate to issue } } }
+                            else row { NavRow("这类你常标不改，已折叠 ${folded.size} 条") { craftUnfolded = true } }
                         }
                     }
                 }
@@ -409,7 +429,7 @@ fun ChapterReviewScreen(vm: AppViewModel, workId: String, chapterId: String) {
                         }
                     })
                 }
-                Text("处理", color = c.secondary, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp, bottom = 8.dp))
+                Text("处理", color = c.secondary, fontSize = TypeScale.Caption, modifier = Modifier.padding(top = 12.dp, bottom = 8.dp))
                 SegmentedControl(
                     listOf("" to "没处理", ReviewIssue.FIXED to "已改", ReviewIssue.IGNORED to "不改"),
                     issue.state,
@@ -432,12 +452,12 @@ fun ChapterReviewScreen(vm: AppViewModel, workId: String, chapterId: String) {
 private fun GateStatusRow(gate: ReviewGate, status: GateStatus) {
     val c = LocalGroupedColors.current
     GroupedRow(Modifier.groupedSemantics("${gate.label}：${status.text}")) {
-        Text("结果", color = c.label, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        Text("结果", color = c.label, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
         AnimatedContent(status, transitionSpec = { Motion.fadeThrough() }, contentAlignment = Alignment.CenterEnd, label = "gateStatus") { s ->
             when (s.kind) {
                 GateStatusKind.RUNNING -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Spinner()
-                    Text(s.text, color = c.secondary, fontSize = 14.sp)
+                    Text(s.text, color = c.secondary, fontSize = TypeScale.Caption)
                 }
                 GateStatusKind.OPEN -> Tag(s.text, c.warning)
                 GateStatusKind.DONE -> Tag(s.text, c.success)
@@ -458,9 +478,18 @@ private fun IssueRow(issue: ReviewIssue, onClick: () -> Unit) {
     val titleColor by animateColorAsState(if (issue.open) c.label else c.secondary, Motion.standard(Motion.SHORT), label = "issueTitle")
     GroupedRow(onClick = onClick) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(issue.problem, color = titleColor, fontSize = 16.sp, fontWeight = FontWeight.Medium, lineHeight = 22.sp)
-            if (issue.quote.isNotBlank()) Text("「${issue.quote}」", color = c.secondary, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (issue.fix.isNotBlank()) Text("改：${issue.fix}", color = c.tint, fontSize = 13.sp, lineHeight = 18.sp)
+            Text(issue.problem, color = titleColor, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, lineHeight = TypeScale.BodyLine)
+            // 类别、轻重、来源待核：小标签一行（旧存档没有这几项，不显示）。
+            val tags = listOfNotNull(
+                issue.category?.label?.let { it to c.secondary },
+                issue.severity?.label?.let { it to if (issue.severity == ReviewSeverity.REQUIRED && !issue.pending) c.warning else c.secondary },
+                ("来源待核" to c.warning).takeIf { issue.sourceLocated == false },
+            )
+            if (tags.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { tags.forEach { (t, color) -> Tag(t, color) } }
+            if (issue.quote.isNotBlank()) Text("「${issue.quote}」", color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (issue.sourceLocated == true && issue.sourceQuote.isNotBlank()) Text("冲突来源：${issue.sourceLabel}「${issue.sourceQuote}」", color = c.secondary,
+                fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (issue.fix.isNotBlank()) Text("改：${issue.fix}", color = c.tint, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
         }
         AnimatedVisibility(
             visible = !issue.open,
@@ -515,89 +544,6 @@ internal fun mergeWritingForeshadows(legacy: List<Foreshadow>, ledger: List<Ledg
     return result
 }
 
-/** 全部伏笔：按账本显示最新回收状态，未导入的旧表条目回收时也记进账本。 */
-@Composable
-fun ForeshadowScreen(vm: AppViewModel, workId: String) {
-    val packs by vm.writing.packs.collectAsStateWithLifecycle()
-    val pack = packs[workId]
-    val ledgers by vm.writing.ledgers.collectAsStateWithLifecycle()
-    val docs = pack.orEmpty().filter { it.kind == PackKind.FORESHADOW }
-    var data by remember { mutableStateOf<Pair<List<Foreshadow>, Int>?>(null) }
-    var open by remember { mutableStateOf<WritingForeshadow?>(null) }
-    LaunchedEffect(workId) {
-        vm.writing.loadPack(workId)
-        vm.writing.loadLedger(workId)
-    }
-    LaunchedEffect(workId, pack) { data = vm.writing.foreshadows(workId) }
-    WritingPage(vm, "伏笔", content = {
-        item {
-            // 配色要在 WritingPage 提供的配色里面读，不能在外面先读好。
-            val c = LocalGroupedColors.current
-            val loadedData = data
-            if (pack == null || loadedData == null || ledgers[workId] == null) {
-                LoadingState("正在读伏笔……")
-                return@item
-            }
-            val (legacy, latest) = loadedData
-            val list = mergeWritingForeshadows(legacy, ledgers[workId].orEmpty())
-            val due = list.filter { !it.display.done && it.display.payoff?.let { n -> n <= latest } == true }
-            val waiting = list.filter { !it.display.done } - due.toSet()
-            val done = list.filter { it.display.done }
-            GroupedSection(footer = "这里合并显示全部伏笔，回收状态以故事账本为准。回收后，后续写作和审稿也会使用同一状态。") {
-                row { NavRow("故事账本", value = "${list.size} 条伏笔") { vm.open(Screen.WorkLedger(workId)) } }
-            }
-            if (list.isEmpty()) {
-                GroupedSection(footer = "伏笔可以在故事账本里添加，或从设定包的伏笔表导入。到了计划回收的章节会提醒。") {
-                    row {
-                        NavRow("添加伏笔") { vm.open(Screen.WorkLedger(workId)) }
-                    }
-                }
-            } else {
-                if (due.isNotEmpty()) {
-                    GroupedSection(header = "该回收了", footer = "计划回收的章已经写到（写到第 $latest 章），还没标为已回收。") {
-                        due.forEach { f ->
-                            row { NavRow(f.display.what, subtitle = ChapterBrief.foreshadowWhen(f.display).trim('（', '）'), trailing = { Tag("该回收", c.warning) }) { open = f } }
-                        }
-                    }
-                }
-                GroupedSection(header = "还没回收") {
-                    if (waiting.isEmpty()) row { EmptyRow("没有。") }
-                    waiting.forEach { f -> row { NavRow(f.display.what, subtitle = ChapterBrief.foreshadowWhen(f.display).trim('（', '）')) { open = f } } }
-                }
-                if (done.isNotEmpty()) {
-                    GroupedSection(header = "已回收") {
-                        done.forEach { f -> row { TwoLine(f.display.what, ChapterBrief.foreshadowWhen(f.display).trim('（', '）'), trailing = { Tag("已回收", c.success) }) } }
-                    }
-                }
-            }
-            if (docs.isNotEmpty()) {
-                GroupedSection(header = "来源文档", footer = "表格尚未导入的条目也会显示；与账本重复时，账本里的状态优先。") {
-                    docs.forEach { d -> row { NavRow(if (docs.size == 1) "编辑伏笔表" else "编辑“${d.title}”") { vm.open(Screen.PackDoc(workId, d.id)) } } }
-                }
-            }
-        }
-    }) {
-        open?.let { f ->
-            GlassDialog(show = true, title = f.display.what, summary = ChapterBrief.foreshadowWhen(f.display).trim('（', '）').ifEmpty { null }, onDismissRequest = { open = null }) {
-                DialogButtons(
-                    onDismiss = { open = null },
-                    onConfirm = {
-                        open = null
-                        val chapter = data?.second?.takeIf { it > 0 }
-                        val current = mergeWritingForeshadows(data?.first.orEmpty(), vm.writing.ledgers.value[workId].orEmpty())
-                            .firstOrNull { ChapterBriefs.same(it.display.what, f.display.what) } ?: f
-                        // 先写当前状态；旧表镜像失败也不会让界面与 AI 继续使用不同的回收状态。
-                        vm.writing.editLedger(workId, listOf(current.close(chapter)), "回收伏笔") {
-                            current.legacy.forEach { old -> vm.writing.markForeshadow(workId, old) }
-                        }
-                    },
-                    confirmText = "标为已回收",
-                )
-            }
-        }
-    }
-}
-
 /** 编辑器底部的一条提示（比如“计划这一章回收的伏笔”），和写作建议那一行一样放在键盘上方。 */
 @Composable
 internal fun EditorNote(text: String, onClick: () -> Unit) {
@@ -607,7 +553,7 @@ internal fun EditorNote(text: String, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(LingYueIcons.Star, contentDescription = null, tint = c.warning, modifier = Modifier.size(16.dp))
-        Text(text, color = c.label, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 6.dp))
+        Text(text, color = c.label, fontSize = TypeScale.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 6.dp))
         Icon(LingYueIcons.ChevronForward, contentDescription = null, tint = c.tertiary, modifier = Modifier.size(16.dp))
     }
 }

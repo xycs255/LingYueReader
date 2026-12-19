@@ -19,7 +19,9 @@ class AiRequestBudgetTest {
 
         assertEquals("deepseek-v4-pro", withTool.model)
         assertEquals(2, withTool.minimumStages)
-        assertEquals(4, withTool.maximumStages)
+        // 默认审完就停（写正文 1 次、审读 1 次）；开着自动修订再加修订、复审各一次。
+        assertEquals(2, withTool.maximumStages)
+        assertEquals(4, AiRequestBudget.preview(deepSeek, "设定包原文", "写本章", listOf(tool), 32_768, workflow = true, autoRevise = true).maximumStages)
         assertEquals(6, withTool.maxToolRounds)
         assertTrue(withTool.tools)
         assertTrue(withTool.inputTokens > withoutTool.inputTokens)
@@ -37,7 +39,7 @@ class AiRequestBudgetTest {
         assertTrue(estimate.exceedsPlanningBudget)
         assertTrue(estimate.inputTokens > deepSeek.contextTokens)
         assertEquals(2, estimate.minimumStages)
-        assertEquals(4, estimate.maximumStages)
+        assertEquals(2, estimate.maximumStages)
         assertFalse(estimate.onDevice)
     }
 
@@ -110,7 +112,11 @@ class AiRequestBudgetTest {
         assertEquals("共 5 次请求：逐拍写 5 拍、每拍 1 次", com.xycs.lingyuereader.ui.draftRequestsLine(five))
         val project = AiRequestBudget.preview(deepSeek, "资料", "写第一拍", emptyList(), 32_768, workflow = true, beats = 5)
         assertEquals(6, project.minimumStages)
-        assertEquals(8, project.maximumStages)
+        assertEquals(6, project.maximumStages)
+        assertEquals("共 6 次请求：逐拍写 5 拍、每拍 1 次，审读 1 次", com.xycs.lingyuereader.ui.draftRequestsLine(project))
+        val revising = AiRequestBudget.preview(deepSeek, "资料", "写第一拍", emptyList(), 32_768, workflow = true, beats = 5, autoRevise = true)
+        assertEquals(8, revising.maximumStages)
+        assertEquals("共 6～8 次请求：逐拍写 5 拍、每拍 1 次，审读、修订 1～3 次", com.xycs.lingyuereader.ui.draftRequestsLine(revising))
         val oneClick = AiRequestBudget.preview(deepSeek, "资料", "写本章", emptyList(), 32_768, workflow = false, splitBeats = true, prepRequests = 2)
         assertEquals(2 + 3, oneClick.minimumStages)
         assertEquals(2 + 8, oneClick.maximumStages)

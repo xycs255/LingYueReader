@@ -184,9 +184,9 @@ class WritingBriefTest {
         assertTrue("只按上面的写作规范" in craft && "少用成语" in craft)
         assertEquals(
             listOf(ReviewIssue("林月早就知道", "林月第五章才知道", "改成觉得眼熟")),
-            WritePrompts.parseReview("好的：\n```json\n{\"issues\":[{\"quote\":\"“林月早就知道”\",\"problem\":\"林月第五章才知道\",\"fix\":\"改成觉得眼熟\"},{\"quote\":\"x\",\"problem\":\"\"}]}\n```"),
+            WritePrompts.parseReview("好的：\n```json\n{\"issues\":[{\"quote\":\"“林月早就知道”\",\"problem\":\"林月第五章才知道\",\"fix\":\"改成觉得眼熟\"},{\"quote\":\"x\",\"problem\":\"\"}]}\n```", "她想，林月早就知道。"),
         )
-        assertNull(WritePrompts.parseReview("没有问题"))
+        assertNull(WritePrompts.parseReview("没有问题", ""))
         assertEquals(PackKind.FORESHADOW, PackImport.classify("伏笔表.md").kind)
     }
 
@@ -266,9 +266,9 @@ class WritingBriefTest {
 
     @Test
     fun answersThatAreNotTheRightShapeAreNotIgnored() {
-        assertNull(WritePrompts.parseReview("这一章写得不错，没什么问题。"))
-        assertNull(WritePrompts.parseReview("{\"result\":\"ok\"}"))
-        assertEquals(emptyList<ReviewIssue>(), WritePrompts.parseReview("{\"issues\":[]}"))
+        assertNull(WritePrompts.parseReview("这一章写得不错，没什么问题。", ""))
+        assertNull(WritePrompts.parseReview("{\"result\":\"ok\"}", ""))
+        assertEquals(emptyList<ReviewIssue>(), WritePrompts.parseReview("{\"issues\":[]}", ""))
         assertEquals(
             "灯下，林月看着玉佩。\n“你回来了。”",
             WritePrompts.cleanDraft("```\n第三章 玉佩\n\n　　灯下，林月看着玉佩。\n\n“你回来了。”\n（本章完）\n```"),

@@ -127,17 +127,21 @@ class PackBudgetRequestTest {
         return systems.single { "【作者的写作规范】" in it }
     }
 
-    /** 从发出去的系统提示里取出作者说明、写作规范、本章资料三段（[WritePrompts.proseSystem] 拼的格式）。 */
+    /**
+     * 从发出去的系统提示里取出作者说明、写作规范、本章资料三段（[WritePrompts.proseSystem] 拼的格式）。
+     * 查阅说明紧跟在写作规范后面（每次一样，和前面一起缓存），本章资料在最后。
+     */
     private fun sections(system: String): Triple<String, String, String> {
         val authorHead = "\n\n【作者写给 AI 的说明】\n"
         val normsHead = "\n\n【作者的写作规范】（照这个写；和后面的写法要求说得不一样时，以这里为准）\n"
         val materialHead = "\n\n写第 3 章用得上的资料"
         val a = system.indexOf(authorHead)
         val n = system.indexOf(normsHead)
+        val g = system.indexOf("\n\n细节拿不准", n)
         val m = system.indexOf(materialHead)
-        val end = system.indexOf("\n\n细节拿不准", m)
-        assertTrue("系统提示的格式变了：$a $n $m $end", a in 0 until n && n < m && m < end)
-        return Triple(system.substring(a + authorHead.length, n), system.substring(n + normsHead.length, m), system.substring(m + 2, end))
+        val guideEnd = system.indexOf("\n\n", g + 2)
+        assertTrue("系统提示的格式变了：$a $n $g $m", a in 0 until n && n < g && g < m && guideEnd == m)
+        return Triple(system.substring(a + authorHead.length, n), system.substring(n + normsHead.length, g), system.substring(m + 2))
     }
 
     private fun budget(): PackBudget = runBlocking { writing.packBudget(workId) }

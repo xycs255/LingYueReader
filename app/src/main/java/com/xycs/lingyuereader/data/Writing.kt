@@ -64,6 +64,18 @@ data class ChapterCard(
     val aiOutline: Boolean = false,
     /** 节拍是一键写本章时 AI 拆的，作者还没确认（改过节拍或点了确认就清掉，见 [withBeats]）。 */
     val aiBeats: Boolean = false,
+    /**
+     * 本章改变了什么：一两句话，写这一章过后人物关系、处境、知道的事有什么变化。连写几百章容易出“热闹了一章、什么都没变”的水章，
+     * 写明这一项，写正文时放进任务卡，事实审稿核对它有没有落到正文里。不算进 [auto] 的指纹（细纲文档里没有这一项）。
+     */
+    val change: String = "",
+    /** 伏笔动作：这一章对哪些伏笔做什么（埋、推进、回收、暂缓），见 [ForeshadowMoves]。同样不算进 [auto] 的指纹。 */
+    val moves: List<ForeshadowMove> = emptyList(),
+    /**
+     * 本章摘要过期了：定稿章解锁改过、重新定稿时标上（见 [FinalCascade]），下次收尾或作者改摘要时重新写。
+     * 摘要一改就清掉（[WorkStore.saveCard]、[WorkStore.updateCard]）。
+     */
+    val summaryStale: Boolean = false,
 ) {
     /** 写之前的六项是不是都空着：判断要不要从细纲提取、算不算作者手写的细纲时看它。 */
     val outlineEmpty: Boolean get() = listOf(facts, boundary, pov, countdown, hook, threads).all { it.isBlank() }
@@ -82,13 +94,15 @@ data class ChapterCard(
         countdown = planned.countdown.ifBlank { ai.countdown },
         hook = planned.hook.ifBlank { ai.hook },
         threads = planned.threads.ifBlank { ai.threads },
+        change = planned.change.ifBlank { ai.change },
+        moves = planned.moves.ifEmpty { ai.moves },
         auto = 0,
         aiOutline = true,
     )
 }
 
 /** 变更登记的种类。 */
-enum class ChangeKind(val label: String) { UNLOCK("解锁修改"), FINALIZE("定稿"), CANON("设定变更") }
+enum class ChangeKind(val label: String) { UNLOCK("解锁修改"), FINALIZE("定稿"), CANON("设定变更"), CASCADE("改定稿后核对") }
 
 /**
  * 一条变更登记：哪一章、为什么改。[canon] 为真表示改动涉及不变量或设定，要同步改设定包（不变量、细纲、人物档案、察觉表），
@@ -103,6 +117,12 @@ data class ChangeEntry(
     val reason: String = "",
     val canon: Boolean = false,
     val synced: Boolean = false,
+    /** 解锁时正文的指纹（[ChapterSyncs.hash]）：重新定稿时比一比，改过才做级联核对（[FinalCascade]）。旧登记没有，为空。 */
+    val textHash: Int? = null,
+    /**
+     * 解锁时细纲卡摘要的指纹：重新定稿时摘要已经换过（收尾写了新摘要）就不再标过期（[FinalCascade]）。旧登记没有，为空。
+     */
+    val summaryHash: Int? = null,
 ) {
     val pending: Boolean get() = canon && !synced
 }
@@ -219,6 +239,23 @@ data class WorkAssist(
      * 写正文、改稿时带最近 [PROMPT_LEARNED] 条（见 [com.xycs.lingyuereader.ai.WritePrompts.proseTail]）。
      */
     val learned: List<String> = emptyList(),
+    /**
+     * 数值与持有（[LedgerKind.HOLD]）：整理入账时让 AI 提议境界、钱财、关键物品在谁手里，写正文时带上出场人物的当前值。
+     * 默认关：只对有修炼、金手指、货币、关键物品体系的书有用，别的书打开只多噪音。
+     */
+    val holdings: Boolean = false,
+    /** 拟细纲前先给 3 个走向（[com.xycs.lingyuereader.ai.WritePrompts.planOptions]）：细纲卡页、一键写本章都先停下等作者挑。默认关。 */
+    val planOptions: Boolean = false,
+    /**
+     * “AI 写整章草稿”审读后有必改意见时自动修订一轮、再审一次（以前的做法）。默认关：审完停下，作者逐条看过，
+     * 点“按必改意见修订”“按这条修订”才改。只在打开时写进存盘。
+     */
+    val autoRevise: Boolean = false,
+    /**
+     * 伏笔隔多少章没推进算冷了：线索体检标“冷了”、拟细纲挑旧伏笔都按这个数（[STALE_FORESHADOWS] 里挑）。
+     * 长篇伏笔埋二三十章很正常，默认 30。只在改过时写进存盘。
+     */
+    val staleForeshadow: Int = Foreshadows.STALE,
 ) {
     /** 挑文风范例用的设置。 */
     val sampleOptions: SampleOptions get() = SampleOptions(sampleLimit, sampleSkip.toSet(), sampleShift)
@@ -260,6 +297,8 @@ data class WorkAssist(
         val SUGGESTABLE = com.xycs.lingyuereader.ai.SuggestKind.entries.filter { it.realtime }.map { it.name }.toSet()
         val SUGGEST_GAPS = listOf(10, 20, 40, 60, 120)
         val SUGGEST_CAPS = listOf(50, 100, 200, 500, 0)
+        /** 伏笔多少章没动算冷了，可选的几档。 */
+        val STALE_FORESHADOWS = listOf(10, 20, 30, 50, 80)
         /** 写正文的温度可选的几档（空是服务商默认）。DeepSeek 建议创作类用 1.5 左右。 */
         val TEMPERATURES: List<Float?> = listOf(null, 0.7f, 0.9f, 1.0f, 1.1f)
 
@@ -371,6 +410,8 @@ class WorkStore(
         "pack" -> packFile(workId, id)
         "draft" -> draftFile(workId, id)
         "ledger" -> File(dir(workId), LEDGER)
+        "commits" -> File(dir(workId), LEDGER_COMMITS)
+        "pending" -> File(dir(workId), SYNC_PENDING)
         else -> error("写作保存日志的组件类型无效")
     }
 
@@ -476,6 +517,14 @@ class WorkStore(
             // A crash before the first component write leaves the original bytes intact.
             // Older draft journals did not track the provenance pair.
             if (actualDigest == marker.getString("beforeDigest")) check(markerFile.delete()) { "无法清理未开始的写作保存" }
+            return
+        }
+        if (kind == "pending") {
+            // 暂存的整理结果只是本机的草稿状态：文件已经写好，清掉日志就完了。不改作品的修改时间、不留修复标记
+            // （不该让本机的作品看起来比备份新，也不该让恢复备份时把本机当成修复过的）。
+            check(markerFile.delete()) { "无法清理写作保存日志" }
+            val previous = draftPrevious(workId)
+            if (previous.exists()) check(previous.deleteRecursively()) { "无法清理草稿保存暂存区" }
             return
         }
         val old = read(workId)
@@ -692,15 +741,33 @@ class WorkStore(
         w.copy(volumes = w.volumes.map { if (it.id == volumeId) it.copy(title = title.trim()) else it })
     }
 
-    /** 删一章：正文先存进历史版本（误删了还能从文件里找回），再删。 */
+    /**
+     * 删一章：正文先存进历史版本（误删了还能从文件里找回），再删。
+     * 这一章记进故事账本的条目按 [ledger] 一起撤掉，或者留着标待复核（另记一笔变更登记），不会悄悄留在账本里当定论；
+     * 这一章的“已整理”标记、整理记录一起去掉。作品里有按章号引用章的记录时，章号会因此变的章先固定细纲章号（同 [moveChapterTo]）。
+     */
     @Synchronized
-    fun deleteChapter(workId: String, chapterId: String): Work? = synchronized(processLock) { deleteChapterLocked(workId, chapterId) }
+    fun deleteChapter(workId: String, chapterId: String, ledger: LedgerOnDelete = LedgerOnDelete.FLAG): Work? =
+        synchronized(processLock) { deleteChapterLocked(workId, chapterId, ledger) }
 
-    private fun deleteChapterLocked(workId: String, chapterId: String): Work? {
+    /** [pin] 为 false：不固定后面章的细纲章号（导入时删新建作品自带的空白“第1章”，它从来不是正经的一章，没有记录按它的章号算）。 */
+    /** [skipLedger]：账本已经由调用方整批处理过（删卷，见 [deleteVolume]），这里不再动。 */
+    private fun deleteChapterLocked(workId: String, chapterId: String, ledger: LedgerOnDelete, pin: Boolean = true, skipLedger: Boolean = false): Work? {
         recoverPendingSave(workId)
         check(!pendingSave(workId).exists()) { "上次写作保存未能修复，暂不能删除章节" }
         val text = text(workId, chapterId)
         if (text.isNotBlank()) snapshot(workId, chapterId, text)
+        val before = get(workId)
+        // 账本先处理：写不进去就不删，免得章没了、它的条目还当定论留着。
+        if (!skipLedger && before?.chapter(chapterId) != null) forgetChaptersLedger(workId, before, listOf(chapterId), ledger)
+        // 章号会变的章先固定细纲章号（卡片先写，中途断电时卡上的章号和旧顺序也一致）。
+        if (pin && before != null && before.chapter(chapterId) != null && numberedRecords(workId)) {
+            val next = before.copy(volumes = before.volumes.map { v -> v.copy(chapters = v.chapters.filterNot { it.id == chapterId }) })
+            val newIndex = next.chapters.withIndex().associate { it.value.id to it.index }
+            val cards = before.chapters.withIndex().filter { it.value.id != chapterId && newIndex[it.value.id] != it.index }
+                .associate { it.value.id to card(workId, it.value.id) }
+            if (cards.isNotEmpty()) numberPins(before, next, cards).filterKeys { it in cards }.forEach { (id, plan) -> writeCardPlan(workId, id, plan) }
+        }
         val work = update(workId) { w -> w.copy(volumes = w.volumes.map { v -> v.copy(chapters = v.chapters.filterNot { it.id == chapterId }) }) }
         chapterFile(workId, chapterId).delete()
         cardFile(workId, chapterId).delete()
@@ -714,7 +781,92 @@ class WorkStore(
         runCatching { if (File(dir(workId), LEARN).isFile) updateLearning(workId) { EditLearning.forgetChapter(it, chapterId) } }
         // 这章的交接卡也清掉；清不掉也不挡删章（备份时按现有的章过滤）。
         runCatching { if (File(dir(workId), HANDOFFS).isFile) saveHandoff(workId, chapterId, null) }
+        // 分层前情里这章的内容也要去掉；清不掉也不挡删章。
+        runCatching { if (before != null && work != null && File(dir(workId), DIGESTS).isFile) forgetDigestChapter(workId, before, work, chapterId) }
+        // 这章的“已整理”标记和整理记录也去掉；清不掉也不挡删章。
+        runCatching { if (chapterId in assist(workId).synced) updateAssist(workId) { it.copy(synced = it.synced - chapterId) } }
+        runCatching { ledgerCommits(workId).let { all -> if (all.any { it.chapterId == chapterId }) saveCommits(workId, all.filter { it.chapterId != chapterId }) } }
+        // 这章还没写进去的整理结果、上次没要的也去掉；清不掉也不挡删章（恢复时按正文指纹认，对不上不恢复）。
+        runCatching { updateSyncPending(workId) { it.without(listOf(chapterId), declinedToo = true) } }
         return work
+    }
+
+    /**
+     * 删章前处理这几章记进账本的：[LedgerOnDelete.RETRACT] 先按整理记录倒回去（账本之后又改过的倒不了，跳过），
+     * 剩下的这一章的条目删掉（收在这一章的旧伏笔改回还开着，见 [LedgerCommits.retract]）；[LedgerOnDelete.FLAG] 标待复核，每章记一笔变更登记。
+     * 几章一起处理（删卷）：后面的章先倒（后面章的整理改过前面章记的，比如收了前面埋的伏笔，先倒回它，前面那章才对得上），
+     * 整批在内存里改好一次写进去、只存一个历史版本 [volumeLabel]，删一大卷也不会把删之前那一版和更早的挤掉。
+     */
+    private fun forgetChaptersLedger(workId: String, work: Work, chapterIds: List<String>, mode: LedgerOnDelete, volumeLabel: String? = null) {
+        if (!File(dir(workId), LEDGER).isFile) return
+        checkLedgerWritable(workId)
+        val before = ledger(workId)
+        val commits = if (mode == LedgerOnDelete.RETRACT) ledgerCommits(workId) else emptyList()
+        val now = clock()
+        var working = before
+        val flagged = mutableMapOf<String, List<LedgerEntry>>()
+        chapterIds.asReversed().forEach { chapterId ->
+            val number = chapterNo(work, chapterId) ?: (work.chapters.indexOfFirst { it.id == chapterId } + 1)
+            when (mode) {
+                LedgerOnDelete.RETRACT -> {
+                    val mine = commits.filter { it.chapterId == chapterId }
+                    if (mine.isNotEmpty()) try {
+                        working = StoryLedger.apply(working, mine.asReversed().flatMap { it.inverse }, now).first
+                    } catch (_: LedgerConflict) {
+                        // 之后又改过：不按记录倒回，下面按现在的样子删这一章的条目。
+                    }
+                    val own = working.filter { it.chapterId == chapterId || LedgerCommits.uncorrects(it, chapterId) }
+                    if (own.isNotEmpty()) working = StoryLedger.apply(working, own.map { LedgerCommits.retract(it, number, chapterId) }, now).first
+                }
+                LedgerOnDelete.FLAG -> {
+                    val own = working.filter { it.chapterId == chapterId && !it.recheck }
+                    if (own.isNotEmpty()) {
+                        working = StoryLedger.apply(working, own.map { LedgerOp.Update(it.copy(recheck = true), expected = it) }, now).first
+                        flagged[chapterId] = own
+                    }
+                }
+            }
+        }
+        if (working == before) return
+        val label = volumeLabel ?: run {
+            val number = chapterNo(work, chapterIds.single()) ?: (work.chapters.indexOfFirst { it.id == chapterIds.single() } + 1)
+            if (mode == LedgerOnDelete.RETRACT) "删除第 $number 章：撤掉这一章的整理" else "删除第 $number 章：这一章记进账本的标待复核"
+        }
+        saveLedger(workId, before, working, label)
+        chapterIds.forEach { chapterId ->
+            val own = flagged[chapterId] ?: return@forEach
+            val number = chapterNo(work, chapterId) ?: (work.chapters.indexOfFirst { it.id == chapterId } + 1)
+            val title = work.chapter(chapterId)?.title.orEmpty()
+            runCatching {
+                addChange(workId, ChangeEntry(newId(), clock(), ChangeKind.CASCADE, "", title,
+                    "第 $number 章「$title」删掉了：这一章记进账本的 ${own.size} 条留着，已在账本里标“待复核”：" +
+                        own.take(5).joinToString("；") { it.text.take(30) } + if (own.size > 5) "……" else "",
+                    canon = true))
+            }
+        }
+    }
+
+    /**
+     * 删章以后整理分层前情：卷摘要的 [VolumeDigest.chapters] 去掉这一章，卷摘要标过期（里面还有这章的事，下次收尾重新汇总）；
+     * 故事至今盖到了这一章（写到这章或更后面）也标过期；写到的正是这一章，改成写到它前面那一章（章号跟着改），
+     * “写到哪”不丢，回头重收旧章时不动梗概的保护照样成立。作者改过的不标过期（下次也不会自动重整），只改章列表、写到哪。
+     */
+    private fun forgetDigestChapter(workId: String, before: Work, after: Work, chapterId: String) {
+        val index = before.chapters.indexOfFirst { it.id == chapterId }
+        updateDigests(workId) { d ->
+            val volumes = d.volumes.mapValues { (_, v) ->
+                if (chapterId !in v.chapters) v else v.copy(chapters = v.chapters - chapterId, stale = v.stale || !v.edited)
+            }
+            val story = d.story?.let { s ->
+                val at = before.chapters.indexOfFirst { it.id == s.throughId }
+                if (index < 0 || at < index) return@let s
+                // 写到的正是这一章而前面没有章了：梗概只剩这章的事，去掉。
+                val through = if (s.throughId != chapterId) s.throughId else before.chapters.getOrNull(index - 1)?.id ?: return@let null
+                // 后面的章章号往前挪了一位，写到哪的章号跟着改。
+                s.copy(throughId = through, throughNo = chapterNo(after, through) ?: s.throughNo, stale = s.stale || !s.edited)
+            }
+            d.copy(story = story, volumes = volumes)
+        }
     }
 
     // ---------- 状态与变更登记 ----------
@@ -736,7 +888,8 @@ class WorkStore(
         if (c.status == status) return work
         if (c.locked) require(reason.isNotBlank()) { "改定稿的章节要先写原因" }
         when {
-            c.locked -> addChange(workId, ChangeEntry(newId(), clock(), ChangeKind.UNLOCK, c.id, c.title, reason.trim(), canon))
+            c.locked -> addChange(workId, ChangeEntry(newId(), clock(), ChangeKind.UNLOCK, c.id, c.title, reason.trim(), canon,
+                textHash = ChapterSyncs.hash(text(workId, chapterId)), summaryHash = ChapterSyncs.hash(card(workId, chapterId).summary)))
             status == ChapterStatus.FINAL -> {
                 text(workId, chapterId).takeIf { it.isNotBlank() }?.let { snapshot(workId, chapterId, it) }
                 addChange(workId, ChangeEntry(newId(), clock(), ChangeKind.FINALIZE, c.id, c.title, reason.trim(), canon))
@@ -804,7 +957,8 @@ class WorkStore(
     fun applyLedger(workId: String, ops: List<LedgerOp>, label: String): Int =
         synchronized(processLock) { applyLedgerLocked(workId, ops, label) }
 
-    private fun applyLedgerLocked(workId: String, ops: List<LedgerOp>, label: String): Int {
+    /** 改账本之前：作品还在、账本读得出（读不出另存原件、报错，不拿空账本覆盖坏文件）。 */
+    private fun checkLedgerWritable(workId: String) {
         require(File(dir(workId), WORK).isFile) { "作品不在了" }
         val source = File(dir(workId), LEDGER)
         if (source.isFile) {
@@ -814,11 +968,139 @@ class WorkStore(
                 throw IllegalStateException("故事账本损坏，已保存原件，请先核对后再修改", failure)
             }
         }
+    }
+
+    private fun applyLedgerLocked(workId: String, ops: List<LedgerOp>, label: String): Int {
+        checkLedgerWritable(workId)
         val before = ledger(workId)
         val (after, added) = StoryLedger.apply(before, ops, clock())
         if (after == before) return 0
         saveLedger(workId, before, after, label)
         return added
+    }
+
+    /**
+     * 整理进账本：一章一组改动（[groups]，按章号先后），整批一起写进去、只存一个历史版本（[label]），
+     * 每章另记一笔能撤回的整理记录（[LedgerCommit]，见 [revertChapterSync]）。返回实际新加了几条（重复的不加）。
+     */
+    @Synchronized
+    fun applyLedgerByChapter(workId: String, groups: List<ChapterLedgerOps>, label: String): Int = synchronized(processLock) {
+        checkLedgerWritable(workId)
+        val before = ledger(workId)
+        val now = clock()
+        var working = before
+        var added = 0
+        val commits = mutableListOf<LedgerCommit>()
+        groups.forEach { g ->
+            val (next, n) = StoryLedger.apply(working, g.ops, now)
+            val inverse = LedgerCommits.inverse(working, next, LedgerCommits.touched(g.ops))
+            if (inverse.isNotEmpty()) commits += LedgerCommit(g.chapterId, g.chapterNo, now, g.label, inverse)
+            working = next
+            added += n
+        }
+        if (working == before) return@synchronized 0
+        saveLedger(workId, before, working, label)
+        // 整理记录写不进去不挡整理：账本已经写好了，只是这几章撤回不了，要从历史版本核对。
+        if (commits.isNotEmpty()) runCatching { saveCommits(workId, ledgerCommits(workId) + commits) }
+        added
+    }
+
+    private fun commitsFile(workId: String) = File(dir(workId), LEDGER_COMMITS)
+
+    /** 各章整理进账本的记录（能撤回的，见 [LedgerCommit]），先记的在前；还没有是空的。读不出时另存坏文件、当作空的（只是撤回不了）。 */
+    @Synchronized
+    fun ledgerCommits(workId: String): List<LedgerCommit> {
+        val file = commitsFile(workId)
+        if (!file.isFile) return emptyList()
+        return try {
+            LedgerCommits.parse(file.readText())
+        } catch (e: Exception) {
+            check(DurableFiles.keptDamaged(file, file.readBytes())) { "账本的整理记录损坏，且无法保存原件" }
+            emptyList()
+        }
+    }
+
+    private fun syncPendingFile(workId: String) = File(dir(workId), SYNC_PENDING)
+
+    /**
+     * 还没写进去的整理结果、各章上次没要的（[SyncPendingState]）；还没有是空的。读不出时另存坏文件、当作空的（只是要再整理一次）。
+     * 只存在本机：不进备份，从备份恢复时清掉（恢复后的正文、账本和它对不上）。
+     */
+    @Synchronized
+    fun syncPending(workId: String): SyncPendingState {
+        val file = syncPendingFile(workId)
+        if (!file.isFile) return SyncPendingState()
+        return try {
+            SyncPendings.parse(file.readText())
+        } catch (e: Exception) {
+            check(DurableFiles.keptDamaged(file, file.readBytes())) { "暂存的整理结果损坏，且无法保存原件" }
+            SyncPendingState()
+        }
+    }
+
+    /** 改暂存的整理结果：读改写在同一把锁里（先本对象再 [processLock]，和别的写一样），和账本一样走写作保存日志。没变就不写。返回改后的。 */
+    fun updateSyncPending(workId: String, transform: (SyncPendingState) -> SyncPendingState): SyncPendingState = withProcessLock {
+        require(File(dir(workId), WORK).isFile) { "作品不在了" }
+        val old = syncPending(workId)
+        val next = transform(old)
+        if (next == old) return@withProcessLock old
+        val file = syncPendingFile(workId)
+        if (next.isEmpty) {
+            if (file.exists()) check(file.delete()) { "无法清理暂存的整理结果" }
+            return@withProcessLock next
+        }
+        val bytes = SyncPendings.toJson(next).toString().toByteArray()
+        beginSave(workId, "pending", workId, bytes)
+        check(DurableFiles.write(file, bytes)) { "无法暂存整理结果" }
+        // 不改作品信息的修改时间：这只是本机的暂存，不该让本机的作品看起来比备份新。
+        completeSave(workId)
+        next
+    }
+
+    /** 存整理记录（只留最近 [LedgerCommits.KEEP] 笔，按整章去，见 [LedgerCommits.trim]），和账本一样走写作保存日志。 */
+    private fun saveCommits(workId: String, commits: List<LedgerCommit>) {
+        val file = commitsFile(workId)
+        if (commits.isEmpty() && !file.exists()) return
+        val bytes = LedgerCommits.toJson(LedgerCommits.trim(commits)).toString().toByteArray()
+        beginSave(workId, "commits", workId, bytes)
+        check(DurableFiles.write(file, bytes)) { "无法保存账本的整理记录" }
+        update(workId) { it }
+        completeSave(workId)
+    }
+
+    /**
+     * 撤回这一章的整理：这一章的各笔整理记录（后记的先倒）一批倒回账本（改之前的样子照样存一版历史），这一章不再算已整理。
+     * 之后账本里这些条目又被改过（手动改、后面章的整理、换回旧版本）：整批不撤，报 [LedgerCommits.CONFLICT]。返回倒回了几处。
+     */
+    @Synchronized
+    fun revertChapterSync(workId: String, chapterId: String): Int = synchronized(processLock) {
+        val all = ledgerCommits(workId)
+        val mine = all.filter { it.chapterId == chapterId }
+        check(mine.isNotEmpty()) { "这一章没有能撤回的整理" }
+        val ops = mine.asReversed().flatMap { it.inverse }
+        checkLedgerWritable(workId)
+        // 先在内存里试一遍：账本之后改过就整批不撤，什么都不动。
+        try {
+            StoryLedger.apply(ledger(workId), ops, clock())
+        } catch (e: LedgerConflict) {
+            throw IllegalStateException(LedgerCommits.CONFLICT, e)
+        }
+        // 先去掉整理记录和“已整理”标记，再倒回账本：中途断电最多是这一章没撤成、要重新整理，
+        // 不会留下一笔已经倒回去、再撤就对不上的记录，也不会账本撤了这一章还算已整理。
+        val mark = assist(workId).synced[chapterId]
+        saveCommits(workId, all.filter { it.chapterId != chapterId })
+        if (mark != null) updateAssist(workId) { it.copy(synced = it.synced - chapterId) }
+        try {
+            applyLedgerLocked(workId, ops, "撤回第 ${mine.last().chapterNo} 章的整理")
+        } catch (e: Exception) {
+            // 账本没写成：整理记录和标记放回去。
+            runCatching {
+                saveCommits(workId, all)
+                if (mark != null) updateAssist(workId) { it.copy(synced = it.synced + (chapterId to mark)) }
+            }
+            throw if (e is LedgerConflict) IllegalStateException(LedgerCommits.CONFLICT, e) else e
+        }
+        ops.size
     }
 
     /** 把账本 [entries] 存成 [folder] 里的一个历史版本（[label] 说明之后为什么改），只留最近 [LEDGER_KEEP] 版。 */
@@ -875,6 +1157,10 @@ class WorkStore(
         require(ID.matches(chapterId)) { "章节 id 无效" }
         return File(dir(workId), "$chapterId.card.json")
     }
+
+    /** 细纲卡文件的指纹（修改时间和大小，不读内容）：体检这类只想知道卡变没变的用。没有卡为 0。 */
+    fun cardStamp(workId: String, chapterId: String): Long =
+        cardFile(workId, chapterId).let { f -> if (f.isFile) f.lastModified() * 31 + f.length() else 0L }
 
     @Synchronized
     fun card(workId: String, chapterId: String): ChapterCard {
@@ -1045,9 +1331,17 @@ class WorkStore(
     fun saveCard(workId: String, chapterId: String, card: ChapterCard) {
         require(get(workId)?.chapter(chapterId) != null) { "章节不在了" }
         val old = card(workId, chapterId)
-        val next = card.copy(updatedAt = maxOf(clock(), old.updatedAt + 1))
+        val next = linkMoves(workId, card).let { if (it.summary != old.summary) it.copy(summaryStale = false) else it }
+            .copy(updatedAt = maxOf(clock(), old.updatedAt + 1))
         check(DurableFiles.write(cardFile(workId, chapterId), next.toJson().toString().toByteArray())) { "无法保存细纲卡" }
         update(workId) { it }
+    }
+
+    /** 伏笔动作里还没对上账本的，按内容对一次（见 [ForeshadowMoves.link]）；都对上了、没有账本时不读账本。 */
+    private fun linkMoves(workId: String, card: ChapterCard): ChapterCard {
+        if (card.moves.none { it.ledgerId.isEmpty() } || !File(dir(workId), LEDGER).isFile) return card
+        val ledger = runCatching { ledger(workId) }.getOrNull() ?: return card
+        return card.copy(moves = ForeshadowMoves.link(card.moves, ledger))
     }
 
     /**
@@ -1059,7 +1353,8 @@ class WorkStore(
     fun updateCard(workId: String, chapterId: String, transform: (ChapterCard) -> ChapterCard): ChapterCard {
         require(get(workId)?.chapter(chapterId) != null) { "章节不在了" }
         val old = card(workId, chapterId)
-        val changed = transform(old)
+        val changed = transform(old).let { if (it.moves != old.moves) linkMoves(workId, it) else it }
+            .let { if (it.summary != old.summary) it.copy(summaryStale = false) else it }
         if (changed.copy(updatedAt = old.updatedAt) == old) return old
         val next = changed.copy(updatedAt = maxOf(clock(), old.updatedAt + 1))
         check(DurableFiles.write(cardFile(workId, chapterId), next.toJson().toString().toByteArray())) { "无法保存细纲卡" }
@@ -1069,11 +1364,24 @@ class WorkStore(
 
     /** 删一卷，连同卷里的章。至少留一卷。 */
     @Synchronized
-    fun deleteVolume(workId: String, volumeId: String): Work? {
+    fun deleteVolume(workId: String, volumeId: String, ledger: LedgerOnDelete = LedgerOnDelete.FLAG): Work? {
         val work = get(workId) ?: return null
         if (work.volumes.size <= 1) return work
-        work.volumes.firstOrNull { it.id == volumeId }?.chapters?.forEach { deleteChapter(workId, it.id) }
-        return update(workId) { w -> w.copy(volumes = w.volumes.filterNot { it.id == volumeId }) }
+        val volume = work.volumes.firstOrNull { it.id == volumeId }
+        if (volume != null && volume.chapters.isNotEmpty()) synchronized(processLock) {
+            recoverPendingSave(workId)
+            check(!pendingSave(workId).exists()) { "上次写作保存未能修复，暂不能删除章节" }
+            // 整卷记进账本的一批处理、只存一个历史版本（见 [forgetChaptersLedger]）；写不进去就不删。
+            val n = work.volumes.indexOfFirst { it.id == volumeId } + 1
+            val what = if (ledger == LedgerOnDelete.RETRACT) "撤掉这一卷的整理" else "这一卷记进账本的标待复核"
+            forgetChaptersLedger(workId, work, volume.chapters.map { it.id }, ledger, "删除第 $n 卷「${volume.title}」：$what")
+            // 再一章一章删：章号会变的章固定细纲章号（见 [deleteChapter]）。
+            volume.chapters.forEach { deleteChapterLocked(workId, it.id, ledger, skipLedger = true) }
+        }
+        val next = update(workId) { w -> w.copy(volumes = w.volumes.filterNot { it.id == volumeId }) }
+        // 这一卷的卷摘要一起清掉；清不掉也不挡删卷（备份时按现有的卷过滤）。
+        runCatching { if (File(dir(workId), DIGESTS).isFile) updateDigests(workId) { it.copy(volumes = it.volumes - volumeId) } }
+        return next
     }
 
     /**
@@ -1378,6 +1686,37 @@ class WorkStore(
         check(DurableFiles.write(File(d, HANDOFFS), Handoffs.toJson(next).toString().toByteArray())) { "无法保存交接卡" }
     }
 
+    // ---------- 分层前情：故事至今、卷摘要 ----------
+
+    /** 这部作品的故事至今和卷摘要（[StoryDigests]）：没有为空；读不出时坏文件另存一份，当作空的（下次收尾重新整理）。 */
+    @Synchronized
+    fun digests(workId: String): Digests {
+        val file = File(dir(workId), DIGESTS)
+        if (!file.isFile) return Digests()
+        return try {
+            StoryDigests.fromJson(JSONObject(file.readText()))
+        } catch (e: Exception) {
+            DurableFiles.keepDamaged(file)
+            Digests()
+        }
+    }
+
+    /**
+     * 改分层前情：整份读、改、写临时文件再改名。不在了的卷顺手去掉。返回改后的。
+     * 不改作品的修改时间：和交接卡一样，是从摘要整理出来的附属物。
+     */
+    @Synchronized
+    fun updateDigests(workId: String, transform: (Digests) -> Digests): Digests {
+        val d = dir(workId)
+        require(File(d, WORK).isFile) { "作品不在了" }
+        val volumeIds = get(workId)?.volumes?.map { it.id }?.toSet().orEmpty()
+        val old = digests(workId)
+        val next = transform(old).let { it.copy(volumes = it.volumes.filterKeys { id -> id in volumeIds }) }
+        if (next == old) return old
+        check(DurableFiles.write(File(d, DIGESTS), StoryDigests.toJson(next).toString().toByteArray())) { "无法保存前情" }
+        return next
+    }
+
     // ---------- 文风范例的挑选缓存 ----------
 
     /** 挑好的文风范例（[StyleSamples.encodeCache] 的格式）；没有或读不出为空。不进备份：丢了就重挑。 */
@@ -1631,7 +1970,10 @@ class WorkStore(
         }
         // 删之前再看一眼：空白章确实还空着才删。
         val stillBlank = blank?.let { b -> get(workId)?.chapter(b.id)?.let { it.words == 0 && text(workId, it.id).isBlank() } } == true
-        if (blank != null && stillBlank && chapters > 0 && (get(workId)?.chapters?.size ?: 0) > 1) deleteChapter(workId, blank.id)
+        if (blank != null && stillBlank && chapters > 0 && (get(workId)?.chapters?.size ?: 0) > 1) {
+            // 占位的空白章：删掉以后导进来的章从第 1 章算起，不固定章号。
+            deleteChapterLocked(workId, blank.id, LedgerOnDelete.FLAG, pin = false)
+        }
         return PackImportResult(added, replaced, chapters, renamed)
         }
     }
@@ -1833,6 +2175,10 @@ class WorkStore(
             val ledgerSource = File(dir(w.id), LEDGER)
             if (ledgerSource.isFile) component(ledgerSource, "故事账本读不出，没有放进备份") { StoryLedger.parse(it) }
                 ?.let { entry.put("ledger", StoryLedger.toJson(it).getJSONArray("entries")) }
+            // 各章整理进账本的记录（撤回整理用）：只带还在的章。读不出就不放这个键，恢复时按账本换没换决定留不留本机的。
+            val commitsSource = File(dir(w.id), LEDGER_COMMITS)
+            if (commitsSource.isFile) component(commitsSource, "账本的整理记录读不出，没有放进备份") { LedgerCommits.parse(it) }
+                ?.let { all -> entry.put("ledgerCommits", LedgerCommits.toJson(all.filter { c -> w.chapter(c.chapterId) != null }).getJSONArray("commits")) }
             // 改稿学习（AI 原稿、改法计数、不再提的）：只带还在的章。读不出就不放这个键，恢复时保留那台手机上原来的。
             val learnSource = File(dir(w.id), LEARN)
             if (learnSource.isFile) component(learnSource, "改稿学习的记录读不出，没有放进备份") { EditLearning.fromJson(JSONObject(it)) }
@@ -1841,6 +2187,10 @@ class WorkStore(
             val handoffSource = File(dir(w.id), HANDOFFS)
             if (handoffSource.isFile) component(handoffSource, "交接卡读不出，没有放进备份") { Handoffs.fromJsonAll(JSONObject(it)) }
                 ?.let { all -> entry.put("handoffs", Handoffs.toJson(all.filterKeys { id -> w.chapter(id) != null })) }
+            // 故事至今和卷摘要：只带还在的卷。读不出就不放这个键，恢复时保留那台手机上原来的。
+            val digestSource = File(dir(w.id), DIGESTS)
+            if (digestSource.isFile) component(digestSource, "故事至今和卷摘要读不出，没有放进备份") { StoryDigests.fromJson(JSONObject(it)) }
+                ?.let { d -> entry.put("digests", StoryDigests.toJson(d.copy(volumes = d.volumes.filterKeys { id -> w.volumes.any { v -> v.id == id } }))) }
             array.put(entry)
         }
         val backup = JSONObject().put("format", 1).put("works", array)
@@ -1902,6 +2252,10 @@ class WorkStore(
         val learn: LearnData? = null,
         /** 各章的交接卡；旧备份没有这一项（空），恢复时保留本机的。 */
         val handoffs: Map<String, ChapterHandoff>? = null,
+        /** 故事至今和卷摘要；旧备份没有这一项（空），恢复时保留本机的。 */
+        val digests: Digests? = null,
+        /** 各章整理进账本的记录；旧备份没有这一项（空），账本没换时保留本机的。 */
+        val commits: List<LedgerCommit>? = null,
     )
 
     /**
@@ -1959,16 +2313,17 @@ class WorkStore(
             raw.keys().asSequence().associateWith { id ->
                 require(id in chapterIds) { "备份细纲卡引用未知章节" }
                 val cardJson = raw.getJSONObject(id)
-                listOf("facts", "boundary", "pov", "countdown", "hook", "threads", "summary", "plan", "beats").forEach { key ->
+                listOf("facts", "boundary", "pov", "countdown", "hook", "threads", "summary", "plan", "beats", "change").forEach { key ->
                     require(!cardJson.has(key) || cardJson.opt(key) is String) { "备份细纲卡结构损坏" }
                 }
                 if (cardJson.has("beatsDone")) {
                     val done = cardJson.opt("beatsDone")
                     require(done is JSONArray && (0 until done.length()).all { (done.opt(it) as? Number)?.toLong() in 1L..Beats.MAX.toLong() }) { "备份细纲卡节拍损坏" }
                 }
-                listOf("aiOutline", "aiBeats").forEach { key ->
+                listOf("aiOutline", "aiBeats", "summaryStale").forEach { key ->
                     require(!cardJson.has(key) || cardJson.opt(key) is Boolean) { "备份细纲卡标记损坏" }
                 }
+                require(!cardJson.has("moves") || cardJson.opt("moves") is JSONArray) { "备份细纲卡伏笔动作损坏" }
                 cardJson.checkedInteger("auto", Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong(), "备份细纲卡指纹损坏")
                 cardJson.checkedInteger("updatedAt", 0, Long.MAX_VALUE, "备份细纲卡时间损坏")
                 cardJson.toCard()
@@ -2004,9 +2359,12 @@ class WorkStore(
                 requireNotNull(LedgerEntry.fromJson(raw.getJSONObject(index))) { "备份故事账本无效" }
             }
         } else null
+        val commits = if (o.has("ledgerCommits")) LedgerCommits.parse(JSONObject().put("commits", o.getJSONArray("ledgerCommits")).toString())
+            .filter { it.chapterId in chapterIds } else null
         val assist = if (o.has("assist")) o.getJSONObject("assist").toAssist() else null
         val learn = if (o.has("learn")) EditLearning.fromJson(o.getJSONObject("learn")).keep(chapterIds.toSet()) else null
         val handoffs = if (o.has("handoffs")) Handoffs.fromJsonAll(o.getJSONObject("handoffs")).filterKeys { it in chapterIds } else null
+        val digests = if (o.has("digests")) StoryDigests.fromJson(o.getJSONObject("digests")).let { d -> d.copy(volumes = d.volumes.filterKeys { it in volumeIds }) } else null
         val references = if (o.has("references")) WritingReferenceBackup.parse(o.getJSONObject("references"), chapterIds.toSet()) { title, reason ->
             skipped += WritingSkip(incoming.title, "${WritingReferences.DIRECTORY}/$title", reason)
         } else null
@@ -2140,7 +2498,7 @@ class WorkStore(
         }
         return RestoreWork(incoming, local, texts, drafts?.filterKeys { it !in omittedDrafts },
             draftSources?.filterKeys { it !in omittedDrafts }, draftRevisions?.filterKeys { it !in omittedDrafts }, cards, changes, ledger,
-            pack, localPack, assist, references, learn, handoffs)
+            pack, localPack, assist, references, learn, handoffs, digests, commits)
     }
 
     /** Validate writing data before the outer app restore replaces any books. */
@@ -2218,6 +2576,8 @@ class WorkStore(
             val value = JSONArray().apply { entries.forEach { put(it.toJson()) } }
             check(DurableFiles.write(File(destination, changesFile), value.toString().toByteArray())) { "无法暂存变更登记" }
         }
+        // 账本换成了和本机不同的：本机的整理记录对的是换掉之前的账本，备份里没带整理记录时不留。
+        var ledgerReplaced = false
         plan.ledger?.let { entries ->
             val target = File(destination, LEDGER)
             // 本机账本和备份里的不同：先存进账本的历史版本（照正文、设定文档恢复前留底），恢复后在“历史版本”里找得回来。
@@ -2227,9 +2587,20 @@ class WorkStore(
                 val local = runCatching { StoryLedger.parse(raw.toString(Charsets.UTF_8)) }.getOrNull()
                 if (local == null) check(DurableFiles.keptDamaged(target, raw)) { "本机故事账本损坏，且无法保存原件" }
                 else if (local != entries) archiveLedger(File(destination, LEDGER_HISTORY), local, "从备份恢复")
-            }
+                ledgerReplaced = local != entries
+            } else ledgerReplaced = entries.isNotEmpty()
             check(DurableFiles.write(target, StoryLedger.toJson(entries).toString().toByteArray())) { "无法暂存故事账本" }
         }
+        // 整理记录：备份里有就用备份的；没有（旧备份）时账本没换就留本机的，只去掉恢复后不在了的章。本机的读不出就原样留着。
+        val commitsTarget = File(destination, LEDGER_COMMITS)
+        val commits = plan.commits ?: commitsTarget.takeIf { it.isFile }?.let { f ->
+            if (ledgerReplaced) emptyList()
+            else runCatching { LedgerCommits.parse(f.readText()).filter { incoming.chapter(it.chapterId) != null } }.getOrNull()
+        }
+        commits?.let { check(DurableFiles.write(commitsTarget, LedgerCommits.toJson(it).toString().toByteArray())) { "无法暂存账本的整理记录" } }
+        // 还没写进去的整理结果只在本机：恢复以后正文、账本换了，它对不上，清掉（不进备份，也不从备份来）。
+        val pendingTarget = File(destination, SYNC_PENDING)
+        check(!pendingTarget.exists() || pendingTarget.delete()) { "无法清理暂存的整理结果" }
         plan.pack?.let { docs ->
             val folder = File(destination, PACK)
             check(!folder.exists() || folder.deleteRecursively()) { "无法暂存设定包" }
@@ -2260,6 +2631,13 @@ class WorkStore(
             runCatching { Handoffs.fromJsonAll(JSONObject(f.readText())).filterKeys { it in chapterIds } }.getOrNull()
         }
         handoffs?.let { check(DurableFiles.write(handoffTarget, Handoffs.toJson(it).toString().toByteArray())) { "无法暂存交接卡" } }
+        // 故事至今和卷摘要：备份里有就用备份的；没有（旧备份）就留本机的，只去掉恢复后不在了的卷。
+        val digestTarget = File(destination, DIGESTS)
+        val volumeIds = incoming.volumes.map { it.id }.toSet()
+        val digests = plan.digests ?: digestTarget.takeIf { it.isFile }?.let { f ->
+            runCatching { StoryDigests.fromJson(JSONObject(f.readText())).let { d -> d.copy(volumes = d.volumes.filterKeys { it in volumeIds }) } }.getOrNull()
+        }
+        digests?.let { check(DurableFiles.write(digestTarget, StoryDigests.toJson(it).toString().toByteArray())) { "无法暂存前情" } }
         // 中断修复的标记只留在换下来的旧目录里：提交后恢复的作品不再带着它；回滚时旧目录连同标记一起换回来。
         val guard = File(destination, RECOVERED_SAVE)
         check(!guard.exists() || guard.delete()) { "无法清理中断修复标记" }
@@ -2370,7 +2748,11 @@ class WorkStore(
         private const val LEARN = "learn.json"
         /** 各章的交接卡（章 id → 卡），见 [ChapterHandoff]。 */
         private const val HANDOFFS = "handoffs.json"
+        private const val DIGESTS = "digests.json"
         private const val LEDGER_HISTORY = "ledger-history"
+        /** 各章整理进账本的记录（能撤回，见 [LedgerCommit]）。 */
+        private const val LEDGER_COMMITS = "ledger-commits.json"
+        private const val SYNC_PENDING = "sync-pending.json"
         /** 账本留几个历史版本。 */
         private const val LEDGER_KEEP = 30
         private const val PACK = "pack"
@@ -2402,22 +2784,30 @@ class WorkStore(
             .put("summary", summary).put("plan", plan).put("auto", auto).put("updatedAt", updatedAt)
             .put("beats", beats).put("beatsDone", JSONArray(beatsDone))
             .put("aiOutline", aiOutline).put("aiBeats", aiBeats)
+            .put("change", change).put("moves", ForeshadowMoves.toJson(moves))
+            .apply { if (summaryStale) put("summaryStale", true) }
 
-        // 旧卡片没有节拍两项、AI 拟的两个标记：读成空的、没标。
+        // 旧卡片没有节拍两项、AI 拟的两个标记、本章改变了什么和伏笔动作：读成空的、没标。
         private fun JSONObject.toCard() =
             ChapterCard(optString("facts"), optString("boundary"), optString("pov"), optString("countdown"), optString("hook"), optString("threads"), optString("summary"), optString("plan"), optInt("auto"), optLong("updatedAt"),
                 beats = optString("beats"),
                 beatsDone = optJSONArray("beatsDone")?.let { a -> (0 until a.length()).mapNotNull { (a.opt(it) as? Number)?.toInt() } }.orEmpty(),
-                aiOutline = optBoolean("aiOutline"), aiBeats = optBoolean("aiBeats"))
+                aiOutline = optBoolean("aiOutline"), aiBeats = optBoolean("aiBeats"),
+                change = optString("change"), moves = ForeshadowMoves.fromJson(optJSONArray("moves")),
+                summaryStale = optBoolean("summaryStale"))
 
         private fun ChangeEntry.toJson(): JSONObject = JSONObject()
             .put("id", id).put("at", at).put("kind", kind.name).put("chapterId", chapterId).put("chapterTitle", chapterTitle)
             .put("reason", reason).put("canon", canon).put("synced", synced)
+            .apply { textHash?.let { put("textHash", it) } }
+            .apply { summaryHash?.let { put("summaryHash", it) } }
 
         private fun JSONObject.toChange(): ChangeEntry? {
             val id = optString("id").takeIf { it.isNotEmpty() } ?: return null
             val kind = runCatching { ChangeKind.valueOf(optString("kind")) }.getOrDefault(ChangeKind.CANON)
-            return ChangeEntry(id, optLong("at"), kind, optString("chapterId"), optString("chapterTitle"), optString("reason"), optBoolean("canon"), optBoolean("synced"))
+            return ChangeEntry(id, optLong("at"), kind, optString("chapterId"), optString("chapterTitle"), optString("reason"), optBoolean("canon"), optBoolean("synced"),
+                textHash = if (has("textHash") && !isNull("textHash")) (opt("textHash") as? Number)?.toInt() else null,
+                summaryHash = if (has("summaryHash") && !isNull("summaryHash")) (opt("summaryHash") as? Number)?.toInt() else null)
         }
 
         private fun PackDoc.toJson(): JSONObject = JSONObject()
@@ -2458,6 +2848,9 @@ class WorkStore(
                 .put("handoff", finish.handoff))
             .put("draftPrep", draftPrep)
             .put("learned", JSONArray(learned))
+            .put("holdings", holdings).put("planOptions", planOptions)
+            .apply { if (autoRevise) put("autoRevise", true) }
+            .apply { if (staleForeshadow != Foreshadows.STALE) put("staleForeshadow", staleForeshadow) }
             .put("draftIntents", JSONObject().apply { draftIntents.forEach { (id, intent) ->
                 put(id, JSONObject().put("instruction", intent.instruction).put("targetLength", intent.targetLength).apply {
                     intent.workflowChoice?.let { put("workflowChoice", it) }
@@ -2551,6 +2944,13 @@ class WorkStore(
                 draftPrep = optBoolean("draftPrep", true),
                 // 旧数据没有这一项：还没学到什么。
                 learned = WorkAssist.cleanLearned(optJSONArray("learned")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()),
+                // 旧数据没有这两项：数值与持有、先给 3 个走向都关着。
+                holdings = optBoolean("holdings", false),
+                planOptions = optBoolean("planOptions", false),
+                // 旧数据没有这一项：审读后不自动修订。
+                autoRevise = optBoolean("autoRevise", false),
+                // 旧数据没有这一项：伏笔 30 章没推进算冷了。坏数据（不是正数）也按默认。
+                staleForeshadow = optInt("staleForeshadow", Foreshadows.STALE).takeIf { it > 0 } ?: Foreshadows.STALE,
             )
         }
 

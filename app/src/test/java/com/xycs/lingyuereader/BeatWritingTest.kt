@@ -228,6 +228,8 @@ class BeatWritingTest {
 
     @Test
     fun theReviewWorkflowRunsAfterAllBeats() {
+        // 测的是写完各拍再审读、修订：作者开着“审读后自动修订一轮”。
+        store.updateAssist(workId) { it.copy(autoRevise = true) }
         loadDraft()
         writing.writeDraft(workId, chapterId, workflow = true)
         waitFor("写完并审读") { draft()?.loading == false }

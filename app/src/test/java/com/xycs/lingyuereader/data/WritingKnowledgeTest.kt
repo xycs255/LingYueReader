@@ -141,4 +141,23 @@ class WritingKnowledgeTest {
         assertEquals(PackKind.INSTRUCTION, PackImport.classify("00_使用说明.md").kind)
         assertTrue(s.aiPack(w.id, 100_000).prefix.contains("=== 作者的工作说明 ===\n\n【00_使用说明】"))
     }
+
+    /** 事实关的随章提示（[refs]）末尾附上这一章写到的人最早写定的样子，带来源编号；写正文、拟细纲用的不带。 */
+    @Test
+    fun factCheckHintsRecallTheEarliestMention() {
+        val s = WorkStore(tmp.newFolder())
+        val w = s.create("渡灯")
+        val one = w.chapters[0]
+        s.renameChapter(w.id, one.id, "第一章 夜渡")
+        val (_, two) = s.addChapter(w.id, w.volumes[0].id, "第二章 对岸")!!
+        s.saveText(w.id, one.id, "林月在渡口等船，左手提着一盏青铜灯。")
+        s.setStatus(w.id, one.id, ChapterStatus.FINAL)
+        docs().forEach { (d, t) -> s.addPackDoc(w.id, d.kind, d.title, t, d.priority, d.always) }
+        val text = "林月提着灯上了船。"
+        val hints = s.chapterHints(w.id, two.id, text, refs = true)
+        val ref = ReviewEvidence.chapter(s.get(w.id)!!.chapters[0], s.text(w.id, one.id)).ref
+        assertTrue(hints, hints.indexOf(FactRecall.HEADER) in 0 until hints.indexOf("【已写的章"))
+        assertTrue(hints, "林月 最早写到：第一章 夜渡「林月在渡口等船，左手提着一盏青铜灯。」 [来源 $ref]" in hints)
+        assertFalse(FactRecall.HEADER in s.chapterHints(w.id, two.id, text))
+    }
 }

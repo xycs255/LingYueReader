@@ -65,7 +65,8 @@ data class LearnCandidate(
  * - [originals]：各章被采纳进正文的 AI 原稿（章 id → 若干段，旧的在前）；
  * - [tallies]：本机比对出的改法跨章累积的次数；
  * - [dismissed]：作者没勾的候选（[LearnCandidate.key]），以后不再提；
- * - [reasons]：草稿页“这段不行”各原因点了几次（[FixReason] 的名字 → 次数），[reasonExamples] 是各原因最近一次的例子。
+ * - [reasons]：草稿页“这段不行”各原因点了几次（[FixReason] 的名字 → 次数），[reasonExamples] 是各原因最近一次的例子；
+ * - [reviewTallies]：写法类审读意见各类作者改了几条、不改几条（[ReviewTallies] 的类 → 改、不改），见 [ReviewTallies]。
  */
 data class LearnData(
     val originals: Map<String, List<AiOriginal>> = emptyMap(),
@@ -73,6 +74,7 @@ data class LearnData(
     val dismissed: List<String> = emptyList(),
     val reasons: Map<String, Int> = emptyMap(),
     val reasonExamples: Map<String, Pair<String, String>> = emptyMap(),
+    val reviewTallies: Map<String, Pair<Int, Int>> = emptyMap(),
 ) {
     /** 只留这些章的（恢复备份、章被删以后）。 */
     fun keep(chapters: Set<String>): LearnData = copy(
@@ -549,6 +551,12 @@ object EditLearning {
         .put("dismissed", JSONArray(d.dismissed))
         .put("reasons", JSONObject().apply { d.reasons.forEach { (k, v) -> put(k, v) } })
         .put("reasonExamples", JSONObject().apply { d.reasonExamples.forEach { (k, v) -> put(k, JSONObject().put("before", v.first).put("after", v.second)) } })
+        // 后加的一项，只在有数时写：旧版本读到也只是忽略。
+        .apply {
+            if (d.reviewTallies.isNotEmpty()) put("reviewTallies", JSONObject().apply {
+                d.reviewTallies.forEach { (k, v) -> put(k, JSONObject().put("fixed", v.first).put("ignored", v.second)) }
+            })
+        }
 
     /** 读回来：缺的项是空的，坏的条目跳过；整个不是 JSON 对象时由调用方处理。 */
     fun fromJson(o: JSONObject): LearnData {
@@ -574,8 +582,73 @@ object EditLearning {
                 m.optJSONObject(k)?.let { e -> k to (e.optString("before") to e.optString("after")) }
             }.toMap()
         }.orEmpty()
-        return LearnData(originals, tallies.takeLast(KEEP_TALLIES), dismissed.takeLast(KEEP_DISMISSED), reasons, examples)
+        val reviewTallies = o.optJSONObject("reviewTallies")?.let { m ->
+            m.keys().asSequence().filter(ReviewTallies::valid).mapNotNull { k ->
+                m.optJSONObject(k)?.let { e -> k to (e.optInt("fixed").coerceAtLeast(0) to e.optInt("ignored").coerceAtLeast(0)) }
+            }.filter { (_, v) -> v.first + v.second > 0 }.toMap()
+        }.orEmpty()
+        return LearnData(originals, tallies.takeLast(KEEP_TALLIES), dismissed.takeLast(KEEP_DISMISSED), reasons, examples, reviewTallies)
     }
 
     private val ID = Regex("[A-Za-z0-9_-]{1,64}")
+}
+
+/**
+ * 写法类审读意见按类记作者的取舍（[LearnData.reviewTallies]）：写法关、本稿审读的写法意见按 [ReviewCategory] 分，
+ * AI 腔按 [ToneKind] 分。作者在“已改 / 不改”“按这条修订”“这段不行 / 忽略”里每定一条就记一次，改了主意按最后一次算。
+ * 某一类定过至少 [MIN_DECISIONS] 条、不改的占 [IGNORE_PERCENT]% 以上，就算作者不要这类意见（[muted]）：
+ * 界面上没处理的这类折起来，审读请求里告诉 AI 除非很明显不要提（[hint]）。事实意见不记、不折、不压低，漏一条事实错误代价大。
+ */
+object ReviewTallies {
+    const val MIN_DECISIONS = 5
+    const val IGNORE_PERCENT = 70
+    private const val TONE = "tone:"
+    private const val CRAFT = "craft:"
+
+    fun tone(kind: ToneKind): String = TONE + kind.name
+    fun craft(category: ReviewCategory?): String = CRAFT + (category ?: ReviewCategory.OTHER).name
+
+    /** 存盘里认得的类（认不出的读的时候丢掉）。 */
+    fun valid(key: String): Boolean = when {
+        key.startsWith(TONE) -> ToneKind.entries.any { it.name == key.removePrefix(TONE) }
+        key.startsWith(CRAFT) -> ReviewCategory.entries.any { it.name == key.removePrefix(CRAFT) }
+        else -> false
+    }
+
+    /** 给作者、给 AI 看的类名：AI 腔写类别名，写法意见写“写法·类别”（没分类的就是“写法”）。 */
+    fun label(key: String): String = when {
+        key.startsWith(TONE) -> ToneKind.entries.firstOrNull { it.name == key.removePrefix(TONE) }?.label ?: key
+        else -> ReviewCategory.entries.firstOrNull { it.name == key.removePrefix(CRAFT) }
+            ?.takeIf { it != ReviewCategory.OTHER }?.let { "写法·${it.label}" } ?: "写法"
+    }
+
+    /**
+     * 作者对 [key] 这一类的一条意见改了主意：[before] 是原来的处理，[after] 是现在的（true 改、false 不改、null 没处理）。
+     * 原来记过的先减掉再记新的，来回点不会越点越多。
+     */
+    fun decide(data: LearnData, key: String, before: Boolean?, after: Boolean?): LearnData {
+        if (before == after || !valid(key)) return data
+        var (fixed, ignored) = data.reviewTallies[key] ?: (0 to 0)
+        when (before) { true -> fixed--; false -> ignored--; null -> {} }
+        when (after) { true -> fixed++; false -> ignored++; null -> {} }
+        val next = fixed.coerceAtLeast(0) to ignored.coerceAtLeast(0)
+        return data.copy(reviewTallies = if (next.first + next.second == 0) data.reviewTallies - key else data.reviewTallies + (key to next))
+    }
+
+    /**
+     * 作者常标不改的几类。没分类的写法意见（[craft] 里的“其他”：写法关的意见都不分类）不算：
+     * 那一堆是所有写法意见，折了、压低了就等于把整个写法关关掉，只有说得出是哪一类的才折。
+     */
+    fun muted(data: LearnData): Set<String> = data.reviewTallies.filter { (k, v) ->
+        if (k == craft(null)) return@filter false
+        val total = v.first + v.second
+        total >= MIN_DECISIONS && v.second * 100 >= total * IGNORE_PERCENT
+    }.keys
+
+    /** 审读请求里加的一句（[tone] 为真是 AI 腔那几类，否则是写法意见）；没有常标不改的为空。 */
+    fun hint(data: LearnData, tone: Boolean): String {
+        val labels = muted(data).filter { it.startsWith(TONE) == tone }.sorted().map { label(it) }.distinct()
+        if (labels.isEmpty()) return ""
+        return "作者多次不采纳" + labels.joinToString("、") { "「$it」" } + "类意见，除非很明显不要提。"
+    }
 }

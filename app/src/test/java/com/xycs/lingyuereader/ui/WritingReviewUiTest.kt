@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -23,7 +24,12 @@ import com.xycs.lingyuereader.data.LedgerEntry
 import com.xycs.lingyuereader.data.LedgerKind
 import com.xycs.lingyuereader.data.LedgerOp
 import com.xycs.lingyuereader.data.PackKind
+import com.xycs.lingyuereader.data.ChapterReview
+import com.xycs.lingyuereader.data.GateResult
+import com.xycs.lingyuereader.data.ReviewCategory
 import com.xycs.lingyuereader.data.ReviewGate
+import com.xycs.lingyuereader.data.ReviewIssue
+import com.xycs.lingyuereader.data.ReviewSeverity
 import com.xycs.lingyuereader.data.WorkStore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -146,12 +152,13 @@ class WritingReviewUiTest {
         compose.runOnUiThread { vm.open(Screen.Editor(workId, chapterId)) }
         // 这一章计划回收的伏笔，编辑器上方提醒。
         waitForText("这一章计划回收的伏笔：半块玉佩")
-        compose.onNodeWithContentDescription("更多").performClick()
+        // 三道审稿在底栏“查”里（右上“⋯”不再重复）。
+        compose.onNodeWithText("查").performClick()
         compose.onNodeWithText("三道审稿").performClick()
         waitForText("还没有审过")
         compose.onNodeWithText("开始审稿").performClick()
         waitForGate("事实关：1 处")
-        waitForGate("写法关：没发现问题")
+        waitForGate("写法关：没挑出问题")
         waitForGate("规则关：1 处")
         // 规则关的命中只在编辑器的问题面板里列，这里给条数和入口，不再列一遍。
         waitForText("在编辑器的“问题”里看")
@@ -188,7 +195,8 @@ class WritingReviewUiTest {
         waitForText("还不该知道的")
         waitForText("计划这一章回收")
 
-        compose.runOnUiThread { vm.open(Screen.Foreshadows(workId)) }
+        // 原来的“伏笔”页并进了故事账本的“伏笔”标签：账本还空着，设定包伏笔表里的那条照样列出来、能标为已回收。
+        compose.runOnUiThread { vm.open(Screen.WorkLedger(workId, promises = true)) }
         waitForText("该回收了")
         compose.onNodeWithText("半块玉佩").performClick()
         compose.onNodeWithText("标为已回收").performClick()
@@ -215,11 +223,14 @@ class WritingReviewUiTest {
             "合成样本",
         )
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
-        compose.runOnUiThread { vm.open(Screen.Foreshadows(workId)) }
+        compose.runOnUiThread { vm.open(Screen.WorkLedger(workId, promises = true)) }
         waitForText("合成样本：未送出的纸鹤")
         assertEquals(1, compose.onAllNodesWithText("半块玉佩").fetchSemanticsNodes().size)
-        compose.onNodeWithText("合成样本：未送出的纸鹤").performClick()
-        compose.onNodeWithText("标为已回收").performClick()
+        // 已收的那条没有“标为已回收”；没收的卡片上点它，再在对话框里确认。
+        assertEquals(1, compose.onAllNodesWithText("标为已回收").fetchSemanticsNodes().size)
+        compose.onNodeWithText("标为已回收").performScrollTo().performClick()
+        waitFor { compose.onAllNodesWithText("标为已回收").fetchSemanticsNodes().size == 2 }
+        compose.onAllNodesWithText("标为已回收").onLast().performClick()
         waitFor { store.ledger(workId).all { it.kind != LedgerKind.PROMISE || it.done } }
         assertTrue(store.brief(workId, chapterId)!!.ledger?.open.orEmpty().isEmpty())
     }
@@ -230,7 +241,8 @@ class WritingReviewUiTest {
         val store = WorkStore(writingDir)
         compose.runOnUiThread { vm.open(Screen.Editor(workId, chapterId)) }
         waitForText("这一章计划回收的伏笔")
-        compose.onNodeWithContentDescription("更多").performClick()
+        // 三道审稿在底栏“查”里（右上“⋯”不再重复）。
+        compose.onNodeWithText("查").performClick()
         compose.onNodeWithText("三道审稿").performClick()
         waitForText("还没有审过")
         compose.onNodeWithText("开始审稿").performClick()
@@ -301,5 +313,54 @@ class WritingReviewUiTest {
         assertTrue(selection.collapsed)
         assertTrue(vm.writingAi.state.value == null)
         assertTrue(asked.isEmpty())
+    }
+
+    /** 存下的审稿结果：类别、轻重、冲突来源、来源待核、原句对不上的待核；AI 没挑出来的不写成通过，并提醒自己通读。 */
+    @Test
+    fun issuesShowCategoryAndSourceAndNothingFoundIsNotAPass() {
+        val store = WorkStore(writingDir)
+        val located = ReviewIssue("林月早就知道玉佩的来历", "林月第五章才知道玉佩来历", "改成她只觉得眼熟",
+            category = ReviewCategory.KNOWLEDGE, severity = ReviewSeverity.REQUIRED, sourceRef = "L_1",
+            sourceQuote = "杜娘说出玉佩来历", sourceLabel = "故事账本·第5章", sourceLocated = true)
+        val unsourced = ReviewIssue("把门闩上", "门闩上一章就坏了", severity = ReviewSeverity.SUGGESTED, sourceRef = "P_9", sourceLocated = false)
+        val made = ReviewIssue("沈默推门进来", ReviewIssue.UNLOCATED + "沈默这时在城外", located = false)
+        store.saveReview(workId, chapterId, ChapterReview(chapterText.hashCode(), 1, listOf(
+            GateResult(ReviewGate.FACT, listOf(made, unsourced, located), at = 1),
+            GateResult(ReviewGate.CRAFT, emptyList(), at = 1),
+        )))
+        val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
+        compose.runOnUiThread { vm.open(Screen.ChapterReview(workId, chapterId)) }
+        waitForGate("事实关：2 处，1 处待核")
+        waitForGate("写法关：没挑出问题")
+        waitForText("冲突来源：故事账本·第5章「杜娘说出玉佩来历」")
+        waitForText("人物认知")
+        waitForText("来源待核")
+        waitForText("AI 审读约能发现一半的问题，仍请自己通读")
+        // 必改的排在最前，原句对不上的排在最后。
+        fun top(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().first().boundsInRoot.top
+        assertTrue(top("林月第五章才知道玉佩来历") < top("门闩上一章就坏了"))
+        assertTrue(top("门闩上一章就坏了") < top("沈默这时在城外"))
+    }
+
+    /** 写法关里作者常标不改的那一类：没处理、不是必改的折成一行，点了再展开；必改的照常列。 */
+    @Test
+    fun oftenIgnoredCraftIssuesAreFoldedUntilOpened() {
+        val store = WorkStore(writingDir)
+        store.updateLearning(workId) { d ->
+            (1..5).fold(d) { acc, _ -> com.xycs.lingyuereader.data.ReviewTallies.decide(acc, com.xycs.lingyuereader.data.ReviewTallies.craft(com.xycs.lingyuereader.data.ReviewCategory.ADDRESS), null, false) }
+        }
+        val soft = ReviewIssue("把门闩上", "这句可以更利落", category = com.xycs.lingyuereader.data.ReviewCategory.ADDRESS, severity = ReviewSeverity.SUGGESTED)
+        val must = ReviewIssue("林月早就知道玉佩的来历", "违反写作规范里的视角要求", severity = ReviewSeverity.REQUIRED)
+        store.saveReview(workId, chapterId, ChapterReview(chapterText.hashCode(), 1, listOf(
+            GateResult(ReviewGate.FACT, emptyList(), at = 1),
+            GateResult(ReviewGate.CRAFT, listOf(soft, must), at = 1),
+        )))
+        val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
+        compose.runOnUiThread { vm.open(Screen.ChapterReview(workId, chapterId)) }
+        waitForText("违反写作规范里的视角要求")
+        waitForText("这类你常标不改，已折叠 1 条")
+        assertTrue(compose.onAllNodesWithText("这句可以更利落").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("这类你常标不改，已折叠 1 条").performScrollTo().performClick()
+        waitForText("这句可以更利落")
     }
 }
