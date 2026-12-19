@@ -304,7 +304,7 @@ private fun ThemeCircles(settings: ReaderSettings, onPick: (ReaderTheme) -> Unit
             val on = settings.theme == theme
             val source = remember { MutableInteractionSource() }
             val ring by animateFloatAsState(if (on) 1f else 0f, Motion.pop(), label = "ring")
-            val labelColor by animateColorAsState(if (on) c.label else c.secondary, Motion.standard(Motion.SHORT), label = "themeLabel")
+            val labelColor by animateColorAsState(if (on) c.label else c.secondary, Motion.color(), label = "themeLabel")
             Column(
                 Modifier
                     .clip(RoundedCornerShape(Radius.Medium))
@@ -585,8 +585,8 @@ private fun PreviewPaper(page: Int, vertical: Boolean, paper: Color, ink: Color,
 @Composable
 private fun PageModeChoice(mode: PageMode, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val c = LocalGroupedColors.current
-    val fill by animateColorAsState(if (selected) c.tint.copy(alpha = 0.15f) else c.fill, Motion.standard(Motion.SHORT), label = "pageModeFill")
-    val border by animateColorAsState(if (selected) c.tint.copy(alpha = 0.6f) else c.separator, Motion.standard(Motion.SHORT), label = "pageModeBorder")
+    val fill by animateColorAsState(if (selected) c.tint.copy(alpha = 0.15f) else c.fill, Motion.color(), label = "pageModeFill")
+    val border by animateColorAsState(if (selected) c.tint.copy(alpha = 0.6f) else c.separator, Motion.color(), label = "pageModeBorder")
     Row(
         modifier
             .heightIn(min = 52.dp)

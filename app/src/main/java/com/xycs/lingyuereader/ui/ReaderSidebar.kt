@@ -48,7 +48,8 @@ internal fun ReaderSidebar(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        val scrim by animateFloatAsState(if (show) 0.30f else 0f, Motion.standard(Motion.SHORT), label = "catalogScrim")
+        // 书页压暗到 [Motion.SCRIM]：跟着侧栏进来（[Motion.MEDIUM]），收起时用七成的时长、离场缓动。
+        val scrim by animateFloatAsState(if (show) Motion.SCRIM else 0f, if (show) Motion.standard(Motion.MEDIUM) else Motion.exit(Motion.MEDIUM), label = "catalogScrim")
         BoxWithConstraints(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrim)).clickable(
                 interactionSource = null,
@@ -57,7 +58,7 @@ internal fun ReaderSidebar(
             ).semantics { contentDescription = "关闭目录侧栏" })
             AnimatedVisibility(
                 visibleState = state,
-                enter = Effects.enter(slideInHorizontally(Motion.standard(Motion.MEDIUM)) { -it } + fadeIn(Motion.standard(Motion.SHORT))),
+                enter = Effects.enter(slideInHorizontally(Motion.emphasized(Motion.MEDIUM)) { -it } + fadeIn(Motion.standard(Motion.SHORT))),
                 exit = Effects.exit(slideOutHorizontally(Motion.exit(Motion.MEDIUM)) { -it } + fadeOut(Motion.exit())),
                 modifier = Modifier.align(Alignment.CenterStart),
             ) {

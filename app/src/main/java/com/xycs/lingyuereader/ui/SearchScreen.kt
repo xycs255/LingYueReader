@@ -212,7 +212,7 @@ internal fun LibrarySearchList(
                     style = MiuixTheme.textStyles.title4,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier
-                        .animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem())
+                        .animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())
                         .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 8.dp),
                 )
             }
@@ -220,7 +220,7 @@ internal fun LibrarySearchList(
             itemsIndexed(book.hits, key = { i, _ -> "hit-${book.entry.id}-$i" }) { _, hit ->
                 GlassCard(
                     modifier = Modifier
-                        .animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem())
+                        .animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())
                         .padding(horizontal = 12.dp)
                         .padding(bottom = 10.dp),
                     pressFeedbackType = pressFeedback(),

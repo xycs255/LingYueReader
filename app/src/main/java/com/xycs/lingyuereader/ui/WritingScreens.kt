@@ -165,6 +165,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.expandVertically
@@ -175,7 +176,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.lerp
@@ -322,8 +322,8 @@ fun WritingHomeScreen(vm: AppViewModel) {
                                     )
                                 }
                                 if (stats.goal > 0) {
-                                    // 进度条打开时从 0 长到今天写到的地方（和统计页一样）；减少动效时直接画好。
-                                    val fraction = animateFromZero((written.toFloat() / stats.goal).coerceIn(0f, 1f))
+                                    // 进度条直接画到今天写到的地方，之后写多了平滑长过去；减少动效时直接到位。
+                                    val fraction = animatedFraction(written.toFloat() / stats.goal)
                                     Box(Modifier.padding(top = 10.dp).fillMaxWidth().height(6.dp).clip(Radius.Full).background(c.fill)) {
                                         Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).clip(Radius.Full).background(c.tint))
                                     }
@@ -347,15 +347,15 @@ fun WritingHomeScreen(vm: AppViewModel) {
                             LingYueIcons.Write,
                             "还没有作品",
                             "新建一部作品，按卷和章来写。写好的章节可以当书预览、听一遍，也能导出成 TXT 或 EPUB。",
-                            modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem()),
+                            modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()),
                             action = "新建作品" to { creating = true },
                         )
                     }
                 } else if (works.isNotEmpty()) {
                     // 作品一本一格，连成一张卡片：新建、删除时其余的平滑让位，新的淡入。
-                    item(key = "worksHeader") { GroupedListHeader("作品", Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem())) }
+                    item(key = "worksHeader") { GroupedListHeader("作品", Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) }
                     items(works, key = { it.id }, contentType = { "work" }) { w ->
-                        GroupedListCell(w === works.first(), w === works.last(), Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem())) {
+                        GroupedListCell(w === works.first(), w === works.last(), Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
                             NavRow(
                                 w.title,
                                 subtitle = "${w.chapters.size} 章 · ${words(w.words)} · ${whenLabel(w.updatedAt)}编辑",
@@ -1436,13 +1436,19 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
             !ChapterSyncs.isSynced(assist?.synced?.get(chapterId), text)
     }
 
+    // 采纳的改法换进正文以后，新字铺一层淡强调色再慢慢褪掉，看得出改在哪（同阅读页的跳转落点）。
+    val landingScope = rememberCoroutineScope()
+    val fixLanding = remember(workId, chapterId) { FixLanding(landingScope) }
+
     /**
      * 采纳一条建议：换掉正文里那几个字；去 AI 腔的还记进采纳过的修改，以后当例子学。
      * 这是 AI 提的改法：学习数据里那段原稿跟着换（收尾比对时不算作者改的）。
      */
     fun fixIssue(st: TextFieldState, issue: WriteIssue) {
+        val at = issueAt(st.text.toString(), issue)
         if (!applyIssue(st, issue)) vm.showMessage("那段已经改动了")
         else {
+            at?.let { fixLanding.show(it until it + issue.right.length, st.text.length) }
             vm.writingAi.recordAiEdit(workId, chapterId, issue.paragraph, issue.paragraph.replaceFirst(issue.wrong, issue.right))
             if (issue.kind == SuggestKind.CLICHE.name) vm.writingAi.acceptCliche(workId, issue)
         }
@@ -1774,13 +1780,18 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                 // 输入时自动排版：定稿、只读时不换。
                 val formatNow by rememberUpdatedState(formatSettings.takeIf { !readOnly })
                 val typing = remember(current) { current?.let { st -> TypingFormatInput(st, effects) { formatNow } } }
-                // AI 写的字：新来的一截淡入；采纳后那一段从浅色过渡到正文色。
+                // AI 写的字：新来的一截淡入，在写时末尾一根细光标（见 StreamText.kt）；采纳后那一段从浅色过渡到正文色。
                 // 出几个版本时换一版：浅色预览整段重新淡入。
-                val inlineFade = remember(current) { InlineFade(effects) }
+                val inlineFade = remember(current) { StreamFade(effects) }
                 val inlineLength = inline?.text?.length ?: 0
                 val inlineVersion = inline?.selected
-                SideEffect { inlineFade.update(inlineLength, inlineVersion) }
+                val inlineStreaming = inline?.loading == true
+                SideEffect {
+                    inlineFade.update(inlineLength, inlineVersion)
+                    inlineFade.streaming(inlineStreaming)
+                }
                 val fadeNow by rememberUpdatedState(inlineFade)
+                val caretBreath = streamCaretBreath(inlineStreaming)
                 val pendingStyle = SpanStyle(color = scheme.primary, background = scheme.primary.copy(alpha = 0.08f))
                 val inlineNow by rememberUpdatedState(inline)
                 val pendingNow by rememberUpdatedState(pendingStyle)
@@ -1793,7 +1804,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                             replace(d.at, d.at, d.text)
                             addStyle(pendingNow, d.at, d.at + d.text.length)
                             // 新来的一截淡入不在这里改文字样式：样式一变整章就要重排，淡入的每一帧都排一遍，长章节里卡。
-                            // 改成在正文上面盖一层底色慢慢揭开（见下面的 drawInlineFade），只重画、不重排。
+                            // 改成在正文上面盖一层底色慢慢揭开（见下面的 drawStreamFade），只重画、不重排。
                         } else {
                             markFades.forEach { m, alpha -> if (alpha > 0f && m.start in 0 until m.end && m.end <= length) addStyle(m.style(alpha), m.start, m.end) }
                             accepted.range?.let { r ->
@@ -1896,13 +1907,18 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                                         // 写作建议的划线（按类分线形）：照排版结果画在正文底下，滚动在绘制时再算，不重组、不重排。
                                         // AI 写的字插在正文里显示时位置对不上，先不画（底色那边同样不叠）。
                                         .drawBehind {
-                                            if (inlineNow?.text.isNullOrEmpty()) drawMarkLines(markFades, textLayout, textScroll.value.toFloat())
+                                            if (inlineNow?.text.isNullOrEmpty()) {
+                                                drawFixLanding(fixLanding, textLayout, textScroll.value.toFloat(), scheme.primary)
+                                                drawMarkLines(markFades, textLayout, textScroll.value.toFloat())
+                                            }
                                         }
-                                        // AI 写的字新来的一截淡入：在字上面盖一层底色、慢慢揭开（只重画，不重排整章）。
+                                        // AI 写的字新来的一截淡入：在字上面盖一层底色、慢慢揭开（只重画，不重排整章）；末尾一根细光标。
                                         .drawWithContent {
                                             drawContent()
                                             inlineNow?.takeIf { it.text.isNotEmpty() }?.let { d ->
-                                                drawInlineFade(fadeNow, textLayout, textScroll.value.toFloat(), d.at, d.text.length, scheme.surface)
+                                                val scroll = textScroll.value.toFloat()
+                                                drawStreamFade(fadeNow, textLayout, scroll, d.at, d.text.length, scheme.surface)
+                                                drawStreamCaret(textLayout, scroll, d.at + d.text.length, scheme.primary, fadeNow.caret.value * caretBreath.value)
                                             }
                                         },
                                 ) {
@@ -2064,6 +2080,9 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                                 val before = st.text.toString()
                                 when (applyEdit(st, task, result)) {
                                     EditApply.DONE -> {
+                                        // 换进去的字停在光标前面：落点从那里往前数。
+                                        val end = st.selection.end
+                                        fixLanding.show((end - result.length).coerceAtLeast(0) until end, st.text.length)
                                         // AI 改的、接着写的字记成 AI 原稿：收尾学习时不当成作者自己的改法。
                                         vm.writingAi.recordAiEdit(workId, chapterId, if (task.action == WriteAction.CONTINUE) "" else task.original, result)
                                         vm.writingAi.accepted(workId, task.action, task.original, result)
@@ -2403,7 +2422,7 @@ private fun barEnter(): EnterTransition =
     Effects.enter(expandVertically(Motion.standard(Motion.MEDIUM), expandFrom = Alignment.Bottom) + fadeIn(Motion.standard(Motion.SHORT)))
 
 private fun barExit(): ExitTransition =
-    Effects.exit(shrinkVertically(Motion.exit(), shrinkTowards = Alignment.Bottom) + fadeOut(Motion.exit()))
+    Effects.exit(shrinkVertically(Motion.exit(Motion.MEDIUM), shrinkTowards = Alignment.Bottom) + fadeOut(Motion.exit()))
 
 /**
  * 正文里的一处标记：[key] 认的是哪条建议、哪条规则的第几处，不是位置（正文一改位置就变）。
@@ -2444,25 +2463,6 @@ private fun DrawScope.drawMarkLines(fades: MarkFades, layout: TextLayoutResult?,
                 val x2 = if (to >= visibleEnd) layout.getLineRight(l) else layout.getHorizontalPosition(to, usePrimaryDirection = true)
                 drawSuggestLine(line, color, minOf(x1, x2), maxOf(x1, x2), layout.getLineBaseline(l) - scroll + below)
             }
-        }
-    }
-}
-
-/**
- * AI 写的字里还在淡入的几截：按排版结果 [layout]（插进 AI 写的字以后的那份）在字上面盖一层底色 [cover]，
- * 透明度跟着淡入慢慢降到 0。[at] 是 AI 写的字在显示的正文里从哪开始，[length] 是它有多长，[scroll] 是正文滚了多少。
- * 排版结果比字晚一帧时（刚来了新的一截）对不上的那截先不盖。
- */
-private fun DrawScope.drawInlineFade(fade: InlineFade, layout: TextLayoutResult?, scroll: Float, at: Int, length: Int, cover: Color) {
-    if (layout == null) return
-    val total = layout.layoutInput.text.length
-    clipRect {
-        fade.forEachFading(length) { from, to, alpha ->
-            val start = at + from
-            val end = at + to
-            if (alpha >= 1f || start < 0 || start >= end || end > total) return@forEachFading
-            val path = layout.getPathForRange(start, end)
-            translate(top = -scroll) { drawPath(path, cover.copy(alpha = cover.alpha * (1f - alpha.coerceIn(0f, 1f)))) }
         }
     }
 }
@@ -2526,53 +2526,41 @@ private class MarkFades(private val scope: CoroutineScope) {
 }
 
 /**
- * AI 写的字一截截来：每截从透明淡到浅色（[Motion.SHORT]），前面已经出来的不动，淡完就不再管。
- * 字变少了（重写、撤回）从头算；减少动效时直接出现。淡入画在字上面（[drawInlineFade]），不改文字样式。
+ * 采纳的改法（审读“按这条让 AI 改”、写作建议、润色这类）换进正文的落点：铺一层 14% 的强调色，
+ * 停 [Motion.LANDING_HOLD] 再用 [Motion.LANDING_FADE] 褪掉，和阅读页跳转落点一样；减少动效时亮 2 秒后直接消失。
+ * 正文又改了（长度对不上）就不再画：位置已经不准了。
  */
-private class InlineFade(private val scope: CoroutineScope) {
-    private val chunks = mutableStateListOf<Pair<Int, Animatable<Float, AnimationVector1D>>>()
-    private var seen = 0
-    /** 正在跑的淡入：换版本时一起停掉（以前每换一版新建一个，旧的动画还在作用域里跑完）。 */
-    private val jobs = mutableListOf<kotlinx.coroutines.Job>()
-    private var version: Any? = null
+private class FixLanding(private val scope: CoroutineScope) {
+    var range by mutableStateOf<IntRange?>(null)
+        private set
+    /** 换完以后正文多长：长度变了说明又改过，不画。 */
+    var length = -1
+        private set
+    val alpha = Animatable(0f)
+    private var job: kotlinx.coroutines.Job? = null
 
-    /** [length] 是 AI 写的字现在多长；[version] 是看的哪一版（出几个版本时），换了一版整段重新淡入。 */
-    fun update(length: Int, version: Any? = null) {
-        if (version != this.version) {
-            this.version = version
-            jobs.forEach { it.cancel() }
-            jobs.clear()
-            chunks.clear()
-            seen = 0
-        }
-        if (length < seen) chunks.clear()
-        if (length <= seen || Effects.noMotion) {
-            seen = length
-            return
-        }
-        val chunk = seen to Animatable(0f)
-        seen = length
-        chunks += chunk
-        lateinit var job: kotlinx.coroutines.Job
+    fun show(r: IntRange, textLength: Int) {
+        if (r.isEmpty()) return
+        job?.cancel()
+        range = r
+        length = textLength
         job = scope.launch {
-            try {
-                chunk.second.animateTo(1f, Motion.standard(Motion.SHORT))
-            } finally {
-                chunks -= chunk
-                jobs -= job
-            }
+            alpha.snapTo(1f)
+            if (Effects.noMotion) delay(2000) else alpha.animateTo(0f, tween(Motion.LANDING_FADE, delayMillis = Motion.LANDING_HOLD, easing = Motion.Standard))
+            range = null
         }
-        jobs += job
     }
+}
 
-    /** 还在淡入的每一截：在 AI 写的字里的 [from, to) 和现在的透明度。 */
-    fun forEachFading(length: Int, block: (Int, Int, Float) -> Unit) {
-        val list = chunks.toList()
-        list.forEachIndexed { i, (from, a) ->
-            val to = minOf(list.getOrNull(i + 1)?.first ?: length, length)
-            if (from < to) block(from, to, a.value)
-        }
-    }
+/** 画 [FixLanding] 的那层淡强调色（在字底下，只重画，不重排整章）。 */
+private fun DrawScope.drawFixLanding(landing: FixLanding, layout: TextLayoutResult?, scroll: Float, accent: Color) {
+    val r = landing.range ?: return
+    if (layout == null) return
+    val total = layout.layoutInput.text.length
+    val a = landing.alpha.value
+    if (a <= 0f || total != landing.length || r.last >= total) return
+    val path = layout.getPathForRange(r.first, r.last + 1)
+    translate(top = -scroll) { drawPath(path, accent.copy(alpha = 0.14f * a)) }
 }
 
 /** 采纳 AI 写的那段：从浅色过渡到正文色（[Motion.MEDIUM]），看得出“写进正文”这一下；减少动效时直接变。 */

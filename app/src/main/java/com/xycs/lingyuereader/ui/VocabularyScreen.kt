@@ -220,7 +220,7 @@ fun VocabularyScreen(vm: AppViewModel) {
                 WordCard(
                     w,
                     // 标为掌握、删除、切换标签时，其余的词滑到新位置。
-                    modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem()),
+                    modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()),
                     onToggleMastered = { vm.setMastered(w.word, !w.mastered) },
                     onRemove = {
                         // 删除不再确认，但给几秒撤销：原样放回原来的位置。

@@ -725,7 +725,9 @@ fun ChapterDraftScreen(vm: AppViewModel, workId: String, chapterId: String) {
                                     scrolledSeq = scrolledSeq, onScrolled = { scrolledSeq = it },
                                     onReject = if (loading) null else { i -> rejectReasons = emptySet(); rejectNote = ""; rejecting = i },
                                     rejectEnabled = !locked && !revisionWriteBlocked && aiConfig.ready && draft?.referenceProvenanceBlocked == false &&
-                                        paragraphFix?.loading != true)
+                                        paragraphFix?.loading != true,
+                                    // 正文还在写（不是在审读、修订）：新来的字淡入，末尾一根细光标。
+                                    streaming = loading && (draft?.workflow != true || draft.stage == DraftStage.CREATING))
                             }
                         }
                     }

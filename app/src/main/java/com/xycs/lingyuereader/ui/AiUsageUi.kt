@@ -1,6 +1,5 @@
 package com.xycs.lingyuereader.ui
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -18,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,9 +102,9 @@ fun AiUsageScreen(vm: AppViewModel, workId: String?) {
                     row {
                         Column(Modifier.fillMaxWidth().padding(16.dp)) {
                             Text("今天", fontSize = TypeScale.Caption, color = c.secondary)
-                            val shown = animateFromZero(measure.value(todayRow).toFloat())
+                            val shown = measure.value(todayRow)
                             Text(
-                                if (measure.money) "约 ¥" + AiPricing.amount(shown.toDouble()) else AiPricing.tokens(shown.toLong()) + " token",
+                                if (measure.money) "约 ¥" + AiPricing.amount(shown) else AiPricing.tokens(shown.toLong()) + " token",
                                 color = c.label,
                                 fontSize = TypeScale.Display,
                                 fontWeight = FontWeight.SemiBold,
@@ -216,7 +214,7 @@ private fun UsageBarsSection(header: String, items: List<Pair<String, UsageRow>>
                         Text(name, color = c.label, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(measure.label(r) + " · ${r.usage.requests} 次", color = c.secondary, fontSize = TypeScale.Caption, modifier = Modifier.padding(start = 12.dp))
                     }
-                    val grown = animateFromZero((measure.value(r) / top).toFloat())
+                    val grown = animatedFraction((measure.value(r) / top).toFloat())
                     Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(6.dp).clip(Radius.Full).background(c.fill)) {
                         Box(Modifier.fillMaxHeight().fillMaxWidth(grown.coerceIn(0f, 1f)).clip(Radius.Full).background(c.tint))
                     }
@@ -226,12 +224,10 @@ private fun UsageBarsSection(header: String, items: List<Pair<String, UsageRow>>
     }
 }
 
-/** 近 30 天每天一根竖条，最右是今天；打开时从左往右一根根长起来（同统计页热力图的节奏）。 */
+/** 近 30 天每天一根竖条，最右是今天；打开时直接画好，不一根根长出来。 */
 @Composable
 private fun DailyBars(values: List<Double>, money: Boolean) {
     val c = LocalGroupedColors.current
-    val reveal = remember { Animatable(if (Effects.noMotion) 1f else 0f) }
-    LaunchedEffect(Unit) { reveal.animateTo(1f, Motion.standard(Motion.COUNT_UP)) }
     val top = values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
     val used = values.count { it > 0 }
     val total = values.sum()
@@ -248,17 +244,14 @@ private fun DailyBars(values: List<Double>, money: Boolean) {
         val n = values.size
         val cell = size.width / n
         val gap = cell * 0.28f
-        val front = reveal.value * (n + 6)
         values.forEachIndexed { i, v ->
-            val t = (front - i).coerceIn(0f, 6f) / 6f
-            if (t <= 0f) return@forEachIndexed
-            val h = if (v > 0) (size.height * (v / top).toFloat()).coerceAtLeast(3f) * t else 3f
+            val h = if (v > 0) (size.height * (v / top).toFloat()).coerceAtLeast(3f) else 3f
             drawRoundRect(
                 if (v > 0) tint else fill,
                 topLeft = Offset(i * cell + gap / 2, size.height - h),
                 size = Size(cell - gap, h),
                 cornerRadius = CornerRadius((cell - gap) / 3),
-                alpha = if (i == n - 1 || v <= 0) t else 0.55f * t + 0.2f,
+                alpha = if (i == n - 1 || v <= 0) 1f else 0.75f,
             )
         }
     }

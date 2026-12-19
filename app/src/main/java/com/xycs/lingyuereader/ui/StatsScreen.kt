@@ -12,7 +12,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -105,8 +104,7 @@ fun StatsScreen(vm: AppViewModel) {
                                     )
                                 }
                                 Text("今天", fontSize = TypeScale.Caption, color = c.secondary)
-                                val todayShown = animateFromZero((days[today]?.millis ?: 0).toFloat())
-                                Text(minutes(todayShown.toLong()), color = if (empty) c.tertiary else c.label, fontSize = TypeScale.Display, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 2.dp))
+                                Text(minutes(days[today]?.millis ?: 0), color = if (empty) c.tertiary else c.label, fontSize = TypeScale.Display, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 2.dp))
                                 Box(Modifier.padding(vertical = 14.dp).fillMaxWidth().height(0.5.dp).background(c.separator))
                                 Row(Modifier.fillMaxWidth()) {
                                     Figure("本周", week, Modifier.weight(1f))
@@ -170,11 +168,9 @@ fun StatsScreen(vm: AppViewModel) {
 
 @Composable
 private fun Figure(label: String, millis: Long, modifier: Modifier = Modifier) {
-    // 打开统计页时数字从 0 往上数。
-    val shown = animateFromZero(millis.toFloat())
     val c = LocalGroupedColors.current
     Column(modifier) {
-        Text(minutes(shown.toLong()), color = c.label, fontSize = TypeScale.Headline, fontWeight = FontWeight.Medium)
+        Text(minutes(millis), color = c.label, fontSize = TypeScale.Headline, fontWeight = FontWeight.Medium)
         Text(label, fontSize = TypeScale.Caption, color = c.secondary, modifier = Modifier.padding(top = 2.dp))
     }
 }
@@ -208,9 +204,6 @@ private fun Heatmap(days: Map<LocalDate, DayStats>, today: LocalDate, weeks: Int
     val start = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).minusWeeks((weeks - 1).toLong())
     val colors = HEAT_LEVELS.indices.map { heatColor(it) }
     val readDays = days.count { (d, s) -> !d.isBefore(start) && s.millis >= 60_000 }
-    // 从左往右一列列亮起来。
-    val reveal = remember { Animatable(if (Effects.noMotion) 1f else 0f) }
-    LaunchedEffect(Unit) { reveal.animateTo(1f, Motion.standard(Motion.COUNT_UP)) }
     Canvas(
         Modifier
             .fillMaxWidth()
@@ -219,23 +212,19 @@ private fun Heatmap(days: Map<LocalDate, DayStats>, today: LocalDate, weeks: Int
     ) {
         val cell = size.width / weeks
         val gap = cell * 0.18f
-        val front = reveal.value * (weeks + 4)
         for (w in 0 until weeks) {
-            val t = (front - w).coerceIn(0f, 4f) / 4f
-            if (t <= 0f) continue
             for (d in 0 until 7) {
                 val day = start.plusDays((w * 7 + d).toLong())
                 if (day.isAfter(today)) continue
                 val minutes = (days[day]?.millis ?: 0) / 60_000
                 val level = HEAT_LEVELS.indexOfLast { minutes >= it && (it > 0 || minutes == 0L) }.coerceAtLeast(0)
-                val side = (cell - gap) * (0.6f + 0.4f * t)
+                val side = cell - gap
                 val inset = (cell - side) / 2
                 drawRoundRect(
                     colors[level],
                     topLeft = Offset(w * cell + inset, d * cell + inset),
                     size = Size(side, side),
                     cornerRadius = CornerRadius(side * 0.2f),
-                    alpha = t,
                 )
             }
         }
@@ -271,7 +260,7 @@ private fun GoalSection(vm: AppViewModel, todayMinutes: Int) {
                 val done = todayMinutes >= goal
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
                     Row(verticalAlignment = Alignment.Bottom) {
-                        Text("${animateFromZero(todayMinutes.toFloat()).toInt()}", color = c.label, fontSize = TypeScale.Display, fontWeight = FontWeight.SemiBold)
+                        Text("$todayMinutes", color = c.label, fontSize = TypeScale.Display, fontWeight = FontWeight.SemiBold)
                         Text(" / $goal 分钟", color = c.secondary, fontSize = TypeScale.Body, modifier = Modifier.padding(bottom = 4.dp))
                         Spacer(Modifier.weight(1f))
                         Text(

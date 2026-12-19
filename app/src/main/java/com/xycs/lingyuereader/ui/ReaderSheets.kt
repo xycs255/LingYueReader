@@ -231,7 +231,7 @@ internal fun CatalogSheet(
                         LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
                             itemsIndexed(list, key = { _, b -> b.id }) { i, b ->
                                 // 删掉一条：它淡出，下面的平滑补上来。
-                                GroupedListCell(i == 0, i == list.size - 1, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem()), gap = 0.dp) {
+                                GroupedListCell(i == 0, i == list.size - 1, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()), gap = 0.dp) {
                                     MarkRow(
                                         title = if (b.lost) "原文已改动 · ${b.chapterTitle}" else chapters.getOrNull(b.chapterIndex)?.title ?: b.chapterTitle,
                                         body = b.excerpt,
@@ -254,7 +254,7 @@ internal fun CatalogSheet(
                                 GroupedSection { row { ActionRow("导出全部批注（Markdown）", onClick = onExportNotes) } }
                             }
                             itemsIndexed(list, key = { _, n -> n.id }) { i, n ->
-                                GroupedListCell(i == 0, i == list.size - 1, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem()), gap = 0.dp) {
+                                GroupedListCell(i == 0, i == list.size - 1, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()), gap = 0.dp) {
                                     MarkRow(
                                         title = if (n.lost) "原文已改动 · ${n.chapterTitle}" else chapters.getOrNull(n.chapterIndex)?.title ?: n.chapterTitle,
                                         body = n.quote,

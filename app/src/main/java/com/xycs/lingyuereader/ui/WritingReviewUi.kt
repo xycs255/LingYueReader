@@ -475,7 +475,7 @@ private fun GateStatusRow(gate: ReviewGate, status: GateStatus) {
 @Composable
 private fun IssueRow(issue: ReviewIssue, onClick: () -> Unit) {
     val c = LocalGroupedColors.current
-    val titleColor by animateColorAsState(if (issue.open) c.label else c.secondary, Motion.standard(Motion.SHORT), label = "issueTitle")
+    val titleColor by animateColorAsState(if (issue.open) c.label else c.secondary, Motion.color(), label = "issueTitle")
     GroupedRow(onClick = onClick) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(issue.problem, color = titleColor, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, lineHeight = TypeScale.BodyLine)

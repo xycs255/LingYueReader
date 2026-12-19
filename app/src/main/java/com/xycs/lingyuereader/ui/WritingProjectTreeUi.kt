@@ -336,7 +336,7 @@ internal fun LazyListScope.writingPlanningTreeItems(
         GroupedHeaderRow("规划树") { TreeReorderButton(reorderMode, actions.onToggleReorder) }
     }
     item(key = "tree:outline", contentType = "tree-outline") {
-        GroupedListCell(first = true, last = work.volumes.isEmpty(), gap = 12.dp, modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem())) {
+        GroupedListCell(first = true, last = work.volumes.isEmpty(), gap = 12.dp, modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
             TreeOutlineRow(work, hasChildren = work.volumes.isNotEmpty(), onClick = actions.onOpenOutline)
         }
     }
@@ -344,7 +344,7 @@ internal fun LazyListScope.writingPlanningTreeItems(
         val expanded = volume.id !in collapsedVolumeIds
         val lastVolume = vi == work.volumes.lastIndex
         item(key = volumeKey(volume.id), contentType = "volume") {
-            GroupedListCell(first = false, last = lastVolume && !expanded, modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem())) {
+            GroupedListCell(first = false, last = lastVolume && !expanded, modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
                 TreeVolumeRow(
                     volume = volume,
                     expanded = expanded,
@@ -359,7 +359,7 @@ internal fun LazyListScope.writingPlanningTreeItems(
         }
         if (expanded) {
             items(volume.chapters, key = { it.id }, contentType = { "chapter" }) { chapter ->
-                GroupedListCell(first = false, last = false, modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem())) {
+                GroupedListCell(first = false, last = false, modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
                     TreeChapterRow(
                         chapter = chapter,
                         unsynced = showUnsynced && chapter.id in unsyncedIds,
@@ -376,7 +376,7 @@ internal fun LazyListScope.writingPlanningTreeItems(
                 }
             }
             item(key = addKey(volume.id), contentType = "add") {
-                GroupedListCell(first = false, last = lastVolume, modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem())) {
+                GroupedListCell(first = false, last = lastVolume, modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
                     TreeAddRow(
                         lastVolume = lastVolume,
                         indicator = drag?.drop?.takeIf { it.anchor == addKey(volume.id) && !it.same },

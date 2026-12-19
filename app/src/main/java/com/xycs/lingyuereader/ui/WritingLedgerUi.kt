@@ -536,13 +536,13 @@ internal fun ledgerHeadFooter(chapter: LedgerChapter?, tab: LedgerVisualTab, ent
 private fun LazyListScope.ledgerGroup(key: String, header: String, footer: String?, list: List<LedgerEntry>, onOpen: ((LedgerEntry) -> Unit)?) {
     if (list.isEmpty()) return
     // 增删、换位时其余的条目滑到新位置，新的淡入、删掉的淡出；减少动效时不动。
-    item(key = "$key:head", contentType = "header") { GroupedListHeader(header, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem())) }
+    item(key = "$key:head", contentType = "header") { GroupedListHeader(header, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) }
     itemsIndexed(list, key = { _, e -> "$key:${e.id}" }, contentType = { _, _ -> "entry" }) { i, e ->
-        GroupedListCell(i == 0, i == list.lastIndex, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem()), gap = if (footer != null) 8.dp else 12.dp) {
+        GroupedListCell(i == 0, i == list.lastIndex, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()), gap = if (footer != null) 8.dp else 12.dp) {
             LedgerRow(e, onOpen?.let { open -> { open(e) } })
         }
     }
-    if (footer != null) item(key = "$key:foot", contentType = "footer") { GroupedListFooter(footer, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem())) }
+    if (footer != null) item(key = "$key:foot", contentType = "footer") { GroupedListFooter(footer, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) }
 }
 
 /** 同一人物的状态按方面排（[LEDGER_ASPECTS] 的顺序，自己写的在后），同一方面按章。 */
@@ -579,7 +579,7 @@ private fun LazyListScope.snapshotEntries(entries: List<LedgerEntry>, chapter: L
     val s = StoryLedger.snapshot(entries, chapter.no, chapter.volume, listOfNotNull(person))
     if (s.isEmpty) {
         item(key = "nothing") {
-            GroupedSection(modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem())) { row { EmptyRow("到第 ${chapter.no} 章为止，账本里还没有记下什么") } }
+            GroupedSection(modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) { row { EmptyRow("到第 ${chapter.no} 章为止，账本里还没有记下什么") } }
         }
         return
     }

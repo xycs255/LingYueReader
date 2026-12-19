@@ -454,7 +454,7 @@ fun CatalogBrowseScreen(vm: AppViewModel, screen: Screen.CatalogBrowse) {
                     // 书源返回的条目可能重复（同一个链接出现两次、翻页时目录有变动）：重复的 key 会让列表崩溃，只留第一条。
                     items(items.distinctBy { it.key }, key = { it.key }) { item ->
                         // 筛选、搜索、翻页加载时其余条目滑到新位置，新的淡入、去掉的淡出。
-                        val motion = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem())
+                        val motion = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())
                         when (item) {
                             is RemoteItem.Folder -> FolderRow(item, dav, motion) {
                                 vm.open(Screen.CatalogBrowse(catalog.id, item.url, item.title))
@@ -625,7 +625,7 @@ internal fun DownloadPill(inShelf: Boolean, downloading: Boolean, label: String 
     val source = remember { MutableInteractionSource() }
     val background by animateColorAsState(
         if (stage == DownloadStage.SHELVED) c.fill else c.tint.copy(alpha = 0.12f),
-        Motion.standard(Motion.SHORT), label = "downloadBackground",
+        Motion.color(), label = "downloadBackground",
     )
     Box(
         Modifier

@@ -348,7 +348,7 @@ internal fun ProblemsPanel(
             } else {
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 300.dp)) {
                     items(list, key = { it.key }) { p ->
-                        ProblemRow(p, text, actions, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItem()))
+                        ProblemRow(p, text, actions, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()))
                     }
                 }
             }

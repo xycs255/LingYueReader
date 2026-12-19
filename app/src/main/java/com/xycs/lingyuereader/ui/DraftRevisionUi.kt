@@ -56,7 +56,9 @@ internal fun DraftRevisionBody(view: DraftVersionView, current: String, counterp
                                highlightSeq: Int = 0,
                                /** 已经滚过去的那一次（[highlightSeq]）：重组、换回当前稿、开始审读时不再滚，只有新点的一次才滚。 */
                                scrolledSeq: Int = highlightSeq,
-                               onScrolled: (Int) -> Unit = {}) {
+                               onScrolled: (Int) -> Unit = {},
+                               /** AI 正在往当前稿里写：新来的字淡入，末尾一根细光标。 */
+                               streaming: Boolean = false) {
     val c = LocalGroupedColors.current
     val comparison = counterpart?.takeIf { it.isNotBlank() }
     val diff = produceState<DraftDiffUiState>(DraftDiffUiState.Loading, view, current, comparison) {
@@ -72,7 +74,7 @@ internal fun DraftRevisionBody(view: DraftVersionView, current: String, counterp
                 DraftVersionView.CURRENT -> {
                     val scroll = highlightSeq.takeIf { it != scrolledSeq }
                     val found = remember(current, highlight) { highlight?.let { QuoteMatch.range(current, it) } }
-                    if (onReject == null) DraftVersionText(current, indent, found, scroll, onScrolled)
+                    if (onReject == null) DraftVersionText(current, indent, found, scroll, onScrolled, streaming)
                     else DraftRejectableText(current, rejectEnabled, onReject, highlight, scroll, onScrolled)
                 }
                 DraftVersionView.COUNTERPART -> DraftVersionText(comparison ?: current, indent)
@@ -106,11 +108,13 @@ internal fun DraftRevisionBody(view: DraftVersionView, current: String, counterp
  * [found] 是要定位的原句在这一段里的位置：底色标出来；[scroll] 不为空时（新点的那一次“定位原句”）把这一段滚进屏幕，滚完告诉 [onScrolled]。
  */
 @Composable
-private fun DraftVersionText(text: String, indent: Boolean = true, found: IntRange? = null, scroll: Int? = null, onScrolled: (Int) -> Unit = {}) {
+private fun DraftVersionText(text: String, indent: Boolean = true, found: IntRange? = null, scroll: Int? = null, onScrolled: (Int) -> Unit = {},
+                             streaming: Boolean = false) {
     val c = LocalGroupedColors.current
     val style = androidx.compose.ui.text.TextStyle(textIndent = if (indent) TextIndent(firstLine = 2.em) else TextIndent.None)
     if (found == null) {
-        Text(text, color = c.label, fontSize = TypeScale.Headline, lineHeight = TypeScale.HeadlineLine, style = style, modifier = Modifier.fillMaxWidth())
+        StreamingText(text, streaming, color = c.label, cover = c.cell, caretColor = c.tint, fontSize = TypeScale.Headline,
+            lineHeight = TypeScale.HeadlineLine, style = style, modifier = Modifier.fillMaxWidth())
         return
     }
     val requester = remember { BringIntoViewRequester() }
