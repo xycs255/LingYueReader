@@ -8,6 +8,9 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -171,6 +174,24 @@ class WritingDraftUiTest {
     private fun waitForText(text: String) = waitFor { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
 
     /**
+     * 等 [text] 那一项停稳在屏幕里再点。滚过去时按当时的位置算滚多远，上方的资料、估算晚一步读完长高，会把它挤出屏幕；
+     * 对话框刚弹出时也还在往上滑。按旧位置点下去会点空，后面干等到超时。先滚过去（[scroll]），在屏幕内、且连着两次位置没变再点。
+     */
+    private fun clickSteady(text: String, scroll: Boolean = true) {
+        val node = compose.onNodeWithText(text)
+        var last: Rect? = null
+        waitFor {
+            if (scroll) node.performScrollTo()
+            val now = node.fetchSemanticsNode().boundsInRoot
+            val screen = compose.onAllNodes(isRoot()).onFirst().fetchSemanticsNode().boundsInRoot
+            val steady = now == last && now.top >= screen.top && now.bottom <= screen.bottom
+            last = now
+            steady
+        }
+        node.performClick()
+    }
+
+    /**
      * “写本章”可点以后，它上方的“写本章请求预算”还要等防抖（300 毫秒）、读完资料才估出来；估好时那一格多出几行，把按钮往下挤。
      * 满载的 runner 上这一下常常正好落在“算好按钮中心”和“按下去”之间：按下落在旧位置（已是预算文字），这一下就点空了，后面等写稿的那一步干等到超时。
      * 等预算估完（或报了估不了）、按钮不再挪动再点。
@@ -206,36 +227,36 @@ class WritingDraftUiTest {
         compose.runOnUiThread { vm.open(Screen.ChapterDraft(workId, c2)) }
         waitForText("你的构思")
         waitForText("AI 拟写法")
-        compose.onNodeWithText("写作范本").performScrollTo().performClick()
+        clickSteady("写作范本")
         // “不使用范本”也是“写作范本”那一行本来的值，等它证明不了对话框已弹出；等对话框里那一行范本本身出来再点。
         val referenceRow = "《${book.title}》 · ${book.chapters.single().title}"
         waitForText("按本章细纲和项目资料写")
         waitForText(referenceRow)
-        compose.onNodeWithText(referenceRow).performClick()
+        clickSteady(referenceRow, scroll = false)
         waitFor { vm.companionReference(workId, c2) == analysis.id }
         waitForText("写法图与原文范围")
         assertTrue("范本细节应先收起，让写本章和候选稿更靠前",
             compose.onAllNodesWithText("生成写法图（会发送一次 AI 请求）").fetchSemanticsNodes().isEmpty())
-        compose.onNodeWithText("展开写法图与原文范围").performScrollTo().performClick()
+        clickSteady("展开写法图与原文范围")
         waitFor { compose.onAllNodesWithContentDescription("范本开头，选中第", substring = true).fetchSemanticsNodes().isNotEmpty() }
         assertTrue("选范本与看范围不能自行发起 AI 请求", asked.isEmpty())
 
         waitForEnabled("生成写法图（会发送一次 AI 请求）")
-        compose.onNodeWithText("生成写法图（会发送一次 AI 请求）").performScrollTo().performClick()
+        clickSteady("生成写法图（会发送一次 AI 请求）")
         waitForText("声响引题")
         waitForText("靠近灯盏")
         assertEquals("写法图只由作者点击后请求一次", 1, asked.count { (_, user) -> "只返回一个 JSON 对象" in user })
         assertEquals("分析范本不能自行写正文", 0, asked.count { (_, user) -> "写到哪里停：写完整章" in user })
-        compose.onNodeWithText("写作范本").performScrollTo().performClick()
-        compose.onNodeWithText("不使用范本").performClick()
+        clickSteady("写作范本")
+        clickSteady("不使用范本", scroll = false)
         compose.waitForIdle()
         assertTrue("取消范本后不能露出上一张写法图", compose.onAllNodesWithText("声响引题", substring = true).fetchSemanticsNodes().isEmpty())
         compose.onNodeWithText("写作范本").performClick()
-        compose.onNodeWithText("《${book.title}》 · ${book.chapters.single().title}").performClick()
+        clickSteady("《${book.title}》 · ${book.chapters.single().title}", scroll = false)
         waitForText("声响引题")
 
         waitForWriteReady()
-        compose.onNodeWithText("写本章").performScrollTo().performClick()
+        clickSteady("写本章")
         waitFor { asked.any { (system, user) -> "夜里有人叩门" in system + user } }
         waitForText("杜娘把门打开")
         waitForText("来源：范本片段已核验 · 本章任务资料")
@@ -268,7 +289,7 @@ class WritingDraftUiTest {
         // 改了要求：本章任务按新要求重编（防抖 500 毫秒）后，预算清掉重估。先等它开始重估，再等估完，不拿改要求前那份预算当“估好了”。
         waitForText("正在按本章资料估算")
         waitForWriteReady()
-        compose.onNodeWithText("写本章").performScrollTo().performClick()
+        clickSteady("写本章")
         waitForText("杜娘把门打开，雪灌了进来。")
         // 章名和“本章完”去掉了；草稿存下来了。
         waitFor { store.draft(workId, c2) == "杜娘把门打开，雪灌了进来。\n“谁？”她问。" }
@@ -290,12 +311,12 @@ class WritingDraftUiTest {
 
         // 接着写：接在草稿后面。
         waitForEnabled("接着写")
-        compose.onNodeWithText("接着写").performScrollTo().performClick()
+        clickSteady("接着写")
         waitFor { store.draft(workId, c2).endsWith("门外的人没有回答。") }
 
         waitForEnabled("放进正文")
-        compose.onNodeWithText("放进正文").performScrollTo().performClick()
-        compose.onNodeWithText("替换正文").performClick()
+        clickSteady("放进正文")
+        clickSteady("替换正文", scroll = false)
         waitFor { store.text(workId, c2) == "杜娘把门打开，雪灌了进来。\n“谁？”她问。\n门外的人没有回答。" }
         // 原来的正文存了一版；AI 写的字不算码字数；草稿清掉了。
         assertTrue(store.history(workId, c2).any { store.snapshotText(workId, c2, it.at) == "旧稿一句。" })
@@ -314,7 +335,7 @@ class WritingDraftUiTest {
         waitFor { vm.writingAi.drafts.value[workId to c2]?.let { !it.loading && it.text.isNotBlank() } == true }
         compose.runOnUiThread { vm.open(Screen.ChapterDraft(workId, c2)) }
         waitForText("本章写作任务")
-        compose.onNodeWithText("修改方向").performScrollTo().performClick()
+        clickSteady("修改方向")
         waitForText("按它重写一版")
         compose.onAllNodes(hasSetTextAction()).onLast().performTextReplacement("让顾长风先开口")
         compose.onNodeWithText("按这个方向重写").performClick()
@@ -336,7 +357,7 @@ class WritingDraftUiTest {
         waitForText("放进正文")
         assertTrue("完整审读证据仍可按需展开",
             compose.onAllNodesWithText("对白语气需作者最终确认", substring = true).fetchSemanticsNodes().isEmpty())
-        compose.onNodeWithText("展开可能的问题与依据").performScrollTo().performClick()
+        clickSteady("展开可能的问题与依据")
         waitForText("对白语气需作者最终确认")
     }
 
@@ -375,9 +396,9 @@ class WritingDraftUiTest {
         waitForText("重新审读")
         val candidate = vm.writingAi.drafts.value[workId to c2]!!.text
         waitForEnabled("放进正文")
-        compose.onNodeWithText("放进正文").performScrollTo().performClick()
+        clickSteady("放进正文")
         waitFor { compose.onAllNodes(hasText("审读没过或已过时，放进去以后", substring = true)).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("替换正文").performClick()
+        clickSteady("替换正文", scroll = false)
         waitFor { store.text(workId, c2) == candidate }
     }
 
@@ -524,7 +545,7 @@ class WritingDraftUiTest {
         compose.runOnUiThread { vm.open(Screen.ChapterDraft(workId, c2)) }
         waitForText("创作后自动审读")
         waitForText("修订要你点了才做")
-        compose.onNodeWithText("展开可能的问题与依据").performScrollTo().performClick()
+        clickSteady("展开可能的问题与依据")
         waitForText("开门的时辰和细纲对不上")
         compose.onNodeWithText("原句：「杜娘把门打开，雪灌了进来。」").assertExists()
         compose.onNodeWithText("必改").assertExists()
@@ -534,7 +555,7 @@ class WritingDraftUiTest {
         compose.onNodeWithText("建议").assertExists()
         compose.onNodeWithText("按必改意见修订").performScrollTo().assertExists()
 
-        compose.onNodeWithText("这句问话太短").performScrollTo().performClick()
+        clickSteady("这句问话太短")
         waitForText("定位原句")
         compose.onNodeWithText("按这条修订").assertExists()
         compose.onNodeWithText("不改").performClick()
@@ -543,7 +564,7 @@ class WritingDraftUiTest {
         // 写法意见的不改按类记下。
         waitFor { WorkStore(writingDir).learning(workId).reviewTallies.values.toList() == listOf(0 to 1) }
 
-        compose.onNodeWithText("开门的时辰和细纲对不上").performScrollTo().performClick()
+        clickSteady("开门的时辰和细纲对不上")
         waitForText("定位原句")
         compose.onNodeWithText("定位原句").performClick()
         waitFor { compose.onAllNodesWithText("定位原句").fetchSemanticsNodes().isEmpty() }
