@@ -1630,7 +1630,8 @@ class WritingAi(
         val knowledgeLimit = knowledgeBudget(workId)
         return withContext(Dispatchers.Default) {
             val work = store.get(workId) ?: throw IllegalStateException("作品不在了")
-            val chapter = work.chapters.maxByOrNull { it.updatedAt }
+            // 最近写的一章；同一毫秒存的（快手机上连着存两章就会撞上）按书里靠后的那章算，不看列表先后碰运气。
+            val chapter = work.chapters.withIndex().maxWithOrNull(compareBy({ it.value.updatedAt }, { it.index }))?.value
             val sources = store.packSources(workId)
             val key = listOf(workId, sources.version, chapter?.id, chapter?.updatedAt, chapter?.words, assist.briefLimit, knowledgeLimit, localModel)
             budgetMemo?.takeIf { it.first == key }?.let { return@withContext it.second }

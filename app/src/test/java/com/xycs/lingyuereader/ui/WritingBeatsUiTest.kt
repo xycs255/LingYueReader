@@ -109,6 +109,16 @@ class WritingBeatsUiTest {
 
     private fun waitForText(t: String) = waitFor { compose.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().isNotEmpty() }
 
+    /**
+     * “写本章”可点以后，它上方的“写本章请求预算”还要等防抖（300 毫秒）、读完资料才估出来；估好时那一格多出几行，把按钮往下挤。
+     * 满载的 runner 上这一下常常正好落在“算好按钮中心”和“按下去”之间：按下落在旧位置（已是预算文字），这一下就点空了，后面等写稿的那一步干等到超时。
+     * 等预算估完（或报了估不了）、按钮不再挪动再点。
+     */
+    private fun waitForWriteReady() {
+        waitForEnabled("写本章")
+        waitFor { compose.onAllNodes(hasText("首轮输入约", substring = true) or hasText("暂不能估算本次用量", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
     private fun setBeats(beats: String, done: List<Int> = emptyList()) {
         val store = WorkStore(writingDir)
         store.saveCard(workId, chapterId, store.card(workId, chapterId).copy(beats = beats, beatsDone = done))
@@ -213,8 +223,8 @@ class WritingBeatsUiTest {
         // 节拍只读地列出来；改节拍走“你的构思”里的“编辑细纲卡”（本页唯一一处）。
         waitForText("编辑细纲卡")
         waitForText("3. 老周的信")
-        // 按钮要等本章任务编好才可点：在慢机器上先出现、后可点，点早了会被忽略。
-        waitFor { compose.onAllNodes(hasText("写本章") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        // 按钮要等本章任务编好才可点：在慢机器上先出现、后可点，点早了会被忽略；预算估完前点，按钮还会被挤走。
+        waitForWriteReady()
         compose.onNodeWithText("写本章").performScrollTo().performClick()
         val all = beatText.values.joinToString("\n")
         waitFor { store.draft(workId, chapterId) == all }

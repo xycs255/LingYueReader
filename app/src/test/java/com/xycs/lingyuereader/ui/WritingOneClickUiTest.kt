@@ -123,6 +123,16 @@ class WritingOneClickUiTest {
 
     private fun waitForText(text: String) = waitFor { shown(text) }
 
+    /**
+     * “写本章”可点以后，它上方的“写本章请求预算”还要等防抖（300 毫秒）、读完资料才估出来；估好时那一格多出几行，把按钮往下挤。
+     * 满载的 runner 上这一下常常正好落在“算好按钮中心”和“按下去”之间：按下落在旧位置（已是预算文字），这一下就点空了，后面等写稿的那一步干等到超时。
+     * 等预算估完（或报了估不了）、按钮不再挪动再点。
+     */
+    private fun waitForWriteReady() {
+        waitForEnabled("写本章")
+        waitFor { compose.onAllNodes(hasText("首轮输入约", substring = true) or hasText("暂不能估算本次用量", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
     @Test
     fun anEmptyCardIsPlannedSplitAndWrittenWithTheProgressInOrder() {
         holding = true
@@ -133,7 +143,7 @@ class WritingOneClickUiTest {
         waitForText("写本章时，AI 先拟细纲、拆节拍")
         waitForText("另加约 2 次小请求")
         waitForText("缺细纲、节拍时 AI 先补上")
-        waitForEnabled("写本章")
+        waitForWriteReady()
         compose.onNodeWithText("写本章").performScrollTo().performClick()
 
         // 进度依次出现：拟细纲 → 拆节拍 → 写第 1 / 3 拍。

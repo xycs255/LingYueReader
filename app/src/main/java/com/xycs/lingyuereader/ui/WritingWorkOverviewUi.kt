@@ -92,7 +92,8 @@ internal fun WritingWorkOverview(
 ) {
     val c = LocalGroupedColors.current
     val chapters = work.chapters
-    val lastChapter = chapters.maxByOrNull { it.updatedAt }
+    // 和 WritingAi.packBudget 同一个“最近写的一章”：同一毫秒存的按书里靠后的那章算。
+    val lastChapter = chapters.withIndex().maxWithOrNull(compareBy({ it.value.updatedAt }, { it.index }))?.value
     val finalized = chapters.count { it.status == ChapterStatus.FINAL }
     val progress = if (chapters.isEmpty()) 0f else finalized.toFloat() / chapters.size
     val statusSummary = ChapterStatus.entries.reversed().mapNotNull { status ->

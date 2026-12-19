@@ -170,6 +170,16 @@ class WritingDraftUiTest {
 
     private fun waitForText(text: String) = waitFor { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
 
+    /**
+     * “写本章”可点以后，它上方的“写本章请求预算”还要等防抖（300 毫秒）、读完资料才估出来；估好时那一格多出几行，把按钮往下挤。
+     * 满载的 runner 上这一下常常正好落在“算好按钮中心”和“按下去”之间：按下落在旧位置（已是预算文字），这一下就点空了，后面等写稿的那一步干等到超时。
+     * 等预算估完（或报了估不了）、按钮不再挪动再点。
+     */
+    private fun waitForWriteReady() {
+        waitForEnabled("写本章")
+        waitFor { compose.onAllNodes(hasText("首轮输入约", substring = true) or hasText("暂不能估算本次用量", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
     /** 每道审稿的结果写在卡片第一行，读屏念成“事实关：1 处”（组名里不再写状态）。 */
     private fun waitForGate(text: String) = waitFor { compose.onAllNodesWithContentDescription(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
 
@@ -197,8 +207,11 @@ class WritingDraftUiTest {
         waitForText("你的构思")
         waitForText("AI 拟写法")
         compose.onNodeWithText("写作范本").performScrollTo().performClick()
-        waitForText("不使用范本")
-        compose.onNodeWithText("《${book.title}》 · ${book.chapters.single().title}").performClick()
+        // “不使用范本”也是“写作范本”那一行本来的值，等它证明不了对话框已弹出；等对话框里那一行范本本身出来再点。
+        val referenceRow = "《${book.title}》 · ${book.chapters.single().title}"
+        waitForText("按本章细纲和项目资料写")
+        waitForText(referenceRow)
+        compose.onNodeWithText(referenceRow).performClick()
         waitFor { vm.companionReference(workId, c2) == analysis.id }
         waitForText("写法图与原文范围")
         assertTrue("范本细节应先收起，让写本章和候选稿更靠前",
@@ -221,7 +234,7 @@ class WritingDraftUiTest {
         compose.onNodeWithText("《${book.title}》 · ${book.chapters.single().title}").performClick()
         waitForText("声响引题")
 
-        waitForEnabled("写本章")
+        waitForWriteReady()
         compose.onNodeWithText("写本章").performScrollTo().performClick()
         waitFor { asked.any { (system, user) -> "夜里有人叩门" in system + user } }
         waitForText("杜娘把门打开")
@@ -249,9 +262,12 @@ class WritingDraftUiTest {
         compose.onNodeWithContentDescription("AI 写作").performClick()
         compose.onNodeWithText("整章草稿").performClick()
         waitForText("这一章想怎么写")
+        waitForWriteReady()
         compose.onAllNodes(hasSetTextAction())[0].performTextInput("多写对白")
         waitForText("本章写作任务")
-        waitForEnabled("写本章")
+        // 改了要求：本章任务按新要求重编（防抖 500 毫秒）后，预算清掉重估。先等它开始重估，再等估完，不拿改要求前那份预算当“估好了”。
+        waitForText("正在按本章资料估算")
+        waitForWriteReady()
         compose.onNodeWithText("写本章").performScrollTo().performClick()
         waitForText("杜娘把门打开，雪灌了进来。")
         // 章名和“本章完”去掉了；草稿存下来了。
