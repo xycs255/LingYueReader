@@ -42,7 +42,7 @@ data class PackDoc(
     val words: Int = 0,
     /**
      * 对 AI 隐藏到哪一章（章 id，写作模式 v2 的“设定隐藏”）：写到这一章之前的章时不发这份文档，到了这一章起照发。
-     * 空着是不隐藏（旧文档都没有这一项）。指向的章删掉了按不隐藏算，设定页标提醒（[hideLost]）。
+     * 空着是不隐藏（旧文档都没有这一项）。指向的章删掉了，上下文组装照旧藏着（宁可少发，见 [com.xycs.lingyuereader.ai.WritingContext.hideReason]），设定页标提醒（[hideLost]）。
      */
     val hideUntil: String? = null,
 ) {
@@ -51,7 +51,7 @@ data class PackDoc(
 
     /**
      * 写 [work] 的 [chapterId] 这一章时这份文档要不要对 AI 藏起来：这一章在目录里排在 [hideUntil] 那一章前面才藏。
-     * 没设、指向的章不在目录里（删了）、这一章不在目录里，都不藏。
+     * 没设、指向的章不在目录里（删了）、这一章不在目录里，都返回假；上下文组装用更严的 [com.xycs.lingyuereader.ai.WritingContext.hideReason]，后两种照旧藏着。
      */
     fun hiddenFor(work: Work, chapterId: String): Boolean {
         val until = hideUntil ?: return false
@@ -61,7 +61,7 @@ data class PackDoc(
         return at >= 0 && here >= 0 && here < at
     }
 
-    /** 设了隐藏到某章、那一章却不在目录里了（删掉了）：按不隐藏算，设定页要提醒作者重设。 */
+    /** 设了隐藏到某章、那一章却不在目录里了（删掉了）：[hiddenFor] 判不出先后，上下文组装照旧藏着，设定页要提醒作者重设。 */
     fun hideLost(work: Work): Boolean = hideUntil != null && work.chapter(hideUntil) == null
 }
 

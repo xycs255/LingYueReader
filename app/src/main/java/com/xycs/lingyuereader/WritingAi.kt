@@ -79,7 +79,7 @@ import com.xycs.lingyuereader.data.ReviewEvidence
 import com.xycs.lingyuereader.data.ReviewGate
 import com.xycs.lingyuereader.data.ReviewIssue
 import com.xycs.lingyuereader.data.RuleSet
-import com.xycs.lingyuereader.data.SampleChapter
+import com.xycs.lingyuereader.data.stylePick
 import com.xycs.lingyuereader.data.SamplePick
 import com.xycs.lingyuereader.data.StyleExample
 import com.xycs.lingyuereader.data.StyleSamples
@@ -1778,27 +1778,7 @@ class WritingAi(
         val assist = assistOf(workId)
         val limit = if (local) StyleSamples.localLimit(assist.sampleLimit) else assist.sampleLimit
         if (limit <= 0) return SamplePick(emptyList())
-        return withContext(Dispatchers.IO) {
-            val work = store.get(workId) ?: return@withContext SamplePick(emptyList())
-            val chapters = work.chapters
-            val before = chapterId?.let { id -> chapters.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
-            val options = assist.sampleOptions.copy(limit = limit).let { o ->
-                if (!scene || chapterId == null || before == null) o
-                else o.copy(
-                    avoid = store.plannedCard(workId, chapterId).card.let { listOf(it.facts, it.beats).joinToString("\n") },
-                    shown = chapters.getOrNull(before - 1)?.let { WritePrompts.ending(store.text(workId, it.id)) }.orEmpty(),
-                )
-            }
-            val (sources, fallback) = StyleSamples.sources(chapters, before, assist.sampleFallback)
-            if (sources.isEmpty()) return@withContext SamplePick(emptyList())
-            val sig = StyleSamples.signature(sources, fallback, options)
-            val cache = StyleSamples.decodeCache(store.sampleCache(workId))
-            cache.firstOrNull { it.first == sig }?.let { return@withContext it.second }
-            val texts = sources.map { SampleChapter(it.id, it.title, store.text(workId, it.id)) }
-            val pick = SamplePick(StyleSamples.pick(texts, options), fallback, sources.size)
-            runCatching { store.saveSampleCache(workId, StyleSamples.encodeCache(cache.filter { it.first != sig } + (sig to pick))) }
-            pick
-        }
+        return withContext(Dispatchers.IO) { store.stylePick(workId, chapterId, assist, limit, scene) }
     }
 
     /** 接在请求最后的文风范例；没有、挑的时候出错（读不出正文）都不带，不耽误请求。 */

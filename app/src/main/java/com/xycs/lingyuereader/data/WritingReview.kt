@@ -3,6 +3,7 @@ package com.xycs.lingyuereader.data
 import org.json.JSONArray
 import com.xycs.lingyuereader.ai.AiCost
 import com.xycs.lingyuereader.ai.AiUsage
+import com.xycs.lingyuereader.ai.ContextSummary
 import com.xycs.lingyuereader.ai.UsageRow
 import org.json.JSONObject
 
@@ -163,17 +164,25 @@ data class WriteRecord(
     /** 这次请求的用量、约多少钱（只有数字；旧记录没有）。 */
     val usage: AiUsage? = null,
     val cost: AiCost? = null,
+    /**
+     * 写作模式 v2 的请求记下的“看 AI 收到了什么”（各块字数、没发的和为什么、省掉的，见 [ContextSummary]）。
+     * 旧记录没有；旧版 App 读到这一项不认，照常忽略。
+     */
+    val context: ContextSummary? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().put("id", id).put("at", at).put("chapterId", chapterId).put("chapterTitle", chapterTitle)
         .put("kind", kind).put("ask", ask).put("text", text).put("rating", rating)
         .apply { usage?.let { u -> put("usage", UsageRow("", "", u, cost ?: AiCost()).toJson()) } }
+        .apply { context?.let { put("context", it.toJson()) } }
 
     companion object {
         const val KEEP = 100
 
         fun fromJson(o: JSONObject): WriteRecord? = o.optString("id").takeIf { it.isNotEmpty() }?.let {
             val usage = o.optJSONObject("usage")?.let(UsageRow::fromJson)
-            WriteRecord(it, o.optLong("at"), o.optString("chapterId"), o.optString("chapterTitle"), o.optString("kind"), o.optString("ask"), o.optString("text"), o.optInt("rating"), usage?.usage, usage?.cost)
+            // 看不懂的“看 AI 收到了什么”（以后的版本、坏了）当作没有，记录本身照常读。
+            val context = o.optJSONObject("context")?.let { c -> runCatching { ContextSummary.fromJson(c) }.getOrNull() }
+            WriteRecord(it, o.optLong("at"), o.optString("chapterId"), o.optString("chapterTitle"), o.optString("kind"), o.optString("ask"), o.optString("text"), o.optInt("rating"), usage?.usage, usage?.cost, context)
         }
     }
 }
