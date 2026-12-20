@@ -156,7 +156,7 @@ internal fun DeskPointsCard(
 }
 
 @Composable
-private fun PointRow(number: Int, text: String, done: Boolean, hint: String, onText: (String) -> Unit, onRemove: (() -> Unit)?) {
+internal fun PointRow(number: Int, text: String, done: Boolean, hint: String, onText: (String) -> Unit, onRemove: (() -> Unit)?) {
     val c = LocalGroupedColors.current
     Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(22.dp), contentAlignment = Alignment.CenterStart) {

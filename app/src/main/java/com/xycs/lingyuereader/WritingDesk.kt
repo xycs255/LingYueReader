@@ -287,6 +287,9 @@ class WritingDesk(
         }
     }
 
+    /** 改了、还没存上的要点（停一下才存；章纲页读盘时以它为准）；没有为空。 */
+    fun unsavedPoints(workId: String, chapterId: String): List<ChapterPoint>? = pendingPoints[key(workId, chapterId)]
+
     /** 没存的要点马上存（写之前：请求按存盘的要点组装）。 */
     suspend fun flushPoints(workId: String, chapterId: String) {
         val k = key(workId, chapterId)

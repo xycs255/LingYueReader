@@ -2,6 +2,7 @@ package com.xycs.lingyuereader.ai
 
 import com.xycs.lingyuereader.data.BriefPrep
 import com.xycs.lingyuereader.data.ChapterLedgerOps
+import com.xycs.lingyuereader.data.ChapterRefs
 import com.xycs.lingyuereader.data.ChapterPoint
 import com.xycs.lingyuereader.data.KnowStance
 import com.xycs.lingyuereader.data.LedgerEntry
@@ -9,6 +10,7 @@ import com.xycs.lingyuereader.data.LedgerKind
 import com.xycs.lingyuereader.data.LedgerOp
 import com.xycs.lingyuereader.data.LedgerOrigin
 import com.xycs.lingyuereader.data.PendingBlock
+import com.xycs.lingyuereader.data.PackKind
 import com.xycs.lingyuereader.data.PendingBlocks
 import com.xycs.lingyuereader.data.PromiseState
 import com.xycs.lingyuereader.data.QuoteMatch
@@ -104,6 +106,61 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
         }
 
         private val TAG = Regex("〔状\\d+〕")
+
+        /** 开书时第一卷默认排几章；一次最多排几章；“接下来几章”默认几章。 */
+        const val DEFAULT_CHAPTERS = 10
+        const val MAX_CHAPTERS = 30
+        const val DEFAULT_NEXT = 10
+
+        /** 排章纲的任务说明里共用的几条。 */
+        private const val LINE_RULES = "- 每行写这一章发生的一件事和它停在哪儿，一两句、四十字以内；写具体的人和事，不写空话。\n" +
+            "- 章与章接得上，一章推一步；不提前揭开设定、状态里还没到的秘密。\n"
+
+        private fun lineFormat(first: Int, count: Int): String =
+            "- 只输出 $count 行，每行以“第k章：”开头（k 从 $first 到 ${first + count - 1}），不加标题，不写解释。"
+
+        // “第k章”后面的标点可有可无；光写数字的，后面得跟“.”“、”这样的标点（“1990 年……”不算章号）。
+        private val LINE_HEAD = Regex("^\\s*(?:[-*•]\\s*)?(?:(第\\s*[0-9一二三四五六七八九十百零〇两]+\\s*章)\\s*[.、．:：)）\\]】\\-—]*|(\\d+)\\s*[.、．:：)）\\]】]+)\\s*")
+
+        /**
+         * 读章纲：一行一章，“第k章：要点”（也认“k.”“k、”开头的），k 要在 [first] 到 [first] + [count] − 1 里。
+         * 编号外的、重复的、空的不要；少了几章、多了几章、前后多了几行都写进 problems。一行都没编号时按先后算（problems 里说）。
+         * 误写进来的状态编号去掉。一行都读不出才算失败。
+         */
+        fun lines(answer: String, first: Int, count: Int): TaskResult<List<OutlineLine>> {
+            val raw = answer.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("```") }
+            if (raw.isEmpty()) return TaskResult.fail("AI 没有给出章纲")
+            val problems = mutableListOf<String>()
+            val tagged = raw.any { TAG.containsMatchIn(it) }
+            fun body(text: String) = text.replace(TAG, "").trim().trim('“', '”', '「', '」', '"').trim()
+            val numbered = raw.mapNotNull { line ->
+                val m = LINE_HEAD.find(line) ?: return@mapNotNull null
+                val n = m.groupValues[1].takeIf { it.isNotEmpty() }?.let { ChapterRefs.number(it.replace(" ", "")) } ?: m.groupValues[2].toIntOrNull()
+                n?.let { it to body(line.substring(m.range.last + 1)) }
+            }
+            val range = first until first + count
+            val out = mutableListOf<OutlineLine>()
+            if (numbered.isEmpty()) {
+                problems += "AI 没有写章号，按先后算"
+                raw.map(::body).filter { it.isNotEmpty() }.forEachIndexed { i, t -> if (i < count) out += OutlineLine(first + i, t) }
+                if (raw.size > count) problems += "多给了 ${raw.size - count} 行，只要前 $count 行"
+            } else {
+                if (numbered.size < raw.size) problems += "有 ${raw.size - numbered.size} 行不是章纲，没要"
+                numbered.forEach { (n, t) ->
+                    when {
+                        n !in range -> problems += "第 $n 章不在这次要排的第 $first 到第 ${range.last} 章里，没要"
+                        out.any { it.number == n } -> problems += "第 $n 章写了两遍，只要第一遍"
+                        t.isEmpty() -> problems += "第 $n 章是空的"
+                        else -> out += OutlineLine(n, t)
+                    }
+                }
+            }
+            if (tagged) problems += "章纲里混进了状态编号，已经去掉"
+            val missing = range.filter { n -> out.none { it.number == n } }
+            if (out.isNotEmpty() && missing.isNotEmpty()) problems += "少了 ${missing.size} 章：" + missing.joinToString("、") { "第 $it 章" }
+            if (out.isEmpty()) return TaskResult(null, problems.ifEmpty { listOf("AI 没有给出章纲") })
+            return TaskResult(out.sortedBy { it.number }, problems)
+        }
 
         /** 从回答里取出 JSON 对象：容忍前后多余的话和 ```json 包裹；取不出为空。 */
         fun json(answer: String): JSONObject? {
@@ -630,5 +687,156 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
                     ?: when (k) { "伏笔", "新伏笔" -> LedgerKind.PROMISE; "时间" -> LedgerKind.TIME; "现状", "状态" -> LedgerKind.STATE; "事件" -> LedgerKind.EVENT; else -> null }
             }
         }
+    }
+
+    // ---------- 开书与规划（docs/writing-v2.md 第五节） ----------
+
+    /** 开书向导起草出来的设定一节：哪一节、正文（可以带 ## 小标题）。 */
+    data class SettingDraft(val part: SettingPart, val text: String)
+
+    /**
+     * 开书·起草设定：照书名、口味（类型，在【写法】里）和一句卖点 [pitch]，起草设定的几节 [parts]（默认四节都要）。
+     * 一次请求流式出来，作者一节一节收、改、重写、不要；重写某一节就是 [parts] 只有那一节（[ask] 是作者加的一句要求）。
+     * 已经收下的几节存进了设定包，组装时在【设定】里，AI 照着写、不重复。
+     * 输出：每节开头单独一行“【总纲】”这样的节名，下面是这一节的正文。只要一节又没写节名的，整段算这一节；
+     * 缺了几节、节名认不出、写了两遍的写进 problems。
+     */
+    class DraftSetting(val parts: List<SettingPart> = SettingPart.entries, val pitch: String = "", val ask: String = "") :
+        WritingTask<List<SettingDraft>>("开书·起草设定", AiFeature.SETTING) {
+        override val output: Int get() = parts.size * 1_200 + 300
+
+        override fun frame(src: ContextSource): TaskFrame {
+            if (parts.isEmpty()) throw AiException("没有要起草的设定")
+            return TaskFrame(
+                label = label,
+                instruction = "【${ContextPart.TASK.title}】开书·起草设定：这是一部刚开的书。照书名、【写法】里的口味（类型）和下面的卖点，" +
+                    "起草设定的这几节：${parts.joinToString("、") { it.label }}。作者会一节一节看，收下的才算数。\n" +
+                    parts.joinToString("") { "- ${it.label}：${it.guide}\n" } +
+                    "- 写具体的名字、地方、规矩，不写“某某”“待定”；人物名字两三个字，彼此好分。\n" +
+                    "- 【设定】里已经有的照着它写，不矛盾、不重复。\n" +
+                    "- 每节开头单独一行写节名（${parts.joinToString("") { "【${it.label}】" }}），下一行起是这一节的正文，可以用 ## 小标题；节名以外不写别的话。",
+                point = pitch.trim().takeIf { it.isNotEmpty() }?.let { "卖点：$it" }.orEmpty(),
+                ask = ask,
+                reserve = 200,
+                points = false,
+            )
+        }
+
+        override fun parse(answer: String, sent: ContextRecord): TaskResult<List<SettingDraft>> {
+            val (head, sections) = split(answer)
+            if (sections.isEmpty()) {
+                if (parts.size != 1) return TaskResult.fail("AI 没有按【总纲】这样分节，读不出哪段是哪一节")
+                val text = clean(head)
+                return if (text.isEmpty()) TaskResult.fail("AI 没有写出设定") else TaskResult(listOf(SettingDraft(parts[0], text)))
+            }
+            val problems = mutableListOf<String>()
+            if (clean(head).isNotEmpty()) problems += "第一个节名前面多了几行，没要"
+            val out = mutableListOf<SettingDraft>()
+            sections.forEach { (name, body) ->
+                val part = SettingPart.of(name)
+                val text = clean(body)
+                when {
+                    part == null || part !in parts -> problems += "【$name】不是这次要起草的，没要"
+                    out.any { it.part == part } -> problems += "【$name】写了两遍，只要第一遍"
+                    text.isEmpty() -> problems += "【$name】是空的"
+                    else -> out += SettingDraft(part, text)
+                }
+            }
+            parts.filter { p -> out.none { it.part == p } }.forEach { problems += "【${it.label}】没写" }
+            if (out.isEmpty()) return TaskResult(null, problems)
+            return TaskResult(out.sortedBy { it.part.ordinal }, problems)
+        }
+
+        companion object {
+            private val MARKER = Regex("^\\s*[【\\[]\\s*([^】\\]]{1,8}?)\\s*[】\\]]\\s*$")
+
+            /** 按“【节名】”一行分节：第一个节名前面的几行、各节（节名和正文）。写到一半的回答也能分（流式显示时各节的字进各自的格）。 */
+            fun split(answer: String): Pair<String, List<Pair<String, String>>> {
+                val parts = mutableListOf<Pair<String, StringBuilder>>()
+                val head = StringBuilder()
+                answer.lines().forEach { line ->
+                    val m = MARKER.find(line)
+                    if (m != null) parts += m.groupValues[1].trim() to StringBuilder()
+                    else (parts.lastOrNull()?.second ?: head).append(line).append('\n')
+                }
+                return head.toString() to parts.map { it.first to it.second.toString() }
+            }
+
+            /** 一节的正文：去掉 ``` 包裹、误写进来的状态编号、两头的空行。 */
+            fun clean(body: String): String = body.replace(TAG, "").lines().filterNot { it.trim().startsWith("```") }.joinToString("\n").trim()
+        }
+    }
+
+    /** 章纲的一行：章号（这一章在目录里的序号，从 1 数）和这一章的要点。 */
+    data class OutlineLine(val number: Int, val text: String)
+
+    /**
+     * 开书·第一卷章纲：照设定（总纲、人物、世界）和卖点 [pitch]，给第一卷排 [count] 章，每章一行要点。
+     * 输出：[count] 行，每行“第k章：要点”（k 从 1 起），见 [lines]。
+     */
+    class FirstVolume(val count: Int = DEFAULT_CHAPTERS, val pitch: String = "", val ask: String = "") :
+        WritingTask<List<OutlineLine>>("开书·第一卷章纲", AiFeature.PLAN) {
+        override val output: Int get() = count * 80 + 300
+
+        override fun frame(src: ContextSource): TaskFrame {
+            if (count !in 1..MAX_CHAPTERS) throw AiException("一次排 1 到 $MAX_CHAPTERS 章")
+            return TaskFrame(
+                label = label,
+                instruction = "【${ContextPart.TASK.title}】开书·第一卷章纲：照【设定】（总纲、人物、世界）和下面的卖点，给第一卷排 $count 章，每章一行要点。\n" +
+                    LINE_RULES +
+                    "- 前三章就把主角推进主要冲突；卷末一章留一个让人想往下看的钩子。\n" +
+                    lineFormat(1, count),
+                point = pitch.trim().takeIf { it.isNotEmpty() }?.let { "卖点：$it" }.orEmpty(),
+                ask = ask,
+                reserve = 200,
+                points = false,
+            )
+        }
+
+        override fun parse(answer: String, sent: ContextRecord): TaskResult<List<OutlineLine>> = lines(answer, 1, count)
+    }
+
+    /**
+     * 接下来几章：照总纲、状态和已有的章纲 [outline]（目录里前面各章的章名和要点），给第 [first] 章起的 [count] 章各排一行要点。
+     * 输出同 [FirstVolume]：每行“第k章：要点”，k 从 [first] 到 [first] + [count] − 1。
+     */
+    class NextChapters(val first: Int, val count: Int = DEFAULT_NEXT, val outline: String = "", val ask: String = "") :
+        WritingTask<List<OutlineLine>>("章纲·接下来 $count 章", AiFeature.PLAN) {
+        override val output: Int get() = count * 80 + 300
+
+        override fun frame(src: ContextSource): TaskFrame {
+            if (count !in 1..MAX_CHAPTERS) throw AiException("一次排 1 到 $MAX_CHAPTERS 章")
+            val last = first + count - 1
+            return TaskFrame(
+                label = label,
+                instruction = "【${ContextPart.TASK.title}】接下来 $count 章：照【设定】里的总纲、【状态】和下面已有的章纲，接着排第 $first 到第 $last 章，每章一行要点。\n" +
+                    LINE_RULES +
+                    "- 接着已有的章纲和写到的地方往下走，朝总纲的方向推；开着的伏笔挑合适的章埋、推、收，写明是哪一条。\n" +
+                    "- 不重复已有章纲里写过的事。\n" +
+                    lineFormat(first, count),
+                text = listOf(TextBlock("已有的章纲（按目录）：", outline.ifBlank { "（还没有）" }, TextBlock.Cut.FRONT, 300)),
+                ask = ask,
+                reserve = 1_500,
+                points = false,
+            )
+        }
+
+        override fun parse(answer: String, sent: ContextRecord): TaskResult<List<OutlineLine>> = lines(answer, first, count)
+    }
+}
+
+/**
+ * 开书向导起草的设定四节：[label] 是节名（给作者看、也是 AI 回答里的节名），收下后存成设定包里 [kind] 类、标题 [title] 的一份文档
+ * （人物两节存成两份人物档案，每个人一个“## 名字”小节，上下文组装照常认得出人物）。[guide] 是让 AI 写什么。
+ */
+enum class SettingPart(val label: String, val kind: PackKind, val title: String, val guide: String) {
+    OUTLINE("总纲", PackKind.OUTLINE, "总纲", "全书的主线、主要冲突和大致走向（分三四个阶段），四五百字；用“## 主线”“## 走向”这样的小标题分节，结局只写方向，不写细节。"),
+    HERO("主角", PackKind.CHARACTER, "主角", "主角一人，用“## 名字”开头一节：身份、想要什么、怕什么、性格、说话方式、一样标志性的东西，三百字左右。"),
+    CAST("主要人物", PackKind.CHARACTER, "主要人物", "主角以外的三到五个主要人物，每人一节，用“## 名字”开头：和主角什么关系、想要什么、说话方式，每人一百来字。"),
+    WORLD("世界", PackKind.CANON, "世界", "故事发生的世界：时代和地方、要紧的规矩、几股势力；用“## 小标题”分节，只写会影响情节的，四五百字。"),
+    ;
+
+    companion object {
+        fun of(name: String): SettingPart? = name.trim().let { n -> entries.firstOrNull { it.label == n } ?: if (n == "人物" || n == "配角") CAST else if (n == "世界观") WORLD else null }
     }
 }

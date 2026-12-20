@@ -82,7 +82,7 @@ class TestSourceRatchetTest {
         "ui/WritingStreamUiTest.kt" to 1,
         "ui/WritingSyncUiTest.kt" to 17,
         "ui/WritingThinkingUiTest.kt" to 13,
-        "ui/WritingUiTest.kt" to 21,
+        "ui/WritingUiTest.kt" to 20,
         "ui/WritingVariantsUiTest.kt" to 24,
         "ui/WritingWorkOverviewUiTest.kt" to 15,
     )

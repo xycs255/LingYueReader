@@ -257,4 +257,114 @@ class WritingTasksTest {
         assertEquals(7, add.entry.from)
         assertEquals("c", add.entry.fromId)
     }
+
+    @Test
+    fun aTrimmedStateEntryHasNoTagAndAnIssueCitingItIsDropped() {
+        val text = "林月站在渡口，右臂一点也不疼，抬手就把船桨举了起来。"
+        val src = book.source(2, text)
+        val t = WritingTask.StateCheck()
+        val frame = t.frame(src)
+        val full = WritingContext.assemble(src, ContextBudget(100_000), frame)
+        assertTrue(full.trimmed.none { it.part == ContextPart.STATE })
+        // 资料上限（字）一点点收紧，到状态里省掉了几条、还留着几条为止。
+        val tight = (20_000 downTo 0 step 20).asSequence().map { WritingContext.assemble(src, ContextBudget(100_000, material = it), frame) }
+            .first { r -> r.trimmed.any { it.part == ContextPart.STATE } && r.refs.isNotEmpty() }
+        val n = tight.refs.size
+        assertTrue(n < full.refs.size)
+        // 编号按留下的几条重排：〔状1〕到〔状n〕，发出去的状态里正好是这几个编号，refs 记的也是这几条。
+        assertEquals((1..n).map { "状$it" }, tight.refs.map { it.tag })
+        val state = tight.sections.first { it.part == ContextPart.STATE }.text
+        assertEquals(tight.refs.map { it.tag }.toSet(), Regex("〔(状\\d+)〕").findAll(state).map { it.groupValues[1] }.toSet())
+        assertTrue(tight.refs.all { it.label in state })
+        val gone = full.refs.filter { f -> tight.refs.none { it.entry.id == f.entry.id } }
+        assertTrue(gone.isNotEmpty())
+        gone.forEach { g -> assertFalse(g.entry.text, g.entry.text in state) }
+        // 记录（AI 记录里存的那份）也只有发出去的。
+        assertEquals(tight.refs.map { it.tag }, tight.summary().refs.map { it.first })
+        // 引了一条没发出去的（按全部编号它本来有号）：对不上，不要。
+        val cited = t.parse("""{"issues":[{"quote":"抬手就把船桨举了起来","ref":"状${n + 1}","problem":"引了省掉的那条"}]}""", tight)
+        assertTrue(cited.value.orEmpty().isEmpty())
+        assertTrue(cited.problems.toString(), cited.problems.any { "状${n + 1}" in it })
+        // 引留下的那几条照收。
+        val kept = t.parse("""{"issues":[{"quote":"抬手就把船桨举了起来","ref":"状1","problem":"对不上"}]}""", tight)
+        assertEquals(tight.refs[0].entry.id, kept.value!!.single().entryId)
+    }
+
+    @Test
+    fun draftSettingSplitsTheSectionsAndSaysWhatWasLeftOut() {
+        val t = WritingTask.DraftSetting(pitch = "渡口茶馆的伙计追查一盏夜里自己亮起来的灯")
+        val r = sent(t)
+        assertTrue("卖点：渡口茶馆的伙计追查一盏夜里自己亮起来的灯" in r.user)
+        assertTrue(listOf("【总纲】", "【主角】", "【主要人物】", "【世界】").all { it in r.user })
+        assertTrue("开书不是写某一章：不放本章要点", r.sections.none { it.part == ContextPart.POINTS })
+        val good = t.parse("【总纲】\n## 主线\n林月追查渡口的灯。\n【主角】\n## 林月\n茶馆伙计，说话快。\n" +
+            "【主要人物】\n## 沈默\n话少的茶客。\n## 老周\n胆小的掌柜。\n【世界】\n## 渡口\n入夜就没有船。", r)
+        assertTrue(good.problems.toString(), good.ok)
+        assertEquals(SettingPart.entries, good.value!!.map { it.part })
+        assertEquals("## 沈默\n话少的茶客。\n## 老周\n胆小的掌柜。", good.value[2].text)
+        // 只对一半：前面多了话、节名换了说法、不是要的节、写了两遍、空的、缺了一节。
+        val partial = t.parse("好的，下面是设定。\n【总纲】\n林月追查渡口的灯。〔状2〕\n[配角]\n## 杜娘\n嗓门大。\n【天气】\n多雨。\n" +
+            "【总纲】\n又写一遍。\n【主角】\n\n", r)
+        assertTrue(partial.partial)
+        assertEquals(listOf(SettingPart.OUTLINE, SettingPart.CAST), partial.value!!.map { it.part })
+        assertEquals("林月追查渡口的灯。", partial.value[0].text)
+        listOf("前面多了", "【天气】不是这次要起草的", "【总纲】写了两遍", "【主角】是空的", "【世界】没写").forEach { w ->
+            assertTrue("$w：${partial.problems}", partial.problems.any { w in it })
+        }
+        // 重写一节：没写节名，整段算这一节。
+        val one = WritingTask.DraftSetting(listOf(SettingPart.WORLD))
+        val single = one.parse("```\n## 渡口\n渡口在城南，入夜就没有船。\n```", sent(one))
+        assertEquals("## 渡口\n渡口在城南，入夜就没有船。", single.value!!.single().text)
+        assertEquals(SettingPart.WORLD, single.value.single().part)
+        // 乱写的：不崩，说清楚。
+        assertTrue("分节" in t.parse("林月追查渡口的灯。", r).error!!)
+        garbage.forEach { assertNotNull(it, t.parse(it, r).error) }
+        assertEquals(SettingPart.CAST, SettingPart.of("人物"))
+        assertEquals(SettingPart.WORLD, SettingPart.of(" 世界观 "))
+        assertNull(SettingPart.of("天气"))
+        assertThrows(AiException::class.java) { WritingTask.DraftSetting(emptyList()).frame(book.source(2)) }
+    }
+
+    @Test
+    fun firstVolumeReadsOneLinePerChapter() {
+        val t = WritingTask.FirstVolume(count = 3, pitch = "渡口的灯")
+        val r = sent(t)
+        assertTrue("排 3 章" in r.user && "第k章：" in r.user && "卖点：渡口的灯" in r.user)
+        assertTrue(r.sections.none { it.part == ContextPart.POINTS })
+        val good = t.parse("第1章：林月在渡口等船\n第2章：沈默来喝茶，说起玉佩\n第3章：门外有人敲门", r)
+        assertTrue(good.problems.toString(), good.ok)
+        assertEquals(listOf(1, 2, 3), good.value!!.map { it.number })
+        assertEquals("沈默来喝茶，说起玉佩", good.value[1].text)
+        // 只对一半：开头的客套、中文章号、光写数字、重复的、编号外的、混进来的状态编号。
+        val partial = t.parse("好的，第一卷如下：\n第一章：林月在渡口等船\n2. 沈默来喝茶\n第2章：又写一遍\n第9章：多出来的\n- 第三章 〔状1〕门外有人敲门", r)
+        assertTrue(partial.partial)
+        assertEquals(listOf("林月在渡口等船", "沈默来喝茶", "门外有人敲门"), partial.value!!.map { it.text })
+        listOf("1 行不是章纲", "第 2 章写了两遍", "第 9 章不在", "状态编号").forEach { w -> assertTrue("$w：${partial.problems}", partial.problems.any { w in it }) }
+        // 没写章号：按先后算；“1990 年”这样的开头不当章号。
+        val bare = t.parse("1990 年，林月在渡口等船\n沈默来喝茶", r)
+        assertEquals(listOf(1, 2), bare.value!!.map { it.number })
+        assertEquals("1990 年，林月在渡口等船", bare.value[0].text)
+        assertTrue(bare.problems.any { "没有写章号" in it } && bare.problems.any { "少了 1 章：第 3 章" in it })
+        // 读不出：不崩。
+        listOf("", "   ", "```\n```", "第1章：\n第2章：").forEach { assertNotNull(it, t.parse(it, r).error) }
+        garbage.forEach { val g = t.parse(it, r); assertTrue(it, g.error != null || g.problems.isNotEmpty()) }
+        assertThrows(AiException::class.java) { WritingTask.FirstVolume(count = 0).frame(book.source(2)) }
+    }
+
+    @Test
+    fun nextChaptersContinueFromTheGivenChapter() {
+        val outline = "第1章「第1章」：林月擦桌子（已收尾）\n第2章「第2章」：（还没有要点）（在写）"
+        val t = WritingTask.NextChapters(first = 3, count = 2, outline = outline)
+        val r = sent(t)
+        assertTrue("已有的章纲" in r.user && outline in r.user && "第 3 到第 4 章" in r.user)
+        assertTrue(r.sections.none { it.part == ContextPart.POINTS })
+        assertEquals("章纲·接下来 2 章", t.label)
+        val good = t.parse("第3章：林月在渡口等船\n第4章：沈默说起玉佩", r)
+        assertTrue(good.ok)
+        assertEquals(listOf(3, 4), good.value!!.map { it.number })
+        val partial = t.parse("第1章：重排了前面的\n第3章：林月在渡口等船", r)
+        assertEquals(listOf(3), partial.value!!.map { it.number })
+        assertTrue(partial.problems.any { "第 1 章不在这次要排的第 3 到第 4 章里" in it } && partial.problems.any { "少了 1 章：第 4 章" in it })
+        assertNotNull(t.parse("第1章：都在范围外", r).error)
+    }
 }

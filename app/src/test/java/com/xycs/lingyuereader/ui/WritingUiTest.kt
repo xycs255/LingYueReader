@@ -28,6 +28,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xycs.lingyuereader.MainActivity
 import com.xycs.lingyuereader.WORKS_GROUP
 import com.xycs.lingyuereader.data.WorkStore
+import com.xycs.lingyuereader.testing.ComposeUi
+import com.xycs.lingyuereader.testing.Timeouts
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -99,9 +101,10 @@ class WritingUiTest {
         openWritingTab()
         waitForText("还没有作品")
         compose.onNodeWithText("新建作品").performSemanticsAction(SemanticsActions.OnClick)
+        // 新建走开书向导；第一步里直接建一部空白作品。
         waitForText("书名")
         compose.onAllNodes(hasSetTextAction())[0].performTextInput("长夜")
-        compose.onNodeWithText("新建").performClick()
+        ComposeUi(compose, Timeouts.SHORT).click("直接建一部空白作品", scroll = true)
         // 进了作品页：一卷“正文”，一个空的第 1 章。
         waitForText("作品进度")
         scrollToChapter("第1章")
