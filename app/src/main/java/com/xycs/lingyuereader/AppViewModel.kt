@@ -237,6 +237,12 @@ sealed interface Screen {
     /** 全书排版：先看各章要改几处，再按章排（跳过定稿的章）。 */
     data class WorkFormat(val workId: String) : Screen
 
+    /** 开书向导（写作模式 v2）：书名和卖点 → 设定 → 第一卷章纲，一屏一步，状态在 [AppViewModel.newBook]。 */
+    data object NewBook : Screen
+
+    /** 章纲页（写作模式 v2）：目录即章纲，每章一行要点、状态点、挂的伏笔，“接下来 10 章”。 */
+    data class WorkOutline(val workId: String) : Screen
+
     /** 闪退记录：最近几次闪退、接住的意外，能看能复制。 */
     data object CrashLog : Screen
 }
@@ -1493,6 +1499,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         writingAi.loadAssist(workId)
         if (nextId != null) desk.open(workId, nextId)
     }
+
+    /** 开书向导（写作模式 v2）：“AI 收到了什么”记在 [desk] 的记录里。 */
+    val newBook = WritingOpenBook(
+        writing, com.xycs.lingyuereader.ai.WritingTaskRunner(workStore, assistant, container.clock::now), assistant, viewModelScope,
+        message = { showMessage(it) }, record = desk::record,
+    )
+
+    /** 章纲页（写作模式 v2）：改要点走 [desk]（和写作台同一份），“AI 收到了什么”也记在那里。 */
+    val outlinePage = WritingOutlinePage(
+        writing, com.xycs.lingyuereader.ai.WritingTaskRunner(workStore, assistant, container.clock::now), assistant, desk, viewModelScope,
+    ) { showMessage(it) }
     val referenceAi = WritingReferenceAi(workStore, assistant, viewModelScope) { showMessage(it) }
     val writingMethodMap = WritingMethodMap(workStore, assistant, viewModelScope) { showMessage(it) }
     private val companionChoices = app.getSharedPreferences("writing_companion", android.content.Context.MODE_PRIVATE)

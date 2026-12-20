@@ -436,14 +436,19 @@ class WritingAi(
     /** 查过的段落（作品id、章id → 段落原文）：没改过的段不再发。 */
     private val checked = HashMap<Pair<String, String>, MutableSet<String>>()
 
+    /** 改过几次设置：读盘前后对不上，说明读的期间有人改了，读到的是旧的，不拿它盖界面。 */
+    private val assistEdits = java.util.concurrent.atomic.AtomicLong()
+
     fun loadAssist(workId: String) {
         scope.launch {
+            val before = assistEdits.get()
             val a = withContext(Dispatchers.IO) { runCatching { store.assist(workId) }.getOrDefault(WorkAssist()) }
-            _assists.update { it + (workId to a) }
+            _assists.update { if (assistEdits.get() != before && workId in it) it else it + (workId to a) }
         }
     }
 
     fun updateAssist(workId: String, transform: (WorkAssist) -> WorkAssist) {
+        assistEdits.incrementAndGet()
         // 先改界面看到的，再写盘；写盘失败就提示。
         _assists.update { m -> m + (workId to transform(m[workId] ?: WorkAssist())) }
         scope.launch {

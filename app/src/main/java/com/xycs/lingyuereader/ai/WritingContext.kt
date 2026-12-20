@@ -266,6 +266,8 @@ class TaskFrame(
     val point: String = "",
     val ask: String = "",
     val reserve: Int = 0,
+    /** 为假时用户消息里不放“本章要点”一节（开书、排章纲这些不是写某一章的任务）。 */
+    val points: Boolean = true,
 )
 
 /**
@@ -380,6 +382,9 @@ object WritingContext {
         val never: Boolean = false,
         var shrink: String? = null,
         var kept: Boolean = true,
+        /** 状态里的一条：账本里存着的样子和不带编号的那一行（编号等省完了按留下的重排，见 [numberState]）。 */
+        val entry: LedgerEntry? = null,
+        val line: String = "",
     )
 
     /**
@@ -418,11 +423,11 @@ object WritingContext {
         val cast = cast(src, visible)
         method(src, visible, pieces)
         setting(src, visible, cast, pieces, hidden, skipped)
-        state(src, cast, pieces, hidden, skipped, refs)
+        state(src, cast, pieces, hidden, skipped)
         past(src, pieces)
 
         // 前四层：按“预算减去正文、要点、任务这些后面的东西”挑。
-        val points = pointsText(src)
+        val points = if (frame.points) pointsText(src) else ""
         // 留给正文的超过预算一半（体检、收尾留 9000，32K 的局域网模型预算只有 8000）：只留三分之一，不然前四层一样都放不下，
         // 状态、设定全被挤掉，对照状态就没有可对照的了。本机模型（预算不到 [ContextBudget.AUTO_MIN]）照旧。
         val reserve = if (frame.reserve * 2 > budget.input && budget.input >= ContextBudget.AUTO_MIN) budget.input / 3 else frame.reserve
@@ -430,6 +435,7 @@ object WritingContext {
         val room = budget.input - budget.tokens(preamble(src.work.title)) - tail
         val trimmed = mutableListOf<Trimmed>()
         trim(pieces, budget, room, trimmed)
+        numberState(pieces, refs)
 
         val sections = mutableListOf<SentSection>()
         val system = buildString {
@@ -611,7 +617,7 @@ object WritingContext {
     // 第 3 层：状态（故事账本）。
     private fun state(
         src: ContextSource, cast: List<CharacterEntry>, out: MutableList<Piece>,
-        hidden: MutableList<LeftOut>, skipped: MutableList<LeftOut>, refs: MutableList<StateRef>,
+        hidden: MutableList<LeftOut>, skipped: MutableList<LeftOut>,
     ) {
         val part = ContextPart.STATE
         val clock = Clock(src.work, src.index, src.number)
@@ -680,14 +686,25 @@ object WritingContext {
         unrelated += (far.size - UNRELATED_MAX).coerceAtLeast(0)
         if (unrelated > 0) skipped += LeftOut(part, "账本里 $unrelated 条", "和本章人物无关，没带")
 
-        // 按分组的固定次序排好再编号：同一章每次编号一样。
+        // 按分组的固定次序排好：同一章每次次序一样。编号在省完以后按留下的重排（[numberState]），先按最宽的编号估 token。
         val order = listOf("故事里的时间：", "人物现状：", "数值与持有（以这里为准）：", "谁知道什么：", "本章要埋、要推进、要收的伏笔：",
             "该收没收的伏笔（计划的章已经过了）：", "开着的伏笔（后面才收，这一章可以轻轻带一笔，别收）：", "已经发生、会影响后文的事：")
+        val widest = "〔状${lines.size}〕"
         lines.sortedBy { order.indexOf(it.first) }.forEach { (group, e, rank) ->
+            val line = stateLine(e, clock, moved[e.id])
+            out += Piece(part, group, brief(e), widest + line, prio = rank.first, rank = rank.second, entry = src.stored[e.id] ?: e, line = line)
+        }
+    }
+
+    /**
+     * 状态的编号：省完以后只给留下的几条按次序编〔状1〕〔状2〕……，[refs] 也只记这几条（省掉的没发出去，AI 引了也对不上）。
+     * 同样的输入编号一样；编号只会比估 token 时用的最宽编号短，不会因此超出预算。
+     */
+    private fun numberState(pieces: List<Piece>, refs: MutableList<StateRef>) {
+        pieces.filter { it.part == ContextPart.STATE && it.kept && it.entry != null }.forEach { p ->
             val tag = "状${refs.size + 1}"
-            val text = "〔$tag〕" + stateLine(e, clock, moved[e.id])
-            refs += StateRef(tag, src.stored[e.id] ?: e, text)
-            out += Piece(part, group, tag + " " + brief(e), text, prio = rank.first, rank = rank.second)
+            p.text = "〔$tag〕" + p.line
+            refs += StateRef(tag, p.entry!!, p.text)
         }
     }
 

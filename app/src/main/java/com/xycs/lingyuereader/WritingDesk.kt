@@ -203,6 +203,26 @@ class WritingDesk(
     /** 各章的来源标记（“你改过 x%”）。 */
     val marks: StateFlow<Map<String, ChapterMarks?>> = _marks.asStateFlow()
 
+    /**
+     * 来源标记每次从盘上读都在写盘队列里领一个号（队列一次只做一件事，号的先后就是读盘的先后），
+     * 显示时只认比已显示的新的：收下待收块读完标记还要再排一次队算统计，排在它后面的自动保存先读到新标记、先显示，
+     * 旧的那份后到也不会把“你改过 x%”盖回去。
+     */
+    private val marksRead = java.util.concurrent.atomic.AtomicLong()
+    private val marksShown = HashMap<String, Long>()
+
+    /** 在写盘队列里读来源标记，带上读的先后。 */
+    private fun WorkStore.readMarks(workId: String, chapterId: String): Pair<Long, ChapterMarks?> =
+        marksRead.incrementAndGet() to marks(workId, chapterId)
+
+    private fun showMarks(k: String, read: Pair<Long, ChapterMarks?>) {
+        synchronized(marksShown) {
+            if ((marksShown[k] ?: 0L) > read.first) return
+            marksShown[k] = read.first
+            _marks.update { it + (k to read.second) }
+        }
+    }
+
     private val _records = MutableStateFlow<Map<String, ContextRecord>>(emptyMap())
 
     /** 每次请求“AI 收到了什么”：键是待收块 id、走向和选中改的 requestId。组装好就有，写着的时候也能看。 */
@@ -226,7 +246,7 @@ class WritingDesk(
     fun open(workId: String, chapterId: String) {
         val k = key(workId, chapterId)
         scope.launch {
-            val (disk, points, marks) = writing.onDisk { Triple(blocks(workId, chapterId), deskPoints(workId, chapterId), marks(workId, chapterId)) to null }
+            val (disk, points, marks) = writing.onDisk { Triple(blocks(workId, chapterId), deskPoints(workId, chapterId), readMarks(workId, chapterId)) to null }
             _blocks.update { all ->
                 val memory = all[k].orEmpty().associateBy { it.id }
                 val running = memory.filterKeys { jobs.containsKey(it) }
@@ -238,15 +258,15 @@ class WritingDesk(
                 all + (k to merged)
             }
             if (pendingPoints[k] == null) _points.update { it + (k to points) }
-            _marks.update { it + (k to marks) }
+            showMarks(k, marks)
         }
     }
 
     /** 重读来源标记（正文存过以后）。 */
     fun refreshMarks(workId: String, chapterId: String) {
         scope.launch {
-            val m = writing.onDisk { marks(workId, chapterId) to null }
-            _marks.update { it + (key(workId, chapterId) to m) }
+            val m = writing.onDisk { readMarks(workId, chapterId) to null }
+            showMarks(key(workId, chapterId), m)
         }
     }
 
@@ -266,6 +286,9 @@ class WritingDesk(
             flushPoints(workId, chapterId)
         }
     }
+
+    /** 改了、还没存上的要点（停一下才存；章纲页读盘时以它为准）；没有为空。 */
+    fun unsavedPoints(workId: String, chapterId: String): List<ChapterPoint>? = pendingPoints[key(workId, chapterId)]
 
     /** 没存的要点马上存（写之前：请求按存盘的要点组装）。 */
     suspend fun flushPoints(workId: String, chapterId: String) {
@@ -497,9 +520,9 @@ class WritingDesk(
                         updateBlocks(workId, chapterId) { list -> list.map { if (it.id in after) it.copy(anchor = anchor) else it } }
                     }
                     if (donePoints != null && pendingPoints[k] == null) updateCard(workId, chapterId) { it.copy(points = donePoints) }
-                    marks(workId, chapterId) to work
+                    readMarks(workId, chapterId) to work
                 }
-                _marks.update { it + (k to marks) }
+                showMarks(k, marks)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -651,9 +674,9 @@ class WritingDesk(
             try {
                 val marks = writing.onDisk {
                     val saved = saveText(workId, chapterId, before)
-                    (saveAiText(workId, chapterId, after, ai) ?: saved).let { w -> marks(workId, chapterId) to w }
+                    (saveAiText(workId, chapterId, after, ai) ?: saved).let { w -> readMarks(workId, chapterId) to w }
                 }
-                _marks.update { it + (key(workId, chapterId) to marks) }
+                showMarks(key(workId, chapterId), marks)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

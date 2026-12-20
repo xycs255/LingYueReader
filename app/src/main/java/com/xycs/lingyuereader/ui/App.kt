@@ -250,6 +250,8 @@ fun App(vm: AppViewModel = viewModel()) {
             is Screen.WorkBanned -> WorkBannedScreen(vm, screen.workId)
             is Screen.WorkLearned -> WorkLearnedScreen(vm, screen.workId)
             is Screen.WorkFormat -> WorkFormatScreen(vm, screen.workId)
+            Screen.NewBook -> OpenBookScreen(vm)
+            is Screen.WorkOutline -> WorkOutlineScreen(vm, screen.workId)
             Screen.CrashLog -> CrashLogScreen(vm)
         } }
     } }

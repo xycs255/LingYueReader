@@ -842,6 +842,22 @@ class WorkStore(
         return if (work.chapter(c.id) != null) work to c else null
     }
 
+    /**
+     * 在 [volumeId] 卷末一次加 [count] 章（一次写作品信息：开书向导、章纲页“接下来几章”建章用），章名按全书章数往下编。
+     * 返回加好的作品和新章；卷不在了返回空。
+     */
+    fun addChapters(workId: String, volumeId: String, count: Int): Pair<Work, List<WorkChapter>>? {
+        if (count <= 0) return get(workId)?.let { it to emptyList() }
+        var added = emptyList<WorkChapter>()
+        val work = update(workId) { w ->
+            if (w.volumes.none { it.id == volumeId }) return@update w
+            val now = clock()
+            added = (1..count).map { i -> WorkChapter(newId(), "第${w.chapters.size + i}章", 0, now) }
+            w.copy(volumes = w.volumes.map { v -> if (v.id == volumeId) v.copy(chapters = v.chapters + added) else v })
+        } ?: return null
+        return if (added.isNotEmpty() && added.all { work.chapter(it.id) != null }) work to added else null
+    }
+
     fun addVolume(workId: String, title: String): Work? = update(workId) { w ->
         w.copy(volumes = w.volumes + Volume(newId(), title.trim().ifEmpty { "第${w.volumes.size + 1}卷" }))
     }

@@ -264,9 +264,10 @@ fun WritingHomeScreen(vm: AppViewModel) {
     val works by vm.writing.works.collectAsStateWithLifecycle()
     val stats by vm.writing.stats.collectAsStateWithLifecycle()
     val loaded by vm.writing.loaded.collectAsStateWithLifecycle()
-    var creating by remember { mutableStateOf(false) }
     val snackbar = rememberAppMessages(vm)
     val today = LocalDate.now()
+    // 新建作品走开书向导（第一步里也能直接建一部空白作品）。
+    val create = { vm.newBook.start(); vm.open(Screen.NewBook) }
 
     ProvideGroupedColors {
         val c = LocalGroupedColors.current
@@ -276,7 +277,7 @@ fun WritingHomeScreen(vm: AppViewModel) {
                 PageTopBar(
                     title = "写作",
                     summary = if (works.isEmpty()) null else "${works.size} 部作品" + stats.streak(today).let { if (it > 0) "　连续写了 $it 天" else "" },
-                    actions = { BarIconButton(LingYueIcons.Add, "新建作品", { creating = true }) },
+                    actions = { BarIconButton(LingYueIcons.Add, "新建作品", create) },
                 )
             },
             snackbar = snackbar,
@@ -349,7 +350,7 @@ fun WritingHomeScreen(vm: AppViewModel) {
                             "还没有作品",
                             "新建一部作品，按卷和章来写。写好的章节可以当书预览、听一遍，也能导出成 TXT 或 EPUB。",
                             modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()),
-                            action = "新建作品" to { creating = true },
+                            action = "新建作品" to create,
                         )
                     }
                 } else if (works.isNotEmpty()) {
@@ -363,17 +364,6 @@ fun WritingHomeScreen(vm: AppViewModel) {
                             ) { vm.open(Screen.Work(w.id)) }
                         }
                     }
-                }
-            }
-            if (creating) {
-                WorkInfoDialog(
-                    title = "新建作品",
-                    initial = Work(id = "", title = ""),
-                    confirm = "新建",
-                    onDismiss = { creating = false },
-                ) { title, author, _ ->
-                    creating = false
-                    vm.writing.create(title, author) { vm.open(Screen.Work(it.id)) }
                 }
             }
         }
@@ -416,7 +406,7 @@ private fun ResumeWritingCard(work: Work, chapter: WorkChapter, onOpen: () -> Un
     }
 }
 
-/** 新建作品、改作品信息：书名、笔名、简介（新建时不填简介）。 */
+/** 改作品信息：书名、笔名、简介。新建作品走开书向导（ui/WritingOpenBookUi.kt）。 */
 @Composable
 private fun WorkInfoDialog(
     title: String,
@@ -588,6 +578,8 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
 
     val moveTips = remember(snackbar) { UndoTips(snackbar) }
     val treeActions = WritingTreeActions(
+        // 规划树标题右边的“章纲”：去章纲页（写作模式 v2）。
+        onOpenChapterOutline = { vm.open(Screen.WorkOutline(workId)) },
         // 规划树的“总纲”打开总纲那份文档，名实一致；还没有就新建一份（带总纲模板）再打开。设定包没读出来时退回设定包页。
         onOpenOutline = {
             val docs = pack

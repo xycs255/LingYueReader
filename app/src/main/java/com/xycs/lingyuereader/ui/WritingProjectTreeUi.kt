@@ -111,6 +111,8 @@ internal data class WritingTreeActions(
     val onDeleteChapter: (WorkChapter) -> Unit,
     val onAddChapter: (Volume) -> Unit,
     val onToggleReorder: () -> Unit,
+    /** 规划树标题右边的“章纲”：去章纲页。 */
+    val onOpenChapterOutline: () -> Unit = {},
     /** 点章节点上的伏笔记号：去故事账本，筛到这一章。 */
     val onOpenLedger: (WorkChapter) -> Unit = {},
     /** 拖动松手：把这一章移到某卷的第几个（从 0 数，按去掉这一章后的那一卷算）。 */
@@ -339,7 +341,11 @@ internal fun LazyListScope.writingPlanningTreeItems(
     val dragOn = drag != null && !reorderMode
     // 标题右边一个小“排序”钮：调整顺序不常用，以前是总纲上面带图标、带说明的一整行，比总纲还显眼。
     item(key = "tree:heading", contentType = "tree-heading") {
-        GroupedHeaderRow("规划树") { TreeReorderButton(reorderMode, actions.onToggleReorder) }
+        GroupedHeaderRow("规划树") {
+            // 章纲页（写作模式 v2）：每章一行要点、写到哪儿、挂的伏笔；第 7 步章纲页取代规划树。调整顺序时不显示。
+            if (!reorderMode) HeaderButton("章纲", actions.onOpenChapterOutline, description = "打开章纲", icon = LingYueIcons.ListView)
+            TreeReorderButton(reorderMode, actions.onToggleReorder)
+        }
     }
     item(key = "tree:outline", contentType = "tree-outline") {
         GroupedListCell(first = true, last = work.volumes.isEmpty(), gap = 12.dp, modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
