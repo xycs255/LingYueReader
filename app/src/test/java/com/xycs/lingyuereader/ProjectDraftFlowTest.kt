@@ -738,12 +738,12 @@ class ProjectDraftFlowTest {
         File(sidecar, "unreadable").writeText("保留的原件")
 
         vm.writingAi.updateDraftText(workId, chapterId, "覆盖稿")
-        waitUntil("失败的编辑没有反馈") { vm.messages.value?.contains("候选稿保存失败") == true }
+        waitUntil("失败的编辑没有反馈") { vm.messages.last.value?.contains("候选稿保存失败") == true }
         assertEquals("原修订稿", vm.writingAi.drafts.value.getValue(workId to chapterId).text)
         assertEquals("原修订稿", store.draft(workId, chapterId))
 
         vm.writingAi.clearDraft(workId, chapterId)
-        waitUntil("失败的删除没有反馈") { vm.messages.value?.contains("删除草稿失败") == true }
+        waitUntil("失败的删除没有反馈") { vm.messages.last.value?.contains("删除草稿失败") == true }
         assertEquals("原修订稿", vm.writingAi.drafts.value.getValue(workId to chapterId).text)
         assertEquals("原修订稿", store.draft(workId, chapterId))
         assertEquals("保留的原件", File(sidecar, "unreadable").readText())

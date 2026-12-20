@@ -90,7 +90,7 @@ fun WritingReferenceScreen(vm: AppViewModel, workId: String, initialChapterId: S
     val maxChars = if (part == ReferencePart.CHAPTER) 12_000 else fragmentLimit
     val start = (rangeStart.toIntOrNull()?.minus(1))?.coerceAtLeast(0) ?: 0
     val end = rangeEnd.toIntOrNull() ?: start + fragmentLimit
-    val snackbar = rememberWritingMessages(vm)
+    val snackbar = rememberAppMessages(vm)
 
     LaunchedEffect(workId) {
         try {

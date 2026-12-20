@@ -63,7 +63,7 @@ fun ChapterFinishScreen(vm: AppViewModel, workId: String, chapterId: String) {
     }
     val works by vm.writing.works.collectAsStateWithLifecycle()
     val lookup by vm.writingAi.lookup.collectAsStateWithLifecycle()
-    val snackbar = rememberWritingMessages(vm)
+    val snackbar = rememberAppMessages(vm)
     // 本机检查：存盘的正文按检查规则、AI 腔清单再数一遍（和编辑器顶上那行一样的算法）。
     val assists by vm.writingAi.assists.collectAsStateWithLifecycle()
     val assist = assists[workId]

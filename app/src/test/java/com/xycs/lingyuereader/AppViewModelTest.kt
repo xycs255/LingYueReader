@@ -14,9 +14,12 @@ import com.xycs.lingyuereader.data.Prefs
 import com.xycs.lingyuereader.data.ReaderSettings
 import com.xycs.lingyuereader.data.displayText
 import org.json.JSONObject
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -123,13 +126,13 @@ class AppViewModelTest {
         val vm = AppViewModel(app)
         vm.backup(Uri.fromFile(target))
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
-        while ((vm.messages.value == null || vm.busy.value) && System.nanoTime() < deadline) {
+        while ((vm.messages.last.value == null || vm.busy.value) && System.nanoTime() < deadline) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(10)
         }
         Shadows.shadowOf(Looper.getMainLooper()).idle()
 
-        assertTrue(vm.messages.value.orEmpty().contains("备份失败"))
+        assertTrue(vm.messages.last.value.orEmpty().contains("备份失败"))
         assertFalse(vm.busy.value)
         assertArrayEquals(original, target.readBytes())
         assertTrue(app.cacheDir.listFiles().orEmpty().none { it.name.startsWith("manual-backup-") && it.name.endsWith(".zip") && it != target })
@@ -154,13 +157,13 @@ class AppViewModelTest {
         vm.restore(Uri.fromFile(file))
 
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
-        while ((vm.messages.value == null || vm.busy.value) && System.nanoTime() < deadline) {
+        while ((vm.messages.last.value == null || vm.busy.value) && System.nanoTime() < deadline) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(10)
         }
         Shadows.shadowOf(Looper.getMainLooper()).idle()
 
-        assertTrue(vm.messages.value.orEmpty().contains("但附加数据恢复失败"))
+        assertTrue(vm.messages.last.value.orEmpty().contains("但附加数据恢复失败"))
         assertFalse(vm.busy.value)
         assertEquals(entry.id, vm.shelf.value.single().id)
         assertEquals(ReaderSettings().fontSize, Prefs(app).settings().fontSize, 0f)
@@ -186,19 +189,19 @@ class AppViewModelTest {
         val vm = AppViewModel(app)
         waitUntilReady { vm.shelf.value.isNotEmpty() }
         assertEquals(listOf(good.id), vm.shelf.value.map { it.id })
-        assertTrue(vm.messages.value.orEmpty().contains("读不出"))
-        vm.consumeMessage()
+        assertTrue(vm.messages.last.value.orEmpty().contains("读不出"))
+        vm.messages.clearLast()
 
         vm.ensureLoaded(good.id)
         waitUntilReady { vm.openBook.value?.entry?.id == good.id }
         vm.saveProgress(0, 1, 0, 1)
-        waitUntilReady { vm.messages.value.orEmpty().contains("保存阅读进度失败") }
+        waitUntilReady { vm.messages.last.value.orEmpty().contains("保存阅读进度失败") }
         // 同一种失败只提示一次。
-        vm.consumeMessage()
+        vm.messages.clearLast()
         vm.saveProgress(0, 1, 0, 2)
         Thread.sleep(200)
         Shadows.shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(null, vm.messages.value)
+        assertEquals(null, vm.messages.last.value)
         assertArrayEquals(damagedIndex, index.readBytes())
     }
 
@@ -218,7 +221,7 @@ class AppViewModelTest {
         waitUntilReady { vm.shelf.value.any { it.id == entry.id } }
         vm.openExternal(listOf(uri))
         waitUntilReady { (vm.stack.value.lastOrNull() as? Screen.Reader)?.bookId == entry.id }
-        assertTrue(vm.messages.value.orEmpty().contains("原文件有改动"))
+        assertTrue(vm.messages.last.value.orEmpty().contains("原文件有改动"))
         assertEquals(1, vm.shelf.value.size)
     }
 
@@ -296,17 +299,17 @@ class AppViewModelTest {
         waitUntilReady { vm.shelf.value.any { it.id == entry.id } }
         vm.ensureLoaded(entry.id)
         waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
-        assertTrue(vm.messages.value.orEmpty().contains("书签批注文件损坏"))
+        assertTrue(vm.messages.last.value.orEmpty().contains("书签批注文件损坏"))
         assertTrue(File(marks.path + ".damaged").isFile)
         val block = vm.openBook.value!!.sourceContent.chapters[0].blocks.indexOfFirst { it.displayText != null }
         vm.toggleBookmark(0, block, 0)
         assertEquals("{broken", marks.readText())
         assertTrue(vm.marks.value.bookmarks.isEmpty())
-        assertTrue(vm.messages.value.orEmpty().contains("请从备份恢复"))
+        assertTrue(vm.messages.last.value.orEmpty().contains("请从备份恢复"))
     }
 
     @Test
-    fun exitFlushIsOnDiskBeforeReturnAndOldReaderCannotOverwriteNewPage() {
+    fun exitFlushReachesDiskAndOldReaderCannotOverwriteNewPage() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         File(app.filesDir, "books").deleteRecursively()
         val library = Library(app)
@@ -321,9 +324,12 @@ class AppViewModelTest {
         vm.saveProgressFor(entry.id, 0, 1, 0, 1, oldPage.seq)
         val newPage = Screen.Reader(entry.id, 0, 0)
         vm.replaceTop(newPage)
-        vm.flushProgressFor(entry.id, 0, 1, 0, 4, newPage.seq)
+        // 退出时不让主线程等写盘：写在应用级协程里，等它写完再看盘上。
+        val flushed = requireNotNull(vm.flushProgressFor(entry.id, 0, 1, 0, 4, newPage.seq))
+        runBlocking { withTimeout(5_000) { flushed.join() } }
         assertEquals(4, library.list().single { it.id == entry.id }.progress!!.charOffset)
-        vm.flushProgressFor(entry.id, 0, 1, 0, 1, oldPage.seq)
+        // 旧页面退出时的那一次不写（不返回写盘任务），盘上还是新页面存的。
+        assertNull(vm.flushProgressFor(entry.id, 0, 1, 0, 1, oldPage.seq))
         Thread.sleep(100)
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertEquals(4, library.list().single { it.id == entry.id }.progress!!.charOffset)
@@ -355,7 +361,7 @@ class AppViewModelTest {
             val started = System.nanoTime()
             vm.flushProgressFor(entry.id, 0, 1, 0, 3, page.seq)
             val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-            assertTrue("主线程等待应受限，实际 ${elapsed}ms", elapsed < 1_000)
+            assertTrue("主线程不等写盘，实际 ${elapsed}ms", elapsed < 1_000)
         } finally {
             release.countDown()
             holder.join(2_000)
@@ -389,7 +395,7 @@ class AppViewModelTest {
 
     private fun waitForMessage(vm: AppViewModel, text: String) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
-        while ((!vm.messages.value.orEmpty().contains(text) || vm.busy.value) && System.nanoTime() < deadline) {
+        while ((!vm.messages.last.value.orEmpty().contains(text) || vm.busy.value) && System.nanoTime() < deadline) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(10)
         }
@@ -421,11 +427,11 @@ class AppViewModelTest {
         val file = File(app.cacheDir, "附加数据恢复.zip").apply { writeBytes(backup.toByteArray()) }
 
         val vm = AppViewModel(app)
-        waitUntilReady { vm.messages.value.orEmpty().contains("阅读统计读取失败") }
+        waitUntilReady { vm.messages.last.value.orEmpty().contains("阅读统计读取失败") }
         vm.restore(Uri.fromFile(file))
         waitForMessage(vm, "已恢复")
 
-        val message = vm.messages.value.orEmpty()
+        val message = vm.messages.last.value.orEmpty()
         assertTrue(message, message.contains("已恢复 1 本书"))
         assertTrue(message, message.contains("附加数据恢复失败") && message.contains("生词本"))
         assertFalse(message, message.contains("阅读统计"))
@@ -450,11 +456,11 @@ class AppViewModelTest {
         val target = File(app.cacheDir, "附加数据备份.zip")
 
         val vm = AppViewModel(app)
-        waitUntilReady { vm.messages.value.orEmpty().contains("阅读统计读取失败") }
+        waitUntilReady { vm.messages.last.value.orEmpty().contains("阅读统计读取失败") }
         vm.backup(Uri.fromFile(target))
         waitForMessage(vm, "已备份")
 
-        val message = vm.messages.value.orEmpty()
+        val message = vm.messages.last.value.orEmpty()
         assertTrue(message, message.contains("已备份 1 本书") && message.contains("阅读统计读不出"))
         val names = java.util.zip.ZipInputStream(target.inputStream()).use { z -> generateSequence { z.nextEntry?.name }.toList() }
         assertTrue(names.contains("data/vocabulary.json"))

@@ -115,12 +115,15 @@ fun HomeScreen(vm: AppViewModel) {
                 userScrollEnabled = false,
                 modifier = Modifier.fillMaxSize().padding(bottom = tabBarInset()),
             ) { page ->
-                when (HomeTab.entries[page]) {
-                    HomeTab.Shelf -> ShelfScreen(vm)
-                    HomeTab.Write -> WritingHomeScreen(vm)
-                    HomeTab.Vocabulary -> VocabularyScreen(vm)
-                    HomeTab.Stats -> StatsScreen(vm)
-                    HomeTab.Me -> MeScreen(vm)
+                // 提示条只画在当前这一页上（预先排好的相邻页不画）。
+                SnackbarSlot(active = page == pager.currentPage) {
+                    when (HomeTab.entries[page]) {
+                        HomeTab.Shelf -> ShelfScreen(vm)
+                        HomeTab.Write -> WritingHomeScreen(vm)
+                        HomeTab.Vocabulary -> VocabularyScreen(vm)
+                        HomeTab.Stats -> StatsScreen(vm)
+                        HomeTab.Me -> MeScreen(vm)
+                    }
                 }
             }
             // 上次闪退了、还没问过：问一次要不要复制错误信息（对话框要挂在这个 Scaffold 的弹层上）。

@@ -10,7 +10,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import top.yukonga.miuix.kmp.basic.SnackbarHostState
 
 /** 规划树移动后的“撤销”提示：连拖两次只留最新一次的提示，点的“撤销”撤的就是最近这一次；提示文字说清目录位置和章号。 */
 class UndoTipsTest {
@@ -24,7 +23,7 @@ class UndoTipsTest {
 
     @Test
     fun aNewTipClosesTheOldOneSoUndoAlwaysMeansTheLatestMove() {
-        val host = SnackbarHostState()
+        val host = AppSnackbar()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val tips = UndoTips(host)
         val undone = mutableListOf<String>()

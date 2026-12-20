@@ -66,7 +66,7 @@ fun WorkRulesScreen(vm: AppViewModel, workId: String) {
     var drafting by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val snackbar = rememberWritingMessages(vm)
+    val snackbar = rememberAppMessages(vm)
     LaunchedEffect(workId) { vm.writing.loadPack(workId) }
     // 规则文档改过（设定包刷新）就重读规则，检查结果作废。
     LaunchedEffect(workId, pack) {

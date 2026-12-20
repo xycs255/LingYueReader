@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -150,7 +151,9 @@ class ShelfAndSettingsUiTest {
         compose.waitUntil(15_000) { vm.deviceModels.value.installed.isNotEmpty() }
         val id = DeviceModels.FILE + "小船模型.task"
 
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("删除「小船模型」"))
+        // 装好的提示显示在设置页上（以前这一页收不到提示）；提示条也是个列表，滚的是设置页的列表。
+        waitForText("「小船模型」已装好")
+        compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("本机模型"))).performScrollToNode(hasText("删除「小船模型」"))
         compose.onNodeWithText("删除「小船模型」").performClick()
         // 先问一句，模型还在。
         waitForText("要用时得重新从文件导入")

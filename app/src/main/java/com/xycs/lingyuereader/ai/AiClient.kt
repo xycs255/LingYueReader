@@ -2,15 +2,11 @@ package com.xycs.lingyuereader.ai
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import com.xycs.lingyuereader.ai.HttpAiTransport.Companion.disconnectOnCancel
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
@@ -299,7 +295,14 @@ object AiWire {
  * 连服务商。只在读者点了 AI 功能时调用；密钥只放在请求头里，不写日志。
  * [open] 可以换掉，测试时连本机的假服务。
  */
-class AiClient(private val connect: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }) {
+class AiClient(
+    /** 对话请求走的通道（见 [AiTransport]）；默认走 HTTP。 */
+    private val transport: AiTransport,
+    private val connect: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+) {
+    /** [connect] 可以换掉：测试连本机的假服务。对话请求、向量、语音都走它。 */
+    constructor(connect: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }) : this(HttpAiTransport(connect), connect)
+
     /** 本机模型（选了“本机模型（离线）”时用）；手机不支持时为空。 */
     var device: DeviceLlm? = null
 
@@ -319,29 +322,15 @@ class AiClient(private val connect: (URL) -> HttpURLConnection = { it.openConnec
         runCatching { onUsage?.invoke(AiUsageEvent(config, u, cost, meter)) }
     }
 
-    /**
-     * 不自动跟随重定向：系统跟随到别的主机时只去掉 Authorization，x-api-key 之类的密钥头照样带过去，
-     * 局域网的 http 地址还可能被引到公网上明文发出。遇到重定向就报错，让读者改填新地址。
-     */
+    /** 向量、语音请求的连接（不走 [transport]）：不自动跟随重定向，理由见 [HttpAiTransport]。 */
     private fun open(url: URL): HttpURLConnection = connect(url).apply { instanceFollowRedirects = false }
 
-    /** 重定向时的说明（不是重定向返回空）。 */
-    private fun redirected(conn: HttpURLConnection, code: Int): String? {
-        if (code !in 300..399) return null
-        val to = runCatching { URL(conn.url, conn.getHeaderField("Location")).host }.getOrNull()
-        return "接口地址被重定向到${to?.let { "「$it」" } ?: "别处"}，为了密钥安全不跟过去；请把接口地址改成重定向后的地址"
-    }
+    private fun redirected(conn: HttpURLConnection, code: Int): String? = HttpAiTransport.redirected(conn, code)
 
-    /**
-     * 读网络时线程卡在 read() 里，协程取消管不到它：另起一个等取消的子协程，读者一关面板就断开连接，
-     * 卡住的读马上出错返回，不再等到超时、继续计费。用完要 cancel 返回的 Job。
-     */
-    private fun CoroutineScope.disconnectOnCancel(conn: HttpURLConnection): Job = launch(start = CoroutineStart.UNDISPATCHED) {
-        try {
-            awaitCancellation()
-        } finally {
-            conn.disconnect()
-        }
+    /** 这次对话请求：顺带说明算在哪个功能、哪部作品上（协程里的 [AiMeter]）。 */
+    private suspend fun request(url: URL, config: AiConfig, body: String, readTimeoutMillis: Int): AiRequest {
+        val meter = coroutineContext[AiMeter]
+        return AiRequest(url, AiWire.headers(config), body, readTimeoutMillis, meter?.feature, meter?.workId.orEmpty())
     }
 
     companion object {
@@ -416,12 +405,6 @@ class AiClient(private val connect: (URL) -> HttpURLConnection = { it.openConnec
             // 明文 http 只给局域网里的模型（家里电脑上的 Ollama 等）；公网上的服务商一律 https，密钥不明文传输。
             val url = runCatching { URL(AiWire.endpoint(config)) }.getOrNull()?.takeIf { it.protocol == "https" || (it.protocol == "http" && isLanHost(it.host)) }
                 ?: throw AiException("接口地址不对：要以 https:// 开头（局域网地址可以用 http://）")
-            val conn = try {
-                open(url)
-            } catch (e: IOException) {
-                throw AiException(networkError(e, url))
-            }
-            val watcher = disconnectOnCancel(conn)
             val out = StringBuilder()
             var usage: AiUsage? = null
             var reported = false
@@ -429,28 +412,23 @@ class AiClient(private val connect: (URL) -> HttpURLConnection = { it.openConnec
             var sawFinish = false
             val officialDeepSeek = AiWire.officialDeepSeek(config)
             val sent = { system + messages.joinToString("") { it.content } }
+            val body = AiWire.body(config, system, messages,
+                maxTokens = maxTokens, disableOfficialDeepSeekThinking = disableOfficialDeepSeekThinking, prose = prose)
             try {
-                conn.requestMethod = "POST"
-                conn.connectTimeout = 15_000
-                conn.readTimeout = 90_000
-                conn.doOutput = true
-                AiWire.headers(config).forEach { (k, v) -> conn.setRequestProperty(k, v) }
-                conn.outputStream.use { it.write(AiWire.body(config, system, messages,
-                    maxTokens = maxTokens, disableOfficialDeepSeekThinking = disableOfficialDeepSeekThinking,
-                    prose = prose).toByteArray(Charsets.UTF_8)) }
-                val code = conn.responseCode
-                redirected(conn, code)?.let { throw AiException(it) }
-                if (code !in 200..299) {
-                    val err = runCatching { conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } }.getOrNull().orEmpty()
-                    if (sentTemperature(config, prose) && AiWire.temperatureRejected(code, err))
-                        throw AiTemperatureUnsupportedException(AiWire.error(code, err))
-                    throw AiException(AiWire.error(code, err))
-                }
-                val type = conn.contentType.orEmpty()
-                val wholeJson = type.contains("json") && !type.contains("event-stream")
+                var wholeJson = false
                 var refused = false
                 var truncated = false
-                conn.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                transport.exchange(request(url, config, body, readTimeoutMillis = 90_000)) { response ->
+                    val code = response.code
+                    if (code !in 200..299) {
+                        val err = response.error()
+                        if (sentTemperature(config, prose) && AiWire.temperatureRejected(code, err))
+                            throw AiTemperatureUnsupportedException(AiWire.error(code, err))
+                        throw AiException(AiWire.error(code, err))
+                }
+                val type = response.contentType
+                wholeJson = type.contains("json") && !type.contains("event-stream")
+                response.body().use { reader ->
                     if (wholeJson) {
                         val body = reader.readText()
                         AiWire.requireOfficialDeepSeekWhole(config, body)
@@ -476,6 +454,7 @@ class AiClient(private val connect: (URL) -> HttpURLConnection = { it.openConnec
                         if (d.truncated) truncated = true
                         if (d.done) { sawDone = true; break }
                     }
+                }
                 }
                 if (officialDeepSeek && !wholeJson) {
                     if (!sawDone || !sawFinish) throw AiException("DeepSeek 回答流未完整结束，本次内容可能不完整，请重试")
@@ -504,8 +483,6 @@ class AiClient(private val connect: (URL) -> HttpURLConnection = { it.openConnec
                 coroutineContext.ensureActive()
                 throw AiException(networkError(e, url))
             } finally {
-                watcher.cancel()
-                conn.disconnect()
                 // 中途停下、断了：已经收到的部分照样花了钱，按收到的估一份（服务商已经给了用量就用它的）。
                 if (!reported && (out.isNotEmpty() || usage != null)) withContext(NonCancellable) { report(config, usage, sent, out.toString()) }
             }
@@ -606,44 +583,34 @@ class AiClient(private val connect: (URL) -> HttpURLConnection = { it.openConnec
         var reported = false
         val url = runCatching { URL(AiWire.endpoint(config)) }.getOrNull()?.takeIf { it.protocol == "https" || (it.protocol == "http" && isLanHost(it.host)) }
             ?: throw AiException("接口地址不对：要以 https:// 开头（局域网地址可以用 http://）")
-        val conn = try {
-            open(url)
-        } catch (e: IOException) {
-            throw AiException(networkError(e, url))
-        }
-        val watcher = disconnectOnCancel(conn)
         try {
-            conn.requestMethod = "POST"
-            conn.connectTimeout = 15_000
+            var wholeJson = false
             // 带着整个知识库的请求，服务商开始回答前要读一会儿。
-            conn.readTimeout = 180_000
-            conn.doOutput = true
-            AiWire.headers(config).forEach { (k, v) -> conn.setRequestProperty(k, v) }
-            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            redirected(conn, code)?.let { throw AiException(it) }
-            if (code !in 200..299) {
-                val err = runCatching { conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } }.getOrNull().orEmpty()
-                // 还没开始回答就被拒：只有明确说不支持工具的 4xx 才算，交给 converse 去掉工具重发。
-                if (code in 400..499 && AiToolWire.unsupported(err)) throw AiToolsUnsupportedException(AiWire.error(code, err))
-                if (temperature && AiWire.temperatureRejected(code, err)) throw AiTemperatureUnsupportedException(AiWire.error(code, err))
-                throw AiException(AiWire.error(code, err))
-            }
-            val type = conn.contentType.orEmpty()
-            val wholeJson = type.contains("json") && !type.contains("event-stream")
-            conn.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                if (wholeJson) {
-                    val response = reader.readText()
-                    AiWire.requireOfficialDeepSeekWhole(config, response)
-                    collector.feedWhole(response)
-                    return@use
+            transport.exchange(request(url, config, body, readTimeoutMillis = 180_000)) { response ->
+                val code = response.code
+                if (code !in 200..299) {
+                    val err = response.error()
+                    // 还没开始回答就被拒：只有明确说不支持工具的 4xx 才算，交给 converse 去掉工具重发。
+                    if (code in 400..499 && AiToolWire.unsupported(err)) throw AiToolsUnsupportedException(AiWire.error(code, err))
+                    if (temperature && AiWire.temperatureRejected(code, err)) throw AiTemperatureUnsupportedException(AiWire.error(code, err))
+                    throw AiException(AiWire.error(code, err))
                 }
-                while (true) {
-                    coroutineContext.ensureActive()
-                    val line = reader.readLine() ?: break
-                    if (!line.startsWith("data:")) continue
-                    collector.feed(line.removePrefix("data:"))
-                    if (collector.finished) break
+                val type = response.contentType
+                wholeJson = type.contains("json") && !type.contains("event-stream")
+                response.body().use { reader ->
+                    if (wholeJson) {
+                        val json = reader.readText()
+                        AiWire.requireOfficialDeepSeekWhole(config, json)
+                        collector.feedWhole(json)
+                        return@use
+                    }
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val line = reader.readLine() ?: break
+                        if (!line.startsWith("data:")) continue
+                        collector.feed(line.removePrefix("data:"))
+                        if (collector.finished) break
+                    }
                 }
             }
             if (AiWire.officialDeepSeek(config) && !wholeJson &&
@@ -661,8 +628,6 @@ class AiClient(private val connect: (URL) -> HttpURLConnection = { it.openConnec
             coroutineContext.ensureActive()
             throw AiException(networkError(e, url))
         } finally {
-            watcher.cancel()
-            conn.disconnect()
             if (!reported && (collector.received.isNotEmpty() || collector.usage != null)) {
                 withContext(NonCancellable) { report(config, collector.usage, { body }, collector.received) }
             }

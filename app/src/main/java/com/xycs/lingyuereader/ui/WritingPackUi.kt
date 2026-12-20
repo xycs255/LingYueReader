@@ -110,7 +110,7 @@ fun WorkPackScreen(vm: AppViewModel, workId: String, initialPreview: List<PackIm
     val busy by vm.busy.collectAsStateWithLifecycle()
     LaunchedEffect(workId) { vm.writing.loadPack(workId) }
     val docs = packs[workId]
-    val snackbar = rememberWritingMessages(vm)
+    val snackbar = rememberAppMessages(vm)
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
@@ -577,7 +577,7 @@ fun PackDocScreen(vm: AppViewModel, workId: String, docId: String, draft: String
     val packs by vm.writing.packs.collectAsStateWithLifecycle()
     LaunchedEffect(workId) { if (packs[workId] == null) vm.writing.loadPack(workId) }
     val doc = packs[workId]?.firstOrNull { it.id == docId }
-    val snackbar = rememberWritingMessages(vm)
+    val snackbar = rememberAppMessages(vm)
     val scope = rememberCoroutineScope()
     var state by remember(docId) { mutableStateOf<TextFieldState?>(null) }
     var savedText by remember(docId) { mutableStateOf("") }

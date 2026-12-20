@@ -377,7 +377,7 @@ fun ChapterDraftScreen(vm: AppViewModel, workId: String, chapterId: String) {
             null
         }
     }
-    val snackbar = rememberWritingMessages(vm)
+    val snackbar = rememberAppMessages(vm)
     val locked = chapter?.locked == true
     val sent by vm.writingAi.lastRequest.collectAsStateWithLifecycle()
     var showSent by remember { mutableStateOf(false) }

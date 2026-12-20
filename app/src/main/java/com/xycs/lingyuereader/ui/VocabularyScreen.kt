@@ -95,14 +95,7 @@ fun VocabularyScreen(vm: AppViewModel) {
     // AI 例句边生成边变：只在卡片里读，不让每个流式片段都把整页（和下面按全部生词算的东西）重算一遍。
     val vocabAi = vm.vocabAi.collectAsStateWithLifecycle()
     val filling by vm.vocabFilling.collectAsStateWithLifecycle()
-    val message by vm.messages.collectAsStateWithLifecycle()
-    val snackbar = remember { top.yukonga.miuix.kmp.basic.SnackbarHostState() }
-    LaunchedEffect(message) {
-        message?.let {
-            vm.consumeMessage()
-            snackbar.showSnackbar(it)
-        }
-    }
+    val snackbar = rememberAppMessages(vm)
     var mastered by rememberSaveable { mutableStateOf(false) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
@@ -142,7 +135,7 @@ fun VocabularyScreen(vm: AppViewModel) {
                 PageTopBar("生词本", actions = barActions)
             }
         },
-        snackbarHost = { top.yukonga.miuix.kmp.basic.SnackbarHost(snackbar, modifier = Modifier.padding(bottom = LocalTabBarInset.current)) },
+        snackbar = snackbar,
     ) { padding ->
         if (reviewing) {
             Review(due, Modifier.padding(padding).padding(bottom = LocalTabBarInset.current), onAnswer = { w, known -> vm.reviewWord(w.word, known) }, onDone = { reviewing = false })

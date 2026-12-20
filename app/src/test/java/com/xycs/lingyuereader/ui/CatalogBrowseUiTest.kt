@@ -1,10 +1,13 @@
 package com.xycs.lingyuereader.ui
 
 import android.content.Context
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
@@ -14,6 +17,7 @@ import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.MainActivity
 import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.remote.CatalogStore
+import com.xycs.lingyuereader.testing.ComposeUi
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -35,9 +39,10 @@ class CatalogBrowseUiTest {
     @Volatile private var firstFolder = "林月的书"
     @Volatile private var secondPageFails = true
 
-    private fun feed(title: String, next: String?, folder: String, href: String) = """<?xml version="1.0" encoding="utf-8"?>
+    private fun feed(title: String, next: String?, folder: String, href: String, search: String? = null) = """<?xml version="1.0" encoding="utf-8"?>
         <feed xmlns="http://www.w3.org/2005/Atom">
           <title>$title</title>
+          ${search?.let { """<link rel="search" type="application/atom+xml" href="$it"/>""" }.orEmpty()}
           ${next?.let { """<link rel="next" type="application/atom+xml;profile=opds-catalog" href="$it"/>""" }.orEmpty()}
           <entry>
             <title>$folder</title>
@@ -51,6 +56,10 @@ class CatalogBrowseUiTest {
                 createContext("/opds") { ex ->
                     val (status, body) = when (ex.requestURI.path) {
                         "/opds/p2" -> if (secondPageFails) 500 to "出错了" else 200 to feed("测试书库", null, "沈默的书", "/opds/b")
+                        // 带搜索的书源：搜出来一个文件夹，文件夹里还有一层。
+                        "/opds/s" -> 200 to feed("可搜索的书库", null, "老周的书", "/opds/z", search = "/opds/find?q={searchTerms}")
+                        "/opds/find" -> 200 to feed("搜索结果", null, "顾长风的书", "/opds/g")
+                        "/opds/g" -> 200 to feed("顾长风的书", null, "杜娘的书", "/opds/d", search = "/opds/find?q={searchTerms}")
                         else -> 200 to feed("测试书库", "/opds/p2", firstFolder, "/opds/a")
                     }
                     val bytes = body.toByteArray()
@@ -62,7 +71,9 @@ class CatalogBrowseUiTest {
             File(context.filesDir, "books").deleteRecursively()
             val catalog = JSONObject().put("id", "c1").put("kind", "OPDS").put("name", "测试书源")
                 .put("url", "http://127.0.0.1:${server.address.port}/opds").put("username", "").put("password", "")
-            context.getSharedPreferences(CatalogStore.FILE, Context.MODE_PRIVATE).edit().putString("list", JSONArray().put(catalog).toString()).commit()
+            val searchable = JSONObject().put("id", "c2").put("kind", "OPDS").put("name", "可搜索的书源")
+                .put("url", "http://127.0.0.1:${server.address.port}/opds/s").put("username", "").put("password", "")
+            context.getSharedPreferences(CatalogStore.FILE, Context.MODE_PRIVATE).edit().putString("list", JSONArray().put(catalog).put(searchable).toString()).commit()
         }
 
         override fun after() {
@@ -98,6 +109,29 @@ class CatalogBrowseUiTest {
         assertEquals(0, compose.onAllNodesWithText("杜娘的书").fetchSemanticsNodes().size)
         compose.onNodeWithText("刷新").performClick()
         waitForText("杜娘的书")
+    }
+
+    /**
+     * 搜索结果里点开一个文件夹：新的一层显示它自己的内容，搜索词和结果不带过去。
+     * 以前各层书源页共用一份界面状态（换页动画按页面种类认页面），下一层还显示上一层的搜索结果。
+     */
+    @Test
+    fun searchResultsDoNotFollowIntoTheFolderOpenedFromThem() {
+        val ui = ComposeUi(compose)
+        ui.waitForText("书架还是空的")
+        compose.runOnUiThread { vm.open(Screen.CatalogBrowse("c2")) }
+        ui.waitForText("老周的书")
+        compose.onNode(hasSetTextAction()).performTextInput("渡灯记")
+        compose.onNode(hasSetTextAction()).performImeAction()
+        ui.waitForText("顾长风的书")
+        ui.waitForGone("老周的书")
+
+        ui.click("顾长风的书")
+        ui.waitForText("杜娘的书")
+        ui.waitForGone(hasSetTextAction() and hasText("渡灯记"))
+        // 这一层也能搜：搜索框在，是空的。
+        ui.waitFor(hasSetTextAction())
+        assertEquals(0, compose.onAllNodes(hasText("渡灯记")).fetchSemanticsNodes().size)
     }
 
     @Test

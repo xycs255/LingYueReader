@@ -161,7 +161,6 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.SnackbarHost
-import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -195,8 +194,7 @@ fun ReaderScreen(vm: AppViewModel, screen: Screen.Reader) {
     val chosenPalette = Triple(settings.theme, settings.customBackground, settings.customText)
     val palette = if (eInk) Effects.eInkPalette(settings.theme == ReaderTheme.NIGHT) else animatePalette(settings.paletteOf(theme).adjusted(dim, warmth), chosenPalette)
 
-    val message by vm.messages.collectAsStateWithLifecycle()
-    val snackbar = remember { SnackbarHostState() }
+    val snackbar = rememberAppMessages(vm)
     // 关灯看屏最累（Fan 等 2024：10 lx 比 0 lx 疲劳低），持续很暗时提醒一次开灯。
     var lampHinted by remember { mutableStateOf(false) }
     LaunchedEffect(lightLevel) {
@@ -208,12 +206,6 @@ fun ReaderScreen(vm: AppViewModel, screen: Screen.Reader) {
     }
 
     LaunchedEffect(screen.bookId) { vm.ensureLoaded(screen.bookId) }
-    LaunchedEffect(message) {
-        message?.let {
-            vm.consumeMessage()
-            snackbar.showSnackbar(it)
-        }
-    }
     KeepScreenOn(settings.keepScreenOn)
     OrientationLock(settings.orientation)
     Brightness(settings.brightness)
@@ -222,7 +214,7 @@ fun ReaderScreen(vm: AppViewModel, screen: Screen.Reader) {
     Scaffold(
         containerColor = palette.background,
         contentWindowInsets = WindowInsets(0),
-        snackbarHost = { SnackbarHost(snackbar, modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 96.dp)) },
+        snackbarHost = { AppSnackbarHost(snackbar, Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 96.dp)) },
     ) {
         val loaded = book?.takeIf { it.entry.id == screen.bookId }
         val pageTransition = vm.appearance.collectAsStateWithLifecycle().value.transition

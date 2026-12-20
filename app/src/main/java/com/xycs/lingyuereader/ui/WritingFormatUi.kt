@@ -272,7 +272,7 @@ fun WorkFormatSettingsScreen(vm: AppViewModel, workId: String) {
     LaunchedEffect(workId) { vm.writingAi.loadAssist(workId) }
     val f = assists[workId]?.format ?: FormatSettings()
     fun update(t: (FormatSettings) -> FormatSettings) = vm.writingAi.updateAssist(workId) { it.copy(format = t(it.format)) }
-    val snackbar = rememberWritingMessages(vm)
+    val snackbar = rememberAppMessages(vm)
     var moreOpen by rememberSaveable(workId) { mutableStateOf(false) }
     SubPageScaffold("排版设置", onBack = { vm.back() }, snackbar = snackbar) { padding ->
         LazyColumn(
@@ -389,7 +389,7 @@ fun WorkFormatScreen(vm: AppViewModel, workId: String) {
         if (settings == null || running) return@LaunchedEffect
         preview = vm.writing.previewFormat(workId, settings)
     }
-    val snackbar = rememberWritingMessages(vm)
+    val snackbar = rememberAppMessages(vm)
     val title = works.firstOrNull { it.id == workId }?.title
     SubPageScaffold(
         "全书排版",

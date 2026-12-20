@@ -309,7 +309,7 @@ fun ChapterCardScreen(vm: AppViewModel, workId: String, chapterId: String) {
             }
         }
     }
-    val snackbar = rememberWritingMessages(vm)
+    val snackbar = rememberAppMessages(vm)
     // 上一章的交接卡（“上一章交接：…”那一行，点了能改）。
     val handoff = rememberHandoff(vm, workId, chapterId)
     LaunchedEffect(workId, chapterId) {
@@ -763,7 +763,7 @@ fun WorkChangesScreen(vm: AppViewModel, workId: String) {
     val list = all[workId]
     var open by remember { mutableStateOf<ChangeEntry?>(null) }
     var adding by remember { mutableStateOf(false) }
-    val snackbar = rememberWritingMessages(vm)
+    val snackbar = rememberAppMessages(vm)
 
     SubPageScaffold(
         "变更登记",

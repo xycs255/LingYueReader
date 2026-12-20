@@ -15,7 +15,11 @@ import com.xycs.lingyuereader.data.Utterance
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -107,9 +111,13 @@ object ReadAloud {
     private var persist: ((chapterIndex: Int, block: Int, char: Int) -> ReadingProgress?)? = null
     private val saver = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private var lastSavedAt = 0L
-    private val _saved = MutableStateFlow<Pair<String, ReadingProgress>?>(null)
-    /** 刚存下的听书进度（书、进度）：界面据此更新书架上的进度，不再另写一次。 */
-    val saved: StateFlow<Pair<String, ReadingProgress>?> = _saved.asStateFlow()
+    private val _saved = MutableSharedFlow<Pair<String, ReadingProgress>>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    /**
+     * 刚存下的听书进度（书、进度）：界面据此更新书架上的进度，不再另写一次。
+     * 只发给正在听的：不重放旧的一次。以前是 StateFlow，新建的 ViewModel（旋转屏幕、下一个测试）一订阅就收到上次存的那个，
+     * 把之后读过的进度、打开时间又盖回去。进度已经写进书架，新的 ViewModel 读书架就有。
+     */
+    val saved: SharedFlow<Pair<String, ReadingProgress>> = _saved.asSharedFlow()
 
     /** 音频焦点：别的应用开始放音乐、来电时暂停；只是临时被占（导航播报、来电）的，结束后接着读。 */
     private var focusRequest: android.media.AudioFocusRequest? = null
@@ -226,7 +234,7 @@ object ReadAloud {
         lastSavedAt = now
         saver.launch {
             val progress = runCatching { save(s.chapterIndex, u.block, u.start) }.getOrNull() ?: return@launch
-            _saved.value = s.bookId to progress
+            _saved.emit(s.bookId to progress)
         }
     }
 
@@ -460,7 +468,6 @@ object ReadAloud {
     /** 测试之间清掉进程级的状态。 */
     internal fun resetForTest() {
         persist = null
-        _saved.value = null
         invalidateUtterances()
         speaker?.release()
         speaker = null

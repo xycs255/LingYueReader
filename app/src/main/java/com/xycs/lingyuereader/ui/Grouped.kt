@@ -141,8 +141,6 @@ import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
-import top.yukonga.miuix.kmp.basic.SnackbarHost
-import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.SwitchDefaults
 import top.yukonga.miuix.kmp.basic.Text
@@ -953,31 +951,6 @@ internal fun ValueRow(title: String, value: String, icon: ImageVector? = null, i
     }
 }
 
-/** 滑块一行：左右两端放小图标或字（比如小“A”和大“A”），中间是 miuix 滑块；[label] 给读屏用。 */
-@Composable
-internal fun SliderRow(
-    value: Float,
-    onValueChange: (Float) -> Unit,
-    valueRange: ClosedFloatingPointRange<Float>,
-    label: String,
-    steps: Int = 0,
-    enabled: Boolean = true,
-    valueText: String? = null,
-    start: (@Composable () -> Unit)? = null,
-    end: (@Composable () -> Unit)? = null,
-    onValueChangeFinished: (() -> Unit)? = null,
-) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        start?.invoke()
-        LingYueSlider(value, onValueChange, valueRange, label, Modifier.weight(1f), steps, enabled, valueText, onValueChangeFinished)
-        end?.invoke()
-    }
-}
-
 /** 上面一行名字和值，下面整宽的滑块（行距、段距这类数值，miuix 设置页的滑块写法）。 */
 @Composable
 internal fun LabeledSliderRow(
@@ -1170,13 +1143,6 @@ internal fun <T> SegmentedRow(options: List<Pair<T, String>>, selected: T?, font
     Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         SegmentedControl(options, selected, fontFamily = fontFamily, onSelect = onSelect)
     }
-}
-
-/** 设置页的整页背景：miuix 的浅灰底（深色纯黑）。 */
-@Composable
-internal fun GroupedColumn(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val c = LocalGroupedColors.current
-    Column(modifier.fillMaxWidth().background(c.background), content = content)
 }
 
 /** 行按下时的灰底：按下 [Motion.PRESS] 渐显、松开 [Motion.SHORT] 渐隐，不是一闪。 */
@@ -2369,7 +2335,7 @@ internal fun SubPageScaffold(
     title: String,
     onBack: () -> Unit,
     actions: @Composable RowScope.() -> Unit = {},
-    snackbar: SnackbarHostState? = null,
+    snackbar: AppSnackbar? = null,
     subtitle: String? = null,
     barBottom: (@Composable () -> Unit)? = null,
     containerColor: Color? = null,
@@ -2384,7 +2350,7 @@ internal fun SubPageScaffold(
             contentWindowInsets = contentWindowInsets,
             topBar = { SubPageTopBar(title, onBack, subtitle = subtitle, actions = actions, bottom = barBottom, background = containerColor ?: c.background) },
             bottomBar = { if (bottomBar != null) PaperBottomBar(content = bottomBar) },
-            snackbarHost = { if (snackbar != null) SnackbarHost(snackbar) },
+            snackbar = snackbar,
             content = content,
         )
     }

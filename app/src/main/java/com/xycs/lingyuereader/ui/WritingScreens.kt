@@ -146,8 +146,6 @@ import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
-import top.yukonga.miuix.kmp.basic.SnackbarHost
-import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.SnackbarResult
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -217,7 +215,7 @@ internal fun whenLabel(at: Long, now: Long = System.currentTimeMillis()): String
  * 带“撤销”的提示，同一时间只留最新的一条：新的出来前先关掉旧的（连拖两次时，点到的“撤销”总是撤最近这一次；
  * 旧提示排在前面时点它撤的是上一次，目录已经变了会被拒绝）。旧的关掉就算没点撤销。
  */
-internal class UndoTips(private val host: SnackbarHostState) {
+internal class UndoTips(private val host: AppSnackbar) {
     private var job: Job? = null
     private var shown: String? = null
 
@@ -247,19 +245,6 @@ internal fun moveTip(move: ChapterMove): String {
     return "已把《${move.title}》移到目录第 ${move.position} 个$self（${move.pinned.size} 章固定了细纲章号）"
 }
 
-/** 页面上方显示 [AppViewModel.messages] 的提示条。 */
-@Composable
-internal fun rememberWritingMessages(vm: AppViewModel): SnackbarHostState {
-    val snackbar = remember { SnackbarHostState() }
-    val message by vm.messages.collectAsStateWithLifecycle()
-    LaunchedEffect(message) {
-        message?.let {
-            vm.consumeMessage()
-            snackbar.showSnackbar(it)
-        }
-    }
-    return snackbar
-}
 
 /**
  * 首页的“写作”：今天写了多少、每天的目标、连续达标天数，下面是作品列表。
@@ -270,7 +255,7 @@ fun WritingHomeScreen(vm: AppViewModel) {
     val stats by vm.writing.stats.collectAsStateWithLifecycle()
     val loaded by vm.writing.loaded.collectAsStateWithLifecycle()
     var creating by remember { mutableStateOf(false) }
-    val snackbar = rememberWritingMessages(vm)
+    val snackbar = rememberAppMessages(vm)
     val today = LocalDate.now()
 
     ProvideGroupedColors {
@@ -284,7 +269,7 @@ fun WritingHomeScreen(vm: AppViewModel) {
                     actions = { BarIconButton(LingYueIcons.Add, "新建作品", { creating = true }) },
                 )
             },
-            snackbarHost = { SnackbarHost(snackbar, modifier = Modifier.padding(bottom = LocalTabBarInset.current)) },
+            snackbar = snackbar,
         ) { padding ->
             LazyColumn(
                 Modifier.fillMaxSize().overScrollVertical(),
@@ -494,7 +479,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
             null
         }
     }
-    val snackbar = rememberWritingMessages(vm)
+    val snackbar = rememberAppMessages(vm)
     var menu by remember { mutableStateOf(false) }
     var editingInfo by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -1112,7 +1097,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     val works by vm.writing.works.collectAsStateWithLifecycle()
     val work = works.firstOrNull { it.id == workId }
     val chapter = work?.chapter(chapterId)
-    val snackbar = rememberWritingMessages(vm)
+    val snackbar = rememberAppMessages(vm)
     var state by remember(workId, chapterId) { mutableStateOf<TextFieldState?>(null) }
     var savedText by remember(workId, chapterId) { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
@@ -1745,7 +1730,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                     }
                 }
             },
-            snackbarHost = { SnackbarHost(snackbar) },
+            snackbar = snackbar,
             contentWindowInsets = WindowInsets(0),
         ) { padding ->
           // 矮屏（键盘弹出后剩下的地方不多）：底栏展开的那一排和标签合成一行，正文多留几行。

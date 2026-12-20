@@ -115,12 +115,6 @@ object HtmlText {
         Regex("""(?:^|\s)${Regex.escape(name)}\s*=\s*(["'])(.*?)\1""", RegexOption.IGNORE_CASE).find(attrs)?.groupValues?.get(2)?.let(::decodeEntities)
 
     /**
-     * 取 id 为 [id] 的注释正文。注释常见两种写法：整段/整个 aside 带 id；或者段首一个带 id 的小锚点
-     * （`<p><a id="n1" href="#r1">[1]</a> 注释文字</p>`），这时取锚点所在的整段。去掉开头的编号和“返回”链接。
-     */
-    fun noteText(html: String, id: String): String? = NoteIndex(html).text(id)
-
-    /**
      * 一个注释文件的索引：所有带 id（或 name）的标签、所有段落开头的位置，各扫一遍。
      * 一本书几千条尾注都在同一个文件里时，逐条重扫整个文件要几十秒以上。
      */
@@ -142,6 +136,10 @@ object HtmlText {
             Regex("""<(p|li|div|aside|dd|dt|section|td|blockquote)\b[^>]*>""", RegexOption.IGNORE_CASE).findAll(html).map { it.range.last + 1 }.toList().toIntArray()
         }
 
+        /**
+         * 取 id 为 [id] 的注释正文。注释常见两种写法：整段/整个 aside 带 id；或者段首一个带 id 的小锚点
+         * （`<p><a id="n1" href="#r1">[1]</a> 注释文字</p>`），这时取锚点所在的整段。去掉开头的编号和“返回”链接。
+         */
         fun text(id: String): String? {
             val open = opens[id] ?: return null
             val fragment = if (open.tag in setOf("a", "span", "sup", "sub", "b", "i", "em") || open.selfClosing) {

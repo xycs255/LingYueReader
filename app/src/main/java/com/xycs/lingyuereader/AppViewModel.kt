@@ -91,15 +91,14 @@ import com.xycs.lingyuereader.ai.AiTask
 import com.xycs.lingyuereader.ai.NoteRange
 import com.xycs.lingyuereader.ai.AiPrompts
 import com.xycs.lingyuereader.ai.AiSession
+import com.xycs.lingyuereader.ai.AiClient
+import com.xycs.lingyuereader.ui.AppMessages
 import com.xycs.lingyuereader.ai.AiStore
 import com.xycs.lingyuereader.ai.QuickAsk
 import com.xycs.lingyuereader.ai.ReadPos
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -111,10 +110,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
@@ -322,20 +319,26 @@ data class OpenBook(val entry: BookEntry, val content: BookContent, val sourceCo
 class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
-        /** Activity 销毁后仍完成已接收的阅读进度写盘。 */
-        private val progressScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val progressRevisions = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicLong>()
         /** 备份时写作里跳过的一项（整句说明），和“生词本”“阅读统计”这类短名分开说。 */
         private const val WRITING_LEFT = "\u0000写作:"
     }
+
+    /** 时钟、后台线程、AI 通道、应用级协程（见 [AppContainer]）。 */
+    private val container = AppContainer.of(app)
+    private val clock = container.clock
+    private val dispatchers = container.dispatchers
+
+    /** 全应用唯一的提示条队列：哪一页都收得到，不会留到别的页面才显示（见 [AppMessages]）。 */
+    val messages = AppMessages(viewModelScope)
 
     private val library = com.xycs.lingyuereader.data.SharedLibrary.get(app)
     /**
      * 书签、批注、进度、分组的写盘排成一队，一个写完再写下一个。各开一个 IO 协程并行写时，
      * 先拍的旧快照可能最后落盘，把刚加的批注盖掉（跨段划线一次加好几条时就会丢）。
      */
-    private val disk = Dispatchers.IO.limitedParallelism(1)
-    private val vocabulary = Vocabulary(java.io.File(app.filesDir, "vocabulary.json"))
+    private val disk = dispatchers.io.limitedParallelism(1)
+    private val vocabulary = Vocabulary(java.io.File(app.filesDir, "vocabulary.json"), clock)
     private val stats = ReadingStats(java.io.File(app.filesDir, "stats.json"))
     private val _stats = MutableStateFlow<Map<java.time.LocalDate, DayStats>>(emptyMap())
     val readingStats: StateFlow<Map<java.time.LocalDate, DayStats>> = _stats.asStateFlow()
@@ -356,7 +359,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }.also { app.registerComponentCallbacks(it) }
 
     /** 写作：作品、正文、码字统计。 */
-    val writing = WritingModel(workStore, viewModelScope) { _messages.value = it }
+    val writing = WritingModel(workStore, viewModelScope) { showMessage(it) }
 
     private val _dictSettings = MutableStateFlow(DictSettings())
     val dictSettings: StateFlow<DictSettings> = _dictSettings.asStateFlow()
@@ -378,7 +381,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val text = blockText(chapterIndex, block)?.takeIf { it.isNotEmpty() } ?: return null
         if (segmenting.add(key)) {
             viewModelScope.launch {
-                val words = withContext(Dispatchers.IO) { runCatching { WordFinder.words(text, dictionaries::isWord) }.getOrNull() }
+                val words = withContext(dispatchers.io) { runCatching { WordFinder.words(text, dictionaries::isWord) }.getOrNull() }
                 segmenting.remove(key)
                 if (words != null) {
                     if (segmented.size > 300) segmented.clear()
@@ -505,8 +508,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _homeTab.value = tab
     }
 
-    private val _messages = MutableStateFlow<String?>(null)
-    val messages: StateFlow<String?> = _messages.asStateFlow()
 
     /** 一次书内搜索的完整状态；查询、结果和运行标记一起更新，避免短暂误报“没有找到”。 */
     data class BookSearchState(
@@ -546,7 +547,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (q.isEmpty()) return
         librarySearchJob = viewModelScope.launch {
             books.forEachIndexed { i, entry ->
-                val found = withContext(Dispatchers.Default) {
+                val found = withContext(dispatchers.default) {
                     runCatching {
                         val content = converted(library.content(entry), _settings.value.chineseConvert)
                         BookParser.search(content, q, hitsPerBook + 1)
@@ -570,25 +571,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 loadShelf()
             } catch (error: Exception) {
-                _messages.value = error.message ?: "书架读取失败；原文件已保留"
+                showMessage(error.message ?: "书架读取失败；原文件已保留")
             }
             // 启动时没撤销完的书架事务：书架降为只读，告诉读者。
-            library.startupProblem?.let { _messages.value = it }
+            library.startupProblem?.let { showMessage(it) }
             // 上次没收拾完的临时目录、无主的书目录，在后台清理。
-            launch(Dispatchers.IO) { runCatching { library.cleanUpLeftovers() } }
+            launch(dispatchers.io) { runCatching { library.cleanUpLeftovers() } }
             _shelfLoaded.value = true
             maybeAutoBackup()
             com.xycs.lingyuereader.reminder.GoalReminder.schedule(getApplication())
         }
-        viewModelScope.launch { _dictSettings.value = withContext(Dispatchers.IO) { dictionaries.settings() } }
+        viewModelScope.launch { _dictSettings.value = withContext(dispatchers.io) { dictionaries.settings() } }
         reloadVocabulary()
         reloadStats()
         writing.reload()
         // 听书存下的进度（由 ReadAloud 写盘，界面关了也照存）：这里只更新内存里的书架，打开书时从那里读起。
         viewModelScope.launch {
             ReadAloud.saved.collect { saved ->
-                val (id, progress) = saved ?: return@collect
-                _shelf.update { list -> list.map { if (it.id == id) it.copy(progress = progress, openedAt = System.currentTimeMillis()) else it } }
+                val (id, progress) = saved
+                _shelf.update { list -> list.map { if (it.id == id) it.copy(progress = progress, openedAt = clock.stamp()) else it } }
                 _openBook.update { b -> if (b?.entry?.id == id) b.copy(entry = b.entry.copy(progress = progress)) else b }
             }
         }
@@ -694,14 +695,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun loadShelf() {
         try {
             shelfLoad.withLock {
-                val (shelf, damaged) = withContext(Dispatchers.IO) { library.list() to library.damagedEntries() }
+                val (shelf, damaged) = withContext(dispatchers.io) { library.list() to library.damagedEntries() }
                 _shelf.value = shelf
-                if (damaged > 0) _messages.value = "书架索引里有 $damaged 本书的记录读不出，已暂停改动书架，原文件已保留"
+                if (damaged > 0) showMessage("书架索引里有 $damaged 本书的记录读不出，已暂停改动书架，原文件已保留")
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            _messages.value = error.message ?: "书架读取失败；原文件已保留"
+            showMessage(error.message ?: "书架读取失败；原文件已保留")
         }
     }
 
@@ -720,7 +721,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (synchronized(reportedWriteFailures) { reportedWriteFailures.add(what) }) _messages.value = "${what}失败：${error.message ?: "写入出错"}"
+                if (synchronized(reportedWriteFailures) { reportedWriteFailures.add(what) }) showMessage("${what}失败：${error.message ?: "写入出错"}")
             }
         }
     }
@@ -769,11 +770,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun reloadStats() {
         viewModelScope.launch {
             try {
-                _stats.value = withContext(Dispatchers.IO) { stats.days() }
+                _stats.value = withContext(dispatchers.io) { stats.days() }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                _messages.value = "阅读统计读取失败，原文件已保留：${error.message ?: "请从备份恢复"}"
+                showMessage("阅读统计读取失败，原文件已保留：${error.message ?: "请从备份恢复"}")
             }
         }
     }
@@ -791,14 +792,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val chars = pendingChars
         pendingChars = 0
         if (chars <= 0) return
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(dispatchers.io) {
             try {
                 stats.addChars(chars)
                 _stats.value = stats.days()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                _messages.value = "阅读统计保存失败，原文件已保留：${error.message ?: "写入出错"}"
+                showMessage("阅读统计保存失败，原文件已保留：${error.message ?: "写入出错"}")
             }
         }
     }
@@ -807,7 +808,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         flushReadChars()
         if (millis < 1_000) return
         _shelf.update { list -> list.map { if (it.id == bookId) it.copy(readMillis = it.readMillis + millis) else it } }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(dispatchers.io) {
             // 书架索引写不进去时，阅读统计照样记。
             runCatching { library.addReadingTime(bookId, millis) }
             try {
@@ -816,7 +817,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                _messages.value = "阅读统计保存失败，原文件已保留：${error.message ?: "写入出错"}"
+                showMessage("阅读统计保存失败，原文件已保留：${error.message ?: "写入出错"}")
             }
         }
     }
@@ -824,11 +825,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun pick(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
-            val picked = withContext(Dispatchers.IO) { library.describe(uris) }
+            val picked = withContext(dispatchers.io) { library.describe(uris) }
             val (ok, unsupported) = picked.partition { BookParser.isSupported(it.name) }
             val unsupportedMessage = unsupported.takeIf { it.isNotEmpty() }
                 ?.let { "暂不支持：${it.joinToString("、") { file -> file.name }}" }
-            if (unsupportedMessage != null) _messages.value = unsupportedMessage
+            if (unsupportedMessage != null) showMessage(unsupportedMessage)
             when {
                 ok.size == 1 -> importBooks(ok, merge = false, title = null, precedingMessage = unsupportedMessage)
                 ok.size > 1 -> _pendingImport.value = ok
@@ -852,7 +853,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (files.isEmpty()) return
         if (_busy.value) {
             // 备份、恢复、导入词典等正在进行：不能悄悄丢掉选好的文件。
-            _messages.value = "正在处理其他任务，完成后请再导入：${files.joinToString("、") { it.name }}"
+            showMessage("正在处理其他任务，完成后请再导入：${files.joinToString("、") { it.name }}")
             return
         }
         importJob = viewModelScope.launch {
@@ -863,7 +864,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             var added = 0
             var cancelled = false
             try {
-                withContext(Dispatchers.IO) {
+                withContext(dispatchers.io) {
                     val context = currentCoroutineContext()
                     groups.forEach { group ->
                         context.ensureActive()
@@ -897,9 +898,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             append(precedingMessage)
                         }
                     }
-                    _messages.value = message.takeIf { it.isNotEmpty() }
+                    showMessage(message.takeIf { it.isNotEmpty() })
                 } catch (error: Exception) {
-                    _messages.value = "刷新书架失败：${error.message ?: "读取失败"}"
+                    showMessage("刷新书架失败：${error.message ?: "读取失败"}")
                 } finally {
                     endBusy()
                     _importing.value = false
@@ -912,11 +913,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun refresh(entry: BookEntry) {
         viewModelScope.launch {
             beginBusy()
-            val result = withContext(Dispatchers.IO) { runCatching { library.refresh(entry) } }
+            val result = withContext(dispatchers.io) { runCatching { library.refresh(entry) } }
             loadShelf()
             if (result.getOrNull()?.changed?.let { it > 0 } == true) bookContentChanged(entry.id)
             endBusy()
-            _messages.value = result.fold(
+            showMessage(result.fold(
                 onSuccess = {
                     when {
                         it.failed > 0 && entry.sources.any { s -> s.uri?.startsWith("http") == true } -> "有 ${it.failed} 份文件没能从书源重新下载（网络不通，或文件已移走）"
@@ -926,34 +927,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 },
                 onFailure = { "刷新失败：${it.message}" },
-            )
+            ))
         }
     }
 
     // ---------- 净化与分章规则 ----------
 
-    suspend fun bookRules(id: String): TextRules = withContext(Dispatchers.IO) { library.rules(id) }
+    suspend fun bookRules(id: String): TextRules = withContext(dispatchers.io) { library.rules(id) }
 
     /** 来源文件全文（净化规则预览用）。 */
-    suspend fun bookSourceText(entry: BookEntry): String = withContext(Dispatchers.IO) { library.sourceTexts(entry).joinToString("\n") }
+    suspend fun bookSourceText(entry: BookEntry): String = withContext(dispatchers.io) { library.sourceTexts(entry).joinToString("\n") }
 
     /** 按 [rules] 试分章，返回章名列表。正则太慢时抛 RegexTooSlowException；取消时不再等正则跑完。 */
     suspend fun previewChapters(entry: BookEntry, rules: TextRules): List<String> =
-        kotlinx.coroutines.runInterruptible(Dispatchers.Default) { library.previewWith(entry, rules).chapters.map { it.title } }
+        kotlinx.coroutines.runInterruptible(dispatchers.default) { library.previewWith(entry, rules).chapters.map { it.title } }
 
     fun saveRules(entry: BookEntry, rules: TextRules) {
         viewModelScope.launch {
             beginBusy()
             // 不管成败（包括正则太慢被放弃），“忙”都要结束，不然导入、下载都会一直提示“正在处理其他任务”。
             val result = try {
-                withContext(Dispatchers.IO) { runCatching { library.saveRules(entry, rules) } }.also {
+                withContext(dispatchers.io) { runCatching { library.saveRules(entry, rules) } }.also {
                     loadShelf()
                     if (it.isSuccess) bookContentChanged(entry.id)
                 }
             } finally {
                 endBusy()
             }
-            _messages.value = result.fold({ "已按新规则重新整理：${it.chapters.size} 章" }, { "保存失败：${it.message}" })
+            showMessage(result.fold({ "已按新规则重新整理：${it.chapters.size} 章" }, { "保存失败：${it.message}" }))
             // 整理期间读者可能已经离开规则页（比如打开了这本书）：只在规则页还在最上面时才返回。
             if (result.isSuccess && (_stack.value.lastOrNull() as? Screen.BookRules)?.bookId == entry.id) back()
         }
@@ -962,8 +963,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun rename(entry: BookEntry, title: String) {
         if (title.isBlank()) return
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { runCatching { library.rename(entry.id, title.trim()) } }
-                .onFailure { _messages.value = "改名失败：${it.message ?: "写入出错"}" }
+            withContext(dispatchers.io) { runCatching { library.rename(entry.id, title.trim()) } }
+                .onFailure { showMessage("改名失败：${it.message ?: "写入出错"}") }
             loadShelf()
         }
     }
@@ -971,8 +972,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun remove(entry: BookEntry) {
         viewModelScope.launch {
             if (loadingBookId == entry.id) cancelBookLoad()
-            val removed = withContext(Dispatchers.IO) { runCatching { library.remove(entry.id) } }
-            removed.onFailure { _messages.value = "移除失败：${it.message ?: "写入出错"}" }
+            val removed = withContext(dispatchers.io) { runCatching { library.remove(entry.id) } }
+            removed.onFailure { showMessage("移除失败：${it.message ?: "写入出错"}") }
             if (removed.isSuccess) {
                 if (ReadAloud.state.value?.bookId == entry.id) ReadAloud.stop()
                 if (_openBook.value?.entry?.id == entry.id) _openBook.value = null
@@ -1045,7 +1046,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         bookLoadJob = viewModelScope.launch {
             try {
                 val mode = _settings.value.chineseConvert
-                val (loaded, marks, corruptMarks) = withContext(Dispatchers.IO) {
+                val (loaded, marks, corruptMarks) = withContext(dispatchers.io) {
                     val source = library.content(entry)
                     // AI 译文（开了对照显示时）接在段落后面，原文字位不变。
                     val content = AiTranslate.apply(converted(source, mode), AiTranslate.read(library.bookFile(entry.id, AiTranslate.FILE)), source)
@@ -1073,12 +1074,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 corruptMarksBookId = if (corruptMarks) entry.id else null
                 _marks.value = marks
                 _openBook.value = loaded
-                if (corruptMarks) _messages.value = "《${entry.title}》的书签批注文件损坏，原文件已保留；已停止写入，可从备份恢复"
+                if (corruptMarks) showMessage("《${entry.title}》的书签批注文件损坏，原文件已保留；已停止写入，可从备份恢复")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 if (generation == bookLoadGeneration) {
-                    _messages.value = "打不开《${entry.title}》：${error.message ?: "读取失败"}"
+                    showMessage("打不开《${entry.title}》：${error.message ?: "读取失败"}")
                     if ((_stack.value.lastOrNull() as? Screen.Reader)?.bookId == bookId) back()
                 }
             } finally {
@@ -1136,10 +1137,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 生命周期退出时最多等待 300ms；磁盘被恢复事务占用时，应用级任务继续写盘。 */
-    fun flushProgressFor(bookId: String, chapterIndex: Int, itemIndex: Int, itemOffset: Int, charOffset: Int, screenSeq: Long) {
-        val write = recordProgressFor(bookId, chapterIndex, itemIndex, itemOffset, charOffset, screenSeq, force = true) ?: return
-        val job = progressScope.launch {
+    /**
+     * 生命周期退出时马上开始写盘，不让主线程等：写在应用级协程（[AppContainer.appScope]）里，页面关了、ViewModel 清掉也会写完；
+     * 磁盘被恢复事务占用时等它放开再写。返回的 Job 只给测试等写完用。
+     */
+    fun flushProgressFor(bookId: String, chapterIndex: Int, itemIndex: Int, itemOffset: Int, charOffset: Int, screenSeq: Long): Job? {
+        val write = recordProgressFor(bookId, chapterIndex, itemIndex, itemOffset, charOffset, screenSeq, force = true) ?: return null
+        return container.appScope.launch {
             try {
                 synchronized(library) {
                     if (progressRevisions[write.bookId]?.get() == write.revision) library.saveProgress(write.bookId, write.progress)
@@ -1147,10 +1151,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 synchronized(reportedWriteFailures) { reportedWriteFailures.remove("保存阅读进度") }
             } catch (error: Exception) {
                 val report = synchronized(reportedWriteFailures) { reportedWriteFailures.add("保存阅读进度") }
-                if (report) _messages.value = "保存阅读进度失败：${error.message ?: "写入出错"}"
+                if (report) showMessage("保存阅读进度失败：${error.message ?: "写入出错"}")
             }
         }
-        runBlocking { withTimeoutOrNull(300L) { job.join() } }
     }
 
     private fun recordProgressFor(bookId: String, chapterIndex: Int, itemIndex: Int, itemOffset: Int, charOffset: Int, screenSeq: Long?, force: Boolean): ProgressWrite? {
@@ -1171,7 +1174,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (book.entry.progress != progress) {
             movesSinceJump++
             _openBook.value = book.copy(entry = book.entry.copy(progress = progress))
-            _shelf.update { list -> list.map { if (it.id == book.entry.id) it.copy(progress = progress, openedAt = System.currentTimeMillis()) else it } }
+            _shelf.update { list -> list.map { if (it.id == book.entry.id) it.copy(progress = progress, openedAt = clock.stamp()) else it } }
         }
         val revision = progressRevisions.getOrPut(bookId) { java.util.concurrent.atomic.AtomicLong() }.incrementAndGet()
         return ProgressWrite(bookId, progress, revision)
@@ -1180,7 +1183,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun updateMarks(transform: (Marks) -> Marks): Boolean {
         val book = _openBook.value ?: return false
         if (corruptMarksBookId == book.entry.id) {
-            _messages.value = "书签批注文件损坏，原文件已保留；请从备份恢复后再编辑"
+            showMessage("书签批注文件损坏，原文件已保留；请从备份恢复后再编辑")
             return false
         }
         _marks.update(transform)
@@ -1196,15 +1199,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val itemIndex = blockIndex + 1
         val existing = _marks.value.bookmarks.filter { it.chapterIndex == chapterIndex && it.itemIndex == itemIndex }
         if (existing.isNotEmpty()) {
-            if (updateMarks { m -> m.copy(bookmarks = m.bookmarks - existing.toSet()) }) _messages.value = "已删除书签"
+            if (updateMarks { m -> m.copy(bookmarks = m.bookmarks - existing.toSet()) }) showMessage("已删除书签")
             return
         }
         val excerpt = chapter.blocks.getOrNull(blockIndex)?.displayText?.trim()?.take(40) ?: chapter.title
         val bookmark = Bookmark(
-            UUID.randomUUID().toString(), chapterIndex, chapter.title, itemIndex, charOffset, excerpt, System.currentTimeMillis(),
+            UUID.randomUUID().toString(), chapterIndex, chapter.title, itemIndex, charOffset, excerpt, clock.stamp(),
             anchor = TextAnchors.capture(chapter, blockIndex, charOffset),
         )
-        if (updateMarks { m -> m.copy(bookmarks = m.bookmarks + bookmark) }) _messages.value = "已加书签"
+        if (updateMarks { m -> m.copy(bookmarks = m.bookmarks + bookmark) }) showMessage("已加书签")
     }
 
     fun deleteBookmark(id: String) { updateMarks { m -> m.copy(bookmarks = m.bookmarks.filterNot { it.id == id }) } }
@@ -1216,7 +1219,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val s = start.coerceIn(0, shown.length)
         val e = end.coerceIn(s, shown.length)
         val (from, to) = if (s == e) 0 to shown.length else s to e
-        val note = Note(UUID.randomUUID().toString(), chapterIndex, chapter.title, blockIndex, from, to, shown.substring(from, to), text.trim(), color, System.currentTimeMillis())
+        val note = Note(UUID.randomUUID().toString(), chapterIndex, chapter.title, blockIndex, from, to, shown.substring(from, to), text.trim(), color, clock.stamp())
         updateMarks { m -> m.copy(notes = m.notes + note) }
     }
 
@@ -1291,7 +1294,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun remoteCover(url: String): androidx.compose.ui.graphics.ImageBitmap? {
         covers.get(url)?.let { return it }
         val bytes = runCatching { remote.image(url) }.getOrNull() ?: return null
-        val bitmap = withContext(Dispatchers.Default) {
+        val bitmap = withContext(dispatchers.default) {
             runCatching {
                 val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -1309,7 +1312,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 下载书源里的一本书，走和本地导入一样的流程加入书架。 */
     fun downloadRemote(file: RemoteFile, title: String?) {
         if (_downloading.value != null || _busy.value) {
-            _messages.value = "正在处理其他任务，稍后再下载"
+            showMessage("正在处理其他任务，稍后再下载")
             return
         }
         _downloading.value = file.url
@@ -1350,7 +1353,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun refreshOfflineModels() {
-        val (ids, sizes) = withContext(Dispatchers.IO) {
+        val (ids, sizes) = withContext(dispatchers.io) {
             val ids = offlineFiles.installedIds()
             ids to OfflineModels.ALL.filter { it.id in ids }.associate { it.id to offlineFiles.sizeOnDisk(it) }
         }
@@ -1423,7 +1426,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 刚装好的模型直接选上、开启。
                 setOfflineEnabled(true, m.id)
                 mine { it.copy(task = null) }
-                _messages.value = "「${m.label}」已装好"
+                showMessage("「${m.label}」已装好")
             } catch (e: CancellationException) {
                 mine { it.copy(task = null) }
                 throw e
@@ -1445,7 +1448,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             if (ReadAloud.state.value?.offline == true && _offlineVoice.value.config.model == m.id) ReadAloud.stop()
             OfflineEngine.release()
-            withContext(Dispatchers.IO) { offlineFiles.delete(m) }
+            withContext(dispatchers.io) { offlineFiles.delete(m) }
             refreshOfflineModels()
             // 删的是正在用的模型：换成还装着的另一个；一个都不剩就关掉离线语音。
             val c = _offlineVoice.value.config
@@ -1464,10 +1467,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- AI ----------
 
-    private val assistant = AiAssistant(viewModelScope, AiStore(app), bookFile = { id, name -> library.bookFile(id, name) })
+    private val assistant = AiAssistant(viewModelScope, AiStore(app), AiClient(container.aiTransport), bookFile = { id, name -> library.bookFile(id, name) })
 
     /** 写作的 AI：改稿、灵感、点评、写作建议、设定集。 */
-    val writingAi = WritingAi(workStore, assistant, viewModelScope, app.getSharedPreferences("writing_ai", android.content.Context.MODE_PRIVATE)) { _messages.value = it }
+    val writingAi = WritingAi(workStore, assistant, viewModelScope, app.getSharedPreferences("writing_ai", android.content.Context.MODE_PRIVATE)) { showMessage(it) }
         .also { it.ledgerChanged = writing::loadLedger }
         .also { w ->
             // 闪退记录里说一句当时 AI 在不在写正文（只说在写什么，不带正文）。
@@ -1478,8 +1481,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 ).joinToString("、")
             }
         }
-    val referenceAi = WritingReferenceAi(workStore, assistant, viewModelScope) { _messages.value = it }
-    val writingMethodMap = WritingMethodMap(workStore, assistant, viewModelScope) { _messages.value = it }
+    val referenceAi = WritingReferenceAi(workStore, assistant, viewModelScope) { showMessage(it) }
+    val writingMethodMap = WritingMethodMap(workStore, assistant, viewModelScope) { showMessage(it) }
     private val companionChoices = app.getSharedPreferences("writing_companion", android.content.Context.MODE_PRIVATE)
 
     /** Keep a chapter's explicit reference choice even after leaving the editor. */
@@ -1521,7 +1524,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val aiUsage: StateFlow<com.xycs.lingyuereader.ai.UsageBook> = usageStore.book
 
     init {
-        viewModelScope.launch(Dispatchers.IO) { usageStore.load() }
+        viewModelScope.launch(dispatchers.io) { usageStore.load() }
         // 每发完一次请求记一笔（在发请求的线程上，写盘很小）；超过每天的提醒线提示一次，不会自动停。
         assistant.client.onUsage = { e ->
             val meter = e.meter
@@ -1531,14 +1534,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val spent = book.day(today).cost.inCny(c.usdRate)
             // 检查和记下“今天提醒过了”在账本的锁里一起做：几个请求同时越线也只提醒一次。
             if (c.dailyAlert > 0 && spent >= c.dailyAlert && usageStore.markAlerted(today)) {
-                _messages.value = "今天 AI 已经花了约 ¥${com.xycs.lingyuereader.ai.AiPricing.amount(spent)}，超过了你设的 ¥${com.xycs.lingyuereader.ai.AiPricing.plain(c.dailyAlert)}（不会自动停，用量页能看明细）"
+                showMessage("今天 AI 已经花了约 ¥${com.xycs.lingyuereader.ai.AiPricing.amount(spent)}，超过了你设的 ¥${com.xycs.lingyuereader.ai.AiPricing.plain(c.dailyAlert)}（不会自动停，用量页能看明细）")
             }
         }
     }
 
     /** 清除用量记录。 */
     fun clearAiUsage() {
-        viewModelScope.launch(Dispatchers.IO) { usageStore.clear() }
+        viewModelScope.launch(dispatchers.io) { usageStore.clear() }
     }
 
     // ---------- 本机（离线）模型 ----------
@@ -1557,7 +1560,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshDeviceModels() {
         viewModelScope.launch {
-            val ids = withContext(Dispatchers.IO) { deviceFiles.installedIds() }
+            val ids = withContext(dispatchers.io) { deviceFiles.installedIds() }
             _deviceModels.update { it.copy(installed = ids, sizes = ids.associateWith { id -> deviceFiles.size(id) }) }
         }
     }
@@ -1590,7 +1593,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 刚装好的直接选用；下载期间换成了别家服务商就不动，不然会把那家的模型名改成本机模型的。
                 if (aiConfig.value.onDevice) saveAiConfig(aiConfig.value.copy(model = id))
                 _deviceModels.update { it.copy(task = null) }
-                _messages.value = "「${com.xycs.lingyuereader.ai.DeviceModels.label(id)}」已装好"
+                showMessage("「${com.xycs.lingyuereader.ai.DeviceModels.label(id)}」已装好")
             } catch (e: CancellationException) {
                 _deviceModels.update { it.copy(task = null) }
                 throw e
@@ -1612,7 +1615,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 assistant.client.device?.release()
                 saveAiConfig(aiConfig.value.copy(model = ""))
             }
-            withContext(Dispatchers.IO) { deviceFiles.delete(id) }
+            withContext(dispatchers.io) { deviceFiles.delete(id) }
             refreshDeviceModels()
         }
     }
@@ -1645,21 +1648,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 这本书的 AI 对话记录，新的在前。 */
     suspend fun aiHistory(): List<AiHistoryItem> {
         val id = _openBook.value?.entry?.id ?: return emptyList()
-        return withContext(Dispatchers.IO) { assistant.history(id).list() }
+        return withContext(dispatchers.io) { assistant.history(id).list() }
     }
 
     /** 打开一段旧对话，接着问。 */
     fun resumeAi(id: String) {
         val book = aiBook() ?: return
         viewModelScope.launch {
-            val ok = withContext(Dispatchers.IO) { assistant.resume(book, id) }
-            if (!ok) _messages.value = "这段对话打不开了"
+            val ok = withContext(dispatchers.io) { assistant.resume(book, id) }
+            if (!ok) showMessage("这段对话打不开了")
         }
     }
 
     fun removeAiHistory(id: String) {
         val bookId = _openBook.value?.entry?.id ?: return
-        viewModelScope.launch(Dispatchers.IO) { assistant.history(bookId).remove(id) }
+        viewModelScope.launch(dispatchers.io) { assistant.history(bookId).remove(id) }
     }
 
     /** 把划选问 AI 的一段回答存成批注：选中的每段划上蓝线，回答记在最后一段上。 */
@@ -1667,13 +1670,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val task = ai.value?.task as? AiTask.Selection ?: return
         val chapter = _openBook.value?.content?.chapters?.getOrNull(task.chapter)
         if (chapter == null || task.pieces.isEmpty() || chapter.title != task.chapterTitle) {
-            _messages.value = "找不到原来选的那段文字，没能存成批注"
+            showMessage("找不到原来选的那段文字，没能存成批注")
             return
         }
         task.pieces.forEachIndexed { i, p ->
             addNote(task.chapter, p.block, p.start, p.end, if (i == task.pieces.lastIndex) "AI：" + answer.trim().take(2000) else "", MarkColor.BLUE)
         }
-        _messages.value = "已存为批注"
+        showMessage("已存为批注")
     }
 
     fun startRecap(chapterIndex: Int, block: Int, char: Int = Int.MAX_VALUE) {
@@ -1702,7 +1705,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (_readingNotes.value.bookId == book.entry.id && _readingNotes.value.loading) return
         viewModelScope.launch {
             val file = library.bookFile(book.entry.id, AiStudy.NOTES_FILE)
-            val (text, at) = withContext(Dispatchers.IO) { if (file.isFile) file.readText() to file.lastModified() else "" to 0L }
+            val (text, at) = withContext(dispatchers.io) { if (file.isFile) file.readText() to file.lastModified() else "" to 0L }
             _readingNotes.value = NotesState(book.entry.id, text, at = at, hasMarks = _marks.value.notes.isNotEmpty())
         }
     }
@@ -1723,8 +1726,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _readingNotes.update { if (it.bookId == book.entry.id) it.copy(text = it.text + piece) else it }
                 }
                 val file = library.bookFile(book.entry.id, AiStudy.NOTES_FILE)
-                withContext(Dispatchers.IO) { runCatching { file.writeText(text) } }
-                _readingNotes.update { if (it.bookId == book.entry.id) it.copy(text = text, loading = false, at = System.currentTimeMillis()) else it }
+                withContext(dispatchers.io) { runCatching { file.writeText(text) } }
+                _readingNotes.update { if (it.bookId == book.entry.id) it.copy(text = text, loading = false, at = clock.now()) else it }
             } catch (e: CancellationException) {
                 _readingNotes.update { if (it.bookId == book.entry.id) it.copy(loading = false) else it }
                 throw e
@@ -1753,7 +1756,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val book = _openBook.value ?: return
         if (_summaries.value.bookId == book.entry.id) return
         viewModelScope.launch {
-            val map = withContext(Dispatchers.IO) { AiSummaries.valid(book.content, AiSummaries.read(library.bookFile(book.entry.id, AiSummaries.FILE))) }
+            val map = withContext(dispatchers.io) { AiSummaries.valid(book.content, AiSummaries.read(library.bookFile(book.entry.id, AiSummaries.FILE))) }
             _summaries.value = SummaryState(book.entry.id, map)
         }
     }
@@ -1782,7 +1785,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         fun mine(change: (SummaryState) -> SummaryState) = _summaries.update { if (it.bookId == book.entry.id) change(it) else it }
         summaryJob = viewModelScope.launch {
             val file = library.bookFile(book.entry.id, AiSummaries.FILE)
-            val packs = withContext(Dispatchers.IO) { AiSummaries.packs(book.content, indices) }
+            val packs = withContext(dispatchers.io) { AiSummaries.packs(book.content, indices) }
             _summaries.update { it.copy(bookId = book.entry.id, running = true, error = null, progress = "0/${indices.size}") }
             var done = 0
             try {
@@ -1790,7 +1793,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val got = AiSummaries.parse(assistant.complete(aiBook, AiSummaries.prompt(pack), AnswerLength.SHORT), pack)
                     // 存不下就停：接着生成的也存不下，白花钱。
                     try {
-                        withContext(Dispatchers.IO) {
+                        withContext(dispatchers.io) {
                             val stored = AiSummaries.load(file).toMutableMap()
                             got.forEach { (i, text) -> stored[i] = book.content.chapters[i].title to text }
                             AiSummaries.write(file, stored)
@@ -1851,19 +1854,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         talkJob = viewModelScope.launch {
             val file = library.bookFile(book.entry.id, AiTalk.FILE)
             try {
-                val cached = if (regenerate) null else withContext(Dispatchers.IO) { AiTalk.read(file)[key] }
+                val cached = if (regenerate) null else withContext(dispatchers.io) { AiTalk.read(file)[key] }
                 if (cached == null && cachedOnly) return@launch
                 var saveError: String? = null
                 val talk = cached ?: run {
-                    val text = withContext(Dispatchers.IO) {
+                    val text = withContext(dispatchers.io) {
                         if (scope == TalkScope.CHAPTER) chapterExcerpt(chapter, AiTalk.LIMIT)
                         else AiPrompts.recentText(book.content, ReadPos(chapterIndex, block, char), AiTalk.LIMIT)
                     }
                     if (text.isBlank()) throw AiException("还没读到正文")
                     val answer = assistant.complete(aiBook, AiTalk.prompt(style, scope, chapter.title, text), AnswerLength.LONG)
-                    val parsed = AiTalk.parse(answer, style)?.copy(at = System.currentTimeMillis()) ?: throw AiException("AI 没有按格式写稿，请重试")
+                    val parsed = AiTalk.parse(answer, style)?.copy(at = clock.now()) ?: throw AiException("AI 没有按格式写稿，请重试")
                     // 存不下也先给读者听（已经花了钱），只说一声下次要重新生成。
-                    withContext(Dispatchers.IO) { runCatching { AiTalk.write(file, AiTalk.load(file) + (key to parsed)) } }.onFailure { e ->
+                    withContext(dispatchers.io) { runCatching { AiTalk.write(file, AiTalk.load(file) + (key to parsed)) } }.onFailure { e ->
                         saveError = "讲书稿没能保存（${e.message ?: e.javaClass.simpleName}），下次打开要重新生成"
                     }
                     parsed
@@ -1937,15 +1940,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         companionJob = viewModelScope.launch {
             val file = library.bookFile(book.entry.id, AiCompanion.FILE)
             try {
-                val cached = if (regenerate) null else withContext(Dispatchers.IO) { AiCompanion.read(file)[chapterIndex]?.takeIf { it.first == chapter.title }?.second }
+                val cached = if (regenerate) null else withContext(dispatchers.io) { AiCompanion.read(file)[chapterIndex]?.takeIf { it.first == chapter.title }?.second }
                 var saveError: String? = null
                 val data = cached ?: run {
                     val previous = _summaries.value.takeIf { it.bookId == book.entry.id }?.summaries?.get(chapterIndex - 1)
-                    val text = withContext(Dispatchers.IO) { chapterExcerpt(chapter, AiCompanion.LIMIT) }
+                    val text = withContext(dispatchers.io) { chapterExcerpt(chapter, AiCompanion.LIMIT) }
                     val answer = assistant.complete(aiBook, AiCompanion.prompt(chapter.title, text, previous), AnswerLength.MEDIUM)
                     val parsed = AiCompanion.parse(answer) ?: throw AiException("AI 没有按格式回答，请重试")
                     // 存不下也先显示（已经花了钱），只说一声下次要重新生成。
-                    withContext(Dispatchers.IO) { runCatching { AiCompanion.write(file, AiCompanion.load(file) + (chapterIndex to (chapter.title to parsed))) } }.onFailure { e ->
+                    withContext(dispatchers.io) { runCatching { AiCompanion.write(file, AiCompanion.load(file) + (chapterIndex to (chapter.title to parsed))) } }.onFailure { e ->
                         saveError = "伴读没能保存（${e.message ?: e.javaClass.simpleName}），下次打开要重新生成"
                     }
                     parsed
@@ -1984,7 +1987,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val book = _openBook.value ?: return
         if (_translate.value.bookId == book.entry.id) return
         viewModelScope.launch {
-            val t = withContext(Dispatchers.IO) { AiTranslate.read(library.bookFile(book.entry.id, AiTranslate.FILE)) }
+            val t = withContext(dispatchers.io) { AiTranslate.read(library.bookFile(book.entry.id, AiTranslate.FILE)) }
             _translate.value = TranslateState(book.entry.id, t)
         }
     }
@@ -2002,7 +2005,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         fun mine(change: (TranslateState) -> TranslateState) = _translate.update { if (it.bookId == book.entry.id) change(it) else it }
         translateJob = viewModelScope.launch {
             val file = library.bookFile(book.entry.id, AiTranslate.FILE)
-            val batches = withContext(Dispatchers.IO) { AiTranslate.batches(converted(book.sourceContent, _settings.value.chineseConvert).chapters[chapterIndex].blocks) }
+            val batches = withContext(dispatchers.io) { AiTranslate.batches(converted(book.sourceContent, _settings.value.chineseConvert).chapters[chapterIndex].blocks) }
             _translate.update { it.copy(bookId = book.entry.id, running = chapterIndex, progress = "0/${batches.size}", error = null) }
             val result = HashMap<Int, String>()
             try {
@@ -2014,7 +2017,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val hashes = result.keys.associateWith { b -> AiTranslate.hash(chapter.blocks.getOrNull(b)) }
                 // 存不下就算没译成：不能提示“已翻译”，旧译文原样留着。
                 val next = try {
-                    withContext(Dispatchers.IO) {
+                    withContext(dispatchers.io) {
                         val current = AiTranslate.load(file)
                         current.copy(
                             show = true, target = target,
@@ -2027,7 +2030,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 mine { it.copy(translations = next, running = null, progress = null) }
                 val missing = batches.sumOf { it.size } - result.size
-                _messages.value = if (missing > 0) "已翻译本章，有 $missing 段没译出来" else "已翻译本章"
+                showMessage(if (missing > 0) "已翻译本章，有 $missing 段没译出来" else "已翻译本章")
                 if (_openBook.value?.entry?.id == book.entry.id) reloadOpenBook()
             } catch (e: CancellationException) {
                 mine { it.copy(running = null, progress = null) }
@@ -2052,9 +2055,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val file = library.bookFile(book.entry.id, AiTranslate.FILE)
             val next = try {
-                withContext(Dispatchers.IO) { transform(AiTranslate.load(file)).also { AiTranslate.write(file, it) } }
+                withContext(dispatchers.io) { transform(AiTranslate.load(file)).also { AiTranslate.write(file, it) } }
             } catch (e: java.io.IOException) {
-                _messages.value = "译文设置没能保存：${e.message ?: e.javaClass.simpleName}"
+                showMessage("译文设置没能保存：${e.message ?: e.javaClass.simpleName}")
                 return@launch
             }
             _translate.update { it.copy(bookId = book.entry.id, translations = next) }
@@ -2088,7 +2091,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val text = assistant.complete(null, AiStudy.example(w.word, DictGloss.clean(w.gloss), w.context), AnswerLength.SHORT, whole = false) { piece ->
                     _vocabAi.update { m -> m[word]?.let { t -> m + (word to t.copy(answer = t.answer + piece)) } ?: m }
                 }
-                _vocab.value = withContext(Dispatchers.IO) { vocabulary.annotate(word, example = text.trim()); vocabulary.list() }
+                _vocab.value = withContext(dispatchers.io) { vocabulary.annotate(word, example = text.trim()); vocabulary.list() }
                 _vocabAi.update { it - word }
             } catch (e: CancellationException) {
                 _vocabAi.update { it - word }
@@ -2105,7 +2108,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (_vocabFilling.value) return
         val blanks = _vocab.value.filter { DictGloss.clean(it.gloss).isBlank() }
         if (blanks.isEmpty()) {
-            _messages.value = "每个词都有释义了"
+            showMessage("每个词都有释义了")
             return
         }
         _vocabFilling.value = true
@@ -2115,15 +2118,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 for (batch in blanks.chunked(AiStudy.GLOSS_BATCH)) {
                     val answer = assistant.complete(null, AiStudy.glosses(batch.map { it.word to it.context }), AnswerLength.SHORT)
                     val got = AiStudy.parseGlosses(answer, batch.map { it.word }.toSet())
-                    withContext(Dispatchers.IO) { got.forEach { (w, rg) -> vocabulary.annotate(w, gloss = rg.second, reading = rg.first) } }
+                    withContext(dispatchers.io) { got.forEach { (w, rg) -> vocabulary.annotate(w, gloss = rg.second, reading = rg.first) } }
                     filled += got.size
-                    _vocab.value = withContext(Dispatchers.IO) { vocabulary.list() }
+                    _vocab.value = withContext(dispatchers.io) { vocabulary.list() }
                 }
-                _messages.value = if (filled > 0) "已给 $filled 个词补上释义" else "没能补上释义，请稍后再试"
+                showMessage(if (filled > 0) "已给 $filled 个词补上释义" else "没能补上释义，请稍后再试")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _messages.value = ((e as? AiException)?.message ?: "补释义失败：${e.message}") + if (filled > 0) "（已补 $filled 个）" else ""
+                showMessage(((e as? AiException)?.message ?: "补释义失败：${e.message}") + if (filled > 0) "（已补 $filled 个）" else "")
             } finally {
                 _vocabFilling.value = false
             }
@@ -2152,7 +2155,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val book = _openBook.value ?: return
         viewModelScope.launch {
             try {
-                val (table, pending) = withContext(Dispatchers.IO) {
+                val (table, pending) = withContext(dispatchers.io) {
                     val table = AiCharacters.read(library.bookFile(book.entry.id, AiCharacters.FILE))
                     val pending = if (chapterIndex != null && block != null) {
                         AiCharacters.chunks(book.content, table?.let { ReadPos(it.chapter, it.block, it.char) }, ReadPos(chapterIndex, block, char))
@@ -2187,9 +2190,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         characterJob = viewModelScope.launch {
             val file = library.bookFile(book.entry.id, AiCharacters.FILE)
             try {
-                val initial = withContext(Dispatchers.IO) { AiCharacters.read(file) }
+                val initial = withContext(dispatchers.io) { AiCharacters.read(file) }
                 var table = initial
-                val chunks = withContext(Dispatchers.IO) {
+                val chunks = withContext(dispatchers.io) {
                     AiCharacters.chunks(book.content, table?.let { ReadPos(it.chapter, it.block, it.char) }, ReadPos(chapterIndex, block, char))
                 }
                 _characters.value = CharacterState(book.entry.id, table, running = true, pendingChars = chunks.sumOf { it.text.length }, pendingChunks = chunks.size)
@@ -2197,8 +2200,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _characters.update { it.copy(progress = "正在整理第 ${i + 1}/${chunks.size} 段") }
                     val answer = assistant.complete(aiBook, AiCharacters.prompt(table?.characters.orEmpty(), chunk.text), AnswerLength.LONG)
                     val list = AiCharacters.parse(answer)
-                    val next = CharacterTable(list, chunk.end.chapter, chunk.end.block, System.currentTimeMillis(), chunk.end.char)
-                    withContext(Dispatchers.IO) { AiCharacters.write(file, next) }
+                    val next = CharacterTable(list, chunk.end.chapter, chunk.end.block, clock.now(), chunk.end.char)
+                    withContext(dispatchers.io) { AiCharacters.write(file, next) }
                     table = next
                     val rest = chunks.drop(i + 1)
                     _characters.update { it.copy(table = next, pendingChars = rest.sumOf { c -> c.text.length }, pendingChunks = rest.size) }
@@ -2269,7 +2272,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val key = _openBook.value?.entry?.id?.let { Triple(it, chapterIndex, block) }
         pressJob = viewModelScope.launch {
             // 顺手把按住的这段整段切好词，接着拖动时按词伸缩。
-            val (word, words) = withContext(Dispatchers.IO) {
+            val (word, words) = withContext(dispatchers.io) {
                 runCatching { WordFinder.wordAt(text, at.char, dictionaries::isWord) }.getOrNull() to
                     runCatching { WordFinder.words(text, dictionaries::isWord) }.getOrNull()
             }
@@ -2289,7 +2292,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val text = blockText(chapterIndex, block)?.takeIf { it.isNotEmpty() } ?: return
         val at = char.coerceIn(0, text.lastIndex)
         viewModelScope.launch {
-            val word = withContext(Dispatchers.IO) {
+            val word = withContext(dispatchers.io) {
                 runCatching { WordFinder.wordAt(text, at, dictionaries::isWord) }.getOrNull()
             } ?: return@launch
             lookupRange(chapterIndex, block, word)
@@ -2373,7 +2376,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             addNote(sel.chapterIndex, b, r.first, r.last + 1, if (i == pieces.lastIndex) note else "", color)
         }
         _selection.value = null
-        _messages.value = "已划线 ${pieces.size} 段"
+        showMessage("已划线 ${pieces.size} 段")
     }
 
     private fun lookupRange(chapterIndex: Int, block: Int, range: IntRange) {
@@ -2407,7 +2410,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         assistant.clearGloss(keep = l.word)
         _lookup.value = l
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { dictionaries.lookup(l.word) }.getOrNull() }
+            val result = withContext(dispatchers.io) { runCatching { dictionaries.lookup(l.word) }.getOrNull() }
             _lookup.update { if (it?.word == l.word) it.copy(result = result ?: LookupResult(l.word, emptyList(), emptyList(), emptyList(), emptyList())) else it }
         }
     }
@@ -2417,11 +2420,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun reloadVocabulary() {
         viewModelScope.launch {
             try {
-                _vocab.value = withContext(Dispatchers.IO) { vocabulary.list() }
+                _vocab.value = withContext(dispatchers.io) { vocabulary.list() }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                _messages.value = "生词本读取失败，原文件已保留：${error.message ?: "请从备份恢复"}"
+                showMessage("生词本读取失败，原文件已保留：${error.message ?: "请从备份恢复"}")
             }
         }
     }
@@ -2429,12 +2432,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun changeVocabulary(success: String? = null, action: () -> Unit) {
         viewModelScope.launch {
             try {
-                _vocab.value = withContext(Dispatchers.IO) { action(); vocabulary.list() }
-                if (success != null) _messages.value = success
+                _vocab.value = withContext(dispatchers.io) { action(); vocabulary.list() }
+                if (success != null) showMessage(success)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                _messages.value = "生词本保存失败，原文件已保留：${error.message ?: "写入出错"}"
+                showMessage("生词本保存失败，原文件已保留：${error.message ?: "写入出错"}")
             }
         }
     }
@@ -2461,7 +2464,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             context = l.context,
             bookId = book?.entry?.id ?: "",
             bookTitle = book?.entry?.title ?: "",
-            addedAt = System.currentTimeMillis(),
+            addedAt = clock.stamp(),
         )
         changeVocabulary("已收入生词本") { vocabulary.add(entry) }
     }
@@ -2495,7 +2498,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var annotator: com.xycs.lingyuereader.dict.PinyinAnnotator? = null
 
     /** 注音用的拼音标注器；第一次要读字表，较慢。 */
-    suspend fun pinyinAnnotator(): com.xycs.lingyuereader.dict.PinyinAnnotator? = annotator ?: withContext(Dispatchers.IO) {
+    suspend fun pinyinAnnotator(): com.xycs.lingyuereader.dict.PinyinAnnotator? = annotator ?: withContext(dispatchers.io) {
         runCatching { dictionaries.pinyinAnnotator() }.getOrNull()
     }?.also { annotator = it }
 
@@ -2504,14 +2507,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- 词典管理 ----------
 
     fun reloadDicts() {
-        viewModelScope.launch { _dictSettings.value = withContext(Dispatchers.IO) { dictionaries.settings() } }
+        viewModelScope.launch { _dictSettings.value = withContext(dispatchers.io) { dictionaries.settings() } }
     }
 
     fun importDictionaries(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
             beginBusy()
-            val result = withContext(Dispatchers.IO) {
+            val result = withContext(dispatchers.io) {
                 runCatching {
                     val resolver = getApplication<Application>().contentResolver
                     dictionaries.import(library.describe(uris)) { p -> resolver.openInputStream(p.uri)!! }
@@ -2519,7 +2522,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             endBusy()
             reloadDicts()
-            _messages.value = result.fold(
+            showMessage(result.fold(
                 { r ->
                     buildString {
                         if (r.added.isNotEmpty()) append("已导入：${r.added.joinToString("、")}")
@@ -2530,24 +2533,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 },
                 { "导入失败：${it.message}" },
-            )
+            ))
         }
     }
 
     fun setBuiltinDictEnabled(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) { dictionaries.setBuiltinEnabled(enabled); reloadDicts() }
+        viewModelScope.launch(dispatchers.io) { dictionaries.setBuiltinEnabled(enabled); reloadDicts() }
     }
 
     fun setDictEnabled(id: String, enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) { dictionaries.setEnabled(id, enabled); reloadDicts() }
+        viewModelScope.launch(dispatchers.io) { dictionaries.setEnabled(id, enabled); reloadDicts() }
     }
 
     fun moveDict(id: String, up: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) { dictionaries.move(id, up); reloadDicts() }
+        viewModelScope.launch(dispatchers.io) { dictionaries.move(id, up); reloadDicts() }
     }
 
     fun removeDict(id: String) {
-        viewModelScope.launch(Dispatchers.IO) { dictionaries.remove(id); reloadDicts() }
+        viewModelScope.launch(dispatchers.io) { dictionaries.remove(id); reloadDicts() }
     }
 
     fun backup(uri: Uri) {
@@ -2555,7 +2558,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             beginBusy()
             var copyingToDestination = false
             val left = mutableListOf<String>()
-            val result = withContext(Dispatchers.IO) {
+            val result = withContext(dispatchers.io) {
                 runCatching {
                     val app = getApplication<Application>()
                     val staged = File.createTempFile("manual-backup-", ".zip", app.cacheDir)
@@ -2575,10 +2578,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             endBusy()
-            _messages.value = result.fold(
+            showMessage(result.fold(
                 { "已备份 $it 本书" + leftOutNote(left) },
                 { "备份失败：${it.message}${if (copyingToDestination) "；目标文件可能不完整，请删除后重试" else ""}" },
-            )
+            ))
         }
     }
 
@@ -2586,10 +2589,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setBackupFolder(uri: Uri) {
         viewModelScope.launch {
             val app = getApplication<Application>()
-            val label = withContext(Dispatchers.IO) {
+            val label = withContext(dispatchers.io) {
                 runCatching { SafFolder.remember(app, uri) }
             }.getOrElse {
-                _messages.value = "这个文件夹用不了：${it.message}"
+                showMessage("这个文件夹用不了：${it.message}")
                 return@launch
             }
             _autoBackup.value.folder?.takeIf { it != uri.toString() }?.let { SafFolder.forget(app, it.toUri()) }
@@ -2616,13 +2619,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (autoBackupJob?.isActive == true) return
         autoBackupJob = viewModelScope.launch {
             val left = mutableListOf<String>()
-            val result = withContext(Dispatchers.IO) {
+            val result = withContext(dispatchers.io) {
                 autoBackups.run { out -> library.backup(out, prefs.exportJson(), backupData(left)) }
             }
             _autoBackup.value = autoBackups.state()
             // 悄悄做的自动备份少了某项数据时也要说：不然坏文件一直没人发现，好的旧备份被轮换删掉。
             if (announce || (result.isSuccess && left.isNotEmpty())) {
-                _messages.value = result.fold({ "已备份到「${_autoBackup.value.label}」：$it" + leftOutNote(left) }, { "备份失败：${it.message}" })
+                showMessage(result.fold({ "已备份到「${_autoBackup.value.label}」：$it" + leftOutNote(left) }, { "备份失败：${it.message}" }))
             }
         }
     }
@@ -2665,7 +2668,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             cancelBookLoad()
             var restoredBooks: Int? = null
             try {
-                val result = withContext(Dispatchers.IO) {
+                val result = withContext(dispatchers.io) {
                     val input = getApplication<Application>().contentResolver.openInputStream(uri)
                         ?: throw IllegalArgumentException("无法读取备份文件")
                     // 附加数据有问题不影响恢复书：各项在书恢复之后各自合并，失败的最后一起说。
@@ -2675,7 +2678,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val failed = mutableListOf<String>()
                 val labels = mapOf("vocabulary.json" to "生词本", "stats.json" to "阅读统计", "writing.json" to "写作")
                 result.skippedData.forEach { failed += "${labels[it] ?: it}（超过大小上限）" }
-                withContext(Dispatchers.IO) {
+                withContext(dispatchers.io) {
                     fun merge(name: String, apply: (String) -> Unit) {
                         val json = result.data[name] ?: return
                         try {
@@ -2710,7 +2713,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         failed += "设置（${error.message ?: "读取失败"}）"
                     }
                 }
-                _messages.value = buildString {
+                showMessage(buildString {
                     append("已恢复 ${result.books} 本书")
                     if (result.skippedBooks > 0) {
                         append("；备份中另有 ${result.skippedBooks} 本无法读取或过大，已跳过")
@@ -2720,13 +2723,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                     if (failed.isNotEmpty()) append("，但附加数据恢复失败：").append(failed.joinToString("；"))
-                }
+                })
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 val detail = error.message ?: "请检查备份文件"
-                _messages.value = if (restoredBooks == null) "恢复失败：$detail"
-                else "已恢复 $restoredBooks 本书，但附加数据恢复失败：$detail"
+                showMessage(if (restoredBooks == null) "恢复失败：$detail"
+                else "已恢复 $restoredBooks 本书，但附加数据恢复失败：$detail")
             } finally {
                 // 恢复可能换掉了正在听、正在看的书：停下听书，打开着的书在书架重新读好后重新加载。
                 ReadAloud.stop()
@@ -2741,7 +2744,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    _messages.value = "刷新书架失败：${error.message ?: "读取失败"}"
+                    showMessage("刷新书架失败：${error.message ?: "读取失败"}")
                 } finally {
                     endBusy()
                 }
@@ -2763,16 +2766,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun openSharedText(text: String, subject: String?) {
         val body = text.trim()
         if (body.length < 200) {
-            _messages.value = "灵阅只能打开书的文件；这段文字太短，没有存成书"
+            showMessage("灵阅只能打开书的文件；这段文字太短，没有存成书")
             return
         }
         viewModelScope.launch {
             val title = (subject?.trim()?.takeIf { it.isNotEmpty() } ?: body.lineSequence().first().trim()).take(30)
                 .replace(Regex("""[\\/:*?"<>|]"""), " ").trim().ifEmpty { "分享的文字" }
-            val file = withContext(Dispatchers.IO) {
+            val file = withContext(dispatchers.io) {
                 val shared = java.io.File(getApplication<Application>().cacheDir, "shared").apply { mkdirs() }
                 // 导入时已复制进书库：一小时前分享的可以清掉。
-                val stale = System.currentTimeMillis() - 3_600_000L
+                val stale = clock.now() - 3_600_000L
                 shared.listFiles()?.filter { it.lastModified() < stale }?.forEach { it.deleteRecursively() }
                 // 每次放进各自的文件夹：同一标题再分享一次是新的地址，不会被当成上次那本（文件名仍是标题，书名不变）；
                 // 内容一样的照旧找回书架上那本。
@@ -2786,9 +2789,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun openExternal(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
-            val picked = withContext(Dispatchers.IO) { library.describe(uris) }.filter { BookParser.isSupported(it.name) }
+            val picked = withContext(dispatchers.io) { library.describe(uris) }.filter { BookParser.isSupported(it.name) }
             if (picked.isEmpty()) {
-                _messages.value = "暂不支持这种文件"
+                showMessage("暂不支持这种文件")
                 return@launch
             }
             if (picked.size > 1) {
@@ -2802,7 +2805,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // 先找内容相同的；再找同一来源的（原文件之后改过，比如作者追更）：打开书架上那本，提示可刷新，
             // 而不是再导入一份（导入会因为“已在书架上”被拒绝，书就打不开了）。
             var changedSource = false
-            val entry = withContext(Dispatchers.IO) {
+            val entry = withContext(dispatchers.io) {
                 runCatching {
                     library.findSame(picked.single())
                         ?: library.findBySource(picked.single())?.also { changedSource = true }
@@ -2813,8 +2816,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             endBusy()
             entry.onSuccess {
                 _stack.value = listOf(Screen.Shelf, Screen.Reader(it.id))
-                if (changedSource) _messages.value = "原文件有改动，打开的是书架上的版本；要更新可在书架长按这本书选“刷新”"
-            }.onFailure { _messages.value = "打不开 ${picked.single().name}：${it.message ?: "读取失败"}" }
+                if (changedSource) showMessage("原文件有改动，打开的是书架上的版本；要更新可在书架长按这本书选“刷新”")
+            }.onFailure { showMessage("打不开 ${picked.single().name}：${it.message ?: "读取失败"}") }
         }
     }
 
@@ -2823,16 +2826,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 它的协程跟着取消，排在 IO 上还没开始的这次写盘会被一起丢掉，下次打开又问一遍。
      */
     fun markCrashSeen() {
-        viewModelScope.launch(Dispatchers.IO) { com.xycs.lingyuereader.CrashLog.markSeen() }
+        viewModelScope.launch(dispatchers.io) { com.xycs.lingyuereader.CrashLog.markSeen() }
     }
 
-    /** 在页面底部提示一句。 */
-    fun showMessage(text: String) {
-        _messages.value = text
-    }
-
-    fun consumeMessage() {
-        _messages.value = null
+    /** 在页面底部提示一句（排进根部唯一的提示条队列 [messages]）；给空不提示。 */
+    fun showMessage(text: String?) {
+        if (text != null) messages.post(text)
     }
 
     fun updateSettings(transform: (ReaderSettings) -> ReaderSettings) {
@@ -2865,20 +2864,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
             val resolver = getApplication<Application>().contentResolver
-            val results = withContext(Dispatchers.IO) {
+            val results = withContext(dispatchers.io) {
                 library.describe(uris).map { p -> runCatching { fontStore.import(p.name, resolver.openInputStream(p.uri)!!) } }
             }
-            _fonts.value = withContext(Dispatchers.IO) { fontStore.list() }
+            _fonts.value = withContext(dispatchers.io) { fontStore.list() }
             results.lastOrNull { it.isSuccess }?.getOrNull()?.let { name -> updateSettings { it.copy(font = name) } }
             val failed = results.count { it.isFailure }
-            if (failed > 0) _messages.value = "有 $failed 个文件不是 TTF/OTF 字体，没有导入"
+            if (failed > 0) showMessage("有 $failed 个文件不是 TTF/OTF 字体，没有导入")
         }
     }
 
     fun deleteFont(name: String) {
         if (_settings.value.font == name) updateSettings { it.copy(font = "") }
         synchronized(fontFamilies) { fontFamilies.remove(name) }
-        viewModelScope.launch { _fonts.value = withContext(Dispatchers.IO) { fontStore.delete(name); fontStore.list() } }
+        viewModelScope.launch { _fonts.value = withContext(dispatchers.io) { fontStore.delete(name); fontStore.list() } }
     }
 
     /** 画书摘卡片用的字体：导入的字体，或按设置用衬线/无衬线。 */
@@ -2928,7 +2927,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val generation = searchGeneration
         searchJob = viewModelScope.launch {
             try {
-                val hits = withContext(Dispatchers.Default) {
+                val hits = withContext(dispatchers.default) {
                     val worker = currentCoroutineContext()[Job]
                     BookParser.search(book.content, query, shouldContinue = { worker?.isActive == true })
                 }
@@ -2954,17 +2953,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             beginBusy()
             try {
-                withContext(Dispatchers.IO) {
+                withContext(dispatchers.io) {
                     val app = getApplication<Application>()
                     stagedWritingExport(app.cacheDir, { app.contentResolver.openOutputStream(uri, "wt") }) {
                         writing.export(workId, format, it)
                     }
                 }
-                _messages.value = "已导出 ${format.label}"
+                showMessage("已导出 ${format.label}")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                _messages.value = "导出失败：${error.message ?: "写入出错"}"
+                showMessage("导出失败：${error.message ?: "写入出错"}")
             } finally {
                 endBusy()
             }
@@ -2976,14 +2975,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 读者选的文件：文件名和打开方法，交给设定包导入去认。 */
     suspend fun readImportFiles(uris: List<Uri>): List<com.xycs.lingyuereader.data.PackImportItem> {
         val app = getApplication<Application>()
-        val files = withContext(Dispatchers.IO) { library.describe(uris).map { p -> p.name to { requireNotNull(app.contentResolver.openInputStream(p.uri)) { "无法打开 ${p.name}" } } } }
+        val files = withContext(dispatchers.io) { library.describe(uris).map { p -> p.name to { requireNotNull(app.contentResolver.openInputStream(p.uri)) { "无法打开 ${p.name}" } } } }
         return writing.parseImport(files)
     }
 
     /** 读者选的文件夹：往下几层里的 .md、.txt、.zip。 */
     suspend fun readImportFolder(tree: Uri): List<com.xycs.lingyuereader.data.PackImportItem> {
         val app = getApplication<Application>()
-        val files = withContext(Dispatchers.IO) {
+        val files = withContext(dispatchers.io) {
             com.xycs.lingyuereader.data.SafTree.files(app, tree).map { (name, uri) -> name to { requireNotNull(app.contentResolver.openInputStream(uri)) { "无法打开 $name" } } }
         }
         return writing.parseImport(files)
@@ -2993,17 +2992,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             beginBusy()
             try {
-                withContext(Dispatchers.IO) {
+                withContext(dispatchers.io) {
                     val app = getApplication<Application>()
                     stagedWritingExport(app.cacheDir, { app.contentResolver.openOutputStream(uri, "wt") }) {
                         writing.exportPack(workId, it)
                     }
                 }
-                _messages.value = "已导出设定包"
+                showMessage("已导出设定包")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                _messages.value = "导出失败：${error.message ?: "写入出错"}"
+                showMessage("导出失败：${error.message ?: "写入出错"}")
             } finally {
                 endBusy()
             }
@@ -3034,7 +3033,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         ReadAloud.flushSaves()
                     }
                 }
-                val (entry, before) = withContext(Dispatchers.IO) {
+                val (entry, before) = withContext(dispatchers.io) {
                     val list = library.list()
                     val existing = list.firstOrNull { it.id == work.previewBookId } ?: list.firstOrNull { e -> e.sources.any { it.uri == uri } }
                     // 书架上那本是上次生成的预览：先记下进度、书签是按哪份章序记的（上次没换算完的话是那时的顺序），
@@ -3065,7 +3064,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                _messages.value = "预览失败：${error.message ?: "生成出错"}"
+                showMessage("预览失败：${error.message ?: "生成出错"}")
             } finally {
                 previewing.remove(workId)
                 endBusy()
