@@ -105,9 +105,13 @@ class WritingTaskProseTest {
         waitUntil("读到要点") { desk.points.value[k]?.points?.isNotEmpty() == true }
         val text = book.store.text(workId, chapterId)
         desk.writeNext(workId, chapterId, text, text.length)
-        waitUntil({ "说一声出错了：$messages" }) { messages.any { it.startsWith("写作台出错了") } }
+        waitUntil({ "说一声没写成：$messages" }) { messages.any { it.startsWith("没写成") } }
         waitUntil("不再算在写") { desk.writingIds.value.isEmpty() }
         assertEquals(1, fake.requests.size)
+        // 不用重开：这一块当场就标“没写成”，不会一直挂着“在写”。
+        waitUntil({ "出错以后：${desk.blocks.value[k]}" }) {
+            desk.blocks.value[k].orEmpty().let { it.size == 1 && it[0].state == BlockState.FAILED }
+        }
 
         // 挂上的那块存在盘上；重开这一章，一个字没写出来的算没写成，不会一直“在写”。
         desk.open(workId, chapterId)

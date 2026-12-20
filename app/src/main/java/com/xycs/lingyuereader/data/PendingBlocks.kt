@@ -103,11 +103,13 @@ object PendingBlocks {
     }
 
     /**
-     * 上次写的时候进程死了：还标着“在写”、又是这次启动以前（[startedAt]）开始写的块，按写完了显示（已经写出来的字都在，可以重写）。
-     * 只改显示，不写盘。
+     * 上次写的时候进程死了：还标着“在写”、又是这次启动以前（[startedAt]）开始写的块，按写完了显示（已经写出来的字都在，可以重写）；
+     * 一个字没写出来的算没写成。只改显示，不写盘。
      */
-    fun interrupted(blocks: List<PendingBlock>, startedAt: Long): List<PendingBlock> =
-        blocks.map { if (it.state == BlockState.WRITING && it.at < startedAt) it.copy(state = BlockState.READY) else it }
+    fun interrupted(blocks: List<PendingBlock>, startedAt: Long): List<PendingBlock> = blocks.map {
+        if (it.state != BlockState.WRITING || it.at >= startedAt) it
+        else it.copy(state = if (it.text.isBlank()) BlockState.FAILED else BlockState.READY)
+    }
 
     fun blockJson(b: PendingBlock): JSONObject = JSONObject().put("id", b.id)
         .put("pointId", b.pointId ?: JSONObject.NULL).put("ask", b.ask ?: JSONObject.NULL)

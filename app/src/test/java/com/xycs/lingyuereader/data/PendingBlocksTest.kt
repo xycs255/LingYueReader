@@ -68,8 +68,10 @@ class PendingBlocksTest {
         val old = block(text, 3, state = BlockState.WRITING, time = 100)
         val live = old.copy(id = "b2", at = 300)
         val failed = old.copy(id = "b3", state = BlockState.FAILED)
-        val shown = PendingBlocks.interrupted(listOf(old, live, failed), startedAt = 200)
-        assertEquals(listOf(BlockState.READY, BlockState.WRITING, BlockState.FAILED), shown.map { it.state })
+        // 上次一个字没写出来就断了的：算没写成，不按写完了显示。
+        val empty = old.copy(id = "b4", text = "\n")
+        val shown = PendingBlocks.interrupted(listOf(old, live, failed, empty), startedAt = 200)
+        assertEquals(listOf(BlockState.READY, BlockState.WRITING, BlockState.FAILED, BlockState.FAILED), shown.map { it.state })
     }
 
     @Test

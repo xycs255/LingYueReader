@@ -494,9 +494,11 @@ class WritingDesk(
                 (out.result.problems.firstOrNull() ?: out.result.error)?.let { message(it) }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // 程序错误（栈溢出这类）也在这里收住：块不能一直挂着“在写”。
+                if (e !is Exception) CrashLog.caught(e)
                 _blocks.update { all -> all + (k to all[k].orEmpty().map { if (it.id in ids) it.copy(state = BlockState.FAILED) else it }) }
-                message("没写成：" + (e.message ?: "请求失败"))
+                message("没写成：" + (e.message ?: e.javaClass.simpleName))
             } finally {
                 ids.forEach(::finished)
             }
@@ -647,9 +649,11 @@ class WritingDesk(
             (out.result.problems.firstOrNull() ?: out.result.error)?.let { message(it) }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // 程序错误（栈溢出这类）也在这里收住：块不能一直挂着“在写”。
+            if (e !is Exception) CrashLog.caught(e)
             replaceById(k, id) { fallback?.copy(state = BlockState.READY) ?: it.copy(state = BlockState.FAILED) }
-            message("没写成：" + (e.message ?: "请求失败"))
+            message("没写成：" + (e.message ?: e.javaClass.simpleName))
         } finally {
             finished(id)
         }
