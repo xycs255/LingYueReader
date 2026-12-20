@@ -820,6 +820,8 @@ fun WorkAiScreen(vm: AppViewModel, workId: String) {
         onBack = { vm.back() },
     ) { padding ->
         val c = LocalGroupedColors.current
+        // 同“高级设置”：读到设置前不显示，免得按默认值切开关。
+        if (assists[workId] == null) return@SubPageScaffold
         // 正文照原来的缩进留着（包一层，免得整段重排）。
         run {
             LazyColumn(
@@ -940,6 +942,8 @@ fun WorkAiAdvancedScreen(vm: AppViewModel, workId: String) {
     var clearing by remember { mutableStateOf(false) }
     var showSent by remember { mutableStateOf(false) }
     SubPageScaffold("高级设置", onBack = { vm.back() }) { padding ->
+        // 读到这部书的设置前不显示开关：否则点到的是默认值，切出来的和作者以为的相反。
+        if (assists[workId] == null) return@SubPageScaffold
         LazyColumn(
             Modifier.fillMaxSize().overScrollVertical(),
             contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 32.dp),
