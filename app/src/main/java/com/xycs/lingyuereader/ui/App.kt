@@ -237,8 +237,6 @@ fun App(vm: AppViewModel = viewModel()) {
             is Screen.WorkChanges -> WorkChangesScreen(vm, screen.workId)
             is Screen.WorkRules -> WorkRulesScreen(vm, screen.workId)
             is Screen.ChapterBrief -> ChapterBriefScreen(vm, screen.workId, screen.chapterId)
-            is Screen.ChapterReview -> ChapterReviewScreen(vm, screen.workId, screen.chapterId)
-            is Screen.ChapterDraft -> ChapterDraftScreen(vm, screen.workId, screen.chapterId)
             is Screen.WorkAiLog -> WorkAiLogScreen(vm, screen.workId)
             is Screen.WorkStyleSamples -> WorkStyleSamplesScreen(vm, screen.workId)
             is Screen.WritingReference -> WritingReferenceScreen(vm, screen.workId, screen.chapterId)

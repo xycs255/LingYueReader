@@ -39,7 +39,7 @@ import java.io.File
 
 /**
  * 作品页上的分层前情和线索体检（真页面、真存盘，文字自造、人名虚构）：故事至今在“更多功能”里，能看、能改，改了标“你改过的”；
- * 卷菜单里的卷摘要能看、能改；体检表在“更多功能”里能打开，有冷了的线时进度卡上也有一枚胶囊；冷了的线点“带进下一章”写进下一章的作者要求。
+ * 卷菜单里的卷摘要能看、能改；体检表在“更多功能”里能打开，有冷了的线时进度卡上也有一枚胶囊；冷了的线点“带进下一章”加成下一章的一条要点。
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36], qualifiers = "w411dp-h891dp")
@@ -172,14 +172,15 @@ class WritingDigestUiTest {
         waitForPulse("暗线")
         waitForText("最近推进：第 1 章")
         compose.onNodeWithText("带进下一章").performClick()
-        waitFor { store.draftIntent(workId, ids[12])?.instruction?.contains("推进「暗线」这条线") == true }
-        assertTrue(store.draftIntent(workId, ids[12])!!.instruction.contains("已经 11 章没动"))
+        fun points() = store.card(workId, ids[12]).points.orEmpty().map { it.text }
+        waitFor { points().any { "推进「暗线」这条线" in it } }
+        assertTrue(points().any { "已经 11 章没动" in it })
         // 再点一次不重复加。
         compose.onNodeWithText("带进下一章").performClick()
         Thread.sleep(300)
         ShadowLooper.idleMainLooper()
-        assertEquals(1, store.draftIntent(workId, ids[12])!!.instruction.split("推进「暗线」").size - 1)
-        assertFalse(store.draftIntent(workId, ids[12])!!.instruction.contains("明线"))
+        assertEquals(1, points().count { "推进「暗线」" in it })
+        assertFalse(points().any { "明线" in it })
     }
 
     /** 收尾页“前情”一组的说明照着实际的位置写：故事至今在作品页的“更多功能”里，不在规划树下面。 */
@@ -193,7 +194,6 @@ class WritingDigestUiTest {
         finish.value = com.xycs.lingyuereader.FinishRun(
             workId, ids[11],
             stage = com.xycs.lingyuereader.FinishStage.CONFIRM,
-            review = com.xycs.lingyuereader.StepState.SKIPPED,
             sync = com.xycs.lingyuereader.StepState.SKIPPED,
             summary = com.xycs.lingyuereader.StepState.SKIPPED,
             digest = com.xycs.lingyuereader.StepState.DONE,

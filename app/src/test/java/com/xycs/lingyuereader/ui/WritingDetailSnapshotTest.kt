@@ -32,15 +32,11 @@ import com.xycs.lingyuereader.MainActivity
 import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.data.Appearance
 import com.xycs.lingyuereader.data.ChapterCard
-import com.xycs.lingyuereader.data.ChapterReview
-import com.xycs.lingyuereader.data.GateResult
 import com.xycs.lingyuereader.data.LedgerEntry
 import com.xycs.lingyuereader.data.LedgerKind
 import com.xycs.lingyuereader.data.LedgerOp
 import com.xycs.lingyuereader.data.LedgerOrigin
 import com.xycs.lingyuereader.data.PackKind
-import com.xycs.lingyuereader.data.ReviewGate
-import com.xycs.lingyuereader.data.ReviewIssue
 import com.xycs.lingyuereader.data.Prefs
 import com.xycs.lingyuereader.data.ThemeMode
 import com.xycs.lingyuereader.data.WorkStore
@@ -64,7 +60,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 写作细节页的实测截图：编辑器四组工具、底栏、故事账本四个标签与对话框、规划树调整顺序、
- * AI 写整章草稿、三道审稿、设定包、生词本，以及“AI 写”面板、灵感、作品 AI 设置与高级设置、排版设置、“这章写完了”收尾页、
+ * 设定包、生词本，以及“AI 写”面板、灵感、作品 AI 设置与高级设置、排版设置、“这章写完了”收尾页、
  * 编辑器的“问题”面板（状态行的“N 处问题”、全部和各个筛选）。只截图供设计复核，不做像素断言；
  * 每张截图前都断言关键文字，确认真的点到了那个状态。
  */
@@ -322,10 +318,10 @@ class WritingDetailSnapshotTest {
         capture("detail-editor-bottom")
 
         openTools()
-        waitForDescription("整章草稿")
+        waitForDescription("改稿")
         waitForDescription("标点")
         capture("detail-editor-tools-write")
-        pickGroup("查", "三道审稿")
+        pickGroup("查", "体检")
         waitForDescription("问题")
         capture("detail-editor-tools-check")
         pickGroup("整理", "收尾")
@@ -345,33 +341,12 @@ class WritingDetailSnapshotTest {
     }
 
     @Test
-    fun editorWithAiBottomDraftAndReview() {
+    fun editorWithAiBottom() {
         openChapterThree()
         // 配好写作 AI、正文不空、没有选字：推荐“AI 接着写”。
         waitForText("AI 接着写")
         waitForGone("设置 AI 服务")
         capture("detail-editor-bottom-ai")
-
-        // AI 写整章草稿：没有候选稿。
-        openTools()
-        compose.onNodeWithContentDescription("整章草稿").performClick()
-        waitForText("开始创作")
-        waitForGone("正在读取已保存的候选稿")
-        waitForGone("正在核对本章任务与资料")
-        waitForText("本章写作任务")
-        waitForGone("正在按本章资料估算")
-        capture("detail-draft")
-        compose.onNodeWithContentDescription("返回").performClick()
-        waitForDescription("AI 写作")
-
-        // 三道审稿：还没开始审。
-        openTools()
-        pickGroup("查", "三道审稿")
-        compose.onNodeWithContentDescription("三道审稿").performClick()
-        waitForText("还没有审过")
-        waitForText("开始审稿")
-        waitForText("依次审三关")
-        capture("detail-review")
     }
 
     @Test
@@ -442,9 +417,9 @@ class WritingDetailSnapshotTest {
         capture("detail-work-tree-reorder")
     }
 
-    /** 深色（暖墨）下再拍一遍这次改过的几处：规划树调整顺序、账本人物与知情、编辑对话框、三道审稿、生词本。 */
+    /** 深色（暖墨）下再拍一遍这次改过的几处：规划树调整顺序、账本人物与知情、编辑对话框、生词本。 */
     @Test
-    fun inkLedgerTreeReviewAndVocabulary() {
+    fun inkLedgerTreeAndVocabulary() {
         openWork()
         scrollWorkListTo(androidx.compose.ui.test.hasContentDescription("调整章节顺序"))
         compose.onNodeWithContentDescription("调整章节顺序").performClick()
@@ -469,13 +444,7 @@ class WritingDetailSnapshotTest {
         compose.onNodeWithText("取消").performClick()
         waitForGone("改一条")
 
-        compose.runOnUiThread { vm.open(Screen.ChapterReview(workId, chapterThree)) }
-        waitForText("还没有审过")
-        waitForText("依次审三关")
-        capture("ink-detail-review")
-        // 一层层返回：审稿 → 账本 → 作品页 → 写作首页，再点底栏的生词本。
-        compose.onNodeWithContentDescription("返回").performClick()
-        waitForGone("依次审三关")
+        // 一层层返回：账本 → 作品页 → 写作首页，再点底栏的生词本。
         waitForDescription("看到第几章")
         compose.onNodeWithContentDescription("返回").performClick()
         waitForText("作品进度")
@@ -593,32 +562,22 @@ class WritingDetailSnapshotTest {
     fun einkFinishChapterAiPages() = finishChapter("eink-finish")
 
     /**
-     * 编辑器的“问题”面板：第 3 章有一条检查规则的命中、一处 AI 腔、两条写作建议（打完最后一句才查）、上次审稿没处理的两条。
-     * 拍状态行的“N 处问题”，再拍面板的全部和四个筛选。
+     * 编辑器的“问题”面板：第 3 章有一条检查规则的命中、一处 AI 腔、两条写作建议（打完最后一句才查）。
+     * 拍状态行的“N 处问题”，再拍面板的全部和三个筛选。
      */
     private fun problemsPanel(prefix: String) {
         val store = WorkStore(File(context.filesDir, "writing"))
         store.addPackDoc(workId, PackKind.RULES, "检查规则", "禁用：没抬头\n")
         store.saveText(workId, chapterThree, "林月把半块玉佩攥在手心，嘴角勾起。\n\n“今晚还有船吗？”她问。\n\n老周没抬头：“封航了，明天也末必有")
         store.updateAssist(workId) { it.copy(realtime = true) }
-        store.saveReview(
-            workId, chapterThree,
-            ChapterReview(
-                1, System.currentTimeMillis(),
-                listOf(
-                    GateResult(ReviewGate.FACT, listOf(ReviewIssue("“今晚还有船吗？”她问。", "细纲卡里林月上一章已经知道封航，不该再问", "改成她明知封航还来求老周"))),
-                    GateResult(ReviewGate.CRAFT, listOf(ReviewIssue("林月把半块玉佩攥在手心，嘴角勾起。", "写作规范：不写心理独白，神态少用套话"))),
-                ),
-            ),
-        )
         openChapterThree()
         val body = compose.onNodeWithContentDescription("正文")
         body.performTextInputSelection(androidx.compose.ui.text.TextRange(body.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].length))
         body.performTextInput("。”")
-        waitForText("6 处问题")
+        waitForText("4 处问题")
         capture("$prefix-problems-status")
-        compose.onNodeWithText("6 处问题", substring = true).performClick()
-        waitForText("全部 6")
+        compose.onNodeWithText("4 处问题", substring = true).performClick()
+        waitForText("全部 4")
         waitForText("「嘴角勾起」")
         capture("$prefix-problems-all")
         compose.onNodeWithText("规则 1").performClick()
@@ -630,13 +589,9 @@ class WritingDetailSnapshotTest {
         compose.onNodeWithText("建议 2").performClick()
         waitForText("老周说话短")
         capture("$prefix-problems-suggest")
-        compose.onNodeWithText("审稿 2").performClick()
-        waitForText("上次审稿")
-        waitForText("按这条让 AI 改")
-        capture("$prefix-problems-review")
         // AI 条：没有“矛盾检查”，按要求改是最后一项。
         compose.onNodeWithContentDescription("收起").performClick()
-        waitForGone("上次审稿")
+        waitForGone("老周说话短")
         compose.onNodeWithContentDescription("AI 写作").performClick()
         compose.onNodeWithText("改稿").performClick()
         compose.onNodeWithText("按要求改…").performScrollTo()

@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * 审读指纹用的资料（[fingerprintSources]）、细纲段落（[outlineEntries]）、挑好的本章资料（[brief]）。
  *
  * 为什么要记：编一次本章任务以前要把整个设定包读一遍、合订本拆行逐行过正则拆四遍、按阶段筛四遍，再挑一遍本章资料。
- * 作者一百多万字的设定包编一次要分配八百多 MB，草稿页打一个字又会编两三次，几次叠在一起把 256 MB 的堆撑爆。
+ * 作者一百多万字的设定包编一次要分配八百多 MB，以前草稿页打一个字又会编两三次，几次叠在一起把 256 MB 的堆撑爆。
  * 设定包没变（[version] 一样）就用这一份，变了整份重算。每部作品只记当前这一份（见 [PackSourceCache]）。
  */
 class PackSources internal constructor(

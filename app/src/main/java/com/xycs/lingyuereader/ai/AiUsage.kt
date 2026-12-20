@@ -95,7 +95,8 @@ data class AiCost(val cny: Double = 0.0, val usd: Double = 0.0, val unpriced: In
 enum class AiFeature(val label: String) {
     SUGGEST("写作建议"),
     INLINE("AI 接着写"),
-    DRAFT("AI 写整章草稿"),
+    /** 写作台重写待收块；以前的整章草稿也记在这一类（按名字存，旧记录照读）。 */
+    DRAFT("AI 重写与整章草稿"),
     EDIT("改稿"),
     CLICHE("去 AI 腔"),
     IDEA("灵感与点评"),

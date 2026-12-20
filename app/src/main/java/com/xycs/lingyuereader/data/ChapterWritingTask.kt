@@ -37,17 +37,10 @@ data class ChapterWritingTask(
         const val PREVIOUS_DRAFT = "上一章（未定稿，只用来接住场面和语气；事实以细纲卡和已定资料为准）"
 
         /**
-         * 项目包里本章没有“事实与结果”时的那条硬缺项。一键写本章（[WorkAssist.draftPrep]）会先让 AI 拟一份补上，
-         * 所以写本章时不拿它拦；别的缺项照旧。
+         * 项目包里本章没有“事实与结果”时的那条硬缺项。
          */
         const val NO_FACTS = "本章尚无明确的事实与结果，请补齐细纲卡或导入现行目标章细纲。"
-
-        /** 只有章组时，一键写本章拦下后补的一句：说清楚为什么不替作者拟、该怎么做。 */
-        const val GROUP_HINT = "一键写本章不会替你在章组里划定本章：可以在细纲卡点“AI 拟这一章的细纲”，看过、用了再写，或自己写明本章的起止与结果。"
     }
-
-    /** 一键写本章时还拦着的硬缺项：没有事实与结果那条会先由 AI 拟细纲补上，不算。 */
-    val prepBlocking: List<String> get() = blocking.filter { it != NO_FACTS }
 
     fun render(): String = buildString {
         append("【本次章节任务】\n第 ").append(volume).append(" 卷，第 ").append(chapter ?: "待核").append(" 章：").append(title).append('\n')
@@ -262,7 +255,7 @@ fun WorkStore.writingTask(
             .filterIsInstance<CheckRule.Length>().firstOrNull()?.let(ProjectLengths::of)
         ?: "依本章细纲；未规定时写足关键选择与后果，不为统一字数注水"
     val currentLedger = ledger(workId)
-    // 账本只记到前面某一章：只提醒（写进资料提示、草稿页的依据里），不拦；指纹算完再加进提示（见 [ChapterWritingTask.ledgerLag]）。
+    // 账本只记到前面某一章：只提醒（写进资料提示里），不拦；指纹算完再加进提示（见 [ChapterWritingTask.ledgerLag]）。
     val ledgerLag = ledgerLag(work, index, writingAssist, currentLedger)
     val context = taskBrief(work, chapterId, material, docs, card, number, volume, project, writingAssist, currentLedger, checkpoint).render().orEmpty()
     checkpoint()

@@ -28,8 +28,6 @@ import com.xycs.lingyuereader.WriteAiTask
 import com.xycs.lingyuereader.ai.AiPresets
 import com.xycs.lingyuereader.ai.DeviceModels
 import com.xycs.lingyuereader.data.PackKind
-import com.xycs.lingyuereader.data.ReviewGate
-import com.xycs.lingyuereader.data.ReviewIssue
 import com.xycs.lingyuereader.data.WorkStore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -67,15 +65,7 @@ class WritingRound2UiTest {
                     val msgs = JSONObject(ex.requestBody.readBytes().decodeToString()).getJSONArray("messages")
                     val user = msgs.getJSONObject(msgs.length() - 1).getString("content")
                     asked += user
-                    // 写法关慢一点回：作者在审稿途中标“不改”，后面审完、存盘时不能丢。
-                    if ("请只按上面的写作规范" in user) Thread.sleep(1_500)
-                    val answer = when {
-                        "请做事实审稿" in user -> """{"issues":[{"quote":"林月早就知道","problem":"林月这时还不知道","fix":"改成觉得眼熟"},{"quote":"推开门","problem":"门是锁着的","fix":""}]}"""
-                        "审稿意见" in user -> "修改后：林月觉得眼熟"
-                        "拟细纲卡" in user -> "本章事实与结果：林月在渡口等到天亮\n后文承接边界：无\n视角人物：林月\n倒计时：无\n章末钩子：对岸亮起一盏灯。\n推进的线：明线"
-                        "请只按上面的写作规范" in user -> """{"issues":[]}"""
-                        else -> "1. 让门外有脚步声。"
-                    }
+                    val answer = "1. 让门外有脚步声。"
                     val bytes = JSONObject().put("choices", JSONArray().put(JSONObject().put("message", JSONObject().put("content", answer)).put("finish_reason", "stop")))
                         .toString().toByteArray()
                     ex.responseHeaders.add("Content-Type", "application/json")
@@ -121,71 +111,6 @@ class WritingRound2UiTest {
     }
 
     private fun waitForText(text: String) = waitFor { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
-
-    /** 每道审稿的结果写在卡片第一行，读屏念成“事实关：1 处”（组名里不再写状态）。 */
-    private fun waitForGate(text: String) = waitFor { compose.onAllNodesWithContentDescription(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
-
-    @Test
-    fun reviewIssuesCanBeFixedByAiOrSetAside() {
-        val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
-        val store = WorkStore(writingDir)
-        compose.runOnUiThread { vm.open(Screen.Editor(workId, chapterId)) }
-        waitFor { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
-        // 三道审稿在底栏“查”里（右上“⋯”不再重复）。
-        compose.onNodeWithText("查").performClick()
-        compose.onNodeWithText("三道审稿").performClick()
-        compose.onNodeWithText("开始审稿").performClick()
-        waitForGate("事实关：2 处")
-        // 看得到发给 AI 的内容。
-        waitForText("看发给 AI 的内容")
-
-        // 第二处：不改。
-        // 审稿中和结果之间是淡入淡出的：过渡途中新旧两份都在，等只剩一份再点。
-        waitFor { compose.onAllNodesWithText("门是锁着的").fetchSemanticsNodes().size == 1 }
-        compose.onNodeWithText("门是锁着的").performScrollTo().performClick()
-        compose.onNodeWithText("不改").performClick()
-        waitForGate("事实关：1 处没处理")
-        waitForGate("写法关：没挑出问题")
-        waitForGate("事实关：1 处没处理")
-        waitFor { store.review(workId, chapterId)?.gate(ReviewGate.FACT)?.issues?.any { it.state == ReviewIssue.IGNORED } == true }
-
-        // 重新审稿：标了不改的还是不改。
-        compose.onNodeWithText("重新审稿").performClick()
-        waitForGate("事实关：1 处没处理")
-        waitForGate("写法关：没挑出问题")
-        // 等这一遍审完再点（审着时各道的结果行一行行出来，卡片在长高，点下去可能落在别的行上）。
-        waitFor { vm.writingAi.reviews.value[workId to chapterId]?.running == null }
-
-        // 第一处：按这条让 AI 改。回到编辑器，选中原句，AI 按意见改，先看对比。
-        // 审稿中和结果之间是淡入淡出的：过渡途中新旧两份都在，等只剩一份再点。
-        waitFor { compose.onAllNodesWithText("林月这时还不知道").fetchSemanticsNodes().size == 1 }
-        compose.onNodeWithText("林月这时还不知道").performScrollTo().performClick()
-        // The issue row click opens a separate dialog. Its action is composed after the row
-        // click, so wait for that exact option before asking Compose to click it.
-        waitFor { compose.onAllNodesWithText("按这条让 AI 改").fetchSemanticsNodes().size == 1 }
-        compose.onNodeWithText("按这条让 AI 改").performClick()
-        fun handoffState(): String {
-            val ai = vm.writingAi.state.value
-            return "screen=${vm.stack.value.lastOrNull()}, jump=${vm.writing.jump.value}, " +
-                "aiTask=${ai?.task}, loading=${ai?.loading}, error=${ai?.error}, " +
-                "message=${vm.messages.last.value}, requests=${synchronized(asked) { asked.size }}"
-        }
-        fun awaitHandoff(stage: String, condition: () -> Boolean) {
-            try { waitFor(condition = condition) }
-            catch (e: Throwable) { throw AssertionError("AI 改稿交接停在 $stage：${handoffState()}", e) }
-        }
-        awaitHandoff("返回编辑器") { vm.stack.value.lastOrNull() == Screen.Editor(workId, chapterId) }
-        awaitHandoff("编辑器启动改稿") { vm.writingAi.state.value?.task is WriteAiTask.Edit }
-        // 采纳按钮在 AI 回答之前就在面板上：等请求发出、回答回来再点。
-        awaitHandoff("发出 AI 请求") { synchronized(asked) { asked.any { "审稿意见" in it } } }
-        waitFor { vm.writingAi.state.value?.let { !it.loading && it.text.isNotEmpty() } == true }
-        val req = asked.last { "审稿意见" in it }
-        assertTrue("要改的文字：\n林月早就知道" in req)
-        assertTrue("审稿意见：林月这时还不知道。改法：改成觉得眼熟" in req)
-        compose.onNodeWithText("采纳").performClick()
-        waitFor { store.text(workId, chapterId) == "林月觉得眼熟，她推开门。" }
-        waitFor { store.review(workId, chapterId)?.gate(ReviewGate.FACT)?.issues?.first { it.quote == "林月早就知道" }?.state == ReviewIssue.FIXED }
-    }
 
     @Test
     fun aiLogSentRequestAndBriefLimit() {
@@ -235,33 +160,4 @@ class WritingRound2UiTest {
         assertEquals(listOf(DeviceModels.FILE + "我的小模型.task"), vm.deviceModels.value.installed)
     }
 
-    @Test
-    fun markingAnIssueKeepsItInPlaceUntilTheNextVisit() {
-        val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
-        val store = WorkStore(writingDir)
-        compose.runOnUiThread { vm.open(Screen.ChapterReview(workId, chapterId)) }
-        waitForText("还没有审过")
-        compose.onNodeWithText("开始审稿").performClick()
-        waitForGate("事实关：2 处")
-        waitFor { store.review(workId, chapterId)?.gate(ReviewGate.RULES) != null }
-        fun top(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot.top
-        assertTrue(top("林月这时还不知道") < top("门是锁着的"))
-
-        // 第一处标“不改”：右边挂上“不改”，但还在原来的位置，手指下面没换成别的条目。
-        // 审稿中和结果之间是淡入淡出的：过渡途中新旧两份都在，等只剩一份再点。
-        waitFor { compose.onAllNodesWithText("林月这时还不知道").fetchSemanticsNodes().size == 1 }
-        compose.onNodeWithText("林月这时还不知道").performScrollTo().performClick()
-        compose.onNode(hasText("不改") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).performClick()
-        waitForGate("事实关：1 处没处理")
-        waitFor { store.review(workId, chapterId)?.gate(ReviewGate.FACT)?.issues?.first()?.state == ReviewIssue.IGNORED }
-        waitForText("不改")
-        assertTrue(top("林月这时还不知道") < top("门是锁着的"))
-
-        // 下次进来再排：没处理的在前。
-        compose.runOnUiThread { vm.back() }
-        waitFor { compose.onAllNodesWithText("重新审稿").fetchSemanticsNodes().isEmpty() }
-        compose.runOnUiThread { vm.open(Screen.ChapterReview(workId, chapterId)) }
-        waitForGate("事实关：1 处没处理")
-        waitFor { top("门是锁着的") < top("林月这时还不知道") }
-    }
 }

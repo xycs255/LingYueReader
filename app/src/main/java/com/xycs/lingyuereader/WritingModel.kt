@@ -12,7 +12,8 @@ import com.xycs.lingyuereader.data.revertableChapters
 import com.xycs.lingyuereader.data.cascadeFinal
 import com.xycs.lingyuereader.data.refinalPending
 import com.xycs.lingyuereader.data.Digests
-import com.xycs.lingyuereader.data.DraftIntent
+import com.xycs.lingyuereader.data.ChapterPoints
+import com.xycs.lingyuereader.WritingDesk.Companion.deskPoints
 import com.xycs.lingyuereader.data.EditLearning
 import com.xycs.lingyuereader.data.LedgerKind
 import com.xycs.lingyuereader.data.PulseChapter
@@ -373,26 +374,28 @@ class WritingModel(
     }
 
     /**
-     * 体检表里点“带进下一章”：把这一条写进下一章（现在写到的这一章后面那一章）草稿页的“作者这次的要求”，
-     * 写本章、AI 拟细纲时都会照办。复用现有的作者要求，不另造机制；已经写过同一句的不重复加。
+     * 体检表里点“带进下一章”：把这一条加成下一章（现在写到的这一章后面那一章）的一条要点，写作台按要点写时照办。
+     * 那一章还没存过要点的，先按旧细纲推导的那一组存下再接上（和作者在要点卡上改一条一样）；已经有同一句的不重复加，
+     * 满了 [ChapterPoints.MAX] 条就不加，提示作者先删几条。以前写进草稿页“作者这次的要求”（[com.xycs.lingyuereader.data.DraftIntent]），草稿页删了，
+     * 那份照读照存，不再往里写。[then] 拿到下一章的 id 和章名（写作台按它重读那一章的要点）。
      */
-    fun carryToNext(workId: String, row: PulseRow, then: (String) -> Unit = {}) {
+    fun carryToNext(workId: String, row: PulseRow, then: (String, String) -> Unit = { _, _ -> }) {
         scope.launch {
             try {
-                val title = withContext(disk) {
+                val next = withContext(disk) {
                     val work = store.get(workId) ?: error("作品不在了")
                     val last = work.chapters.indexOfLast { it.words > 0 }
                     val next = work.chapters.getOrNull(last + 1) ?: error("后面还没有下一章：先在规划树里加一章")
-                    val old = store.draftIntent(workId, next.id) ?: DraftIntent()
                     val line = row.request()
-                    if (line !in old.instruction) {
-                        val joined = listOf(old.instruction.trim(), line).filter { it.isNotEmpty() }.joinToString("；")
-                        store.setDraftIntent(workId, next.id, joined, old.targetLength, old.workflowChoice)
+                    val points = store.deskPoints(workId, next.id).points
+                    if (points.none { it.text.trim() == line }) {
+                        if (points.size >= ChapterPoints.MAX) error("《${next.title}》的要点已经有 ${ChapterPoints.MAX} 条，先删几条再带进去")
+                        store.updateCard(workId, next.id) { it.copy(points = points + ChapterPoints.point(line)) }
                     }
-                    next.title
+                    next
                 }
-                then(title)
-                message("已写进《$title》的作者要求")
+                then(next.id, next.title)
+                message("已加进《${next.title}》的要点")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -914,10 +917,13 @@ class WritingModel(
     private val ledgerIdsFilled: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /**
-     * 打开作品（作品页）：给账本补一次章 id（写作模式 v2，[WorkStore.fillLedgerIds]：能补的才补，记一版账本历史“补章 id”，章号不动）。
+     * 打开作品（作品页）：把旧草稿转成历史版本（每次），给账本补一次章 id（写作模式 v2，[WorkStore.fillLedgerIds]：能补的才补，记一版账本历史“补章 id”，章号不动）。
      * 每部作品这次启动只补一次，不在每次重读账本时补（不然每整理一章都多一版历史）。补不成不挡打开；补了就重读账本。
      */
     fun openWork(workId: String) {
+        // 旧草稿转成历史版本（[WorkStore.migrateDrafts]）：每次打开都看一眼（每章看有没有草稿文件，转过的按指纹跳过），
+        // 这样同一次启动里恢复了带草稿的旧备份，再打开也会转。转不成不挡打开，下次再试。
+        scope.launch { withContext(disk) { runCatching { store.migrateDrafts(workId) }.onFailure { if (it is CancellationException) throw it } } }
         if (!ledgerIdsFilled.add(workId)) return
         scope.launch {
             val filled = withContext(disk) { runCatching { store.fillLedgerIds(workId) }.getOrDefault(0) }
@@ -996,7 +1002,7 @@ class WritingModel(
         work.chapters.mapNotNull { c -> store.chapterNo(work, c.id)?.let { LedgerChapter(c.id, c.title, it, work.volumeNumber(c.id)) } }
     }
 
-    // ---------- 本章资料、伏笔、审稿跳转 ----------
+    // ---------- 本章资料、伏笔 ----------
 
     /** 写这一章时带给 AI 的资料（[text] 为空时用存盘的正文）。 */
     suspend fun brief(workId: String, chapterId: String, text: String? = null): ChapterBrief? = withContext(disk) { store.brief(workId, chapterId, text) }
@@ -1007,11 +1013,8 @@ class WritingModel(
     /** 有正文、还没整理进设定包（或整理以后正文改过）的章的 id。[marks] 是界面上看到的 AI 设置里记的（可能还没落盘）。 */
     suspend fun unsynced(workId: String, marks: Map<String, SyncMark>): Set<String> = withContext(disk) { store.unsynced(workId, marks).map { it.id }.toSet() }
 
-    /** 从审稿页点了一处问题：回到编辑器，选中原文里的这一句；带了 [Jump.instruction] 时接着按它让 AI 改。编辑器用掉后清空。 */
+    /** 从收尾页、整理页、问题面板点了一处：回到编辑器，选中原文里的这一句；带了 [Jump.instruction] 时接着按它让 AI 改。编辑器用掉后清空。 */
     val jump = MutableStateFlow<Jump?>(null)
-
-    /** 从审稿页的规则关点“在问题面板里看”：回到编辑器，打开问题面板的“规则”（值是哪一章）。编辑器用掉后清空。 */
-    val showProblems = MutableStateFlow<String?>(null)
 
     /** 伏笔表里的伏笔（[Foreshadow.doc] 是文档 id），以及写到了第几章（有字的章里最大的章号）。 */
     suspend fun foreshadows(workId: String): Pair<List<Foreshadow>, Int> = withContext(disk) {
@@ -1030,21 +1033,6 @@ class WritingModel(
             store.savePackText(workId, f.doc, new)
         }
     }, then)
-
-    /**
-     * AI 写的草稿放进正文：[replace] 为真时替换整章，否则接在后面。原来的正文先存一个历史版本；
-     * AI 写的字不算码字数。
-     */
-    fun applyDraft(workId: String, chapterId: String, draft: String, replace: Boolean, then: () -> Unit = {}) =
-        change("放进正文失败", {
-            val old = store.text(workId, chapterId)
-            if (old.isNotBlank()) store.snapshot(workId, chapterId, old)
-            val text = if (replace || old.isBlank()) draft.trim() else old.trimEnd() + "\n" + draft.trim()
-            store.saveText(workId, chapterId, text, count = false).also {
-                // 记下放进正文的 AI 原稿，收尾时和定稿比对学作者的改法；替换整章时以前记的作废。记不上不影响正文。
-                runCatching { store.recordAiText(workId, chapterId, draft, replace = replace || old.isBlank()) }
-            }
-        }) { then() }
 
     // ---------- 检查规则 ----------
 
@@ -1195,7 +1183,7 @@ data class FormatRun(
 }
 
 /** 回到编辑器要选中的一句：哪一章、原文、要不要按一条意见让 AI 改。 */
-data class Jump(val chapterId: String, val quote: String, val instruction: String? = null, val reviewFix: ReviewFix? = null)
+data class Jump(val chapterId: String, val quote: String, val instruction: String? = null)
 
 /** 账本页能翻到的一章：[no] 是按设定算的章号，[volume] 是第几卷。 */
 data class LedgerChapter(val id: String, val title: String, val no: Int, val volume: Int)

@@ -96,9 +96,8 @@ class ToneReviewFlowTest {
 
     @Test
     fun nothingIsSentUntilAsked() {
-        // 打开作品、读草稿都不发这一类请求：只有点了“AI 查 AI 腔”才发。
+        // 打开作品不发这一类请求：只有点了“AI 查 AI 腔”才发。
         writing.loadAssist(workId)
-        writing.loadDraft(workId, chapterId)
         Thread.sleep(300)
         assertTrue(asked.isEmpty())
         assertNull(writing.lastRequest.value)
@@ -181,29 +180,10 @@ class ToneReviewFlowTest {
         assertTrue(what, ok())
     }
 
-    /** 写法关的“已改 / 不改”、AI 腔的“这段不行 / 忽略”按类记下，改主意按最后一次算；事实关的不记。常标不改的类刷新到界面。 */
+    /** AI 腔的“这段不行 / 忽略”按类记下，改主意按最后一次算。常标不改的类刷新到界面。 */
     @Test
-    fun styleDecisionsAreTalliedAndFactDecisionsAreNot() {
+    fun toneDecisionsAreTallied() {
         val tallies = com.xycs.lingyuereader.data.ReviewTallies
-        val craft = com.xycs.lingyuereader.data.ReviewIssue("林月心头一暖，她很感动。", "情绪直接说出来了",
-            severity = com.xycs.lingyuereader.data.ReviewSeverity.SUGGESTED)
-        val fact = com.xycs.lingyuereader.data.ReviewIssue("渡灯镇三百年前是座水寨", "和设定的年份对不上",
-            category = com.xycs.lingyuereader.data.ReviewCategory.TIMELINE, severity = com.xycs.lingyuereader.data.ReviewSeverity.REQUIRED)
-        store.saveReview(workId, chapterId, com.xycs.lingyuereader.data.ChapterReview(text.hashCode(), 1, listOf(
-            com.xycs.lingyuereader.data.GateResult(com.xycs.lingyuereader.data.ReviewGate.FACT, listOf(fact)),
-            com.xycs.lingyuereader.data.GateResult(com.xycs.lingyuereader.data.ReviewGate.CRAFT, listOf(craft)))))
-        writing.loadReview(workId, chapterId)
-        waitFor("审稿结果没读出来") { writing.reviews.value[workId to chapterId]?.review != null }
-        val ignored = com.xycs.lingyuereader.data.ReviewIssue.IGNORED
-        writing.markIssue(workId, chapterId, com.xycs.lingyuereader.data.ReviewGate.FACT, fact, ignored)
-        writing.markIssue(workId, chapterId, com.xycs.lingyuereader.data.ReviewGate.CRAFT, craft, ignored)
-        val key = tallies.craft(null)
-        waitFor("写法关的不改没记下") { store.learning(workId).reviewTallies[key] == (0 to 1) }
-        writing.markIssue(workId, chapterId, com.xycs.lingyuereader.data.ReviewGate.CRAFT, craft.copy(state = ignored),
-            com.xycs.lingyuereader.data.ReviewIssue.FIXED)
-        waitFor("改了主意没按最后一次算") { store.learning(workId).reviewTallies[key] == (1 to 0) }
-        assertEquals(setOf(key), store.learning(workId).reviewTallies.keys)
-
         val tone = ToneIssue("林月心头一暖，她很感动。", ToneKind.LABEL, "情绪直接说出来了")
         repeat(5) { writing.decideTone(workId, tone, fixed = false) }
         waitFor("常标不改的类没刷新") { writing.reviewMuted.value[workId] == setOf(tallies.tone(ToneKind.LABEL)) }

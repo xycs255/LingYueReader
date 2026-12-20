@@ -39,7 +39,7 @@ class WritingSecondBatchPanelsUiTest {
             LingYueTheme(Appearance(mode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT)) { ProvideGroupedColors {
                 ProblemsPanel(
                     problems, filter, {}, text, null, hasRules = false, realtime = RealtimeState(), realtimeOn = false,
-                    review = null, actions = actions, onClose = {}, onCliche = null, onOpenRules = {}, onOpenReview = {},
+                    actions = actions, onClose = {}, onCliche = null, onOpenRules = {},
                     onTone = onTone, tone = tone,
                 )
             } }
@@ -48,7 +48,7 @@ class WritingSecondBatchPanelsUiTest {
     }
 
     private fun actions(rewrite: (ToneIssue) -> Unit = {}, drop: (ToneIssue) -> Unit = {}, ledger: () -> Unit = {}) =
-        ProblemActions({ _, _ -> }, {}, {}, {}, {}, {}, { _, _, _ -> }, null, rewriteTone = rewrite, dropTone = drop, openLedger = ledger)
+        ProblemActions({ _, _ -> }, {}, {}, {}, {}, rewriteTone = rewrite, dropTone = drop, openLedger = ledger)
 
     @Test
     fun theToneCheckOnlyRunsWhenTappedAndFindingsGoToRewrite() {
@@ -106,21 +106,4 @@ class WritingSecondBatchPanelsUiTest {
         assertEquals(1, ledger)
     }
 
-    @Test
-    fun directionsArePickedFromAList() {
-        val options = listOf(
-            WritePrompts.PlanOption("林月在渡口等沈默", "林月知道沈默失约", "杜娘递来一封信", "谁替沈默送的信"),
-            WritePrompts.PlanOption("林月独自过河去找老周", hook = "老周到底站哪边"),
-        )
-        val picked = mutableListOf<WritePrompts.PlanOption>()
-        compose.setContent {
-            LingYueTheme(Appearance(mode = ThemeMode.LIGHT)) { ProvideGroupedColors { DirectionOptions(options) { picked += it } } }
-        }
-        // 一个走向一张选择卡（ChoiceCard）：读屏把序号、走向和各行连成一句念。
-        compose.onNodeWithContentDescription("第 1 个：林月在渡口等沈默", substring = true).assertExists()
-        compose.onNodeWithContentDescription("看点：谁替沈默送的信", substring = true).assertExists()
-        compose.onNodeWithContentDescription("章末停在：杜娘递来一封信", substring = true).assertExists()
-        compose.onNodeWithContentDescription("第 2 个：林月独自过河去找老周", substring = true).performClick()
-        assertEquals(listOf(options[1]), picked)
-    }
 }

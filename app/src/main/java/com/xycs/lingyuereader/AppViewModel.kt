@@ -202,10 +202,6 @@ sealed interface Screen {
 
     data class ChapterBrief(val workId: String, val chapterId: String) : Screen
 
-    data class ChapterReview(val workId: String, val chapterId: String) : Screen
-
-    data class ChapterDraft(val workId: String, val chapterId: String) : Screen
-
     data class WorkAiLog(val workId: String) : Screen
 
     /** AI 用量：今天、本月、按功能、按作品；[workId] 不为空时先只看这部作品。 */
@@ -1481,7 +1477,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             CrashLog.busy = {
                 listOfNotNull(
                     "编辑器里 AI 在写".takeIf { w.inline.value?.anyLoading == true },
-                    "AI 在写整章草稿".takeIf { w.drafts.value.values.any { it.loading } },
                 ).joinToString("、")
             }
         }
@@ -1509,7 +1504,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         writing, com.xycs.lingyuereader.ai.WritingTaskRunner(workStore, assistant, container.clock::now), assistant, desk, viewModelScope,
     ) { showMessage(it) }
     val referenceAi = WritingReferenceAi(workStore, assistant, viewModelScope) { showMessage(it) }
-    val writingMethodMap = WritingMethodMap(workStore, assistant, viewModelScope) { showMessage(it) }
     private val companionChoices = app.getSharedPreferences("writing_companion", android.content.Context.MODE_PRIVATE)
 
     /** Keep a chapter's explicit reference choice even after leaving the editor. */

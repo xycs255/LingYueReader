@@ -115,12 +115,6 @@ class StyleSamplesUseTest {
         assertFalse(block.contains("夜雨"))
         assertFalse(block.contains("第四章"))
 
-        // 写本章草稿。
-        writing.writeDraft(workId, ids[2])
-        waitFor("写本章") { writing.drafts.value[workId to ids[2]]?.loading == false }
-        assertTrue(promptFor("写到哪里停：写完整章").contains(StyleSamples.HEADER))
-        assertFalse(systemFor("写到哪里停：写完整章").contains(StyleSamples.HEADER))
-
         // 润色带。
         fun run(task: WriteAiTask, marker: String): String {
             writing.run(workId, ids[2], text, task)

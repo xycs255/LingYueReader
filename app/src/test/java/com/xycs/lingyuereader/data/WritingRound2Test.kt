@@ -127,11 +127,7 @@ class WritingRound2Test {
     }
 
     @Test
-    fun issueMarksAndDeclinedEditsAreStored() {
-        val r = ChapterReview(1, 2, listOf(GateResult(ReviewGate.FACT, listOf(ReviewIssue("一句", "问题", "改法", ReviewIssue.IGNORED)))))
-        assertEquals(r, ChapterReview.fromJson(r.toJson()))
-        assertFalse(r.gates[0].issues[0].open)
-
+    fun declinedEditsAreStored() {
         val s = WorkStore(tmp.newFolder())
         val w = s.create("长夜")
         s.updateAssist(w.id) { it.copy(declined = listOf(StyleExample("润色", "风很大。", "狂风呼啸，天地变色。", 1)), briefLimit = 20_000) }

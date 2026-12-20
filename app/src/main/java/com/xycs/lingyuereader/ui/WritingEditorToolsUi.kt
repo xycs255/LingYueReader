@@ -61,7 +61,7 @@ import com.xycs.lingyuereader.data.ChapterStatus
 
 /**
  * 编辑器底栏的四个标签。[description] 是读屏念的（“AI”念“AI 写作”，“更多”和右上角“⋯”分开叫“更多工具”），
- * 为空时念 [label]。第一个标签以前也叫“写”，和右边写作台的主按钮“写”重名了：它里面是旧的 AI 写作工具（AI 写、灵感、整章草稿、
+ * 为空时念 [label]。第一个标签以前也叫“写”，和右边写作台的主按钮“写”重名了：它里面是旧的 AI 写作工具（AI 写、灵感、
  * 改稿、标点），改叫“AI”。
  */
 internal enum class EditorToolGroup(val label: String, val description: String? = null) {
@@ -69,7 +69,7 @@ internal enum class EditorToolGroup(val label: String, val description: String? 
 }
 
 internal enum class EditorRecommendationKind {
-    PENDING_AI, UNLOCK, CONFIGURE_AI, DRAFT_CHAPTER, REVISE_SELECTION, REVIEW_CHAPTER, WRITE_BEAT, FINISH_CHAPTER, CONTINUE,
+    PENDING_AI, UNLOCK, CONFIGURE_AI, DRAFT_CHAPTER, REVISE_SELECTION, WRITE_BEAT, FINISH_CHAPTER, CONTINUE,
     // 下面几样只在 ✦ 按位置推荐（[sparkActions]）里出现。
     EXPAND_SELECTION, CONDENSE_SELECTION, DECLICHE_SELECTION, POLISH_PARAGRAPH, EXPAND_PARAGRAPH,
 }
@@ -94,8 +94,6 @@ internal fun editorRecommendation(
     nextBeat: Beat? = null,
     /** 看着像写完了（细纲卡的节拍都写过了，或字数到了目标篇幅的下限）：为什么这么看，见 [finishHint]；不像为空。 */
     finished: String? = null,
-    /** 本章细纲卡缺“本章事实与结果”或没有节拍：推荐写整章草稿时说一句 AI 会先补上（一键写本章）。 */
-    cardMissing: Boolean = false,
 ): EditorRecommendation {
     if (inline != null) {
         val label = when {
@@ -138,9 +136,8 @@ internal fun editorRecommendation(
     if (start < end && text.subSequence(start, end).isNotBlank()) {
         return EditorRecommendation(EditorRecommendationKind.REVISE_SELECTION, "改写选中文字", "已选 ${end - start} 字")
     }
-    if (text.isBlank()) return EditorRecommendation(EditorRecommendationKind.DRAFT_CHAPTER, "AI 写整章草稿",
-        if (cardMissing) "缺细纲、节拍也行：AI 先拟、先拆，再逐拍写" else "先看细纲，再生成候选稿")
-    if (status == ChapterStatus.REVISION) return EditorRecommendation(EditorRecommendationKind.REVIEW_CHAPTER, "三道审稿", "本章正在修订")
+    // 空章：写作台按要点写一段（和写作台的“写”一样），写的先放在待收块里。
+    if (text.isBlank()) return EditorRecommendation(EditorRecommendationKind.DRAFT_CHAPTER, "写", "按要点写一段，先放在待收块里")
     // 细纲卡还有没写的拍：一点就从光标处写下一拍，不弹面板（3 个方向、范本按记住的来）。
     if (nextBeat != null) return EditorRecommendation(EditorRecommendationKind.WRITE_BEAT, "写第 ${nextBeat.index} 拍", nextBeat.text)
     // 没有可写的拍了，看着也写完了：一点进收尾页（定稿、整理入账、写摘要一起做）。
@@ -168,7 +165,6 @@ internal fun finishHint(beatCount: Int, beatsLeft: Boolean, words: Int, minWords
 internal enum class EditorEntry(val label: String, val legacy: List<String> = listOf(label)) {
     AI_WRITE("AI 写…"),
     IDEAS("灵感", listOf("书灵", "灵感")),
-    DRAFT("整章草稿", listOf("AI 写整章草稿")),
     REVISE("改稿", listOf("润色", "扩写", "缩写", "按要求改…", "去 AI 腔")),
     PUNCTUATION("标点", listOf("快捷标点")),
     PROBLEMS("问题"),
@@ -176,7 +172,6 @@ internal enum class EditorEntry(val label: String, val legacy: List<String> = li
     CHECKUP("体检"),
     BRIEF("本章资料"),
     LEDGER("故事账本"),
-    REVIEW("三道审稿"),
     FINISH("这章写完了"),
     /** 写作台的收尾（写作模式 v2）：摘要、状态更新清单、下一章要点，“收好”一次写进去。旧的“这章写完了”先留着（第 7 步删）。 */
     WRAP("收尾"),
@@ -201,14 +196,14 @@ internal enum class EditorEntry(val label: String, val legacy: List<String> = li
  * [lastChapter]：最后一章才有“写下一章”。一排三到五个，360dp 宽的屏上也排得下一行。
  */
 internal fun editorTabEntries(group: EditorToolGroup, locked: Boolean, lastChapter: Boolean): List<EditorEntry> = when (group) {
-    EditorToolGroup.WRITE -> listOf(EditorEntry.AI_WRITE, EditorEntry.IDEAS, EditorEntry.DRAFT, EditorEntry.REVISE, EditorEntry.PUNCTUATION)
-    EditorToolGroup.CHECK -> listOf(EditorEntry.CHECKUP, EditorEntry.PROBLEMS, EditorEntry.BRIEF, EditorEntry.LEDGER, EditorEntry.REVIEW)
+    EditorToolGroup.WRITE -> listOf(EditorEntry.AI_WRITE, EditorEntry.IDEAS, EditorEntry.REVISE, EditorEntry.PUNCTUATION)
+    EditorToolGroup.CHECK -> listOf(EditorEntry.CHECKUP, EditorEntry.PROBLEMS, EditorEntry.BRIEF, EditorEntry.LEDGER)
     EditorToolGroup.ORGANIZE -> listOfNotNull(EditorEntry.WRAP, EditorEntry.FINISH.takeIf { !locked }, EditorEntry.FORMAT, EditorEntry.HISTORY)
     EditorToolGroup.MORE -> listOfNotNull(EditorEntry.STATUS, EditorEntry.RENAME, EditorEntry.PREVIEW, EditorEntry.LISTEN, EditorEntry.NEW_CHAPTER.takeIf { lastChapter })
 }
 
 /**
- * 右上“⋯”里只留不常用的几样。三道审稿不在这里：“查”标签、问题面板、✦ 推荐、收尾页都能去；
+ * 右上“⋯”里只留不常用的几样；
  * “写作 AI 设置”进的是这部书的设置，不用先退回作品页。
  */
 internal val EDITOR_OVERFLOW = listOf(EditorEntry.SYNC, EditorEntry.REFERENCE, EditorEntry.PACK, EditorEntry.WORK_AI)
@@ -254,8 +249,7 @@ internal fun caretSpot(text: CharSequence, selection: TextRange): CaretSpot {
  * ✦ 按光标所在的位置给 1–3 个推荐，第一个就是底栏 ✦ 上显示、一点就做的那个。只看正文和光标，不发请求、不算重的东西。
  * - AI 在写、有结果等采纳、定稿、还没设置 AI：只有一项状态（同 [editorRecommendation]）。
  * - 选中了文字：润色；缩写（选得多）或扩写；选中的命中 AI 腔时再给去 AI 腔（[selectionCliche]）。
- * - 空章：写本章（进整章草稿页）。
- * - 修订中的章：先给三道审稿。
+ * - 空章：写（写作台按要点写一段）。
  * - 章末：有没写的拍时写第 N 拍；看着写完了（[finished]：节拍都写过、字数到了或接近目标）时这章写完了；再是接着写。
  * - 空行、段末：写第 N 拍（有的话），接着写。
  * - 段中间：润色这段、扩写这段。
@@ -269,10 +263,9 @@ internal fun sparkActions(
     aiState: WriteAiState? = null,
     nextBeat: Beat? = null,
     finished: String? = null,
-    cardMissing: Boolean = false,
     selectionCliche: Boolean = false,
 ): List<EditorRecommendation> {
-    val base = editorRecommendation(text, selection, status, aiReady, inline, aiState, nextBeat, finished, cardMissing)
+    val base = editorRecommendation(text, selection, status, aiReady, inline, aiState, nextBeat, finished)
     if (base.kind == EditorRecommendationKind.PENDING_AI || base.kind == EditorRecommendationKind.UNLOCK ||
         base.kind == EditorRecommendationKind.CONFIGURE_AI
     ) return listOf(base)
@@ -286,9 +279,8 @@ internal fun sparkActions(
             EditorRecommendation(EditorRecommendationKind.DECLICHE_SELECTION, "去 AI 腔", "选中的文字里有 AI 腔").takeIf { selectionCliche },
         )
     }
-    if (spot == CaretSpot.EMPTY_CHAPTER) return listOf(EditorRecommendation(EditorRecommendationKind.DRAFT_CHAPTER, "写本章", base.reason))
+    if (spot == CaretSpot.EMPTY_CHAPTER) return listOf(base)
     val list = mutableListOf<EditorRecommendation>()
-    if (status == ChapterStatus.REVISION) list += EditorRecommendation(EditorRecommendationKind.REVIEW_CHAPTER, "三道审稿", "本章正在修订")
     val beat = nextBeat?.let { EditorRecommendation(EditorRecommendationKind.WRITE_BEAT, "写第 ${it.index} 拍", it.text) }
     val more = EditorRecommendation(EditorRecommendationKind.CONTINUE, "AI 接着写", "从光标处写下一场")
     when (spot) {
@@ -322,14 +314,12 @@ internal enum class WriteSub { TILES, REVISE, PUNCTUATION }
 internal fun entryIcon(entry: EditorEntry): ImageVector = when (entry) {
     EditorEntry.AI_WRITE -> LingYueIcons.Sparkle
     EditorEntry.IDEAS -> LingYueIcons.Bulb
-    EditorEntry.DRAFT -> LingYueIcons.Write
     EditorEntry.REVISE -> LingYueIcons.Polish
     EditorEntry.PUNCTUATION -> LingYueIcons.Punctuation
     EditorEntry.PROBLEMS -> LingYueIcons.Highlight
     EditorEntry.CHECKUP -> LingYueIcons.Check
     EditorEntry.BRIEF -> LingYueIcons.Info
     EditorEntry.LEDGER -> LingYueIcons.Book
-    EditorEntry.REVIEW -> LingYueIcons.Search
     EditorEntry.FINISH -> LingYueIcons.Check
     EditorEntry.WRAP -> LingYueIcons.Threads
     EditorEntry.FORMAT -> LingYueIcons.Format
@@ -353,7 +343,6 @@ internal fun sparkIcon(kind: EditorRecommendationKind): ImageVector = when (kind
     EditorRecommendationKind.CONDENSE_SELECTION -> LingYueIcons.Remove
     EditorRecommendationKind.DECLICHE_SELECTION -> LingYueIcons.Highlight
     EditorRecommendationKind.DRAFT_CHAPTER -> LingYueIcons.Write
-    EditorRecommendationKind.REVIEW_CHAPTER -> LingYueIcons.Search
     EditorRecommendationKind.WRITE_BEAT -> LingYueIcons.ListView
     EditorRecommendationKind.FINISH_CHAPTER -> LingYueIcons.Check
     EditorRecommendationKind.UNLOCK -> LingYueIcons.Flag

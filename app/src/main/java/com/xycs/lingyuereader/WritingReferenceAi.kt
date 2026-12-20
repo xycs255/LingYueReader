@@ -320,11 +320,6 @@ internal object ReferenceQuotes {
         require(quotes.sumOf { it.length } <= MAX_TOTAL) { "模型短引总量过多，本次结果没有保存" }
     }
 
-    /** 写法图的每条引文另由程序逐条定位核对，这里只拦连续照抄。 */
-    fun checkLongRuns(answer: String, source: String) {
-        require(!hasLongRun(normalized(answer), normalized(source))) { "模型引用范本过长，本次结果没有保存" }
-    }
-
     /**
      * 候选稿正文：只算从范本里连续抄来的片段。单段超过 [MAX_RUN] 字，或长度达到 [COPY_MIN] 字的
      * 相同片段合计超过 [MAX_COPIED] 字，才算照抄；常用短语、对白里的常用话都短于 [COPY_MIN]，不计入。

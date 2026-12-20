@@ -13,10 +13,7 @@ internal data class ReferenceWritingMaterial(val analysisId: String, val excerpt
 /** Discard generated prose if the selected source changes or the model copies an extended passage. */
 internal class RejectedReferenceWriting(message: String, val issue: DraftReferenceIssue? = null) : IllegalStateException(message)
 
-/**
- * 已写的候选稿要接着写、审读，范本这一关没过的原因（草稿页按它给出路，见 [WritingAi.recheckDraftReference]、
- * [WritingAi.reviewWithoutReference]）。
- */
+/** 照范本写的正文，范本这一关没过的原因（以前草稿页按它给出路；草稿页删了，旧的来源记录里照读）。 */
 enum class DraftReferenceIssue {
     /** 范本没变，只是“已核验”的标记没了（改过、压过篇幅、写到一半停下）：重新核验一遍就行。 */
     UNVERIFIED,

@@ -149,7 +149,6 @@ class ChapterHandoffTest {
         val draft = evidence.sources.single { it.ref.startsWith("D_") }
         assertFalse(evidence.locates(draft.ref, "林月追出来，喊"))
         assertFalse(evidence.locates(draft.ref, "林月追出来，喊", "CRAFT"))
-        assertTrue(WritePrompts.projectReview(task, "正文", "", evidence).contains("不能作 FACT 依据"))
         // 改了上一章草稿：任务指纹跟着变（审读要重做）。
         val before = task.fingerprint
         s.saveText(w.id, c1, "早先的事。\n林月没有追出来。")
@@ -175,22 +174,13 @@ class ChapterHandoffTest {
         assertTrue(section.startsWith(WritePrompts.HANDOFF_HEADER))
         // 和任务卡里“上一章停在”一样的钩子不重复写。
         assertFalse(section.contains("章末钩子"))
-        val first = WritePrompts.draft("林月追出来。", prose(), handoff = section)
-        assertTrue(first.indexOf("上一章结尾：") < first.indexOf(WritePrompts.HANDOFF_HEADER))
-        assertTrue(first.indexOf(WritePrompts.HANDOFF_HEADER) < first.indexOf(WritePrompts.CARD_HEADER))
-        assertTrue(first.contains("在场人物：林月：追到门口；又急又气"))
-        assertTrue(first.contains(WritePrompts.CONTINUITY))
-        // 原有任务卡结尾不变。
-        assertTrue(first.endsWith("这些事要写出来，但写成场面和对话，不要列清单式交代。"))
-        // 未定稿的上一章：标题写明。
-        assertTrue(WritePrompts.draft("林月追出来。", prose(), handoff = section, tentative = true).startsWith(ChapterWritingTask.PREVIOUS_DRAFT + "：\n"))
-        // 接着写、写到中间：不带。
-        val more = WritePrompts.draftMore("沈默撑开船。", prose(ProseScope.TO_END))
-        assertFalse(more.contains(WritePrompts.HANDOFF_HEADER) || more.contains(WritePrompts.CONTINUITY))
+        // 写到中间：不带。
         val middle = WritePrompts.continueAt("沈默撑开船。", "", prose(ProseScope.SCENE), handoff = section)
         assertFalse(middle.contains(WritePrompts.HANDOFF_HEADER) || middle.contains(WritePrompts.CONTINUITY))
         val start = WritePrompts.continueAt("（上一章结尾）\n林月追出来。\n（本章）\n", "", prose(ProseScope.SCENE).copy(opening = true, previous = true), handoff = section)
         assertTrue(start.contains(WritePrompts.HANDOFF_HEADER) && start.contains(WritePrompts.CONTINUITY))
+        assertTrue(start.indexOf(WritePrompts.HANDOFF_HEADER) < start.indexOf(WritePrompts.CARD_HEADER))
+        assertTrue(start.contains("在场人物：林月：追到门口；又急又气"))
         // 修订整章不是从开头写：不带那一句。
         assertFalse(WritePrompts.taskCard(prose(ProseScope.REVISE).copy(opening = true, previous = true)).contains(WritePrompts.CONTINUITY))
     }

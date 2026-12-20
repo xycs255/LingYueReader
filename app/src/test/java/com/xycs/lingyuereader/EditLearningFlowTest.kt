@@ -38,9 +38,8 @@ import java.net.URL
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * 从改稿里学的整条路（假的官方 DeepSeek V4 服务，文本自造、人名虚构）：三个入口采纳 AI 的字都会记原稿；
- * 收尾时 AI 归纳的请求不带温度、关思考，回 JSON 能读成候选，格式不对如实报错；“这段不行”的请求带前后段、原因换成的改法、温度，
- * 采纳后草稿只换这一段，原因点满 3 次收尾时提出来；学到的规则写正文、改稿带上，审稿、拟细纲、摘要不带。
+ * 从改稿里学的整条路（假的官方 DeepSeek V4 服务，文本自造、人名虚构）：编辑器里两个入口采纳 AI 的字都会记原稿；
+ * 收尾时 AI 归纳的请求不带温度、关思考，回 JSON 能读成候选，格式不对如实报错；学到的规则写正文、改稿带上，摘要不带。
  */
 class EditLearningFlowTest {
     @get:Rule
@@ -135,14 +134,8 @@ class EditLearningFlowTest {
 
     private fun originals() = store.learning(workId).originals[chapterId].orEmpty().map { it.text }
 
-    private fun writeDraft() {
-        asked.clear()
-        writing.writeDraft(workId, chapterId)
-        waitFor("草稿") { writing.drafts.value[workId to chapterId]?.let { !it.loading && it.text.isNotBlank() } == true }
-    }
-
     @Test
-    fun allThreeWaysOfAcceptingAiProseRecordTheOriginal() {
+    fun bothWaysOfAcceptingAiProseRecordTheOriginal() {
         // 编辑器里“AI 写”的采纳。
         prose = "杜娘把门闩插上。"
         writing.writeInline(workId, chapterId, text, text.length, InlineMode.SCENE)
@@ -160,18 +153,6 @@ class EditLearningFlowTest {
         waitFor("写这一拍") { writing.inline.value?.let { !it.anyLoading } == true }
         assertNotNull(writing.acceptInline(now))
         waitFor("记下这一拍") { originals().size == 2 }
-
-        // 草稿页“放进正文”（接在后面）：再记一段；替换整章时以前记的作废。
-        val model = WritingModel(store, scope) { throw AssertionError(it) }
-        var placed = false
-        model.applyDraft(workId, chapterId, draftText, replace = false) { placed = true }
-        waitFor("放进正文") { placed }
-        assertEquals(3, originals().size)
-        assertEquals(draftText, originals().last())
-        placed = false
-        model.applyDraft(workId, chapterId, draftText, replace = true) { placed = true }
-        waitFor("替换正文") { placed }
-        assertEquals(listOf(draftText), originals())
     }
 
     /** 记一章：AI 原稿是 [ai]，作者改成 [final]。 */
@@ -253,108 +234,6 @@ class EditLearningFlowTest {
     }
 
     @Test
-    fun rejectingAParagraphRewritesOnlyThatOneAndCountsTheReason() {
-        store.updateAssist(workId) { it.copy(temperature = 0.9f, learned = listOf("对白说完就收住。")) }
-        writeDraft()
-        assertEquals(draftText, writing.drafts.value[workId to chapterId]!!.text)
-
-        asked.clear()
-        writing.fixParagraph(workId, chapterId, 1, setOf(FixReason.FLAT, FixReason.OTHER), "她该生气")
-        waitFor("重写这段") { writing.paragraphFix.value?.loading == false }
-        val fix = writing.paragraphFix.value!!
-        assertEquals(null, fix.error)
-        assertEquals(rewritten, fix.text)
-        assertEquals("林月抬头看他，没说话。", fix.original)
-        val request = asked.single()
-        // 前后各一段、要改的这段、原因换成的改法、写法要求（带学到的规则）、写正文的温度。
-        assertTrue("前一段（只作语境，不要改）：\n顾长风推门进来，带进一身雨气。" in request.user)
-        assertTrue("后一段（只作语境，不要改）：\n杜娘把茶碗放下，转身去关窗。" in request.user)
-        assertTrue("要重写的这一段：\n林月抬头看他，没说话。" in request.user)
-        assertTrue(FixReason.FLAT.fix in request.user)
-        assertTrue("作者的意见：她该生气" in request.user)
-        assertTrue(WritePrompts.PROSE_HEADER in request.user && WritePrompts.LEARNED_HEADER in request.user)
-        assertEquals(0.9, request.body.getDouble("temperature"), 1e-9)
-        // 还没采纳：不计数。
-        assertEquals(null, store.learning(workId).reasons[FixReason.FLAT.name])
-
-        // 采纳：草稿只换了这一段，存了盘，原来那版能换回。
-        writing.acceptParagraphFix()
-        waitFor("换好") { writing.drafts.value[workId to chapterId]?.let { !it.loading && it.text != draftText } == true }
-        val after = writing.drafts.value[workId to chapterId]!!
-        val lines = after.text.split('\n')
-        assertEquals(listOf("顾长风推门进来，带进一身雨气。", rewritten, "杜娘把茶碗放下，转身去关窗。"), lines)
-        assertEquals(draftText, after.initialText)
-        waitFor("草稿存盘") { store.draft(workId, chapterId) == after.text }
-        // 例子和次数在草稿存盘之后补记：采纳了才算一次。
-        waitFor("记下例子") { store.learning(workId).reasonExamples[FixReason.FLAT.name]?.second == rewritten }
-        assertEquals(1, store.learning(workId).reasons[FixReason.FLAT.name])
-
-        // 点了又放弃的不算。
-        repeat(2) {
-            writing.fixParagraph(workId, chapterId, 0, setOf(FixReason.FLAT))
-            waitFor("又重写") { writing.paragraphFix.value?.loading == false }
-            writing.dropParagraphFix()
-        }
-        assertEquals(1, store.learning(workId).reasons[FixReason.FLAT.name])
-        // 同一个原因再采纳两次（够 3 次），收尾学习时提出来。
-        for (n in 2..3) {
-            writing.fixParagraph(workId, chapterId, 0, setOf(FixReason.FLAT))
-            waitFor("又重写") { writing.paragraphFix.value?.let { !it.loading && it.error == null } == true }
-            writing.acceptParagraphFix()
-            waitFor("采纳第 $n 次") { store.learning(workId).reasons[FixReason.FLAT.name] == n }
-        }
-        store.recordAiText(workId, chapterId, store.text(workId, chapterId))
-        val run = finish()
-        val c = run.candidates.single { it.key == "reason:${FixReason.FLAT.name}" }
-        assertEquals("写对白时给人物补一句当下的情绪或动作。", c.text)
-        assertTrue(c.key in run.learnPicked)
-        writing.applyFinish(finalize = { w, ch -> store.setStatus(w, ch, ChapterStatus.FINAL) })
-        waitFor("收完") { writing.finish.value?.stage == FinishStage.DONE }
-        assertTrue(c.text in store.assist(workId).learned)
-    }
-
-    @Test
-    fun failedRewritesAreNotCountedAsReasons() {
-        writeDraft()
-        // 模型没写出来：连点三次“太死板”，都失败了。
-        fixAnswer = ""
-        repeat(3) {
-            writing.fixParagraph(workId, chapterId, 1, setOf(FixReason.STIFF))
-            waitFor("重写失败") { writing.paragraphFix.value?.let { !it.loading && it.error != null } == true }
-            writing.dropParagraphFix()
-        }
-        assertEquals(3, asked.count { isFix(it.user) })
-        val data = store.learning(workId)
-        assertEquals(null, data.reasons[FixReason.STIFF.name])
-        assertEquals(null, data.reasonExamples[FixReason.STIFF.name])
-        assertTrue(EditLearning.candidates(data, store.assist(workId)).none { it.key == "reason:${FixReason.STIFF.name}" })
-    }
-
-    @Test
-    fun aRewriteSavedButNotFullyRecordedShowsWhatIsOnDisk() {
-        writeDraft()
-        val key = workId to chapterId
-        writing.fixParagraph(workId, chapterId, 1, setOf(FixReason.FLAT))
-        waitFor("重写这段") { writing.paragraphFix.value?.let { !it.loading && it.error == null } == true }
-        // 草稿写进去以后，清“项目包流程”标记那一步写不成（作品 AI 设置的临时文件位置被占了）。
-        store.setDraftWorkflow(workId, chapterId, true)
-        val blocked = File(tmp.root, "writing/works/$workId/assist.json.tmp")
-        assertTrue(blocked.mkdirs())
-        try {
-            writing.acceptParagraphFix()
-            val replaced = listOf("顾长风推门进来，带进一身雨气。", rewritten, "杜娘把茶碗放下，转身去关窗。").joinToString("\n")
-            waitFor("草稿存盘") { store.draft(workId, chapterId) == replaced }
-            waitFor("对账") { writing.drafts.value[key]?.let { !it.loading && it.error != null } == true }
-            // 界面按磁盘上实际的内容显示（新稿），不退回旧稿装作“没换”。
-            assertEquals(replaced, writing.drafts.value[key]!!.text)
-            // 没存全不算采纳：不计数。
-            assertEquals(null, store.learning(workId).reasons[FixReason.FLAT.name])
-        } finally {
-            blocked.delete()
-        }
-    }
-
-    @Test
     fun aiCandidatesTheAuthorDidNotLookAtAreNotDismissed() {
         val prior = store.addChapter(workId, store.get(workId)!!.volumes.single().id)!!.second.id
         cutChapter(2).let { (a, f) -> seedChapter(prior, a, f) }
@@ -384,37 +263,19 @@ class EditLearningFlowTest {
     }
 
     @Test
-    fun noParagraphRewriteWhileTheDraftIsBusy() {
-        writeDraft()
-        val key = workId to chapterId
-        // 草稿在写（审读时也是这个状态）：点了不发请求。
-        val latch = java.util.concurrent.CountDownLatch(1)
-        hold = latch
-        writing.writeDraft(workId, chapterId)
-        waitFor("开始写") { writing.drafts.value[key]?.loading == true }
-        val before = asked.size
-        writing.fixParagraph(workId, chapterId, 1, setOf(FixReason.WORDY))
-        assertEquals(null, writing.paragraphFix.value)
-        latch.countDown()
-        hold = null
-        waitFor("写完") { writing.drafts.value[key]?.loading == false }
-        assertTrue(asked.drop(before).none { isFix(it.user) })
-        assertEquals(null, store.learning(workId).reasons[FixReason.WORDY.name])
-    }
-
-    @Test
-    fun learnedRulesReachProseAndEditsButNotReviewsPlansOrSummaries() {
+    fun learnedRulesReachProseAndEditsButNotSummaries() {
         store.updateAssist(workId) { it.copy(learned = listOf("对白说完就收住。")) }
-        // 审稿（三道审稿）、拟细纲、摘要：不带。
+        // 摘要：不带。
         asked.clear()
-        runBlocking { writing.startReview(workId, chapterId, text).join() }
-        assertTrue(asked.isNotEmpty())
-        runBlocking { runCatching { writing.planCard(workId, chapterId) } }
         runBlocking { writing.summarize(workId, chapterId) }
+        assertTrue(asked.isNotEmpty())
         assertTrue(asked.none { WritePrompts.LEARNED_HEADER in it.user || "对白说完就收住" in it.user })
         // 写正文、改稿：带。
-        writeDraft()
+        asked.clear()
+        writing.writeInline(workId, chapterId, text, text.length, InlineMode.SCENE)
+        waitFor("AI 写") { writing.inline.value?.let { !it.anyLoading } == true }
         assertTrue(asked.any { WritePrompts.LEARNED_HEADER in it.user && "对白说完就收住" in it.user })
+        writing.discardInline()
         asked.clear()
         writing.run(workId, chapterId, text, WriteAiTask.Edit(WriteAction.POLISH, "杜娘抬头看他。", 10, 17))
         waitFor("润色") { writing.state.value?.loading == false && asked.isNotEmpty() }

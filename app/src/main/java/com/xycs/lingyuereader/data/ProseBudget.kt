@@ -29,8 +29,6 @@ data class ProseBudget(val target: Int, val low: Int, val high: Int, val han: Bo
         const val HIGH = 1.25
         /** 本机收住：超过上限的几倍。 */
         const val CUT = 1.3
-        /** 拆节拍时各拍加起来最多是全章目标的几倍（全章是区间时以区间上限为准）。 */
-        const val BEATS_OVER = 1.1
 
         private const val NUM = "[0-9０-９零〇一二两三四五六七八九十百千万]+"
         private val number = Regex(NUM)

@@ -7,7 +7,6 @@ import com.xycs.lingyuereader.ai.AiPresets
 import com.xycs.lingyuereader.ai.InlineMode
 import com.xycs.lingyuereader.ai.WritePrompts
 import com.xycs.lingyuereader.data.ChapterCard
-import com.xycs.lingyuereader.data.DraftBeats
 import com.xycs.lingyuereader.data.PackKind
 import com.xycs.lingyuereader.data.WorkStore
 import kotlinx.coroutines.CoroutineScope
@@ -31,10 +30,7 @@ import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/**
- * 按节拍写：“AI 写整章草稿”逐拍请求、每拍连同进度存一次，停下或出错后从下一拍接着写；
- * 编辑器里只写某一拍，采纳后记成已写；AI 拆节拍。
- */
+/** 按节拍写：编辑器里只写某一拍，采纳后记成已写。 */
 class BeatWritingTest {
     @get:Rule
     val tmp = TemporaryFolder()
@@ -115,137 +111,7 @@ class BeatWritingTest {
     }
 
     private val key get() = workId to chapterId
-    private fun draft() = writing.drafts.value[key]
     private fun beatPrompt(n: Int) = prompts.filter { "只写第 $n 拍" in it }
-    private val all = beatText.values.joinToString("\n")
-
-    private fun loadDraft() {
-        writing.loadDraft(workId, chapterId)
-        waitFor("读草稿") { draft() != null }
-    }
-
-    @Test
-    fun eachBeatIsItsOwnRequestAndTheCandidateIsTheBeatsJoined() {
-        loadDraft()
-        writing.writeDraft(workId, chapterId)
-        waitFor("写完三拍") { draft()?.loading == false }
-        assertNull(draft()?.error)
-        assertEquals(all, draft()?.text)
-        assertEquals(DraftBeats(3, 3), draft()?.beats)
-        // 盘上的候选稿和进度是同一份。
-        val disk = store.draftContent(workId, chapterId)
-        assertEquals(all, disk.text)
-        assertEquals(DraftBeats(3, 3), disk.beats)
-
-        // 第一拍：从本章开头写这一拍，下一拍后面再写；没写篇幅按全章平均分。每拍都带完整的任务卡。
-        val first = beatPrompt(1).single()
-        assertTrue(first.contains("从哪里接：本章开头"))
-        assertTrue(first.contains("  1. 沈默赶到渡口，发现船不见了  ← 这次写这一拍"))
-        assertTrue(first.contains("  2. 杜娘开门，说老周昨夜走了（后面再写，这次别写到）"))
-        assertTrue(first.contains("篇幅：约 1000 字"))
-        // 第二拍：接着已写的写，上一拍标成已写。
-        val second = beatPrompt(2).single()
-        assertTrue(second.contains("这一章已经写到这里"))
-        assertTrue(second.contains(beatText.getValue(1)))
-        assertTrue(second.contains("  1. 沈默赶到渡口，发现船不见了（已写）"))
-        assertTrue(second.contains("从哪里接：紧接上文最后一句"))
-        assertFalse(second.contains("写完整章"))
-        // 最后一拍：用它自己写的篇幅，写完本章就结束。
-        val third = beatPrompt(3).single()
-        assertTrue(third.contains("篇幅：约 500 字"))
-        assertTrue(third.contains("它是本章最后一拍"))
-        // 每一拍的请求都以任务卡收尾。
-        listOf(first, second, third).forEach { assertTrue(it.substringAfterLast(WritePrompts.CARD_HEADER).contains("写到哪里停")) }
-        assertEquals(3, prompts.size)
-    }
-
-    @Test
-    fun aFailedBeatKeepsTheSavedOnesAndContinuingStartsFromIt() {
-        loadDraft()
-        failBeat = 2
-        writing.writeDraft(workId, chapterId)
-        waitFor("第二拍出错") { draft()?.loading == false }
-        // 第一拍写好存了；第二拍没写成，不留半截。
-        assertEquals(beatText.getValue(1), draft()?.text)
-        assertEquals(DraftBeats(1, 3), draft()?.beats)
-        assertTrue(draft()?.notice.orEmpty().contains("接着写从第 2 拍开始"))
-        assertEquals(beatText.getValue(1), store.draft(workId, chapterId))
-        assertEquals(DraftBeats(1, 3), store.draftContent(workId, chapterId).beats)
-
-        // 接着写：从第 2 拍开始，第 1 拍不再请求。
-        writing.writeDraft(workId, chapterId, more = true)
-        waitFor("接着写完") { draft()?.loading == false && draft()?.beats == DraftBeats(3, 3) }
-        assertEquals(all, draft()?.text)
-        assertEquals(1, beatPrompt(1).size)
-        assertEquals(2, beatPrompt(2).size)
-        assertEquals(all, store.draft(workId, chapterId))
-    }
-
-    @Test
-    fun stoppingMidBeatDropsTheHalfWrittenBeatAndResumesThere() {
-        loadDraft()
-        holdBeat = 2
-        writing.writeDraft(workId, chapterId)
-        waitFor("写到第二拍") { draft()?.beatWriting == 2 && beatPrompt(2).isNotEmpty() }
-        assertEquals(DraftBeats(1, 3), store.draftContent(workId, chapterId).beats)
-        writing.stopDraft(workId, chapterId)
-        assertFalse(draft()?.loading == true)
-        assertEquals(beatText.getValue(1), draft()?.text)
-        assertTrue(draft()?.notice.orEmpty().contains("接着写从第 2 拍开始"))
-        hold.countDown()
-        Thread.sleep(300)
-        // 放行后迟到的回答不进候选稿。
-        assertEquals(beatText.getValue(1), store.draft(workId, chapterId))
-        assertEquals(DraftBeats(1, 3), store.draftContent(workId, chapterId).beats)
-
-        // 重开以后（只看盘上的）接着写，也从第 2 拍开始。
-        val reopened = WritingAi(store, AiAssistant(scope, null, bookFile = { _, _ -> null }).apply {
-            saveConfig(AiConfig(enabled = true, preset = AiPresets.LOCAL, baseUrl = "http://127.0.0.1:${server.address.port}/v1", model = "qwen3:8b"))
-        }, scope) { }
-        reopened.loadDraft(workId, chapterId)
-        waitFor("重开读草稿") { reopened.drafts.value[key] != null }
-        assertEquals(DraftBeats(1, 3), reopened.drafts.value[key]?.beats)
-        holdBeat = 0
-        val before = beatPrompt(1).size
-        reopened.writeDraft(workId, chapterId, more = true)
-        waitFor("接着写完") { reopened.drafts.value[key]?.let { !it.loading && it.beats == DraftBeats(3, 3) } == true }
-        assertEquals(all, reopened.drafts.value[key]?.text)
-        assertEquals(before, beatPrompt(1).size)
-    }
-
-    @Test
-    fun withoutBeatsTheChapterIsStillOneRequest() {
-        store.saveCard(workId, chapterId, store.card(workId, chapterId).copy(beats = "", beatsDone = emptyList()))
-        loadDraft()
-        writing.writeDraft(workId, chapterId)
-        waitFor("写完") { draft()?.loading == false }
-        assertEquals("整章一口气写完。", draft()?.text)
-        assertEquals(1, prompts.size)
-        assertTrue(prompts.single().contains("写到哪里停：写完整章"))
-        assertFalse(prompts.single().contains("拍"))
-        assertNull(store.draftContent(workId, chapterId).beats)
-    }
-
-    @Test
-    fun theReviewWorkflowRunsAfterAllBeats() {
-        // 测的是写完各拍再审读、修订：作者开着“审读后自动修订一轮”。
-        store.updateAssist(workId) { it.copy(autoRevise = true) }
-        loadDraft()
-        writing.writeDraft(workId, chapterId, workflow = true)
-        waitFor("写完并审读") { draft()?.loading == false }
-        assertNull(draft()?.error)
-        // 拼好的三拍是创作初稿；篇幅不够，本机检查不过，照原来修订一轮（修订稿替换全文，初稿留底）。
-        assertEquals(all, draft()?.initialText)
-        assertEquals("整章一口气写完。", draft()?.text)
-        assertTrue(draft()?.assessment != null)
-        assertEquals(DraftBeats(3, 3), store.draftContent(workId, chapterId).beats)
-        // 第一拍走项目包的创作提示，审读看的是拼好的全文。
-        assertTrue(beatPrompt(1).single().contains(WritePrompts.CARD_HEADER))
-        assertTrue(beatPrompt(1).single().contains("从哪里接：本章开头"))
-        val review = prompts.first { "【当前阶段：审读】" in it }
-        assertTrue(review.contains(all))
-    }
-
     @Test
     fun theEditorWritesOneBeatAndMarksItWrittenOnlyWhenAccepted() {
         val text = beatText.getValue(1)
@@ -271,17 +137,4 @@ class BeatWritingTest {
         assertEquals(text + "\n" + beatText.getValue(2), store.text(workId, chapterId))
     }
 
-    @Test
-    fun splittingBeatsReturnsCleanLinesWithoutSaving() = runBlocking {
-        val card = store.card(workId, chapterId).copy(beats = "")
-        val beats = writing.splitBeats(workId, chapterId, card)
-        assertEquals("沈默赶到渡口，船不见了（800字）\n杜娘开门\n老周的信（500字）", beats)
-        val ask = prompts.single { "拆成 3 到 8 拍" in it }
-        assertTrue(ask.contains("本章事实与结果：沈默到渡口，老周已经走了"))
-        // 全章篇幅和写本章用同一处（本章任务里的篇幅），各拍加起来不能超出。
-        assertTrue(ask.contains("全章篇幅3000—3000 字"))
-        assertTrue(ask.contains("各拍加起来等于全章篇幅，不要超出"))
-        // 不直接存：卡片上还是原来的节拍。
-        assertTrue(store.card(workId, chapterId).beats.startsWith("1. 沈默赶到渡口"))
-    }
 }

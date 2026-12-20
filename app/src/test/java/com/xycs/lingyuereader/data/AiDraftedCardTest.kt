@@ -10,8 +10,8 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /**
- * 一键写本章存进细纲卡的“AI 拟的 / AI 拆的”标记：补进细纲卡只补空着的项，存盘、备份都带着，旧卡读成没标；
- * 作者改过就清掉；AI 拟的不算作者划定的章组范围；作品的“缺细纲、节拍时 AI 先补上”开关。
+ * 以前一键写本章存进细纲卡的“AI 拟的 / AI 拆的”标记（照读照存）：补进细纲卡只补空着的项，存盘、备份都带着，旧卡读成没标；
+ * 作者改过就清掉；AI 拟的不算作者划定的章组范围；作品的“缺细纲、节拍时 AI 先补上”开关照读照存。
  */
 class AiDraftedCardTest {
     @get:Rule
@@ -95,25 +95,23 @@ class AiDraftedCardTest {
         val c = w.chapters[0].id
         s.addPackDoc(w.id, PackKind.VOLUME, "第一卷细纲", "### 第一至三章 河桥\n事实：进城、相认、离城，三章展开。")
         assertTrue(s.writingTask(w.id, c)!!.blocking.any { "章组" in it })
-        // AI 拟的、作者还没确认：章组那条照旧拦着（一键写本章不替作者划定本章范围）。
+        // AI 拟的、作者还没确认：章组那条照旧拦着。
         s.saveCard(w.id, c, ChapterCard(facts = "本章只过桥，留宿北岸。", aiOutline = true))
         val task = s.writingTask(w.id, c)!!
         assertTrue(task.blocking.any { "章组" in it })
-        assertTrue(task.prepBlocking.any { "章组" in it })
         // 作者确认了：和手写的一样。
         s.saveCard(w.id, c, s.card(w.id, c).copy(aiOutline = false))
         assertTrue(s.writingTask(w.id, c)!!.blocking.isEmpty())
     }
 
     @Test
-    fun theMissingFactsBlockIsTheOnlyOneOneClickWritingSkips() {
+    fun aProjectChapterWithoutFactsIsBlockedByThatOnly() {
         val s = WorkStore(tmp.newFolder())
         val w = s.create("桥北")
         val c = w.chapters[0].id
         s.addPackDoc(w.id, PackKind.INSTRUCTION, "完整正文创作提示词", "遵守本章事实边界。")
         val task = s.writingTask(w.id, c)!!
         assertEquals(listOf(ChapterWritingTask.NO_FACTS), task.blocking)
-        assertTrue(task.prepBlocking.isEmpty())
     }
 
     @Test

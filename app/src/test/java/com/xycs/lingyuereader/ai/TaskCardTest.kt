@@ -107,12 +107,12 @@ class TaskCardTest {
         val assist = WorkAssist(flavor = "轻松带吐槽的穿越历史爽文，主角爱用历史知识算计人。", style = "短句为主", banned = listOf("嘴角勾起"))
         val samples = StyleSamples.HEADER + "\n【对白 · 出自「第1章」】\n“船呢？”沈默问。"
         val voice = WritePrompts.proseTail(assist, samples)
-        val p = WritePrompts.draft("上一章的最后一句。", task(ProseScope.BEAT, 1, "约 800 字"), voice, reference = "范本的要求")
-        val order = listOf("上一章结尾：", "范本的要求", WritePrompts.FLAVOR_HEADER + "轻松带吐槽", StyleSamples.HEADER, WritePrompts.PROSE_HEADER, "「嘴角勾起」", WritePrompts.CARD_HEADER)
+        val p = WritePrompts.continueAt("上一拍的最后一句。", "", task(ProseScope.BEAT, 1, "约 800 字"), voice, reference = "范本的要求")
+        val order = listOf("这一章写到光标处的正文：", "范本的要求", WritePrompts.FLAVOR_HEADER + "轻松带吐槽", StyleSamples.HEADER, WritePrompts.PROSE_HEADER, "「嘴角勾起」", WritePrompts.CARD_HEADER)
         val at = order.map { p.indexOf(it) }
         assertTrue(at.toString(), at.all { it >= 0 })
         assertEquals(at.sorted(), at)
-        assertTrue(p.endsWith(WritePrompts.taskCard(task(ProseScope.BEAT, 1, "约 800 字").copy(opening = true, previous = true))))
+        assertTrue(p.endsWith(WritePrompts.taskCard(task(ProseScope.BEAT, 1, "约 800 字"))))
         // 没填口味：不带这一行。
         assertFalse(WritePrompts.FLAVOR_HEADER in WritePrompts.proseTail(WorkAssist(), null))
     }

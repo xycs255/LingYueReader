@@ -40,7 +40,7 @@ import java.net.InetSocketAddress
 
 /**
  * AI 写正文时界面跟着流式出字：长章节、很多小块、中途调工具（先说的半句要清掉）。
- * 编辑器里写、三个方向、AI 写整章草稿逐拍写，界面都不能抛异常（主线程上的异常就是闪退）。
+ * 编辑器里写、三个方向，界面都不能抛异常（主线程上的异常就是闪退）。
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36], qualifiers = "w411dp-h891dp")
@@ -162,7 +162,7 @@ class WritingStreamUiTest {
     private fun waitForEnabled(text: String) = waitFor { compose.onAllNodes(hasText(text) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
 
     @Test
-    fun theEditorAndTheDraftPageKeepUpWithALongStream() {
+    fun theEditorKeepsUpWithALongStream() {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         val body = WorkStore(writingDir).text(workId, chapterId)
         compose.runOnUiThread { vm.open(Screen.Editor(workId, chapterId)) }
@@ -193,34 +193,5 @@ class WritingStreamUiTest {
         waitForEnabled("采纳")
         compose.onNodeWithText("采纳").performClick()
         waitFor { vm.writingAi.inline.value == null }
-        // 写的途中去草稿页、再回来。
-        val now = WorkStore(writingDir).text(workId, chapterId).ifEmpty { body }
-        compose.runOnUiThread { vm.writingAi.writeInline(workId, chapterId, now, now.length, InlineMode.TO_END) }
-        waitFor { (vm.writingAi.inline.value?.text?.length ?: 0) > 200 }
-        compose.runOnUiThread { vm.open(Screen.ChapterDraft(workId, chapterId)) }
-        waitFor { vm.writingAi.drafts.value[workId to chapterId] != null }
-        compose.runOnUiThread { vm.back() }
-        waitFor { vm.writingAi.inline.value?.loading == false }
-        compose.runOnUiThread { vm.writingAi.discardInline() }
-
-        compose.runOnUiThread { vm.open(Screen.ChapterDraft(workId, chapterId)) }
-        waitFor { vm.writingAi.drafts.value[workId to chapterId] != null }
-        compose.runOnUiThread { vm.writingAi.writeDraft(workId, chapterId) }
-        waitFor { vm.writingAi.drafts.value[workId to chapterId]?.loading == true }
-        waitFor { (vm.writingAi.drafts.value[workId to chapterId]?.beats?.written ?: 0) >= 2 }
-        compose.runOnUiThread { vm.writingAi.stopDraft(workId, chapterId) }
-        waitFor { vm.writingAi.drafts.value[workId to chapterId]?.loading == false }
-        compose.runOnUiThread { vm.writingAi.writeDraft(workId, chapterId, more = true) }
-        waitFor { vm.writingAi.drafts.value[workId to chapterId]?.loading == true }
-        waitFor(120_000) { vm.writingAi.drafts.value[workId to chapterId]?.loading == false }
-        val d = vm.writingAi.drafts.value[workId to chapterId]!!
-        assertEquals(null, d.error)
-        assertTrue(d.text.length > 3_000)
-        // 整章一次写（没有节拍）、项目包流程。
-        WorkStore(writingDir).let { s -> s.saveCard(workId, chapterId, s.card(workId, chapterId).copy(beats = "")) }
-        compose.runOnUiThread { vm.writingAi.writeDraft(workId, chapterId) }
-        waitFor { vm.writingAi.drafts.value[workId to chapterId]?.loading == true }
-        waitFor(120_000) { vm.writingAi.drafts.value[workId to chapterId]?.loading == false }
-        assertEquals(null, vm.writingAi.drafts.value[workId to chapterId]!!.error)
     }
 }

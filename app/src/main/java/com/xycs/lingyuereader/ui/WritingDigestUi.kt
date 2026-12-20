@@ -138,7 +138,7 @@ internal const val VOLUME_SUMMARY = "从这一卷各章的摘要汇总，300 到
 
 /**
  * 线索与节奏体检表：每行一条线、伏笔或主要人物，写着最近一次推进在第几章、现在怎样；冷了、原地踏步的排前面，
- * 下面一行为什么这么判，再下面“带进下一章”（写进下一章的作者要求，写本章、拟细纲时照办）。
+ * 下面一行为什么这么判，再下面“带进下一章”（加成下一章的一条要点，写作台按要点写时照办）。
  */
 @Composable
 internal fun PulseDialog(rows: List<PulseRow>?, coldForeshadow: Int = StoryPulse.COLD_FORESHADOW, onDismiss: () -> Unit, onCarry: (PulseRow) -> Unit) {

@@ -193,7 +193,7 @@ class ChapterFinishFlowTest {
         val vm = model()
         val run = runToConfirm(vm, FinishOptions(handoff = false, sync = false, summary = false, review = false))
         assertTrue(asked.isEmpty())
-        assertEquals(listOf(StepState.SKIPPED, StepState.SKIPPED, StepState.SKIPPED), listOf(run.review, run.sync, run.summary))
+        assertEquals(listOf(StepState.SKIPPED, StepState.SKIPPED), listOf(run.sync, run.summary))
         var said = ""
         vm.writingAi.applyFinish(finalize = { w, c -> vm.writing.setStatusNow(w, c, ChapterStatus.FINAL) }) { said = it }
         waitUntil("没定稿") { vm.writingAi.finish.value?.stage == FinishStage.DONE }

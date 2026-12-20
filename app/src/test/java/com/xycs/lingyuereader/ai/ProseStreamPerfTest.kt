@@ -40,31 +40,6 @@ class ProseStreamPerfTest {
     }
 
     @Test
-    fun cleaningWhileStreamingIsLinear() {
-        for (n in listOf(5_000, 20_000)) {
-            val pieces = chapter(n).chunked(3)
-            // 改前：每来一块都对收到的全文 cleanDraft 一遍。
-            val t0 = System.nanoTime()
-            var all = ""
-            var before = ""
-            pieces.forEach { all += it; before = WritePrompts.cleanDraft(all) }
-            val oldMs = (System.nanoTime() - t0) / 1_000_000
-            // 改后：边收边清理，每块只问一句“有字了没有”，全文按节流拼（这里每 50 块拼一次，比 150 毫秒一次还勤）。
-            val t1 = System.nanoTime()
-            val stream = WritePrompts.DraftStream()
-            pieces.forEachIndexed { i, p ->
-                stream.append(p)
-                if (stream.hasText && i % 50 == 0) stream.text()
-            }
-            val after = stream.text()
-            val newMs = (System.nanoTime() - t1) / 1_000_000
-            println("流式清理 $n 字（${pieces.size} 块）：改前 $oldMs 毫秒，改后 $newMs 毫秒")
-            assertEquals(before, after)
-            if (n == 20_000) assertTrue("改前 $oldMs 毫秒、改后 $newMs 毫秒", newMs * 4 < oldMs.coerceAtLeast(40))
-        }
-    }
-
-    @Test
     fun pickingStyleSamplesDoesNotFloodMemory() {
         val paragraphs = source.lines().map { it.trim() }.filter { it.isNotEmpty() }
         val chapters = (0 until 30).map { i ->

@@ -136,16 +136,4 @@ class WritingPackUseTest {
         assertTrue(s.changes(w.id).any { it.kind == ChangeKind.UNLOCK && "重新导入" in it.reason })
     }
 
-    @Test
-    fun aiPlansAreReadBackIntoTheCard() {
-        val card = WritePrompts.parsePlan(
-            "本章事实与结果：林月守桥\n桥塌了一半\n后文承接边界：老周还活着\n视角人物：林月\n倒计时：无\n**章末钩子：**杜娘关门。\n推进的线：明线",
-        )
-        assertEquals("林月守桥\n桥塌了一半", card.facts)
-        assertEquals("老周还活着", card.boundary)
-        assertEquals("", card.countdown)
-        assertEquals("杜娘关门。", card.hook)
-        val prompt = WritePrompts.plan("第三章 来客", "上一章写到船没来。", ChapterCard(facts = "沈默过河"), "第四章 对岸", "")
-        assertTrue("下一章「第四章 对岸」已经定下的细纲" in prompt && "章末钩子：" in prompt)
-    }
 }

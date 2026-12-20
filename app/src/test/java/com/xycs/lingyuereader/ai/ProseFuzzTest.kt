@@ -44,12 +44,8 @@ class ProseFuzzTest {
             t("upTo") { ChapterBriefs.upTo(c, rnd.nextInt(-2, 50), rnd.nextInt(-2, 5)) }
             t("check") { CheckRules.check(c, AiCliche.builtin + CheckRules.parse(a)) }
             t("tail") { WritePrompts.proseTail(WorkAssist(flavor = a, style = b, banned = listOf(r(rnd, 4))), c, b) }
-            t("continueAt") { WritePrompts.continueAt(c, b, task, a, b); WritePrompts.draft(c, task, a, b); WritePrompts.draftMore(c, task, a, b) }
-            t("cleanDraft") {
-                val stream = WritePrompts.DraftStream()
-                c.chunked(rnd.nextInt(1, 8)).forEach { stream.append(it) }
-                check(stream.text() == WritePrompts.cleanDraft(c)) { "边收边清理和整段清理不一样" }
-            }
+            t("continueAt") { WritePrompts.continueAt(c, b, task, a, b) }
+            t("cleanDraft") { WritePrompts.cleanDraft(c) }
             if (i % 30 == 0) t("pick") {
                 StyleSamples.pick(List(5) { SampleChapter("c$it", "第${it}章", r(rnd, 6000)) },
                     SampleOptions(limit = listOf(0, 800, 1500, 2500, 3000, 5000).random(rnd), avoid = a, shown = c, shift = mapOf("DIALOGUE" to rnd.nextInt(-5, 5))))

@@ -20,11 +20,7 @@ import com.sun.net.httpserver.HttpServer
 import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.MainActivity
 import com.xycs.lingyuereader.Screen
-import com.xycs.lingyuereader.data.ChapterReview
-import com.xycs.lingyuereader.data.GateResult
 import com.xycs.lingyuereader.data.PackKind
-import com.xycs.lingyuereader.data.ReviewGate
-import com.xycs.lingyuereader.data.ReviewIssue
 import com.xycs.lingyuereader.data.WorkStore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -42,8 +38,8 @@ import java.net.InetSocketAddress
 import java.util.Collections
 
 /**
- * 编辑器里的“问题”面板：检查规则、AI 腔、写作建议、审稿没处理的合在一起列；状态行合成“N 处问题”，点了打开面板；
- * 顶上按来源筛选、带条数；每类原有的操作（跳到位置、以后都不要、改 / 忽略、已改 / 不改）照常能用，审稿的状态和审稿页同步。
+ * 编辑器里的“问题”面板：检查规则、AI 腔、写作建议合在一起列；状态行合成“N 处问题”，点了打开面板；
+ * 顶上按来源筛选、带条数；每类原有的操作（跳到位置、以后都不要、改 / 忽略）照常能用。
  * 另外：AI 条里没有“矛盾检查”，工具“查”里是“问题”；写作建议设置里没有“查设定”，旧设置里带着它也照常读。
  */
 @RunWith(AndroidJUnit4::class)
@@ -99,21 +95,6 @@ class WritingProblemsUiTest {
             store.addPackDoc(workId, PackKind.RULES, "检查规则", "禁用：点了点头\n")
             // 旧版本存下的设置：写作建议开着，只勾了错字和设定。
             store.updateAssist(workId) { it.copy(realtime = true, suggestKinds = listOf("TYPO", "CANON")) }
-            // 上次审稿：事实关一处没处理、一处已改；写法关一处没处理；规则关一处（和“规则”重复，不再列）。
-            store.saveReview(
-                workId, chapterId,
-                ChapterReview(
-                    text.hashCode(), System.currentTimeMillis(),
-                    listOf(
-                        GateResult(ReviewGate.FACT, listOf(
-                            ReviewIssue("推开客栈的门", "察觉表里林月这时还没到客栈", "改成推开渡口的门"),
-                            ReviewIssue("林月嘴角勾起", "林月这时不该笑", state = ReviewIssue.FIXED),
-                        )),
-                        GateResult(ReviewGate.CRAFT, listOf(ReviewIssue("老周点了点头，没说话。", "写作规范：动作拍不要连用"))),
-                        GateResult(ReviewGate.RULES, listOf(ReviewIssue("点了点头", "「点了点头」1 处，不用"))),
-                    ),
-                ),
-            )
         }
 
         override fun after() {
@@ -155,25 +136,25 @@ class WritingProblemsUiTest {
     @Test
     fun theStatusLineAddsUpAndThePanelFiltersByKind() {
         openEditor()
-        // 规则 1 + AI 腔 1 + 审稿没处理的 2（规则关不算，已改的不算）。分开的“条不合规则”“处 AI 腔”都没了。
-        waitForText("4 处问题")
+        // 规则 1 + AI 腔 1。分开的“条不合规则”“处 AI 腔”都没了。
+        waitForText("2 处问题")
         assertEquals(0, count("条不合规则") + count("处 AI 腔") + count("条写作建议"))
         typeTheLastStop()
-        waitForText("6 处问题")
+        waitForText("4 处问题")
         // 旧设置里的“设定”读的时候去掉了：只查错字，照常查。
         assertTrue(prompts.single().contains("只找明显的错误"))
 
-        compose.onNodeWithText("6 处问题", substring = true).performClick()
-        waitForText("全部 6")
-        listOf("规则 1", "AI 腔 1", "建议 2", "审稿 2").forEach { waitForText(it) }
-        // 全部：按在正文里的先后排，最前面是第一句里的 AI 腔，接着是审稿事实关那一句。
+        compose.onNodeWithText("4 处问题", substring = true).performClick()
+        waitForText("全部 4")
+        listOf("规则 1", "AI 腔 1", "建议 2").forEach { waitForText(it) }
+        assertEquals(0, count("审稿"))
+        // 全部：按在正文里的先后排，最前面是第一句里的 AI 腔。
         waitForText("「嘴角勾起」")
-        waitForText("察觉表里林月这时还没到客栈")
         // 各筛选只列这一类。
         compose.onNodeWithText("规则 1").performClick()
         waitForText("「点了点头」1 处，不用")
         waitForText("对白") // 规则下多一行本章统计
-        waitFor { count("「嘴角勾起」") == 0 && count("察觉表里林月这时还没到客栈") == 0 }
+        waitFor { count("「嘴角勾起」") == 0 }
         compose.onNodeWithText("AI 腔 1").performClick()
         waitForText("「嘴角勾起」")
         waitFor { count("「点了点头」1 处，不用") == 0 }
@@ -181,32 +162,25 @@ class WritingProblemsUiTest {
         waitFor { compose.onAllNodesWithContentDescription("错字类建议").fetchSemanticsNodes().size == 2 }
         waitForText("用错的词")
         assertEquals(0, count("「嘴角勾起」"))
-        // 筛“审稿”：只剩审稿的两条，说明是哪一次审的。规则关的那条和“规则”重复、已改的那条处理过了：都不列。
-        compose.onNodeWithText("审稿 2").performClick()
-        waitForText("上次审稿")
-        waitForText("写作规范：动作拍不要连用")
-        assertEquals(0, count("林月这时不该笑") + count("「点了点头」1 处，不用") + count("用错的词"))
-        assertEquals(1, compose.onAllNodesWithContentDescription("审稿事实关").fetchSemanticsNodes().size)
-        assertEquals(1, compose.onAllNodesWithContentDescription("审稿写法关").fetchSemanticsNodes().size)
         // 收起再从工具“查”里打开：是同一个面板。
         compose.onNodeWithContentDescription("收起").performClick()
-        waitFor { count("上次审稿") == 0 }
+        waitFor { count("用错的词") == 0 }
         compose.onNodeWithText("查").performClick()
         waitFor { compose.onAllNodesWithContentDescription("问题").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(0, compose.onAllNodesWithContentDescription("规则检查").fetchSemanticsNodes().size)
         compose.onNodeWithContentDescription("问题").performClick()
-        waitForText("全部 6")
+        waitForText("全部 4")
     }
 
     @Test
     fun eachKindKeepsItsOwnActions() {
         val store = WorkStore(writingDir)
         openEditor()
-        waitForText("4 处问题")
+        waitForText("2 处问题")
         typeTheLastStop()
-        waitForText("6 处问题")
-        compose.onNodeWithText("6 处问题", substring = true).performClick()
-        waitForText("全部 6")
+        waitForText("4 处问题")
+        compose.onNodeWithText("4 处问题", substring = true).performClick()
+        waitForText("全部 4")
 
         // 规则：跳到位置。
         compose.onNodeWithText("规则 1").performClick()
@@ -220,7 +194,7 @@ class WritingProblemsUiTest {
         compose.onNodeWithText("以后都不要").performClick()
         waitFor { store.assist(workId).banned == listOf("嘴角勾起") }
         waitForText("AI 腔 2")
-        waitForText("7 处问题")
+        waitForText("5 处问题")
 
         // 建议：改一条、忽略一条。
         compose.onNodeWithText("建议 2").performClick()
@@ -233,37 +207,6 @@ class WritingProblemsUiTest {
         waitForText("这一类都处理了")
         assertTrue(store.text(workId, chapterId).endsWith("天色以晚。"))
 
-        // 审稿：跳到原文；已改、不改写回同一份审稿结果。
-        compose.onNodeWithText("审稿 2").performClick()
-        waitForText("察觉表里林月这时还没到客栈")
-        assertEquals(2, count("按这条让 AI 改"))
-        compose.onAllNodesWithText("跳到原文").onFirst().performClick()
-        waitFor { selection() == range("推开客栈的门") }
-        compose.onAllNodesWithText("已改").onFirst().performClick()
-        waitFor { store.review(workId, chapterId)?.gate(ReviewGate.FACT)?.issues?.first()?.state == ReviewIssue.FIXED }
-        waitForText("审稿 1")
-        compose.onNodeWithText("不改").performClick()
-        waitFor { store.review(workId, chapterId)?.gate(ReviewGate.CRAFT)?.issues?.single()?.state == ReviewIssue.IGNORED }
-        waitForText("审稿 0")
-        // 审稿页上同样是处理过了。
-        compose.runOnUiThread { vm.open(Screen.ChapterReview(workId, chapterId)) }
-        waitFor { compose.onAllNodesWithContentDescription("事实关：都处理了").fetchSemanticsNodes().isNotEmpty() }
-        waitFor { compose.onAllNodesWithContentDescription("写法关：都处理了").fetchSemanticsNodes().isNotEmpty() }
-    }
-
-    @Test
-    fun theReviewPageSendsRuleHitsToThePanel() {
-        openEditor()
-        waitForText("4 处问题")
-        compose.runOnUiThread { vm.open(Screen.ChapterReview(workId, chapterId)) }
-        // 审稿页读的是同一份结果：事实关还有一处没处理。
-        waitFor { compose.onAllNodesWithContentDescription("事实关：1 处没处理").fetchSemanticsNodes().isNotEmpty() }
-        // 规则关只给条数和入口，不再列一遍。
-        assertEquals(0, count("「点了点头」1 处，不用"))
-        compose.onNodeWithText("在编辑器的“问题”里看").performScrollTo().performClick()
-        waitForText("规则 1")
-        waitForText("「点了点头」1 处，不用")
-        waitFor { count("察觉表里林月这时还没到客栈") == 0 }
     }
 
     @Test

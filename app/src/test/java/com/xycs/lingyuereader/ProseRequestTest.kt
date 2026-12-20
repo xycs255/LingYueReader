@@ -36,7 +36,7 @@ import java.util.Collections
 /**
  * 写正文的真实请求（虚构作品《渡灯》，设定包 15 份、3.4 万字，结构照作者的项目包；fixture 在 test/resources/prose-fixture）：
  * 一次请求的篇幅有上限，不带后面章节的细纲、后面卷的细纲和全书结局，任务卡在最后、文风范例在它前面，
- * 修订也带写正文的温度。防止以后又把整份知识库、整份任务包塞回写正文的请求里。
+ * 防止以后又把整份知识库、整份任务包塞回写正文的请求里。
  */
 class ProseRequestTest {
     @get:Rule
@@ -170,42 +170,6 @@ class ProseRequestTest {
         // 篇幅只说一次：检查规则、作者模板里的整章字数都不交给模型。
         assertFalse(name, Regex("3000.{0,2}4000").containsMatchIn(s.system + s.user.substring(0, card)))
         assertEquals(name, 1, Regex("篇幅：").findAll(all).count())
-    }
-
-    @Test
-    fun beatByBeatDraftReviewAndRevisionStayLeanAndSpoilerFree() {
-        // 修订请求也要看：作者开着“审读后自动修订一轮”。
-        store.updateAssist(workId) { it.copy(autoRevise = true) }
-        writing.loadDraft(workId, chapterId)
-        waitFor("读草稿") { writing.drafts.value[workId to chapterId] != null }
-        writing.writeDraft(workId, chapterId, workflow = true)
-        Thread.sleep(300)
-        waitFor("写完") { writing.drafts.value[workId to chapterId]?.loading == false }
-        val list = prose()
-        // 四拍、一次修订，都是写正文的请求。
-        assertEquals(5, list.size)
-        list.forEachIndexed { i, s -> check(s, "第 ${i + 1} 个写正文的请求") }
-        // 第一拍：从本章开头接上一章结尾（只给最后一段），卡上是这一拍、约 800 字。
-        val first = list.first()
-        assertTrue(first.user.startsWith("上一章结尾：\n"))
-        assertTrue(first.user.substringBefore("\n\n").length <= WritePrompts.ENDING_MAX + 20)
-        assertTrue("篇幅：约 800 字" in first.user)
-        assertTrue("  1. 卯时林月到渡口，老周的船拴在桩上，船上没人，烟锅还搁在船头  ← 这次写这一拍" in first.user)
-        // 每一拍都重申视角和钩子。
-        list.take(4).forEach { s ->
-            assertTrue("视角：林月" in s.user)
-            assertTrue("停在钩子上：河上传来漕帮的号子，有船朝渡口来。" in s.user)
-        }
-        // 修订：带作者的修订提示词，不带创作提示词；温度和创作一样。
-        val revise = list.last()
-        assertTrue("这一章现在的稿子：" in revise.user)
-        assertTrue("按审读意见修订这一章" in revise.system)
-        assertFalse("正文创作提示词" in revise.system)
-        assertEquals(1.1, revise.body.getDouble("temperature"), 0.001)
-        // 审读的判断标准照旧，本章任务只给一次（系统提示里）。
-        val review = sent.first { "【当前阶段：审读】" in it.user }
-        assertTrue("核时地、在场与知情" in review.user)
-        assertEquals(1, Regex("【本次章节任务】").findAll(review.system + review.user).count())
     }
 
     @Test

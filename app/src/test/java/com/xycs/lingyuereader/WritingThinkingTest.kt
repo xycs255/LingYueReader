@@ -34,7 +34,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * 官方 DeepSeek V4 上的“写正文时先思考”：写正文的请求默认关思考、编辑器里写压到 8192；开着时不写参数、用整章的上限。
- * 审稿、拟细纲这些照服务商默认。AI 一个字没写（上限全用在思考上）时如实报错，不当成“写了 0 字”给人采纳。
+ * 灵感这些照服务商默认。AI 一个字没写（上限全用在思考上）时如实报错，不当成“写了 0 字”给人采纳。
  */
 class WritingThinkingTest {
     @get:Rule
@@ -126,10 +126,6 @@ class WritingThinkingTest {
         writing.writeInline(workId, chapterId, text, text.length, InlineMode.SCENE, variants = variants)
     }) { writing.inline.value?.let { !it.anyLoading } == true }
 
-    private fun draft(): List<Asked> = requestsOf("写本章", { writing.writeDraft(workId, chapterId) }) {
-        writing.drafts.value[workId to chapterId]?.loading == false
-    }
-
     private fun task(task: WriteAiTask): Asked = requestsOf(task.title, { writing.run(workId, chapterId, text, task) }) {
         writing.state.value?.loading == false
     }.single()
@@ -148,18 +144,11 @@ class WritingThinkingTest {
         assertEquals(3, three.size)
         assertTrue(three.all { it.thinking == "disabled" && it.maxTokens == 8_192 })
         writing.discardInline()
-        // 写整章草稿：关思考，用整章的上限。
-        val chapter = draft().single()
-        assertEquals("disabled", chapter.thinking)
-        assertEquals(32_768, chapter.maxTokens)
         // 润色这类改稿：关思考；灵感照服务商默认。
         listOf(WriteAction.POLISH, WriteAction.EXPAND, WriteAction.CUSTOM).forEach { action ->
             assertEquals(action.label, "disabled", task(WriteAiTask.Edit(action, "杜娘抬头看他。", 10, 17, instruction = "多写神态")).thinking)
         }
         assertNull(task(WriteAiTask.Idea(IdeaKind.NEXT)).thinking)
-        // 拟细纲：不是写正文，什么都不写。
-        var planned = false
-        assertNull(requestsOf("拟细纲", { runBlocking { runCatching { writing.planCard(workId, chapterId) }; planned = true } }) { planned }.single().thinking)
         // 摘要只是概括一段：关思考（见 summariesAndSyncNeverThink）。
         var summarized = false
         assertEquals("disabled", requestsOf("章节摘要", { runBlocking { writing.summarize(workId, chapterId) }; summarized = true }) { summarized }.single().thinking)
@@ -192,9 +181,6 @@ class WritingThinkingTest {
         writing.discardInline()
         assertTrue(inline(variants = true).all { !it.body.has("thinking") && it.maxTokens == 32_768 })
         writing.discardInline()
-        val chapter = draft().single()
-        assertFalse(chapter.body.has("thinking"))
-        assertEquals(32_768, chapter.maxTokens)
     }
 
     @Test
@@ -243,27 +229,4 @@ class WritingThinkingTest {
         assertNotNull(writing.acceptInline(text))
     }
 
-    @Test
-    fun aDraftThatOnlyThoughtSaysSo() {
-        emptyWhen = { "length" }
-        store.updateAssist(workId) { it.copy(thinking = true) }
-        draft()
-        val d = writing.drafts.value[workId to chapterId]!!
-        assertEquals("模型把这次的输出上限都用在思考上，没写出正文。可以在作品 AI 设置里关掉“写正文时先思考”再试", d.error)
-        assertEquals("", d.text)
-        assertEquals(8_192L, d.usage!!.output)
-
-        writing.updateAssist(workId) { it.copy(thinking = false) }
-        emptyWhen = { "stop" }
-        draft()
-        assertEquals("AI 没有写出正文，再试一次", writing.drafts.value[workId to chapterId]!!.error)
-    }
-
-    @Test
-    fun aBeatThatOnlyThoughtSaysSo() {
-        store.saveCard(workId, chapterId, ChapterCard(facts = "沈默到渡口", beats = "1. 沈默赶到渡口\n2. 杜娘开门"))
-        emptyWhen = { "length" }
-        draft()
-        assertEquals("模型把这次的输出上限都用在思考上，没写出正文", writing.drafts.value[workId to chapterId]!!.error)
-    }
 }

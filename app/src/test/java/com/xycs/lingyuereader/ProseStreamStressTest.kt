@@ -215,14 +215,12 @@ class ProseStreamStressTest {
 
     @Test
     fun everyProsePathSurvivesLongStreamsAndBigToolResults() {
-        val draftUpdates = AtomicInteger()
         val inlineUpdates = AtomicInteger()
-        writing.drafts.onEach { draftUpdates.incrementAndGet() }.launchIn(CoroutineScope(Dispatchers.Unconfined))
         writing.inline.onEach { inlineUpdates.incrementAndGet() }.launchIn(CoroutineScope(Dispatchers.Unconfined))
         // 编辑器里：光标前已经写了两拍、两万字的长章节。
         val body = (beats[0] + "\n" + beats[1] + "\n").repeat(8).trim()
         store.saveText(workId, chapterId, body, count = false)
-        for (mode in InlineMode.entries) {
+        val runs = InlineMode.entries.map { mode ->
             measure("编辑器 $mode", { inlineUpdates.get() }) {
                 writing.writeInline(workId, chapterId, body, body.length, mode, instruction = if (mode == InlineMode.CUSTOM) "多写对白" else "",
                     beat = if (mode == InlineMode.BEAT) 3 else null)
@@ -240,33 +238,8 @@ class ProseStreamStressTest {
             writing.inline.value!!.variants.forEach { assertEquals(null, it.error) }
         }
         writing.discardInline()
-        store.saveText(workId, chapterId, "", count = false)
-        writing.loadDraft(workId, chapterId)
-        waitFor("读草稿") { writing.drafts.value[workId to chapterId] != null }
-        // 逐拍写四拍、每拍上千块：界面最多每 150 毫秒刷新一次，不再一块一刷（改前每条路径一千三四百次）。
-        val beatsRun = measure("逐拍写整章草稿", { draftUpdates.get() }) {
-            writing.writeDraft(workId, chapterId)
-            Thread.sleep(200)
-            waitFor("逐拍写完") { writing.drafts.value[workId to chapterId]?.loading == false }
-            val d = writing.drafts.value[workId to chapterId]!!
-            assertEquals(null, d.error)
-            assertTrue(d.text.length > 3_000)
-        }
-        val projectRun = measure("项目包流程", { draftUpdates.get() }) {
-            writing.writeDraft(workId, chapterId, workflow = true)
-            Thread.sleep(200)
-            waitFor("项目包流程写完") { writing.drafts.value[workId to chapterId]?.loading == false }
-            assertEquals(null, writing.drafts.value[workId to chapterId]!!.error)
-        }
-        // 没有节拍：整章一次写。
-        store.saveCard(workId, chapterId, store.plannedCard(workId, chapterId).card.copy(beats = ""))
-        val wholeRun = measure("整章草稿（无节拍）", { draftUpdates.get() }) {
-            writing.writeDraft(workId, chapterId)
-            Thread.sleep(200)
-            waitFor("整章写完") { writing.drafts.value[workId to chapterId]?.loading == false }
-            assertEquals(null, writing.drafts.value[workId to chapterId]!!.error)
-        }
         assertEquals("漏出来的异常：$uncaught", emptyList<Throwable>(), uncaught.toList())
-        listOf(beatsRun, projectRun, wholeRun).forEach { (_, _, updates) -> assertTrue("状态更新 $updates 次，流式没有节流", updates < 200) }
+        // 每块上千个字块：界面最多每 150 毫秒刷新一次，不一块一刷。
+        runs.forEach { (_, _, updates) -> assertTrue("状态更新 $updates 次，流式没有节流", updates < 200) }
     }
 }

@@ -183,7 +183,7 @@ class WritingPackGridSnapshotTest {
     private fun aiSettings(prefix: String) {
         compose.runOnUiThread { vm.open(Screen.WorkAi(workId)) }
         waitForText("这部书的口味")
-        waitForText("缺细纲、节拍时 AI 先补上")
+        waitForText("对文风的要求")
         capture("$prefix-ai")
         compose.onNodeWithText("高级设置").performScrollTo()
         capture("$prefix-ai-bottom")

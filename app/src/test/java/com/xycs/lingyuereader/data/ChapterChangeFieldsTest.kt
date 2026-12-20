@@ -16,7 +16,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /**
- * 细纲卡新加的两栏“本章改变了什么”“伏笔动作”：读写、旧数据、备份、对上账本伏笔、拟细纲产出、写正文的任务卡、事实审稿核对。
+ * 细纲卡新加的两栏“本章改变了什么”“伏笔动作”：读写、旧数据、备份、对上账本伏笔、写正文的任务卡。
  * 人名、文字都是造的（《渡灯》）。
  */
 class ChapterChangeFieldsTest {
@@ -111,29 +111,6 @@ class ChapterChangeFieldsTest {
     }
 
     @Test
-    fun planningAsksForAndReadsBackTheTwoFields() {
-        val prompt = WritePrompts.plan("第七章 旧仓", "", null, null, "", request = "推进「灯会旧案」这条线（已经 12 章没动）")
-        assertTrue(prompt.contains("本章改变了什么："))
-        assertTrue(prompt.contains("伏笔动作："))
-        assertTrue(prompt.contains("“埋”“推进”“回收”或“暂缓”"))
-        assertTrue(prompt.contains("作者这次的要求：推进「灯会旧案」这条线"))
-        val parsed = WritePrompts.parsePlan(
-            "本章事实与结果：林月在旧仓找到铜灯\n后文承接边界：无\n视角人物：林月\n倒计时：无\n章末钩子：仓顶有脚步声\n推进的线：明线：灯会旧案\n" +
-                "本章改变了什么：林月和沈默从互相提防变成暂时合作\n伏笔动作：\n埋：铜灯底座的记号\n推进：老周藏起的半本账册\n暂缓：顾长风的来历",
-        )
-        assertEquals("林月和沈默从互相提防变成暂时合作", parsed.change)
-        assertEquals(moves, parsed.moves)
-        assertEquals("明线：灯会旧案", parsed.threads)
-        // 写成一行、写“无”的也认。
-        assertEquals(2, WritePrompts.parsePlan("本章事实与结果：甲\n伏笔动作：埋：灯油；回收：玉佩").moves.size)
-        assertTrue(WritePrompts.parsePlan("本章事实与结果：甲\n本章改变了什么：无\n伏笔动作：无").let { it.change.isEmpty() && it.moves.isEmpty() })
-        // AI 拟的补进细纲卡：只补空着的。
-        val merged = ChapterCard(change = "作者写的变化").withAiOutline(ChapterCard(change = "作者写的变化"), parsed)
-        assertEquals("作者写的变化", merged.change)
-        assertEquals(moves, merged.moves)
-    }
-
-    @Test
     fun theTaskCardCarriesTheChangeAndTheMoves() {
         val text = WritePrompts.taskCard(ProseTask(7, "第七章 旧仓", card, ProseScope.CHAPTER))
         assertTrue(text.contains(WritePrompts.CHANGE_HEAD + "林月和沈默从互相提防变成暂时合作"))
@@ -158,21 +135,6 @@ class ChapterChangeFieldsTest {
     }
 
     @Test
-    fun theFactReviewChecksTheyLandedOnlyWhenWritten() {
-        val review = WritePrompts.factReview("林月推开仓门。", "第七章 旧仓", "", card)
-        assertTrue(review.contains("细纲卡要这一章落地的："))
-        assertTrue(review.contains("- 本章改变了什么：林月和沈默从互相提防变成暂时合作"))
-        assertTrue(review.contains("- 伏笔动作：推进：老周藏起的半本账册"))
-        assertTrue(review.contains(WritePrompts.LANDING_RULE))
-        // 证据规则照旧：只输出带原句的 JSON。
-        assertTrue(review.contains("\"quote\""))
-        val plain = WritePrompts.factReview("林月推开仓门。", "第七章 旧仓", "", ChapterCard(facts = "甲"))
-        assertFalse(plain.contains("细纲卡要这一章落地的"))
-        assertFalse(plain.contains(WritePrompts.LANDING_RULE))
-        assertEquals(plain, WritePrompts.factReview("林月推开仓门。", "第七章 旧仓", ""))
-    }
-
-    @Test
     fun theProjectTaskCarriesThemAndTheirFingerprintOnlyWhenWritten() {
         val s = WorkStore(tmp.newFolder())
         val w = s.create("渡灯")
@@ -185,11 +147,8 @@ class ChapterChangeFieldsTest {
         assertTrue(task.render().contains("本章要改变的（人物关系、处境、知道的事）：\n林月和沈默从互相提防变成暂时合作"))
         assertTrue(task.render().contains("伏笔动作：\n埋：铜灯底座的记号"))
         assertNotEquals(plain.fingerprint, task.fingerprint)
-        // 写回空的：指纹和没有这两项时一样（旧审读不因升级失效）。
+        // 写回空的：指纹和没有这两项时一样。
         s.saveCard(w.id, c, ChapterCard(facts = "林月在旧仓找到铜灯"))
         assertEquals(plain.fingerprint, s.writingTask(w.id, c)!!.fingerprint)
-        // 审读核对它们落没落地。
-        assertTrue(WritePrompts.projectReview(task, "林月推开仓门。", "").contains("核对它们有没有用场面落到正文里"))
-        assertFalse(WritePrompts.projectReview(plain, "林月推开仓门。", "").contains("核对它们有没有用场面落到正文里"))
     }
 }

@@ -159,14 +159,6 @@ class ForeshadowLifeTest {
     }
 
     @Test
-    fun thePlanPromptOffersStaleForeshadowsWithoutForcingThem() {
-        val p = WritePrompts.plan("第四十章 夜渡", "", null, null, "", stale = listOf("铜灯底座的记号（第 3 章埋；计划第 20 章收，已经过了）"))
-        assertTrue("可以推进或回收的旧伏笔" in p && "不强制" in p && "铜灯底座的记号" in p)
-        // 没有就不提。
-        assertFalse("可以推进或回收的旧伏笔" in WritePrompts.plan("第四十章 夜渡", "", null, null, ""))
-    }
-
-    @Test
     fun thePulseJudgesForeshadowsByTheLastRealAdvance() {
         val chapters = (1..40).map { n -> PulseChapter("c$n", n, "第${n}章", "明线", "", emptyList()) }
         // 第 5 章埋、从没推进：冷了。

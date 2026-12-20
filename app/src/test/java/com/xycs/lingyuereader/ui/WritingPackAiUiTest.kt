@@ -10,6 +10,7 @@ import com.sun.net.httpserver.HttpServer
 import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.MainActivity
 import com.xycs.lingyuereader.Screen
+import com.xycs.lingyuereader.ai.InlineMode
 import com.xycs.lingyuereader.ai.WritePrompts
 import com.xycs.lingyuereader.data.PackKind
 import com.xycs.lingyuereader.data.ChapterStatus
@@ -109,10 +110,10 @@ class WritingPackAiUiTest {
     @Test
     fun theAiReadsWhatItNeedsThenWrites() {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
-        compose.runOnUiThread { vm.writingAi.writeDraft(workId, chapterId) }
-        waitFor { vm.writingAi.drafts.value[workId to chapterId]?.let { !it.loading && it.text.isNotEmpty() } == true }
+        compose.runOnUiThread { vm.writingAi.writeInline(workId, chapterId, "", 0, InlineMode.SCENE) }
+        waitFor { vm.writingAi.inline.value?.let { !it.loading && it.text.isNotEmpty() } == true }
         // 查之前说的“我先看看第一章。”不算正文。
-        assertEquals("沈默推开茶馆的门，雪还在下。", vm.writingAi.drafts.value.getValue(workId to chapterId).text)
+        assertEquals("沈默推开茶馆的门，雪还在下。", vm.writingAi.inline.value!!.text)
 
         val first = bodies.first()
         val system = first.getJSONArray("messages").getJSONObject(0).getString("content")
@@ -143,13 +144,13 @@ class WritingPackAiUiTest {
     }
 
     @Test
-    fun disablingTheReviewWorkflowStillKeepsUnapprovedProseOutOfProjectTools() {
+    fun unapprovedProseStaysOutOfProjectTools() {
         val store = WorkStore(writingDir)
         val firstChapter = store.get(workId)!!.chapters.first().id
         store.setStatus(workId, firstChapter, ChapterStatus.DRAFT, reason = "继续修订前章")
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
-        compose.runOnUiThread { vm.writingAi.writeDraft(workId, chapterId, workflow = false) }
-        waitFor { vm.writingAi.drafts.value[workId to chapterId]?.let { !it.loading && it.text.isNotBlank() } == true }
+        compose.runOnUiThread { vm.writingAi.writeInline(workId, chapterId, "", 0, InlineMode.SCENE) }
+        waitFor { vm.writingAi.inline.value?.let { !it.loading && it.text.isNotBlank() } == true }
         val messages = bodies[1].getJSONArray("messages")
         val returned = messages.getJSONObject(messages.length() - 1).getString("content")
         assertEquals("tool", messages.getJSONObject(messages.length() - 1).getString("role"))
