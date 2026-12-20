@@ -74,7 +74,7 @@ fun ChapterSyncScreen(vm: AppViewModel, workId: String) {
     val all by vm.writingAi.sync.collectAsStateWithLifecycle()
     val session = all?.takeIf { it.workId == workId }
     val lookup by vm.writingAi.lookup.collectAsStateWithLifecycle()
-    val snackbar = rememberWritingMessages(vm)
+    val snackbar = rememberAppMessages(vm)
     var open by remember { mutableStateOf(setOf<String>()) }
     var writing by remember { mutableStateOf(false) }
     // 进程被杀过：上次整理好、还没写进去的（正文没改过）恢复回来。

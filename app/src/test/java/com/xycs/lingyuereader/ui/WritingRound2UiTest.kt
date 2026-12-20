@@ -168,7 +168,7 @@ class WritingRound2UiTest {
             val ai = vm.writingAi.state.value
             return "screen=${vm.stack.value.lastOrNull()}, jump=${vm.writing.jump.value}, " +
                 "aiTask=${ai?.task}, loading=${ai?.loading}, error=${ai?.error}, " +
-                "message=${vm.messages.value}, requests=${synchronized(asked) { asked.size }}"
+                "message=${vm.messages.last.value}, requests=${synchronized(asked) { asked.size }}"
         }
         fun awaitHandoff(stage: String, condition: () -> Boolean) {
             try { waitFor(condition = condition) }

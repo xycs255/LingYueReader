@@ -31,11 +31,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -63,7 +60,6 @@ import com.xycs.lingyuereader.data.Marks
 import com.xycs.lingyuereader.data.PageMode
 import com.xycs.lingyuereader.data.Utterance
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -203,8 +199,12 @@ internal fun PagedReader(
         val pageCount by rememberUpdatedState(count)
         val pager = remember(per, pages) { PagerState(lead + startPage / per) { pageCount } }
         val scope = rememberCoroutineScope()
-        // 减少动态效果也要覆盖手势翻页；只让点按/按键直接跳页还不够。
-        val visibleMode = if (Effects.noMotion) PageMode.NONE else mode
+        // 减少动态效果也要覆盖手势翻页；只让点按/按键直接跳页还不够。横屏双页不做仿真，按覆盖翻。
+        val visibleMode = when {
+            Effects.noMotion -> PageMode.NONE
+            twoUp && mode == PageMode.CURL -> PageMode.COVER
+            else -> mode
+        }
 
         LaunchedEffect(chapterIndex, content, paginator, widthPx, heightPx) {
             if ((!hasNext || next != null) && (!hasPrev || prev != null)) return@LaunchedEffect
@@ -220,9 +220,9 @@ internal fun PagedReader(
         // 墨水屏上、选了“无动画”时翻页直接换过去，免得一页页地闪。
         suspend fun turnTo(target: Int) {
             when {
-                Effects.noMotion || mode == PageMode.NONE -> pager.scrollToPage(target)
+                visibleMode == PageMode.NONE -> pager.scrollToPage(target)
                 // 仿真：纸要卷起、翻过、落下，比平移覆盖慢一些，曲线先慢后快再慢。
-                mode == PageMode.CURL -> pager.animateScrollToPage(target, animationSpec = tween(Motion.CURL_TURN, easing = Motion.Curl))
+                visibleMode == PageMode.CURL -> pager.animateScrollToPage(target, animationSpec = tween(Motion.CURL_TURN, easing = Motion.Curl))
                 else -> pager.animateScrollToPage(target, animationSpec = tween(Motion.TURN, easing = Motion.Standard))
             }
         }
@@ -258,12 +258,6 @@ internal fun PagedReader(
             }
         }
 
-        // 双页仿真：预先画好下一面，翻起的右页背面才能印出它的左页。
-        // Pager 的离屏页虽然已排版，未必会进入绘制阶段；等手势开始后再拍往往拿到 0×0 图层。
-        val curlSpreads = twoUp && visibleMode == PageMode.CURL
-        var backside by remember(pager) { mutableStateOf<Pair<Int, ImageBitmap>?>(null) }
-        var priorBackside by remember(pager) { mutableStateOf<Pair<Int, ImageBitmap>?>(null) }
-
         if (turn != null) {
             LaunchedEffect(pager, spreads) {
                 turn.chapterShare = 1f / spreads.size
@@ -288,44 +282,6 @@ internal fun PagedReader(
             }
         }
 
-        val prewarmTarget = (pager.settledPage + 1).takeIf { curlSpreads && it < count }
-        val prewarmLayer = rememberGraphicsLayer()
-        if (prewarmTarget != null) {
-            val (prewarmChapter, prewarmSpread) = spreadAt(prewarmTarget)
-            val drawn = remember(prewarmTarget, prewarmChapter, prewarmSpread, styles.palette, marks) { Channel<Unit>(Channel.CONFLATED) }
-            // 下一面始终在当前纸页下面，既供折角露出，也在真正开始翻页前录好背面。
-            Box(
-                Modifier.fillMaxSize().bookPage(inset).clearAndSetSemantics { }
-                    .drawWithContent {
-                        val spineHalfWidth = 28.dp.toPx()
-                        prewarmLayer.record {
-                            this@drawWithContent.drawContent()
-                            drawSpreadSpine(spineHalfWidth)
-                        }
-                        drawLayer(prewarmLayer)
-                        drawn.trySend(Unit)
-                    }
-                    .background(styles.palette.background),
-            ) {
-                SpreadContent(
-                    content, prewarmChapter, prewarmSpread, per, styles, marks, topInset, imageMaxHeight,
-                    onTap = {}, selector = null, speaking = null, selected = null, onFootnote = {},
-                )
-            }
-            LaunchedEffect(prewarmTarget, drawn, prewarmLayer) {
-                // 等图层真正画过再转图片；只等固定几帧会在尚未首绘时拍到 0×0。
-                drawn.receive()
-                repeat(4) {
-                    val image = runCatching { prewarmLayer.toImageBitmap() }.getOrNull()
-                    if (image != null) {
-                        backside = (prewarmTarget - 1) to image
-                        return@LaunchedEffect
-                    }
-                    withFrameNanos { }
-                }
-            }
-        }
-
         HorizontalPager(
             state = pager,
             beyondViewportPageCount = 1,
@@ -336,24 +292,6 @@ internal fun PagedReader(
         ) { p ->
             val (pageChapter, spread) = spreadAt(p)
             fun offset() = p - (pager.currentPage + pager.currentPageOffsetFraction)
-            // 当前页本来就会绘制，顺手录下它，供返回上一面时作为翻起纸张的背面。
-            // 这样连续返回多次也不依赖更早翻页时留下的位图。
-            val captureCurrent = curlSpreads && p == pager.settledPage && p > 0
-            val currentLayer = if (captureCurrent) rememberGraphicsLayer() else null
-            val currentDrawn = if (captureCurrent) remember(p, pageChapter, spread, styles.palette, marks) { Channel<Unit>(Channel.CONFLATED) } else null
-            if (currentLayer != null && currentDrawn != null) {
-                LaunchedEffect(p, currentDrawn, currentLayer) {
-                    currentDrawn.receive()
-                    repeat(4) {
-                        val image = runCatching { currentLayer.toImageBitmap() }.getOrNull()
-                        if (image != null) {
-                            priorBackside = (p - 1) to image
-                            return@LaunchedEffect
-                        }
-                        withFrameNanos { }
-                    }
-                }
-            }
             Box(
                 Modifier
                     .fillMaxSize()
@@ -381,8 +319,6 @@ internal fun PagedReader(
                                 progress = { offset().let { if (it < 0f && it > -1f) -it else 0f } },
                                 touch = touch,
                                 paper = styles.palette.background,
-                                spine = if (twoUp) 0.5f else 0f,
-                                backside = { (backside?.takeIf { it.first == p } ?: priorBackside?.takeIf { it.first == p })?.second },
                             )
                         } else {
                             Modifier
@@ -410,13 +346,6 @@ internal fun PagedReader(
                             }
                         }
                     }
-                    .then(if (currentLayer != null && currentDrawn != null) {
-                        Modifier.drawWithContent {
-                            currentLayer.record { this@drawWithContent.drawContent() }
-                            drawLayer(currentLayer)
-                            currentDrawn.trySend(Unit)
-                        }
-                    } else Modifier)
                     .background(styles.palette.background)
                     .pointerInput(Unit) { detectTapGestures(onTap = { onTap(it.x / size.width) }) },
             ) {
@@ -433,7 +362,8 @@ internal fun PagedReader(
     }
 }
 
-private fun DrawScope.drawSpreadSpine(halfWidth: Float = 28.dp.toPx()) {
+private fun DrawScope.drawSpreadSpine() {
+    val halfWidth = 28.dp.toPx()
     drawRect(
         Brush.horizontalGradient(
             listOf(Color.Transparent, Color.Black.copy(alpha = 0.07f), Color.Transparent),

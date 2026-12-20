@@ -222,7 +222,6 @@ internal fun paperAppColors(dark: Boolean): Colors {
  */
 internal object Fonts {
     val Song: FontFamily = FontFamily.Serif
-    val Hei: FontFamily = FontFamily.SansSerif
     val Kai: FontFamily = FontFamily(Font(R.font.lxgw_wenkai))
 }
 

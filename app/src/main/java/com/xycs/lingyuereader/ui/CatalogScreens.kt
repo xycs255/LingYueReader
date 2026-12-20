@@ -84,8 +84,6 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
-import top.yukonga.miuix.kmp.basic.SnackbarHost
-import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
@@ -317,8 +315,7 @@ fun CatalogBrowseScreen(vm: AppViewModel, screen: Screen.CatalogBrowse) {
     val catalog = catalogs.firstOrNull { it.id == screen.catalogId }
     val shelf by vm.shelf.collectAsStateWithLifecycle()
     val downloading by vm.downloading.collectAsStateWithLifecycle()
-    val message by vm.messages.collectAsStateWithLifecycle()
-    val snackbar = remember { SnackbarHostState() }
+    val snackbar = rememberAppMessages(vm)
     val url = screen.url.ifEmpty { catalog?.url?.trim().orEmpty() }
     var page by remember(url) { mutableStateOf(catalog?.let { vm.cachedRemotePage(it.id, url) }) }
     var error by remember(url) { mutableStateOf<String?>(null) }
@@ -352,12 +349,6 @@ fun CatalogBrowseScreen(vm: AppViewModel, screen: Screen.CatalogBrowse) {
         // 已经显示着内容时刷新失败：留着原来的内容，提示一下。
         if (failed != null) {
             if (page != null) snackbar.showSnackbar("刷新失败：$failed") else error = failed
-        }
-    }
-    LaunchedEffect(message) {
-        message?.let {
-            vm.consumeMessage()
-            snackbar.showSnackbar(it)
         }
     }
 

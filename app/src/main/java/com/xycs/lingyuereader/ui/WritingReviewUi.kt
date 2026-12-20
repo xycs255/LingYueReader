@@ -66,7 +66,7 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
  */
 @Composable
 private fun WritingPage(vm: AppViewModel, title: String, content: LazyListScope.() -> Unit, overlay: @Composable () -> Unit = {}) {
-    val snackbar = rememberWritingMessages(vm)
+    val snackbar = rememberAppMessages(vm)
     SubPageScaffold(title, onBack = { vm.back() }, snackbar = snackbar) { padding ->
         LazyColumn(
             Modifier.fillMaxSize().overScrollVertical(),

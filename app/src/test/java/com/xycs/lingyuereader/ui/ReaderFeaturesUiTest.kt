@@ -17,8 +17,6 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
@@ -35,8 +33,9 @@ import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import org.robolectric.shadows.ShadowLooper
 import java.io.File
+import com.xycs.lingyuereader.testing.Timeouts
+import com.xycs.lingyuereader.testing.ComposeUi
 
 private val context: Context get() = ApplicationProvider.getApplicationContext()
 
@@ -67,39 +66,37 @@ class PagedModeUiTest {
     @get:Rule
     val rules: RuleChain = RuleChain.outerRule(seed).around(compose)
 
-    private fun waitForText(text: String) {
-        compose.waitUntil(10_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
-    }
+    private val ui = ComposeUi(compose, Timeouts.SHORT)
 
     private fun openBook() {
-        waitForText("测试书")
-        compose.onAllNodesWithText("测试书")[0].performClick()
-        waitForText("1/")
+        ui.waitForText("测试书")
+        ui.click("测试书", index = 0)
+        ui.waitForText("1/")
     }
 
     @Test
     fun tapRightAndVolumeKeysTurnPages() {
         openBook()
         // 状态栏显示“第 1/N 页”
-        waitForText("第 1/")
+        ui.waitForText("第 1/")
         compose.onRoot().performTouchInput { click(centerRight.copy(x = width * 0.9f)) }
-        waitForText("第 2/")
+        ui.waitForText("第 2/")
         compose.activity.onKeyDown(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_DOWN))
-        waitForText("第 3/")
+        ui.waitForText("第 3/")
         compose.activity.onKeyDown(KeyEvent.KEYCODE_VOLUME_UP, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_UP))
-        waitForText("第 2/")
+        ui.waitForText("第 2/")
     }
 
     @Test
     fun catalogJumpLandsOnChapterInPageMode() {
         openBook()
         compose.onRoot().performTouchInput { click(center) }
-        compose.onNodeWithText("目录").performClick()
-        waitForText("目录 2")
-        compose.onAllNodesWithText("第二章 路上")[0].performClick()
-        waitForText("正文二。")
+        ui.click("目录")
+        ui.waitForText("目录 2")
+        ui.click("第二章 路上", index = 0)
+        ui.waitForText("正文二。")
         // 页脚左边是章名，右边“第 1/1 页”。
-        waitForText("第 1/1 页")
+        ui.waitForText("第 1/1 页")
     }
 }
 
@@ -115,14 +112,12 @@ class MarksUiTest {
     @get:Rule
     val rules: RuleChain = RuleChain.outerRule(seed).around(compose)
 
-    private fun waitForText(text: String) {
-        compose.waitUntil(10_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
-    }
+    private val ui = ComposeUi(compose, Timeouts.SHORT)
 
     private fun openBook() {
-        waitForText("测试书")
-        compose.onAllNodesWithText("测试书")[0].performClick()
-        waitForText("第1段")
+        ui.waitForText("测试书")
+        ui.click("测试书", index = 0)
+        ui.waitForText("第1段")
     }
 
     @Test
@@ -130,20 +125,20 @@ class MarksUiTest {
         openBook()
         // 长按先选词查词，再从查词面板进划线。
         compose.onAllNodesWithText("第1段", substring = true)[0].performTouchInput { longClick() }
-        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("划线·批注").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithContentDescription("划线·批注").performClick()
-        waitForText("拖动选中要划线的文字")
-        compose.onNodeWithText("划线").performClick()
+        ui.waitFor { compose.onAllNodesWithContentDescription("划线·批注").fetchSemanticsNodes().isNotEmpty() }
+        ui.clickDescription("划线·批注")
+        ui.waitForText("拖动选中要划线的文字")
+        ui.click("划线")
         compose.waitForIdle()
         compose.onRoot().performTouchInput { click(center) }
-        compose.onNodeWithText("目录").performClick()
-        waitForText("批注 1")
-        compose.onNodeWithText("批注 1").performClick()
-        waitForText("导出全部批注")
+        ui.click("目录")
+        ui.waitForText("批注 1")
+        ui.click("批注 1")
+        ui.waitForText("导出全部批注")
         // 存到了书的目录里
         // 划线在后台存盘：等文件写好再读（盘慢时界面已经显示了，文件可能还没落盘）。
         val file = File(context.filesDir, "books/b1/marks.json")
-        compose.waitUntil(15_000) { file.isFile && runCatching { JSONObject(file.readText()) }.isSuccess }
+        ui.waitFor(Timeouts.UI) { file.isFile && runCatching { JSONObject(file.readText()) }.isSuccess }
         assertEquals(1, JSONObject(file.readText()).getJSONArray("notes").length())
     }
 
@@ -151,18 +146,18 @@ class MarksUiTest {
     fun bookmarkButtonAddsBookmark() {
         openBook()
         compose.onRoot().performTouchInput { click(center) }
-        compose.onNodeWithContentDescription("加书签").performClick()
-        waitForText("已加书签")
+        ui.clickDescription("加书签")
+        ui.waitForText("已加书签")
         compose.onNodeWithContentDescription("删除书签").assertExists()
-        compose.onNodeWithText("目录").performClick()
-        waitForText("书签 1")
+        ui.click("目录")
+        ui.waitForText("书签 1")
     }
 
     @Test
     fun progressBarShowsWholeBookPercent() {
         openBook()
         compose.onRoot().performTouchInput { click(center) }
-        waitForText("全书 ")
+        ui.waitForText("全书 ")
     }
 }
 
@@ -172,11 +167,10 @@ class OpenWithUiTest {
     @get:Rule
     val compose = createEmptyComposeRule()
 
-    private fun waitForImportedReader() = compose.waitUntil(15_000) {
-        // ACTION_VIEW 的导入在后台完成；忙碌的 runner 上还需让主线程处理打开阅读页的消息。
-        ShadowLooper.idleMainLooper()
-        compose.onAllNodesWithText("外部正文", substring = true).fetchSemanticsNodes().isNotEmpty()
-    }
+    private val ui = ComposeUi(compose)
+
+    // ACTION_VIEW 的导入在后台完成；忙碌的 runner 上还需让主线程处理打开阅读页的消息（ui.waitFor 每次都处理）。
+    private fun waitForImportedReader() = ui.waitForText("外部正文")
 
     @Test
     fun viewIntentImportsAndOpensOnceOnly() {
@@ -224,56 +218,54 @@ class ShelfUiTest {
     @get:Rule
     val rules: RuleChain = RuleChain.outerRule(seed).around(compose)
 
-    private fun waitForText(text: String) {
-        compose.waitUntil(10_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
-    }
+    private val ui = ComposeUi(compose, Timeouts.SHORT)
 
     @Test
     fun searchFiltersByTitleOrAuthor() {
-        waitForText("测试书")
-        waitForText("接着读")
-        compose.onNodeWithContentDescription("搜索书架").performClick()
+        ui.waitForText("测试书")
+        ui.waitForText("接着读")
+        ui.clickDescription("搜索书架")
         compose.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("某人")
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("测试书").fetchSemanticsNodes().isEmpty() }
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("接着读").fetchSemanticsNodes().isEmpty() }
-        waitForText("乙书")
+        ui.waitFor(Timeouts.BRIEF) { compose.onAllNodesWithText("测试书").fetchSemanticsNodes().isEmpty() }
+        ui.waitFor(Timeouts.BRIEF) { compose.onAllNodesWithText("接着读").fetchSemanticsNodes().isEmpty() }
+        ui.waitForText("乙书")
     }
 
     @Test
     fun continueReadingShowsChapterAndOpensBook() {
-        waitForText("接着读")
-        waitForText("读到第 1/2 章")
-        waitForText("第一章 开端")
-        compose.onNodeWithText("继续阅读").performClick()
-        waitForText("第1段")
+        ui.waitForText("接着读")
+        ui.waitForText("读到第 1/2 章")
+        ui.waitForText("第一章 开端")
+        ui.click("继续阅读")
+        ui.waitForText("第1段")
     }
 
     @Test
     fun searchingTheTextOfEveryBookOpensTheHit() {
-        waitForText("测试书")
-        compose.onNodeWithContentDescription("搜索书架").performClick()
+        ui.waitForText("测试书")
+        ui.clickDescription("搜索书架")
         compose.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("乙书正文")
-        waitForText("书名和作者里没有")
-        compose.onNodeWithText("在所有书的正文里搜索", substring = true).performClick()
-        waitForText("在 1 本书里找到 1 处")
-        waitForText("《乙书》")
-        compose.onAllNodesWithText("乙书正文。…")[0].performClick()
+        ui.waitForText("书名和作者里没有")
+        ui.click("在所有书的正文里搜索", substring = true)
+        ui.waitForText("在 1 本书里找到 1 处")
+        ui.waitForText("《乙书》")
+        ui.click("乙书正文。…", index = 0)
         // 打开那本书的那一处；返回回到搜索结果。
-        waitForText("第一章 起")
+        ui.waitForText("第一章 起")
         compose.activity.onBackPressedDispatcher.onBackPressed()
-        waitForText("在 1 本书里找到 1 处")
+        ui.waitForText("在 1 本书里找到 1 处")
     }
 
     @Test
     fun bottomTabsTapDragAndBackToShelf() {
-        waitForText("测试书")
+        ui.waitForText("测试书")
         // 点标签换页。
-        compose.onNodeWithText("我的").performClick()
-        waitForText("备份书架")
+        ui.click("我的")
+        ui.waitForText("备份书架")
         // 返回键先回书架，而不是退出。
         compose.activity.onBackPressedDispatcher.onBackPressed()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("备份书架").fetchSemanticsNodes().isEmpty() }
-        waitForText("测试书")
+        ui.waitFor(Timeouts.BRIEF) { compose.onAllNodesWithText("备份书架").fetchSemanticsNodes().isEmpty() }
+        ui.waitForText("测试书")
         // 按住导航栏从“书架”拖到“统计”，松手就换到统计页。
         // 书架页的大标题也叫“书架”，取最下面那个（底栏的标签）。
         val from = compose.onAllNodesWithText("书架").fetchSemanticsNodes().maxBy { it.boundsInRoot.center.y }.boundsInRoot.center
@@ -283,35 +275,35 @@ class ShelfUiTest {
             for (i in 1..10) moveTo(from + (to - from) * (i / 10f))
             up()
         }
-        waitForText("本周")
+        ui.waitForText("本周")
     }
 
     @Test
     fun gridMenuOpensBookDetails() {
-        waitForText("测试书")
+        ui.waitForText("测试书")
         // 接着读卡片占据首行时，先把网格书项滚进视口再点操作。
         compose.onAllNodes(hasScrollToIndexAction())[0].performScrollToNode(hasContentDescription("操作"))
-        compose.onAllNodesWithContentDescription("操作")[0].performScrollTo().performClick()
-        waitForText("详情")
-        compose.onNodeWithText("详情").performClick()
-        waitForText("书籍详情")
-        waitForText("累计阅读")
+        ui.clickDescription("操作", scroll = true, index = 0)
+        ui.waitForText("详情")
+        ui.click("详情")
+        ui.waitForText("书籍详情")
+        ui.waitForText("累计阅读")
     }
 
     @Test
     fun listViewAndDetailPage() {
-        waitForText("测试书")
-        compose.onNodeWithContentDescription("排序与显示").performClick()
-        waitForText("列表显示")
-        compose.onNodeWithText("列表显示").performClick()
+        ui.waitForText("测试书")
+        ui.clickDescription("排序与显示")
+        ui.waitForText("列表显示")
+        ui.click("列表显示")
         // 接着读卡片占据首行，先滚到有作者的那本书。
         compose.onAllNodes(hasScrollToIndexAction())[0].performScrollToNode(hasText("某人 · TXT"))
-        waitForText("某人 · TXT")
-        compose.onAllNodesWithContentDescription("操作")[0].performScrollTo().performClick()
-        waitForText("详情")
-        compose.onNodeWithText("详情").performClick()
-        waitForText("书籍详情")
-        waitForText("累计阅读")
+        ui.waitForText("某人 · TXT")
+        ui.clickDescription("操作", scroll = true, index = 0)
+        ui.waitForText("详情")
+        ui.click("详情")
+        ui.waitForText("书籍详情")
+        ui.waitForText("累计阅读")
     }
 }
 
@@ -352,20 +344,18 @@ class ListenUiTest {
     @get:Rule
     val rules: RuleChain = RuleChain.outerRule(seed).around(compose)
 
-    private fun waitForText(text: String) {
-        compose.waitUntil(10_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
-    }
+    private val ui = ComposeUi(compose, Timeouts.SHORT)
 
     @Test
     fun listenFromMenuShowsControlBarAndStops() {
-        waitForText("测试书")
-        compose.onAllNodesWithText("测试书")[0].performClick()
-        waitForText("第1段")
+        ui.waitForText("测试书")
+        ui.click("测试书", index = 0)
+        ui.waitForText("第1段")
         // 不是全屏时系统状态栏里有时间和电量，页脚不再重复。
         compose.onRoot().performTouchInput { click(center) }
-        compose.onNodeWithText("听书").performClick()
-        waitForText("正在听书")
-        compose.onNodeWithContentDescription("停止听书").performClick()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("正在听书").fetchSemanticsNodes().isEmpty() }
+        ui.click("听书")
+        ui.waitForText("正在听书")
+        ui.clickDescription("停止听书")
+        ui.waitFor(Timeouts.BRIEF) { compose.onAllNodesWithText("正在听书").fetchSemanticsNodes().isEmpty() }
     }
 }

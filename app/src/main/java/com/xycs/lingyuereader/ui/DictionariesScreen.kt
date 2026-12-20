@@ -41,8 +41,6 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
-import top.yukonga.miuix.kmp.basic.SnackbarHost
-import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
@@ -54,20 +52,13 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 fun DictionariesScreen(vm: AppViewModel) {
     val settings by vm.dictSettings.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
-    val message by vm.messages.collectAsStateWithLifecycle()
-    val snackbar = remember { SnackbarHostState() }
+    val snackbar = rememberAppMessages(vm)
     var removing by remember { mutableStateOf<DictInfo?>(null) }
     var editing by remember { mutableStateOf(false) }
     // 一次多选：.mdx 和同名的 .mdd、.css 一起选。
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.importDictionaries(it) }
 
     LaunchedEffect(Unit) { vm.reloadDicts() }
-    LaunchedEffect(message) {
-        message?.let {
-            vm.consumeMessage()
-            snackbar.showSnackbar(it)
-        }
-    }
     if (settings.dicts.isEmpty()) editing = false
 
     SubPageScaffold(

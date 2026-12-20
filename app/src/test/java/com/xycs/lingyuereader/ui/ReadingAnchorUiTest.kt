@@ -5,12 +5,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.onRoot
 import androidx.test.core.app.ApplicationProvider
@@ -33,6 +28,8 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import com.xycs.lingyuereader.testing.Timeouts
+import com.xycs.lingyuereader.testing.ComposeUi
 
 /** 真实阅读页的重排、重启和书签定位回归；正文中每段都有唯一文字。 */
 @RunWith(AndroidJUnit4::class)
@@ -92,37 +89,39 @@ class ReadingAnchorUiTest {
 
     @get:Rule val rules: RuleChain = RuleChain.outerRule(seed).around(compose)
 
-    private fun waitForText(text: String) {
-        compose.waitUntil(15_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
-    }
+    private val ui = ComposeUi(compose)
+
+    /** 点一下正文中间：叫出菜单栏。 */
+    private fun tapCenter() = compose.onRoot().performTouchInput { click(center) }
 
     private fun openBook() {
-        waitForText("长篇测试书")
-        compose.onAllNodesWithText("长篇测试书")[0].performClick()
-        waitForText(marker)
+        ui.waitForText("长篇测试书")
+        ui.click("长篇测试书", index = 0)
+        ui.waitForText(marker)
     }
 
     private fun chooseRelaxedLayout() {
         compose.onRoot().performTouchInput { click(center) }
-        compose.onNodeWithText("更多").performClick()
-        waitForText("更多设置")
-        compose.onNodeWithText("排版").performScrollTo().performClick()
-        compose.onNodeWithText("宽松").performClick()
+        ui.click("更多")
+        ui.waitForText("更多设置")
+        ui.click("排版", scroll = true)
+        ui.click("宽松")
         // 从“更多”进来时栈底是“外观”：第一次返回回到更多设置，第二次回外观首页，第三次关面板。
         compose.activity.onBackPressedDispatcher.onBackPressed()
         compose.waitForIdle()
         compose.activity.onBackPressedDispatcher.onBackPressed()
         compose.waitForIdle()
         compose.activity.onBackPressedDispatcher.onBackPressed()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("更多设置").fetchSemanticsNodes().isEmpty() }
+        ui.waitFor(Timeouts.SHORT) { compose.onAllNodesWithText("更多设置").fetchSemanticsNodes().isEmpty() }
     }
 
+    /**
+     * 菜单栏不在就点正文叫出来，再点“目录”。刚跳过章时，旧页面的菜单栏还在收起：先看它在不在、再点，
+     * 看的时候还在、点的时候已经没了（CI 上偶发“找不到目录”）。交给 ui.click：找不到就再叫一次，停稳了再点。
+     */
     private fun openCatalog() {
-        if (compose.onAllNodesWithText("目录").fetchSemanticsNodes().isEmpty()) {
-            compose.onRoot().performTouchInput { click(center) }
-        }
-        compose.onNodeWithText("目录").performClick()
-        waitForText("目录 2")
+        ui.click("目录", onMissing = ::tapCenter)
+        ui.waitForText("目录 2")
     }
 
     private fun savedProgress(): JSONObject = JSONArray(File(context.filesDir, "books/index.json").readText())
@@ -133,16 +132,13 @@ class ReadingAnchorUiTest {
         openBook()
         assertEquals(targetBlock + 1, savedProgress().getInt("item"))
         chooseRelaxedLayout() // 同时改变字号和行距，触发重新分页。
-        waitForText(marker)
-        compose.waitUntil(10_000) { savedProgress().getInt("item") == targetBlock + 1 }
+        ui.waitForText(marker)
+        ui.waitFor(Timeouts.SHORT) { savedProgress().getInt("item") == targetBlock + 1 }
         // 打开面板时菜单已收起，再点一下叫出来。
-        if (compose.onAllNodesWithContentDescription("返回书架").fetchSemanticsNodes().isEmpty()) {
-            compose.onRoot().performTouchInput { click(center) }
-        }
-        compose.onNodeWithContentDescription("返回书架").performClick()
-        waitForText("长篇测试书")
-        compose.onAllNodesWithText("长篇测试书")[0].performClick()
-        waitForText(marker)
+        ui.clickDescription("返回书架", onMissing = ::tapCenter)
+        ui.waitForText("长篇测试书")
+        ui.click("长篇测试书", index = 0)
+        ui.waitForText(marker)
         assertEquals(targetBlock + 1, savedProgress().getInt("item"))
         assertTrue(savedProgress().getString("anchorText").isNotEmpty())
     }
@@ -153,17 +149,17 @@ class ReadingAnchorUiTest {
         chooseRelaxedLayout()
         // 从目录回到章首，再用带字符锚点的书签跳回中段。
         openCatalog()
-        compose.onNode(hasText(firstChapterTitle) and hasClickAction()).performClick()
-        waitForText(firstMarker)
+        ui.click(hasText(firstChapterTitle) and hasClickAction())
+        ui.waitForText(firstMarker)
         // 连续跳转默认保留最早的位置；主动结束第一次回跳，再验证书签自己的回跳闭环。
-        waitForText("回到刚才")
-        compose.onNodeWithContentDescription("不用回去").performClick()
+        ui.waitForText("回到刚才")
+        ui.clickDescription("不用回去")
         openCatalog()
-        compose.onNodeWithText("书签 1").performClick()
-        compose.onNode(hasText(marker, substring = true) and hasClickAction()).performClick()
-        waitForText(marker)
-        waitForText("回到刚才")
-        compose.onAllNodesWithText("回到刚才", substring = true)[0].performClick()
-        waitForText(firstMarker)
+        ui.click("书签 1")
+        ui.click(hasText(marker, substring = true) and hasClickAction())
+        ui.waitForText(marker)
+        ui.waitForText("回到刚才")
+        ui.click("回到刚才", substring = true, index = 0)
+        ui.waitForText(firstMarker)
     }
 }

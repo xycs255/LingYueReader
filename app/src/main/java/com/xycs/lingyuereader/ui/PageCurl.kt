@@ -1,44 +1,28 @@
 package com.xycs.lingyuereader.ui
 
-import android.graphics.BitmapShader
-import android.graphics.RenderEffect
-import android.graphics.RuntimeShader
-import android.graphics.Shader
-import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.PathOperation
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.createBitmap
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.min
 import kotlin.math.sin
 
 /**
@@ -63,22 +47,18 @@ internal class CurlTouch {
  * - 没有手指（点按、按键）：从右下角翻。
  *
  * 角横向走 [progress] × 两倍页宽：翻完时正好落在左边一页宽之外，这页整个离开屏幕。
- * 双页时这页纸从 [left]（书脊）到 [width]，翻完时绕书脊翻到左边，正好盖住左页。
  * 翻到头和尾，角都回到原来的高度，免得翻完那一下跳一跳。
  */
-internal fun curlCorner(width: Float, height: Float, progress: Float, pressY: Float, fingerY: Float, left: Float = 0f): Pair<Offset, Offset> {
+internal fun curlCorner(width: Float, height: Float, progress: Float, pressY: Float, fingerY: Float): Pair<Offset, Offset> {
     val t = progress.coerceIn(0f, 1f)
     val y0 = if (pressY < 0f) height * 0.9f else pressY
     val fy = if (fingerY < 0f) y0 else fingerY
-    val x = width - 2 * (width - left) * t
+    val x = width - 2 * width * t
     if (y0 > height / 3 && y0 < height * 2 / 3) return Offset(width, y0) to Offset(x, y0)
     val cornerY = if (y0 >= height / 2) height else 0f
     val bump = sin(PI.toFloat() * t).let { 1 - (1 - it) * (1 - it) }
     val y = cornerY + ((y0 - cornerY) * 0.7f + (fy - y0)) * bump
-    // 横屏双页是半张纸绕书脊翻；沿用单页可抬起 65% 屏高的手势会让折痕
-    // 斜跨整张书，背面文字也跟着大幅旋转。按已拉开的横向距离限制斜率，
-    // 刚起手时同样不会突然翘出一个大三角；单页仍保留原来的跟手幅度。
-    val lift = if (left > 0f) min(height * 0.22f, (width - x) * 0.25f) else height * 0.65f
+    val lift = height * 0.65f
     val clamped = if (cornerY > 0f) y.coerceIn(height - lift, height) else y.coerceIn(0f, lift)
     return Offset(width, cornerY) to Offset(x, clamped)
 }
@@ -114,15 +94,15 @@ internal class CurlGeometry(
         }
 
     companion object {
-        fun of(width: Float, height: Float, progress: Float, pressY: Float, fingerY: Float = -1f, left: Float = 0f): CurlGeometry? {
-            if (width - left <= 0f || height <= 0f || progress <= 0.002f) return null
-            val (corner, dragged) = curlCorner(width, height, progress, pressY, fingerY, left)
+        fun of(width: Float, height: Float, progress: Float, pressY: Float, fingerY: Float = -1f): CurlGeometry? {
+            if (width <= 0f || height <= 0f || progress <= 0.002f) return null
+            val (corner, dragged) = curlCorner(width, height, progress, pressY, fingerY)
             val d = corner - dragged
             val len = d.getDistance()
             if (len < 0.5f) return null
             val normal = d / len
             val fold = (corner + dragged) / 2f
-            val page = listOf(Offset(left, 0f), Offset(width, 0f), Offset(width, height), Offset(left, height))
+            val page = listOf(Offset(0f, 0f), Offset(width, 0f), Offset(width, height), Offset(0f, height))
             return CurlGeometry(fold, normal, clip(page, fold, normal, keepLifted = false), clip(page, fold, normal, keepLifted = true))
         }
 
@@ -145,220 +125,10 @@ internal class CurlGeometry(
 private fun dot(a: Offset, b: Offset) = a.x * b.x + a.y * b.y
 
 /**
- * 卷着的纸（Android 13 起用）：纸不是沿一条线折过去，而是绕着一根圆柱卷起来，从上往下看——
- *
- * - 折痕（[fold]）左边平铺不动；
- * - 往右是圆柱：靠下的半圈是正面（往上翻起，越翻越侧、越暗），靠上的半圈是背面，翻过顶以后平铺回左边；
- * - 再往右是空的，露出底下的下一页，贴着圆柱有一道阴影。
- *
- * 被拉着的角在 [curlCorner] 给的位置，所以折痕要从那里往回推：角离原位 L，绕过半圈多走 πR，折痕在离原角 (L + πR) / 2 处。
- * 刚拉动时 L 很小，半径跟着缩小（R ≤ L / π），角不会一按下就跳开。
- *
- * [radius] 是最大半径。着色器里每一处（沿折痕方向）的半径还要看那里折痕外面还剩多少纸：
- * 剩的纸绕不满半圈就卷得紧一些（R = 剩下的纸 / π）。这样纸总能整个卷过去，圆柱顶上不会漏出一道透明的缝；
- * 靠近页边的地方纸少、卷得紧，中间纸多、卷得松，像真纸被拉起时的锥形，翻起那块的边自然是弯的。
- * 双页时纸钉在书脊（[curlCorner] 的 left）上：最后四分之一半径收到 0，纸正好平平地落在左页上，换成下一面时不跳。
+ * 画正在被翻走的一页：经典仿真（弧边、素纸背面、渐变阴影，见 [drawPageCurl]）。[progress] 为 0 时原样画，不额外开离屏缓冲。
+ * 横屏双页不用仿真（按覆盖翻，见 PagedReader）。
  */
-internal data class CurlCylinder(
-    val fold: Offset,
-    val normal: Offset,
-    val radius: Float,
-    /** 阴影深浅：最后四分之一淡掉，翻完那一下左边不留一道影子。 */
-    val shade: Float,
-) {
-    companion object {
-        fun of(width: Float, height: Float, progress: Float, pressY: Float, fingerY: Float, left: Float = 0f): CurlCylinder? {
-            val page = width - left
-            if (page <= 0f || height <= 0f || progress <= 0.002f) return null
-            val (corner, dragged) = curlCorner(width, height, progress, pressY, fingerY, left)
-            val d = corner - dragged
-            val len = d.getDistance()
-            if (len < 0.5f) return null
-            val normal = d / len
-            val landing = if (left > 0f) (1f - progress.coerceIn(0f, 1f)) * page / 2f else Float.MAX_VALUE
-            // 横屏双页的纸卷收窄，避免中间帧把半张书面盖成宽大的折片；
-            // 单页仍保持原来的厚实弧面。起手和落下时继续按距离平滑收拢。
-            val maxRadius = min(page, height) / if (left > 0f) 8f else 5f
-            val radius = minOf(maxRadius, len / PI.toFloat(), landing)
-            val fromCorner = (len + PI.toFloat() * radius) / 2f
-            val shade = ((1f - progress) * 4f).coerceIn(0f, 1f)
-            return CurlCylinder(corner - normal * fromCorner, normal, radius, shade)
-        }
-    }
-}
-
-internal const val CURL_SHADER = """
-uniform shader content;
-uniform float2 size;
-uniform float2 fold;
-uniform float2 normal;
-uniform float radius;
-uniform float shadow;
-uniform float shade;
-uniform half4 paper;
-// 翻的这页纸的左边：单页是 0；双页是书脊，左边那页一直平放着不动。
-uniform float left;
-// 双页时纸的背面就是下一面的左页（hasBack = 1）；没有时用纸色。
-uniform shader backside;
-uniform float hasBack;
-
-const float PI = 3.14159265;
-
-// 纸上这点还在页内多深（像素）；在页外是负的。用来给纸边抗锯齿。
-float inside(float2 q) {
-    return min(min(q.x - left, size.x - q.x), min(q.y, size.y - q.y));
-}
-
-// 从折痕上的 f 点顺着 normal 往外，纸还剩多长。
-float paperBeyond(float2 f) {
-    float tx = 1000000.0;
-    float ty = 1000000.0;
-    if (normal.x > 0.0001) tx = (size.x - f.x) / normal.x;
-    if (normal.x < -0.0001) tx = (left - f.x) / normal.x;
-    if (normal.y > 0.0001) ty = (size.y - f.y) / normal.y;
-    if (normal.y < -0.0001) ty = (0.0 - f.y) / normal.y;
-    return max(min(tx, ty), 0.0);
-}
-
-// 背面：素纸，翻过来朝着光，比正面略亮一点；双页时印着下一面的左页。
-half4 back(float2 q, float light) {
-    half3 rgb;
-    if (hasBack > 0.5) {
-        // 翻平以后正好绕书脊落到左边，所以按书脊对称去取下一面左页上的字。
-        half4 b = backside.eval(float2(2.0 * left - q.x, q.y));
-        rgb = mix(paper.rgb, b.rgb, b.a);
-    } else {
-        rgb = mix(paper.rgb, half3(1.0), 0.18);
-    }
-    return half4(min(rgb * half(light), half3(1.0)), 1.0);
-}
-
-half4 front(float2 q, float light) {
-    half4 c = content.eval(q);
-    return half4(c.rgb * half(light), c.a);
-}
-
-half4 over(half4 under, half4 top, float coverage) {
-    return mix(under, top, half(clamp(coverage + 0.5, 0.0, 1.0)));
-}
-
-half4 darken(half4 c, float a) {
-    return half4(c.rgb * half(1.0 - a), c.a);
-}
-
-half4 main(float2 p) {
-    float d = dot(p - fold, normal);
-    // 这一处折痕外面的纸绕不满半圈时卷紧一些，纸总能整个卷过去。
-    float r = clamp(paperBeyond(p - normal * d) / PI, 0.5, max(radius, 0.5));
-    if (d <= 0.0) {
-        // 平铺的正面（双页时还有书脊左边那页）。翻过来的背面压在上面，纸边在底下投一道窄而软的影子。
-        half4 base = content.eval(p);
-        float2 q = p + normal * (PI * r - 2.0 * d);
-        float2 outside = max(max(float2(left, 0.0) - q, q - size), 0.0);
-        float gap = length(outside);
-        if (gap > 0.0) {
-            float u = clamp(gap / (shadow * 0.6), 0.0, 1.0);
-            base = darken(base, shade * 0.16 * (1.0 - u) * (1.0 - u));
-        }
-        // 背面刚从圆柱顶上下来那段最亮，往远处平铺的地方稍暗，看得出纸是斜着搭下来的。
-        float light = 1.0 - 0.05 * smoothstep(0.0, r * 3.0, -d);
-        return over(base, back(q, light), inside(q));
-    }
-    // 圆柱外：露出的下一页。贴着圆柱的地方阴影最深，往外很快淡掉。
-    float t = clamp((d - r) / shadow, 0.0, 1.0);
-    float dark = shade * 0.30 * exp(-4.0 * t) * (1.0 - t);
-    half4 result = half4(0.0, 0.0, 0.0, half(dark));
-    if (p.x < left) {
-        // 双页：纸已经翻过书脊，底下是不动的左页，阴影落在它上面。
-        result = darken(content.eval(p), dark);
-    }
-    if (d < r) {
-        float a = asin(clamp(d / r, 0.0, 1.0));
-        float c = cos(a);
-        // 正面：从平铺处往上翻，越翻越侧向，越暗；翻到侧面时最暗。
-        float2 qf = p + normal * (r * a - d);
-        result = over(result, front(qf, 0.62 + 0.38 * c), inside(qf));
-        // 背面：圆柱顶上朝着光最亮，带一道高光；往侧面转过去变暗。
-        float2 qb = p + normal * (r * (PI - a) - d);
-        float light = 0.74 + 0.28 * c + 0.08 * pow(c, 24.0);
-        result = over(result, back(qb, light), inside(qb));
-    }
-    return result;
-}
-"""
-
-/** Android 13 起用卷纸着色器；Robolectric 里没有 GPU，照旧用平折。 */
-internal val curlShaderSupported: Boolean
-    get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && Build.FINGERPRINT != "robolectric"
-
-/**
- * 画正在被翻走的一页。[progress] 为 0 时原样画，不额外开离屏缓冲。
- * Android 13 起纸是卷着的（[CurlCylinder]），以下版本是平折（[CurlGeometry]）。
- *
- * 双页时 [spine] 是书脊在宽度上的位置（0.5）：只有右页翻起，绕书脊翻到左边；[backside] 是下一面的样子，
- * 翻起来的纸背面印的就是它的左页。单页时 [spine] 为 0，背面是纸色。
- */
-internal fun Modifier.pageCurl(
-    progress: () -> Float,
-    touch: CurlTouch,
-    paper: Color,
-    spine: Float = 0f,
-    backside: () -> ImageBitmap? = { null },
-): Modifier = when {
-    // 单页：经典仿真（弧边、素纸背面、渐变阴影）。
-    spine <= 0f -> curlBezier(progress, touch, paper)
-    // 双页：纸绕书脊卷过去。
-    curlShaderSupported -> curlShader(progress, touch, paper, spine, backside)
-    else -> curlFlat(progress, touch, paper, spine, backside)
-}
-
-/** 上一帧的卷纸效果：纸没动（手指按住不动、卡在半路）时不重建。 */
-private class CurlEffectCache {
-    var key: Any? = null
-    var effect: androidx.compose.ui.graphics.RenderEffect? = null
-    var image: ImageBitmap? = null
-    var imageShader: Shader? = null
-}
-
-private data class CurlKey(val width: Float, val height: Float, val cylinder: CurlCylinder, val left: Float, val paper: Color, val back: ImageBitmap?)
-
-/** 没有背面图时给着色器的占位：一像素透明。 */
-private val emptyBackside: Shader by lazy {
-    BitmapShader(createBitmap(1, 1), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-}
-
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private fun Modifier.curlShader(progress: () -> Float, touch: CurlTouch, paper: Color, spine: Float, backside: () -> ImageBitmap?): Modifier = composed {
-    val shader = remember { RuntimeShader(CURL_SHADER) }
-    val cache = remember { CurlEffectCache() }
-    graphicsLayer {
-        val left = size.width * spine
-        val c = CurlCylinder.of(size.width, size.height, progress(), touch.pressY, touch.fingerY, left)
-        renderEffect = c?.let {
-            val back = backside()
-            val key = CurlKey(size.width, size.height, it, left, paper, back)
-            if (key != cache.key) {
-                if (back !== cache.image) {
-                    cache.image = back
-                    cache.imageShader = back?.let { img -> BitmapShader(img.asAndroidBitmap(), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
-                }
-                shader.setFloatUniform("size", size.width, size.height)
-                shader.setFloatUniform("fold", it.fold.x, it.fold.y)
-                shader.setFloatUniform("normal", it.normal.x, it.normal.y)
-                shader.setFloatUniform("radius", it.radius)
-                shader.setFloatUniform("shadow", 28.dp.toPx())
-                shader.setFloatUniform("shade", it.shade)
-                shader.setFloatUniform("paper", paper.red, paper.green, paper.blue, 1f)
-                shader.setFloatUniform("left", left)
-                shader.setFloatUniform("hasBack", if (cache.imageShader != null) 1f else 0f)
-                shader.setInputShader("backside", cache.imageShader ?: emptyBackside)
-                cache.effect = RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
-                cache.key = key
-            }
-            cache.effect
-        }
-    }
-}
+internal fun Modifier.pageCurl(progress: () -> Float, touch: CurlTouch, paper: Color): Modifier = curlBezier(progress, touch, paper)
 
 private fun List<Offset>.toPath() = Path().also { path ->
     forEachIndexed { i, p -> if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y) }
@@ -366,9 +136,7 @@ private fun List<Offset>.toPath() = Path().also { path ->
 }
 
 /** 平折：平铺的部分照常画，翻起的部分镜像过来、蒙一层纸色当作背面，折痕处加阴影。 */
-private fun DrawScope.drawFlatCurl(g: CurlGeometry, paper: Color, left: Float, back: ImageBitmap?, drawPage: DrawScope.() -> Unit) {
-    // 双页：书脊左边那页不动。
-    if (left > 0f) clipRect(right = left) { drawPage() }
+private fun DrawScope.drawFlatCurl(g: CurlGeometry, paper: Color, drawPage: DrawScope.() -> Unit) {
     if (g.flat.size >= 3) clipPath(g.flat.toPath()) { drawPage() }
     if (g.lifted.size < 3) return
     val lifted = g.lifted.toPath()
@@ -380,14 +148,8 @@ private fun DrawScope.drawFlatCurl(g: CurlGeometry, paper: Color, left: Float, b
     val depth = g.lifted.maxOf { dot(it - g.fold, g.normal) }.coerceAtLeast(1f)
     withTransform({ transform(g.matrix) }) {
         clipPath(lifted) {
-            if (back != null) {
-                // 双页：背面是下一面的左页，按书脊对称印在纸上。
-                drawRect(paper)
-                withTransform({ scale(-1f, 1f, pivot = Offset(left, 0f)) }) { drawImage(back) }
-            } else {
-                // 图像尚未准备好时只露出素纸，避免把当前右页的字反印到下一面。
-                drawRect(paper)
-            }
+            // 背面是素纸。
+            drawRect(paper)
             // 靠折痕处弯着，暗一些；往外渐亮。
             drawRect(
                 Brush.linearGradient(
@@ -401,12 +163,6 @@ private fun DrawScope.drawFlatCurl(g: CurlGeometry, paper: Color, left: Float, b
         }
     }
     drawPath(g.lifted.map(g::reflect).toPath(), Color.Black.copy(alpha = 0.12f), style = Stroke(1.dp.toPx()))
-}
-
-private fun Modifier.curlFlat(progress: () -> Float, touch: CurlTouch, paper: Color, spine: Float, backside: () -> ImageBitmap?): Modifier = drawWithContent {
-    val left = size.width * spine
-    val g = CurlGeometry.of(size.width, size.height, progress(), touch.pressY, touch.fingerY, left)
-    if (g == null) drawContent() else drawFlatCurl(g, paper, left, backside()) { this@drawWithContent.drawContent() }
 }
 
 /**
@@ -629,7 +385,7 @@ private fun Modifier.curlBezier(progress: () -> Float, touch: CurlTouch, paper: 
     // 控制点会跑到屏幕外数万像素，出现闪烁和昂贵的离屏绘制。
     if (touch.pressY > size.height / 3f && touch.pressY < size.height * 2f / 3f) {
         val straight = CurlGeometry.of(size.width, size.height, t, touch.pressY, touch.fingerY)
-        if (straight == null) drawContent() else drawFlatCurl(straight, paper, 0f, null) { this@drawWithContent.drawContent() }
+        if (straight == null) drawContent() else drawFlatCurl(straight, paper) { this@drawWithContent.drawContent() }
         return@drawWithContent
     }
     val p = CurlPoints.of(size.width, size.height, t, touch.pressY, touch.fingerY)

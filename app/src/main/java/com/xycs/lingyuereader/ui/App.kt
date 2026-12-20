@@ -108,8 +108,6 @@ import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SnackbarHost
-import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
@@ -158,6 +156,17 @@ private fun AnimatedContentTransitionScope<Screen>.screenTransform(style: PageTr
     }
 }
 
+/**
+ * 认作同一页的标准：同一种页面按类型认作同一页，参数变了（阅读页跳章）不重放换页动画、页面里记着的东西也留着。
+ * 编辑器的每一章、书源的每个文件夹是各自的一页：书源文件夹认作同一页时，上一个文件夹里的搜索词、搜索结果、
+ * 滚动位置会带进下一个文件夹。
+ */
+private fun pageKey(screen: Screen): Any = when (screen) {
+    is Screen.Editor -> screen::class to screen.chapterId
+    is Screen.CatalogBrowse -> screen::class to (screen.catalogId to screen.url)
+    else -> screen::class
+}
+
 @Composable
 fun App(vm: AppViewModel = viewModel()) {
     val stack by vm.stack.collectAsStateWithLifecycle()
@@ -173,14 +182,21 @@ fun App(vm: AppViewModel = viewModel()) {
         depth.last = stack.size
     }
 
-    AnimatedContent(
+    // 提示条只有一个队列（vm.messages），由正在显示的那一页画在它的骨架上（见 AppMessages）。
+    // 换了一页（首页换了标签也算）告诉它：在上一页画出来过的提示收起，不带过来。
+    // 用 SideEffect 不用 LaunchedEffect：要赶在新页面这一帧画提示条之前（提示条在列表里，量尺寸时才组合）。
+    val homeTab by vm.homeTab.collectAsStateWithLifecycle()
+    val page = stack.last().let { if (it == Screen.Shelf) it to homeTab else pageKey(it) }
+    SideEffect { vm.messages.pageChanged(page) }
+    ProvideAppMessages(vm.messages) { AnimatedContent(
         targetState = stack.last(),
         // 编辑器换章（上一章、下一章、写下一章）也滑一页：按章节先后定左右，不整页硬换。
         transitionSpec = { screenTransform(appearance.transition, editorStepForward(vm, initialState, targetState) ?: depth.forward) },
-        contentKey = { if (it is Screen.Editor) it::class to it.chapterId else it::class },
+        contentKey = ::pageKey,
         label = "screen",
     ) { screen ->
-        when (screen) {
+        // 切页动画里离场的那一页不再画提示条：同一句不出现两遍，也不跟着旧页面滑走。
+        SnackbarSlot(active = transition.targetState == EnterExitState.Visible) { when (screen) {
             Screen.Shelf -> HomeScreen(vm)
             is Screen.Reader -> {
                 // 返回书架时缩回这本书的封面：封面的位置在书架排好后才知道，所以每帧现读。
@@ -235,8 +251,8 @@ fun App(vm: AppViewModel = viewModel()) {
             is Screen.WorkLearned -> WorkLearnedScreen(vm, screen.workId)
             is Screen.WorkFormat -> WorkFormatScreen(vm, screen.workId)
             Screen.CrashLog -> CrashLogScreen(vm)
-        }
-    }
+        } }
+    } }
     // 闪退记录：记下现在在哪个界面（只记名字，不带书名、章名）。
     val top = stack.last()
     SideEffect { com.xycs.lingyuereader.CrashLog.screen = top.toString().substringBefore('(') }
@@ -253,22 +269,14 @@ internal fun ShelfScreen(vm: AppViewModel) {
     val busy by vm.busy.collectAsStateWithLifecycle()
     val importing by vm.importing.collectAsStateWithLifecycle()
     val pending by vm.pendingImport.collectAsStateWithLifecycle()
-    val message by vm.messages.collectAsStateWithLifecycle()
     val continueReading = shelf.filter { it.progress != null }.maxByOrNull { it.openedAt }
-    val snackbar = remember { SnackbarHostState() }
+    val snackbar = rememberAppMessages(vm)
     var searching by rememberSaveable { mutableStateOf(query.isNotEmpty()) }
     var moreMenu by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.pick(it) }
     // 各家文件管理器给 .md/.epub 报的类型不一，干脆不按类型过滤，选完再按扩展名判断。
     val pickFiles = { picker.launch(arrayOf("*/*")) }
-
-    LaunchedEffect(message) {
-        message?.let {
-            vm.consumeMessage()
-            snackbar.showSnackbar(it)
-        }
-    }
 
     PaperScaffold(
         topBar = {
@@ -384,7 +392,7 @@ internal fun ShelfScreen(vm: AppViewModel) {
                 },
             )
         },
-        snackbarHost = { SnackbarHost(snackbar, modifier = Modifier.padding(bottom = LocalTabBarInset.current)) },
+        snackbar = snackbar,
     ) { padding ->
         val listModifier = Modifier
             .fillMaxSize()

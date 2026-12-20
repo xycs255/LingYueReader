@@ -1,5 +1,6 @@
 package com.xycs.lingyuereader.data
 
+import com.xycs.lingyuereader.AppClock
 import android.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
@@ -35,8 +36,13 @@ data class VocabWord(
 }
 
 /** 生词本，存在 files/vocabulary.json。按词去重，后收的覆盖原句与释义。 */
-class Vocabulary internal constructor(private val file: File, private val atomicFile: AtomicFile) {
-    constructor(file: File) : this(file, AtomicFile(file))
+class Vocabulary internal constructor(
+    private val file: File,
+    private val atomicFile: AtomicFile,
+    /** 掌握、复习的时间从这里取（见 [AppClock]）。 */
+    private val clock: AppClock = AppClock(),
+) {
+    constructor(file: File, clock: AppClock = AppClock()) : this(file, AtomicFile(file), clock)
 
     @Synchronized
     fun list(): List<VocabWord> {
@@ -83,7 +89,7 @@ class Vocabulary internal constructor(private val file: File, private val atomic
         if (list.any { it.word == w.word }) list else list.toMutableList().apply { add(index.coerceIn(0, size), w) }
     }
 
-    fun setMastered(word: String, mastered: Boolean, now: Long = System.currentTimeMillis()) = update { list ->
+    fun setMastered(word: String, mastered: Boolean, now: Long = clock.now()) = update { list ->
         list.map { if (it.word == word) it.copy(mastered = mastered, reviewedAt = now, interval = if (mastered) it.interval else 0, due = if (mastered) it.due else 0) else it }
     }
 
@@ -91,7 +97,7 @@ class Vocabulary internal constructor(private val file: File, private val atomic
      * 复习了一次（按遗忘曲线排下次）：记得就把间隔拉长（1 天 → 3 天 → 约 2.5 倍），到期日从当天零点算起；
      * 没记住就从头来，今天还会再出现。间隔超过两个月就算掌握了。
      */
-    fun review(word: String, known: Boolean, now: Long = System.currentTimeMillis()) = update { list ->
+    fun review(word: String, known: Boolean, now: Long = clock.now()) = update { list ->
         list.map { w ->
             if (w.word != word) return@map w
             if (!known) return@map w.copy(interval = 0, due = now, reviewedAt = now, mastered = false)

@@ -47,8 +47,6 @@ import com.xycs.lingyuereader.Screen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
-import top.yukonga.miuix.kmp.basic.SnackbarHost
-import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /**
@@ -91,14 +89,13 @@ fun MeScreen(vm: AppViewModel) {
     val dicts by vm.dictSettings.collectAsStateWithLifecycle()
     val shelf by vm.shelf.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
-    val message by vm.messages.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val appearance by vm.appearance.collectAsStateWithLifecycle()
     val auto by vm.autoBackup.collectAsStateWithLifecycle()
     val ai by vm.aiConfig.collectAsStateWithLifecycle()
     val offline by vm.offlineVoiceState.collectAsStateWithLifecycle()
     val catalogs by vm.catalogs.collectAsStateWithLifecycle()
-    val snackbar = remember { SnackbarHostState() }
+    val snackbar = rememberAppMessages(vm)
     val context = LocalContext.current
     var confirmRestore by remember { mutableStateOf<Uri?>(null) }
 
@@ -125,12 +122,6 @@ fun MeScreen(vm: AppViewModel) {
     LaunchedEffect(Unit) {
         vm.reloadDicts()
     }
-    LaunchedEffect(message) {
-        message?.let {
-            vm.consumeMessage()
-            snackbar.showSnackbar(it)
-        }
-    }
 
     ProvideGroupedColors {
         val c = LocalGroupedColors.current
@@ -139,7 +130,7 @@ fun MeScreen(vm: AppViewModel) {
             topBar = {
                 PageTopBar(title = "我的")
             },
-            snackbarHost = { SnackbarHost(snackbar, modifier = Modifier.padding(bottom = LocalTabBarInset.current)) },
+            snackbar = snackbar,
         ) { padding ->
             Box(Modifier.fillMaxSize()) {
                 LazyColumn(

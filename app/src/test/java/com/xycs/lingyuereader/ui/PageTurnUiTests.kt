@@ -128,97 +128,22 @@ class LandscapeCoverUiTest : PageTurnUiBase("COVER") {
 @Config(sdk = [36], qualifiers = "w891dp-h411dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LandscapeCurlUiTest : PageTurnUiBase("CURL") {
-    @Test fun diagonalCornerDragShowsTheFoldAndTurnsOneSpread() {
+    /** 横屏双页不做仿真（删掉了双页卷页）：选了仿真也按覆盖翻，旧的一面滑走、下一面不动，一次翻一面。 */
+    @Test fun twoPageSpreadsTurnLikeCoverInsteadOfCurling() {
         open()
         waitForText("第 1-2/")
-        compose.waitForIdle()
-        val before = compose.onRoot().captureToImage().asAndroidBitmap()
-        compose.mainClock.autoAdvance = false
-        var mid: Bitmap? = null
-        var pressed = false
-        try {
-            // 按住右下角斜拖到上方；保持手指按下以检查真正的跟手中间帧。
-            compose.onRoot().performTouchInput { down(Offset(width * 0.94f, height * 0.86f)) }
-            pressed = true
-            compose.onRoot().performTouchInput { moveTo(Offset(width * 0.74f, height * 0.67f)) }
-            compose.onRoot().performTouchInput { moveTo(Offset(width * 0.40f, height * 0.30f)) }
-            compose.mainClock.advanceTimeBy(64)
-            mid = compose.onRoot().captureToImage().asAndroidBitmap()
-            capture("page-curl-landscape-diagonal-mid")
-        } finally {
-            if (pressed) compose.onRoot().performTouchInput { up() }
-            compose.mainClock.autoAdvance = true
-        }
-        val folded = requireNotNull(mid)
-        var changed = 0
-        var sampled = 0
-        for (y in before.height * 12 / 100 until before.height * 82 / 100 step 4) {
-            for (x in before.width * 55 / 100 until before.width * 95 / 100 step 4) {
-                sampled++
-                if (before.getPixel(x, y) != folded.getPixel(x, y)) changed++
-            }
-        }
-        assertTrue("斜拖中间帧应有可见折页：$changed/$sampled", changed > sampled * 0.04f)
-        waitForText("第 3-4/")
-    }
-
-    @Test fun rightPageFoldsAroundSpineAndTurnsOneSpread() {
-        open()
-        waitForText("第 1-2/")
-        compose.onRoot().captureToImage() // 用户看见首帧后才会点按；也让背面预绘完成。
-        compose.waitForIdle()
         compose.mainClock.autoAdvance = false
         compose.onRoot().performTouchInput { click(centerRight.copy(x = width * 0.9f)) }
-        compose.mainClock.advanceTimeBy(220)
+        compose.mainClock.advanceTimeBy(150)
         val mid = compose.onRoot().captureToImage().asAndroidBitmap()
-        var inkPixels = 0
-        var samples = 0
-        for (y in mid.height * 7 / 100 until mid.height * 85 / 100 step 3) {
-            for (x in mid.width * 40 / 100 until mid.width * 62 / 100 step 3) {
-                val pixel = mid.getPixel(x, y)
-                if (maxOf(android.graphics.Color.red(pixel), android.graphics.Color.green(pixel), android.graphics.Color.blue(pixel)) < 110) inkPixels++
-                samples++
-            }
+        val seam = compose.onNodeWithTag("reader-page-1", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left.toInt()
+        fun brightness(x: Int) = mid.getPixel(x, 8).let {
+            (android.graphics.Color.red(it) + android.graphics.Color.green(it) + android.graphics.Color.blue(it)) / 3
         }
-        assertTrue("翻起的背面应印有下一面左页的正文：$inkPixels/$samples", inkPixels > samples * 0.02f)
-        capture("page-curl-landscape-mid")
+        assertTrue("横屏双页选了仿真也应按覆盖翻：中途有覆盖的接缝阴影", brightness(seam + 45) - brightness(seam + 5) > 4)
         compose.mainClock.autoAdvance = true
         waitForText("第 3-4/")
-        compose.mainClock.autoAdvance = false
         compose.onRoot().performTouchInput { click(centerLeft.copy(x = width * 0.1f)) }
-        compose.mainClock.advanceTimeBy(220)
-        capture("page-curl-landscape-back-mid")
-        compose.mainClock.autoAdvance = true
-        waitForText("第 1-2/")
-    }
-
-    @Test fun returningThroughMultipleSpreadsKeepsPrintedBackside() {
-        open()
-        waitForText("第 1-2/")
-        compose.onRoot().performTouchInput { click(centerRight.copy(x = width * 0.9f)) }
-        waitForText("第 3-4/")
-        compose.onRoot().performTouchInput { click(centerRight.copy(x = width * 0.9f)) }
-        waitForText("第 5-6/")
-        compose.onRoot().performTouchInput { click(centerLeft.copy(x = width * 0.1f)) }
-        waitForText("第 3-4/")
-        compose.onRoot().captureToImage()
-        compose.waitForIdle()
-        compose.mainClock.autoAdvance = false
-        compose.onRoot().performTouchInput { click(centerLeft.copy(x = width * 0.1f)) }
-        compose.mainClock.advanceTimeBy(220)
-        val mid = compose.onRoot().captureToImage().asAndroidBitmap()
-        var ink = 0
-        var samples = 0
-        for (y in mid.height * 7 / 100 until mid.height * 85 / 100 step 3) {
-            for (x in mid.width * 40 / 100 until mid.width * 62 / 100 step 3) {
-                val color = mid.getPixel(x, y)
-                if (maxOf(android.graphics.Color.red(color), android.graphics.Color.green(color), android.graphics.Color.blue(color)) < 110) ink++
-                samples++
-            }
-        }
-        assertTrue("连续返回时纸背仍应印有下一面正文：$ink/$samples", ink > samples * 0.02f)
-        capture("page-curl-landscape-back-twice-mid")
-        compose.mainClock.autoAdvance = true
         waitForText("第 1-2/")
     }
 }

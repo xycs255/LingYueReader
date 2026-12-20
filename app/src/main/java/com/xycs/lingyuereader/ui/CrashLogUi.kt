@@ -76,7 +76,7 @@ fun CrashLogScreen(vm: AppViewModel) {
     LaunchedEffect(Unit) {
         list = withContext(Dispatchers.IO) { CrashLog.entries().also { CrashLog.markSeen() } }
     }
-    val snackbar = rememberWritingMessages(vm)
+    val snackbar = rememberAppMessages(vm)
     val clipboard = LocalClipboardManager.current
     SubPageScaffold("闪退记录", onBack = { vm.back() }, snackbar = snackbar) { padding ->
         val all = list

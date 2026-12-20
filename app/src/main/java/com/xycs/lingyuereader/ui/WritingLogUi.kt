@@ -109,7 +109,7 @@ fun WorkAiLogScreen(vm: AppViewModel, workId: String) {
     var open by remember { mutableStateOf<WriteRecord?>(null) }
     var deleting by remember { mutableStateOf<WriteRecord?>(null) }
     LaunchedEffect(workId, changed) { list = vm.writingAi.aiLog(workId) }
-    val snackbar = rememberWritingMessages(vm)
+    val snackbar = rememberAppMessages(vm)
     val clipboard = LocalClipboardManager.current
 
     SubPageScaffold("AI 记录", onBack = { vm.back() }, snackbar = snackbar) { padding ->

@@ -186,7 +186,7 @@ fun WorkLedgerScreen(vm: AppViewModel, screen: Screen.WorkLedger) {
     var quickKnowledge by remember { mutableStateOf<LedgerQuickKnowledge?>(null) }
     var graphUndo by remember { mutableStateOf<LedgerGraphUndo?>(null) }
     var layer by remember { mutableStateOf<LedgerLayer?>(null) }
-    val snackbar = rememberWritingMessages(vm)
+    val snackbar = rememberAppMessages(vm)
     val scope = rememberCoroutineScope()
 
     val chapter = chapters?.firstOrNull { it.id == at }

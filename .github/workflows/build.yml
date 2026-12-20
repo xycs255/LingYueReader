@@ -9,10 +9,23 @@ on:
 permissions:
   contents: read
 
+# 同一个 PR 推了新提交，旧的那次还在跑就取消；main 上每次推送都跑完（不取消）。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  apk:
+  # 单元测试（含 Robolectric 界面测试）分两半并行跑：heavy 是写作界面测试（ui.Writing*），rest 是其余全部。
+  # 两半合起来正好是全部测试（名单见 app/build.gradle.kts 的 heavyTests），每个 PR 都全跑，哪一半都不能挂。
+  test:
+    name: Unit tests (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      # 一半挂了另一半也跑完，一次看全哪些测试失败。
+      fail-fast: false
+      matrix:
+        shard: [heavy, rest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -27,54 +40,34 @@ jobs:
       - name: Install Android SDK
         run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v4
-      # 仓库设置了签名密钥（Settings → Secrets and variables → Actions）时用正式签名，
-      # 没设置（或来自 fork 的 PR 拿不到 secrets）时 Gradle 退回调试签名。
-      - name: Release signing key
-        env:
-          KEYSTORE_BASE64: ${{ secrets.LINGYUE_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.LINGYUE_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.LINGYUE_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.LINGYUE_KEY_PASSWORD }}
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ] || [ -n "$KEYSTORE_PASSWORD" ] || [ -n "$KEY_ALIAS" ] || [ -n "$KEY_PASSWORD" ]; then
-            if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
-              echo "Release signing is only partially configured." >&2
-              exit 1
-            fi
-            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/lingyue-release.p12"
-            echo "LINGYUE_KEYSTORE_FILE=$RUNNER_TEMP/lingyue-release.p12" >> "$GITHUB_ENV"
-            echo "LINGYUE_RELEASE_SIGNING=1" >> "$GITHUB_ENV"
-            echo "Signing with the release key."
-          else
-            echo "No release key configured; using the debug key."
-          fi
-      - name: Unit tests, lint and APKs
-        env:
-          LINGYUE_KEYSTORE_PASSWORD: ${{ secrets.LINGYUE_KEYSTORE_PASSWORD }}
-          LINGYUE_KEY_ALIAS: ${{ secrets.LINGYUE_KEY_ALIAS }}
-          LINGYUE_KEY_PASSWORD: ${{ secrets.LINGYUE_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest :app:lint :app:assembleRelease
+      - name: Unit tests
+        run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest -PtestShard=${{ matrix.shard }}
       - name: Upload failed test results
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: LingYueReader-test-results
+          name: LingYueReader-test-results-${{ matrix.shard }}
           path: app/build/test-results/testDebugUnitTest/
           if-no-files-found: ignore
-      - name: Verify release APK signature
-        run: |
-          apk=app/build/outputs/apk/release/app-release.apk
-          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
-          "$signer" verify "$apk"
-          if [ "${LINGYUE_RELEASE_SIGNING:-0}" = 1 ] && "$signer" verify --print-certs "$apk" | grep -Fq 'CN=Android Debug'; then
-            echo "Release signing was configured, but the APK uses the debug certificate." >&2
-            exit 1
-          fi
+      # 截图由两半里不同的测试生成：各自先传上来，ui-samples 合在一起检查、按原来的名字打包。
       - uses: actions/upload-artifact@v4
         with:
-          name: LingYueReader-apk
-          path: app/build/outputs/apk/release/app-release.apk
+          name: ui-check-${{ matrix.shard }}
+          path: app/build/outputs/ui-check/
           if-no-files-found: error
+          retention-days: 1
+
+  ui-samples:
+    name: UI screenshots
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ui-check-*
+          merge-multiple: true
+          path: app/build/outputs/ui-check/
       - name: Verify night UI screenshots
         run: test -s app/build/outputs/ui-check/night-catalog.png && test -s app/build/outputs/ui-check/night-typography.png
       - uses: actions/upload-artifact@v4
@@ -114,10 +107,6 @@ jobs:
           test -s app/build/outputs/ui-check/page-curl-portrait-mid.png
           test -s app/build/outputs/ui-check/page-slide-landscape-mid.png
           test -s app/build/outputs/ui-check/page-cover-landscape-mid.png
-          test -s app/build/outputs/ui-check/page-curl-landscape-mid.png
-          test -s app/build/outputs/ui-check/page-curl-landscape-diagonal-mid.png
-          test -s app/build/outputs/ui-check/page-curl-landscape-back-mid.png
-          test -s app/build/outputs/ui-check/page-curl-landscape-back-twice-mid.png
       - uses: actions/upload-artifact@v4
         with:
           name: LingYueReader-motion-ui
@@ -131,8 +120,93 @@ jobs:
             app/build/outputs/ui-check/page-curl-portrait-mid.png
             app/build/outputs/ui-check/page-slide-landscape-mid.png
             app/build/outputs/ui-check/page-cover-landscape-mid.png
-            app/build/outputs/ui-check/page-curl-landscape-mid.png
-            app/build/outputs/ui-check/page-curl-landscape-diagonal-mid.png
-            app/build/outputs/ui-check/page-curl-landscape-back-mid.png
-            app/build/outputs/ui-check/page-curl-landscape-back-twice-mid.png
           if-no-files-found: error
+
+  # lint 和正式包，和测试并行跑（不等测试）。
+  apk:
+    name: Lint and release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          # 默认还会装已下架的 'tools' 包，导致 sdkmanager 失败。
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Install Android SDK
+        run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      # 仓库设置了签名密钥（Settings → Secrets and variables → Actions）时用正式签名，
+      # 没设置（或来自 fork 的 PR 拿不到 secrets）时 Gradle 退回调试签名。
+      - name: Release signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.LINGYUE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.LINGYUE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.LINGYUE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.LINGYUE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] || [ -n "$KEYSTORE_PASSWORD" ] || [ -n "$KEY_ALIAS" ] || [ -n "$KEY_PASSWORD" ]; then
+            if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+              echo "Release signing is only partially configured." >&2
+              exit 1
+            fi
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/lingyue-release.p12"
+            echo "LINGYUE_KEYSTORE_FILE=$RUNNER_TEMP/lingyue-release.p12" >> "$GITHUB_ENV"
+            echo "LINGYUE_RELEASE_SIGNING=1" >> "$GITHUB_ENV"
+            echo "Signing with the release key."
+          else
+            echo "No release key configured; using the debug key."
+          fi
+      # :app:lint 在这里单独跑；assembleRelease 不再附带 release 的 lintVital（见 app/build.gradle.kts 的 lint 块）。
+      - name: Lint and APKs
+        env:
+          LINGYUE_KEYSTORE_PASSWORD: ${{ secrets.LINGYUE_KEYSTORE_PASSWORD }}
+          LINGYUE_KEY_ALIAS: ${{ secrets.LINGYUE_KEY_ALIAS }}
+          LINGYUE_KEY_PASSWORD: ${{ secrets.LINGYUE_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon --stacktrace :app:lint :app:assembleRelease
+      - name: Upload lint report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: LingYueReader-lint
+          path: app/build/reports/lint-results-*.*
+          if-no-files-found: ignore
+      - name: Verify release APK signature
+        run: |
+          apk=app/build/outputs/apk/release/app-release.apk
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$signer" verify "$apk"
+          if [ "${LINGYUE_RELEASE_SIGNING:-0}" = 1 ] && "$signer" verify --print-certs "$apk" | grep -Fq 'CN=Android Debug'; then
+            echo "Release signing was configured, but the APK uses the debug certificate." >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LingYueReader-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+  # 一个总的结果：分支保护里只要勾这一项，就等于要求上面所有作业（两半测试、截图、lint 和正式包）都过。
+  ci-ok:
+    name: CI passed
+    if: always()
+    needs: [test, ui-samples, apk]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: All jobs succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != success ]; then
+              echo "A required job did not succeed." >&2
+              exit 1
+            fi
+          done

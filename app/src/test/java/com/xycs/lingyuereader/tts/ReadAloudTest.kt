@@ -8,6 +8,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xycs.lingyuereader.data.Block
 import com.xycs.lingyuereader.data.BookContent
 import com.xycs.lingyuereader.data.Chapter
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -314,11 +317,29 @@ class ReadAloudTest {
         // 引擎尚未就绪：直接跳到第二句，读到哪由这里定。
         ReadAloud.nextSentence()
         assertEquals("甲二。", ReadAloud.state.value!!.current!!.text)
+        val saved = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).async { ReadAloud.saved.first() }
         ReadAloud.stop()
-        val deadline = System.currentTimeMillis() + 5_000
-        while (ReadAloud.saved.value == null && System.currentTimeMillis() < deadline) Thread.sleep(10)
-        assertEquals("b", ReadAloud.saved.value!!.first)
+        assertEquals("b", kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(5_000) { saved.await() } }.first)
         assertEquals(Triple(0, 0, 3), calls.last())
+    }
+
+    @Test
+    fun savedListeningProgressIsNotReplayedToLaterListeners() {
+        // 新建的 ViewModel（旋转屏幕、下一个测试）订阅时，不能再收到上次存的那个进度，把之后读过的进度盖回去。
+        ReadAloud.start(context, "b", "书", book, 0, 0, 0, 1f, saveProgress = { c, b, ch ->
+            com.xycs.lingyuereader.data.ReadingProgress(c, "第一章", b + 1, 0, ch)
+        })
+        val first = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).async { ReadAloud.saved.first() }
+        ReadAloud.stop()
+        kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(5_000) { first.await() } }
+        val late = java.util.Collections.synchronizedList(mutableListOf<Pair<String, com.xycs.lingyuereader.data.ReadingProgress>>())
+        val listener = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch { ReadAloud.saved.collect { late += it } }
+        try {
+            kotlinx.coroutines.runBlocking { ReadAloud.flushSaves() }
+            assertEquals(emptyList<Any>(), late.toList())
+        } finally {
+            listener.cancel()
+        }
     }
 
     @Test

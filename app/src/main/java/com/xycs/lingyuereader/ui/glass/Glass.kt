@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -41,7 +42,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import com.xycs.lingyuereader.ui.AppSnackbar
+import com.xycs.lingyuereader.ui.AppSnackbarHost
 import com.xycs.lingyuereader.ui.Effects
+import com.xycs.lingyuereader.ui.LocalAppSnackbar
+import com.xycs.lingyuereader.ui.SnackbarClaimed
 import com.xycs.lingyuereader.ui.Fonts
 import com.xycs.lingyuereader.ui.ProvideGroupedColorsValue
 import com.xycs.lingyuereader.ui.Radius
@@ -77,26 +82,28 @@ private fun edgeOn(background: Color, line: Color, ink: Color): Color =
 /**
  * 页面骨架：miuix 的 Scaffold，纸色底；本页弹出的对话框、面板、菜单挂在这里的弹层宿主上。
  * 顶栏用 [com.xycs.lingyuereader.ui.PageTopBar] / [com.xycs.lingyuereader.ui.SubPageTopBar]，自己是不透明的纸色。
+ * 提示条：每一页都画根部那一个队列（[AppSnackbarHost]），放在底栏上面；[snackbar] 只给单独摆的页面（测试）指定宿主用。
  */
 @Composable
 fun PaperScaffold(
     modifier: Modifier = Modifier,
     topBar: @Composable () -> Unit = {},
     bottomBar: @Composable () -> Unit = {},
-    snackbarHost: @Composable () -> Unit = {},
+    snackbar: AppSnackbar? = null,
     containerColor: Color = MiuixTheme.colorScheme.surface,
     contentWindowInsets: WindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
     content: @Composable (PaddingValues) -> Unit,
 ) {
+    val host = snackbar ?: LocalAppSnackbar.current
     Scaffold(
         modifier = modifier,
         topBar = topBar,
         bottomBar = bottomBar,
-        snackbarHost = snackbarHost,
+        snackbarHost = { AppSnackbarHost(host) },
         containerColor = containerColor,
         contentWindowInsets = contentWindowInsets,
         popupHost = { MiuixPopupHost() },
-        content = content,
+        content = { padding -> SnackbarClaimed { content(padding) } },
     )
 }
 
@@ -142,7 +149,7 @@ fun GlassDialog(
         show = show,
         title = title,
         summary = summary,
-        modifier = Modifier.border(Spacing.Hairline, edgeOn(grouped.background, grouped.separator, grouped.label), shape),
+        modifier = Modifier.testTag(DIALOG_TEST_TAG).border(Spacing.Hairline, edgeOn(grouped.background, grouped.separator, grouped.label), shape),
         backgroundColor = grouped.background,
         cornerRadius = DIALOG_RADIUS,
         onDismissRequest = onDismissRequest,
@@ -152,6 +159,9 @@ fun GlassDialog(
 
 /** 对话框、底部面板的圆角。 */
 private val DIALOG_RADIUS = 24.dp
+
+/** 对话框、底部面板那一块的测试标签：界面测试只在对话框里找字（ComposeUi.inDialog），只加语义，不影响显示。 */
+const val DIALOG_TEST_TAG = "glass-dialog"
 
 /**
  * 不动的对话框：减少动效时用。miuix 的对话框没有关动画的开关（进出场写死在 OverlayDialog 里，只认 show），
@@ -193,6 +203,7 @@ private fun StillDialog(
         ) {
             Column(
                 Modifier
+                    .testTag(DIALOG_TEST_TAG)
                     .widthIn(max = DialogDefaults.MaxWidth)
                     .fillMaxWidth()
                     .clip(shape)
@@ -275,7 +286,7 @@ fun GlassSheet(
         OverlayBottomSheet(
             show = show,
             title = null,
-            modifier = Modifier.border(Spacing.Hairline, line, shape),
+            modifier = Modifier.testTag(DIALOG_TEST_TAG).border(Spacing.Hairline, line, shape),
             backgroundColor = background,
             cornerRadius = radius,
             dragHandleColor = lerp(background, titleColor, 0.28f),
@@ -332,6 +343,7 @@ private fun StillSheet(
         ) {
             Column(
                 Modifier
+                    .testTag(DIALOG_TEST_TAG)
                     .widthIn(max = 640.dp)
                     .fillMaxWidth()
                     .heightIn(max = maxHeight * 0.92f)

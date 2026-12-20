@@ -18,7 +18,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -49,8 +48,8 @@ import org.junit.runner.RunWith
 import org.junit.runners.model.Statement
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import org.robolectric.shadows.ShadowLooper
 import java.io.File
+import com.xycs.lingyuereader.testing.ComposeUi
 
 /**
  * 作品页图形化的实测：在真的作品页上拖动规划树调顺序、撤销，长按不挪弹菜单，上下箭头备用模式；
@@ -161,24 +160,18 @@ class WritingTreeDragUiTest {
         store.setGoal(3000)
     }
 
-    private fun waitFor(timeout: Long = 15_000, condition: () -> Boolean) = compose.waitUntil(timeout) {
-        ShadowLooper.idleMainLooper()
-        condition()
-    }
-
-    private fun waitForText(text: String) = waitFor { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
-    private fun waitForDescription(text: String) = waitFor { compose.onAllNodesWithContentDescription(text).fetchSemanticsNodes().isNotEmpty() }
+    private val ui = ComposeUi(compose)
 
     private fun chapterRow(title: String) = compose.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
 
     private fun titles(): List<String> = WorkStore(writingDir).get(workId)!!.chapters.map { it.title }
 
     private fun openWork() {
-        waitFor { compose.onAllNodesWithText("写作").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("写作").performClick()
-        waitForText("长夜")
-        compose.onNodeWithText("长夜").performClick()
-        waitForText("作品进度")
+        ui.waitFor { compose.onAllNodesWithText("写作").fetchSemanticsNodes().isNotEmpty() }
+        ui.click("写作")
+        ui.waitForText("长夜")
+        ui.click("长夜")
+        ui.waitForText("作品进度")
     }
 
     /** 滚到规划树里 [title] 那一章，让它的上边停在离屏幕顶 [at] dp 处（露在标题栏下面、离底边也远）。 */
@@ -219,20 +212,20 @@ class WritingTreeDragUiTest {
         scrollTreeTo("渡口")
         dragOnto("雪夜", "夜渡")
         // 拖着时：原位变淡，一张浮起的卡片跟手，落点处有指示线。
-        waitForText("松手移到这里")
+        ui.waitForText("松手移到这里")
         chapterRow("雪夜").performTouchInput { up() }
         // 章号固定了：提示说目录位置，并说这一章按设定仍是第 1 章。
-        waitForText("已把《雪夜》移到目录第 3 个，章号仍按第 1 章")
-        waitFor { titles() == listOf("渡口", "夜渡", "雪夜", "客栈", "旧账") }
+        ui.waitForText("已把《雪夜》移到目录第 3 个，章号仍按第 1 章")
+        ui.waitFor { titles() == listOf("渡口", "夜渡", "雪夜", "客栈", "旧账") }
         // 账本里按章号记的伏笔（第 1 章埋、第 3 章收）仍指向原来那两章：章号固定进了细纲卡。
         val store = WorkStore(writingDir)
         assertEquals(1, store.chapterNo(store.get(workId)!!, ids[0]))
         assertEquals(3, store.chapterNo(store.get(workId)!!, ids[2]))
-        waitForText("章固定了细纲章号")
+        ui.waitForText("章固定了细纲章号")
 
-        compose.onNodeWithText("撤销").performClick()
-        waitFor { titles() == listOf("雪夜", "渡口", "夜渡", "客栈", "旧账") }
-        waitForText("已撤销移动")
+        ui.click("撤销")
+        ui.waitFor { titles() == listOf("雪夜", "渡口", "夜渡", "客栈", "旧账") }
+        ui.waitForText("已撤销移动")
         assertEquals("", store.card(workId, ids[0]).plan)
     }
 
@@ -241,11 +234,11 @@ class WritingTreeDragUiTest {
         openWork()
         scrollTreeTo("渡口")
         chapterRow("渡口").performTouchInput { longClick() }
-        waitForText("改名")
+        ui.waitForText("改名")
         compose.onNodeWithText("状态：细纲").assertExists()
-        compose.onNodeWithText("改名").performClick()
-        waitForText("章名")
-        compose.onNodeWithText("取消").performClick()
+        ui.click("改名")
+        ui.waitForText("章名")
+        ui.click("取消")
 
         // 长按后只挪了一点点（不到拖动的距离）就松手：还是菜单，顺序不变。
         chapterRow("夜渡").performTouchInput {
@@ -254,12 +247,12 @@ class WritingTreeDragUiTest {
             moveBy(Offset(0f, 4.dp.toPx()))
             up()
         }
-        waitForText("改名")
+        ui.waitForText("改名")
         assertEquals(listOf("雪夜", "渡口", "夜渡", "客栈", "旧账"), titles())
 
-        compose.onNodeWithText("改名").performClick()
-        waitForText("章名")
-        compose.onNodeWithText("取消").performClick()
+        ui.click("改名")
+        ui.waitForText("章名")
+        ui.click("取消")
 
         // 拖出去再拖回原位松手：什么都不改，也没有提示。
         val before = WorkStore(writingDir).get(workId)!!.updatedAt
@@ -283,15 +276,15 @@ class WritingTreeDragUiTest {
         openWork()
         scrollListTo(androidx.compose.ui.test.hasContentDescription("调整章节顺序"))
         compose.onNodeWithContentDescription("调整章节顺序").performSemanticsAction(SemanticsActions.OnClick)
-        waitFor { compose.onAllNodesWithContentDescription("下移雪夜").fetchSemanticsNodes().isNotEmpty() }
+        ui.waitFor { compose.onAllNodesWithContentDescription("下移雪夜").fetchSemanticsNodes().isNotEmpty() }
         scrollTreeTo("雪夜")
-        compose.onNodeWithContentDescription("下移雪夜").performClick()
-        waitFor { titles() == listOf("渡口", "雪夜", "夜渡", "客栈", "旧账") }
+        ui.clickDescription("下移雪夜")
+        ui.waitFor { titles() == listOf("渡口", "雪夜", "夜渡", "客栈", "旧账") }
         scrollTreeTo("雪夜")
-        compose.onNodeWithContentDescription("上移雪夜").performClick()
-        waitFor { titles() == listOf("雪夜", "渡口", "夜渡", "客栈", "旧账") }
-        compose.onNodeWithContentDescription("完成调整").performClick()
-        waitForDescription("调整章节顺序")
+        ui.clickDescription("上移雪夜")
+        ui.waitFor { titles() == listOf("雪夜", "渡口", "夜渡", "客栈", "旧账") }
+        ui.clickDescription("完成调整")
+        ui.waitForDescription("调整章节顺序")
     }
 
     // ---------- 截图 ----------
@@ -308,12 +301,12 @@ class WritingTreeDragUiTest {
     private fun shootWorkPage(prefix: String) {
         openWork()
         // 写到的章已经过了计划收章：卡片先说该回收的。
-        waitForText("条该回收")
-        waitForText("定稿 17 / 共 60 章")
-        waitForText("3 章待整理")
+        ui.waitForText("条该回收")
+        ui.waitForText("定稿 17 / 共 60 章")
+        ui.waitForText("3 章待整理")
         capture("$prefix-work")
         scrollListTo(hasText("20 章 · 定稿 0", substring = true), at = 220)
-        waitFor { compose.onAllNodesWithContentDescription("埋下", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        ui.waitFor { compose.onAllNodesWithContentDescription("埋下", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         capture("$prefix-tree")
     }
 
@@ -335,10 +328,10 @@ class WritingTreeDragUiTest {
         openWork()
         scrollListTo(hasText("20 章 · 定稿 0", substring = true), at = 220)
         dragOnto("第21章 风起", "第23章 石桥")
-        waitForText("松手移到这里")
+        ui.waitForText("松手移到这里")
         capture("drag-frame")
         chapterRow("第21章 风起").performTouchInput { up() }
-        waitForText("已把《第21章 风起》移到第 23 章")
+        ui.waitForText("已把《第21章 风起》移到第 23 章")
         capture("drag-dropped")
     }
 }

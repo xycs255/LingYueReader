@@ -144,11 +144,11 @@ class AiReadingFixesTest {
         val before = file.readText()
         answer = { "[[1]] 第一章 林月\n[[2]] Lin Yue pushed the bamboo door open.\n[[3]] Shen Mo swept the yard." }
         File(file.parentFile, file.name + ".tmp").mkdir() // 写临时文件的位置被占住
-        vm.consumeMessage()
+        vm.messages.clearLast()
         vm.translateChapter(0, TranslateTarget.ENGLISH)
         waitUntil { vm.translate.value.error != null }
         assertTrue(vm.translate.value.error!!.contains("没能保存"))
-        assertFalse("不能提示已翻译", vm.messages.value.orEmpty().contains("已翻译"))
+        assertFalse("不能提示已翻译", vm.messages.last.value.orEmpty().contains("已翻译"))
         assertEquals("旧译文原样留着", before, file.readText())
     }
 

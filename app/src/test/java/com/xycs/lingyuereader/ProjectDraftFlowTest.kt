@@ -6,7 +6,6 @@ import android.os.Looper
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.sun.net.httpserver.HttpServer
 import com.xycs.lingyuereader.ai.WritePrompts
 import com.xycs.lingyuereader.data.DraftStage
 import com.xycs.lingyuereader.data.DraftReferenceProvenance
@@ -43,13 +42,13 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import java.io.File
-import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import com.xycs.lingyuereader.testing.FakeAiServer
+import com.xycs.lingyuereader.testing.Timeouts
+import com.xycs.lingyuereader.testing.AiReply
 
 /** Synthetic manuscripts and a loopback-only fake provider exercise the real application AI wiring. */
 @RunWith(AndroidJUnit4::class)
@@ -59,8 +58,7 @@ class ProjectDraftFlowTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private val writingDir get() = File(app.filesDir, "writing")
     private val store get() = WorkStore(writingDir)
-    private lateinit var server: HttpServer
-    private lateinit var executor: ExecutorService
+    private lateinit var ai: FakeAiServer
     private val models = mutableListOf<AppViewModel>()
     private lateinit var workId: String
     private lateinit var chapterId: String
@@ -110,83 +108,58 @@ class ProjectDraftFlowTest {
         writingDir.deleteRecursively()
         app.getSharedPreferences("reader", Context.MODE_PRIVATE).edit().clear().commit()
         app.getSharedPreferences("writing_ai", Context.MODE_PRIVATE).edit().clear().commit()
-        executor = Executors.newCachedThreadPool()
-        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-            createContext("/v1/chat/completions") { exchange ->
-                val body = JSONObject(exchange.requestBody.readBytes().decodeToString())
-                val messages = body.getJSONArray("messages")
-                val list = (0 until messages.length()).map { messages.getJSONObject(it) }
-                val system = list.filter { it.optString("role") == "system" }.joinToString("\n") { it.optString("content") }
-                val user = list.last { it.optString("role") == "user" }.getString("content")
-                // 审读请求标着阶段；修订、创作是写正文的请求，以任务卡收尾，修订的前面是“这一章现在的稿子”。
-                val phase = when {
-                    "【当前阶段：审读】" in user -> "REVIEW"
-                    "这一章现在的稿子：" in user -> "REVISE"
-                    WritePrompts.CARD_HEADER in user -> "CREATE"
-                    else -> "UNEXPECTED"
-                }
-                asked += Request(phase, system, user, if (body.has("temperature")) body.getDouble("temperature") else null)
-                if ((phase == "CREATE" && failCreate) || (phase == "REVISE" && failRevise)) {
-                    exchange.sendResponseHeaders(503, -1)
-                    exchange.close()
-                    return@createContext
-                }
-                if (phase == "CREATE" && streamFenceOnly) {
-                    val entered = fenceEntered
-                    val release = releaseFence
-                    val first = releaseFirstToken
-                    exchange.responseHeaders.add("Content-Type", "text/event-stream")
-                    exchange.sendResponseHeaders(200, 0)
-                    runCatching {
-                        exchange.responseBody.use { out ->
-                            createEntered.countDown()
-                            if (holdBeforeFence) first.await(15, TimeUnit.SECONDS)
-                            val delta = JSONObject().put("choices", JSONArray().put(JSONObject().put("delta",
-                                JSONObject().put("content", streamFirstText))))
-                            out.write("data: $delta\n\n".toByteArray())
-                            out.flush()
-                            entered.countDown()
-                            if (holdFence) release.await(15, TimeUnit.SECONDS)
-                            out.write("data: [DONE]\n\n".toByteArray())
-                        }
-                    }
-                    return@createContext
-                }
-                val answer = when (phase) {
-                    "CREATE" -> candidate
-                    "REVISE" -> revised
-                    "REVIEW" -> {
-                        val round = reviews.incrementAndGet()
-                        if (holdReview || round == holdReviewRound) {
-                            reviewEntered.countDown()
-                            check(releaseReview.await(15, TimeUnit.SECONDS)) { "测试没有放行审读响应" }
-                        }
-                        when {
-                            reviewMode == ReviewMode.MALFORMED -> "这份稿子很好，可以直接使用。"
-                            reviewMode == ReviewMode.ISSUE_THEN_MALFORMED -> if (round == 1) finding() else "这份稿子很好，可以直接使用。"
-                            reviewMode == ReviewMode.ISSUE_THEN_PASS && round == 1 -> finding()
-                            reviewMode == ReviewMode.ISSUE -> finding()
-                            reviewMode == ReviewMode.CRAFT -> craftFinding()
-                            else -> pass
-                        }
-                    }
-                    else -> "测试收到意外请求"
-                }
-                val bytes = JSONObject().put(
-                    "choices", JSONArray().put(
-                        JSONObject().put("message", JSONObject().put("content", answer)).put("finish_reason", "stop"),
-                    ),
-                ).toString().toByteArray()
-                exchange.responseHeaders.add("Content-Type", "application/json")
-                exchange.sendResponseHeaders(200, bytes.size.toLong())
-                exchange.responseBody.use { it.write(bytes) }
+        // 审读、写正文要卡在闸门上等测试放行：一次能处理多个请求。
+        ai = FakeAiServer(concurrent = true) { call ->
+            val body = call.body
+            val system = call.systems
+            val user = call.lastUser
+            // 审读请求标着阶段；修订、创作是写正文的请求，以任务卡收尾，修订的前面是“这一章现在的稿子”。
+            val phase = when {
+                "【当前阶段：审读】" in user -> "REVIEW"
+                "这一章现在的稿子：" in user -> "REVISE"
+                WritePrompts.CARD_HEADER in user -> "CREATE"
+                else -> "UNEXPECTED"
             }
-            this.executor = this@ProjectDraftFlowTest.executor
-            start()
+            asked += Request(phase, system, user, if (body.has("temperature")) body.getDouble("temperature") else null)
+            if ((phase == "CREATE" && failCreate) || (phase == "REVISE" && failRevise)) return@FakeAiServer AiReply.Status(503)
+            if (phase == "CREATE" && streamFenceOnly) {
+                val entered = fenceEntered
+                val release = releaseFence
+                val first = releaseFirstToken
+                return@FakeAiServer AiReply.Stream { out ->
+                    createEntered.countDown()
+                    if (holdBeforeFence) first.await(15, TimeUnit.SECONDS)
+                    val delta = JSONObject().put("choices", JSONArray().put(JSONObject().put("delta",
+                        JSONObject().put("content", streamFirstText))))
+                    out.send("data: $delta\n\n")
+                    entered.countDown()
+                    if (holdFence) release.await(15, TimeUnit.SECONDS)
+                    out.send("data: [DONE]\n\n")
+                }
+            }
+            val answer = when (phase) {
+                "CREATE" -> candidate
+                "REVISE" -> revised
+                "REVIEW" -> {
+                    val round = reviews.incrementAndGet()
+                    if (holdReview || round == holdReviewRound) {
+                        reviewEntered.countDown()
+                        check(releaseReview.await(15, TimeUnit.SECONDS)) { "测试没有放行审读响应" }
+                    }
+                    when {
+                        reviewMode == ReviewMode.MALFORMED -> "这份稿子很好，可以直接使用。"
+                        reviewMode == ReviewMode.ISSUE_THEN_MALFORMED -> if (round == 1) finding() else "这份稿子很好，可以直接使用。"
+                        reviewMode == ReviewMode.ISSUE_THEN_PASS && round == 1 -> finding()
+                        reviewMode == ReviewMode.ISSUE -> finding()
+                        reviewMode == ReviewMode.CRAFT -> craftFinding()
+                        else -> pass
+                    }
+                }
+                else -> "测试收到意外请求"
+            }
+            AiReply.Chat(answer)
         }
-        app.getSharedPreferences("ai", Context.MODE_PRIVATE).edit().clear()
-            .putBoolean("enabled", true).putString("preset", "local").putString("protocol", "OPENAI")
-            .putString("baseUrl", "http://127.0.0.1:${server.address.port}/v1").putString("model", "synthetic-model").commit()
+        ai.configure(app, model = "synthetic-model")
         val work = store.create("合成项目：借灯")
         workId = work.id
         chapterId = work.chapters.single().id
@@ -216,8 +189,7 @@ class ProjectDraftFlowTest {
         releaseFirstToken.countDown()
         models.forEach { it.viewModelScope.cancel() }
         Shadows.shadowOf(Looper.getMainLooper()).idle()
-        server.stop(0)
-        executor.shutdownNow()
+        ai.close()
     }
 
     private fun finding(): String = JSONObject()
@@ -242,15 +214,9 @@ class ProjectDraftFlowTest {
                 .put("fix", "补上称呼").put("required", true),
         )).toString()
 
-    private fun waitUntil(message: String, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
-        while (!condition() && System.nanoTime() < deadline) {
-            Shadows.shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(10)
-        }
-        Shadows.shadowOf(Looper.getMainLooper()).idle()
-        assertTrue("$message；已收请求=${asked.map { it.phase }}", condition())
-    }
+    /** 每 10 毫秒处理一次主线程消息再看；等不到时报出已收请求的阶段。 */
+    private fun waitUntil(message: String, condition: () -> Boolean) = com.xycs.lingyuereader.testing.waitUntil(
+        { "$message；已收请求=${asked.map { it.phase }}" }, Timeouts.FLOW, pollMillis = 10, pumpMain = true, condition = condition)
 
     private fun model(): AppViewModel = AppViewModel(app).also { vm ->
         models += vm
@@ -772,12 +738,12 @@ class ProjectDraftFlowTest {
         File(sidecar, "unreadable").writeText("保留的原件")
 
         vm.writingAi.updateDraftText(workId, chapterId, "覆盖稿")
-        waitUntil("失败的编辑没有反馈") { vm.messages.value?.contains("候选稿保存失败") == true }
+        waitUntil("失败的编辑没有反馈") { vm.messages.last.value?.contains("候选稿保存失败") == true }
         assertEquals("原修订稿", vm.writingAi.drafts.value.getValue(workId to chapterId).text)
         assertEquals("原修订稿", store.draft(workId, chapterId))
 
         vm.writingAi.clearDraft(workId, chapterId)
-        waitUntil("失败的删除没有反馈") { vm.messages.value?.contains("删除草稿失败") == true }
+        waitUntil("失败的删除没有反馈") { vm.messages.last.value?.contains("删除草稿失败") == true }
         assertEquals("原修订稿", vm.writingAi.drafts.value.getValue(workId to chapterId).text)
         assertEquals("原修订稿", store.draft(workId, chapterId))
         assertEquals("保留的原件", File(sidecar, "unreadable").readText())

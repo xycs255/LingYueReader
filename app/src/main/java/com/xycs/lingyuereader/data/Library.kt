@@ -32,6 +32,8 @@ object SharedLibrary {
 }
 
 class Library(private val context: Context) {
+    /** 加书、打开书的时间从这里取：严格递增（[AppClock.stamp]），同一毫秒里先后打开的两本书也排得出先后。 */
+    private val clock = com.xycs.lingyuereader.AppContainer.of(context).clock
 
     private val root = File(context.filesDir, "books").apply { mkdirs() }
     internal val rootPath: String get() = root.path
@@ -233,7 +235,7 @@ class Library(private val context: Context) {
             val content = buildCache(dir, sources)
             checkCancelled()
             require(content.chapters.isNotEmpty()) { "没有读出正文" }
-            val now = System.currentTimeMillis()
+            val now = clock.stamp()
             val entry = BookEntry(
                 id = id,
                 title = title?.trim()?.ifEmpty { null } ?: content.title ?: BookParser.titleOf(files.first().name),
@@ -1010,7 +1012,7 @@ class Library(private val context: Context) {
             }
         }
         // 写出之前按恢复时的规则查一遍：超过上限就当场报错，不写出一个恢复不了的备份。
-        val manifest = JSONObject().put("format", 1).put("createdAt", System.currentTimeMillis()).put("settings", settings).toString().toByteArray()
+        val manifest = JSONObject().put("format", 1).put("createdAt", clock.now()).put("settings", settings).toString().toByteArray()
         check(manifest.size <= MAX_BACKUP_MANIFEST_BYTES) { "设置超过 ${megabytes(MAX_BACKUP_MANIFEST_BYTES)}，备份后无法恢复" }
         val packedIndex = withoutRemoteAddresses(indexBytes)
         check(packedIndex.size <= MAX_BACKUP_JSON_BYTES) { "书架索引超过 ${megabytes(MAX_BACKUP_JSON_BYTES)}，备份后无法恢复" }
@@ -1260,7 +1262,7 @@ class Library(private val context: Context) {
     }
 
     fun saveProgress(id: String, progress: ReadingProgress) = update { list ->
-        list.map { if (it.id == id) it.copy(progress = progress, openedAt = System.currentTimeMillis()) else it }
+        list.map { if (it.id == id) it.copy(progress = progress, openedAt = clock.stamp()) else it }
     }
 
     @Synchronized
