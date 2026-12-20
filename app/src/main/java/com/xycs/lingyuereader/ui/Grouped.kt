@@ -22,6 +22,11 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -76,7 +81,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -84,6 +88,8 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -124,22 +130,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.xycs.lingyuereader.ai.SuggestKind
-import com.xycs.lingyuereader.ui.glass.GlassMenu
-import com.xycs.lingyuereader.ui.glass.GlassScaffold
-import com.xycs.lingyuereader.ui.glass.glassBar
+import com.xycs.lingyuereader.ui.glass.PaperMenu
+import com.xycs.lingyuereader.ui.glass.PaperScaffold
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
-import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Switch
@@ -151,59 +152,89 @@ import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /*
- * 选项界面的共用组件。默认外观用暖纸色和紧凑卡片，深色用暖墨色；miuix 提供原生交互。
- * - 一组选项放在一张 16dp 圆角的卡片里，组间留白，触控范围独立于可见图形；
- * - 组名是卡片上方的次要色小字（miuix SmallTitle），解释是卡片下方的灰色小字；
- * - 一行：左边名字（下面可有灰色说明），右边当前值和小箭头；开关、滑块、下拉选择、分段都用 miuix 自己的控件；
- * - 强调色跟随主题（Monet / 自选强调色），阅读页的面板跟随书页。
+ * 共用组件，纸本的样子（docs/ui.md）：一张纸、一种墨、一点朱红。层次靠纸色深浅（纸 → 浅纸 → 白）和 0.5dp 细线，不用阴影。
+ * - 一组选项放在一张 18dp 圆角的浅纸卡片里，行间一道细线，卡片离屏幕边 20dp，组间留白；
+ * - 组名是卡片上方的次墨小字（[SectionHeader]），解释是卡片下方的次墨说明；
+ * - 一行：左边名字（下面可有说明），右边当前值和小箭头；
+ * - 一页只有一个墨色的主按钮（[PrimaryButton]），次要的描边（[OutlineButton]、[PillButton]）；开关、勾选也是墨色；
+ * - 强调色（朱，或 Monet / 自选强调色）只留给要你决定的地方：链接、必改、选中、进度；阅读页的面板跟随书页。
  */
 
 // ---------- 尺寸 token ----------
 
 /**
- * 字号：七档，页面只引用这里，不直接写数字（以前散着 21 种，同一类东西大小不一）。
+ * 字号：纸本的字号阶梯（docs/ui.md），页面只引用这里，不直接写数字。
  * 每档配一个行高（`…Line`），多行的说明、正文用它；单行的不必写行高。
+ * 宋体的几档（[PageTitle]、[Title]、[Prose]）和楷体的 [Note] 配好了字体，用 [pageTitle] 这些 TextStyle 最省事。
  * 读书正文、编辑器正文、生成的封面这些按书页或设置算字号的不在这里。
  */
 internal object TypeScale {
-    /** 大数字（今天读了多少、总字数）、查词的词头。 */
-    val Display = 34.sp
-    val DisplayLine = 40.sp
-    /** 页内的大标题（书名、空状态里的大字）。 */
-    val Title = 22.sp
+    /** 大数字（今天读了多少、今天写了多少）、查词的词头：宋体。 */
+    val Display = 40.sp
+    val DisplayLine = 48.sp
+    /** 页面标题（书架、写作……）：宋体 30/38 半粗。 */
+    val PageTitle = 30.sp
+    val PageTitleLine = 38.sp
+    /** 区块标题、二级页标题、书名、卡片里的大字：宋体 20/28 半粗。 */
+    val Title = 20.sp
     val TitleLine = 28.sp
-    /** 面板标题、标题栏的文字按钮、主按钮。 */
+    /** 面板标题、步进器的数字。 */
     val Headline = 17.sp
-    val HeadlineLine = 23.sp
-    /** 正文、行名、胶囊按钮。 */
+    val HeadlineLine = 24.sp
+    /** 列表主文、按钮、输入框：黑体 15/22。 */
     val Body = 15.sp
     val BodyLine = 22.sp
-    /** 当前值、卡片下的说明、组名。 */
+    /** 说明、当前值、组名：黑体 13/20。 */
     val Caption = 13.sp
-    val CaptionLine = 19.sp
-    /** 行下面的说明、标签。 */
+    val CaptionLine = 20.sp
+    /** 标注（行下面的小字、标签、“3 分钟前保存”）：黑体 12/17。 */
     val Footnote = 12.sp
     val FootnoteLine = 17.sp
-    /** 角标、图标下的小字。 */
+    /** 底栏、图标下的小字。 */
     val Micro = 11.sp
     val MicroLine = 14.sp
+
+    /** 正文（书里的话、草稿、引文）：宋体 17/30。 */
+    val Prose = 17.sp
+    val ProseLine = 30.sp
+    /** 旁批（AI 说的话、批注、审读意见）：楷体 15/24。 */
+    val Note = 15.sp
+    val NoteLine = 24.sp
+
+    /** 组名的字距：0.08 字宽，小字疏一点像书眉。 */
+    val HeaderTracking = 0.08.em
+
+    val pageTitle = TextStyle(fontFamily = Fonts.Song, fontSize = PageTitle, lineHeight = PageTitleLine, fontWeight = FontWeight.SemiBold, letterSpacing = 0.04.em)
+    val title = TextStyle(fontFamily = Fonts.Song, fontSize = Title, lineHeight = TitleLine, fontWeight = FontWeight.SemiBold)
+    val display = TextStyle(fontFamily = Fonts.Song, fontSize = Display, lineHeight = DisplayLine, fontWeight = FontWeight.SemiBold)
+    val prose = TextStyle(fontFamily = Fonts.Song, fontSize = Prose, lineHeight = ProseLine)
+    val note = TextStyle(fontFamily = Fonts.Kai, fontSize = Note, lineHeight = NoteLine)
 }
 
 /**
- * 圆角：四档加全圆。以前 17 种（1–30dp），同类东西各写各的。
- * 细进度条、竖线这类两头圆的用 [Full]（或 CircleShape）；生成的封面、迷你书页这些画出来的小图另算，各在原处注明。
+ * 圆角：大卡片 [Large] 18，小块 [Medium] 12，按钮和标签全圆（[Full]）。
+ * 细进度条、竖线这类两头圆的也用 [Full]（或 CircleShape）；生成的封面、迷你书页、印章这些画出来的小图另算，各在原处注明。
  */
 internal object Radius {
-    /** 行首图标块、标签、小格。 */
+    /** 行首图标块、细小的格子。 */
     val Small = 8.dp
-    /** 统计小卡片、工具格、主按钮、输入框、标签页。 */
+    /** 小块：统计小格、工具格、输入框、引文。 */
     val Medium = 12.dp
-    /** 卡片、大入口卡片。 */
-    val Large = 16.dp
+    /** 大卡片、分组。 */
+    val Large = 18.dp
     /** 浮层面板、侧栏、底部浮块。 */
     val XLarge = 20.dp
-    /** 两头全圆：胶囊、细进度条、圆钮。 */
+    /** 两头全圆：按钮、标签、胶囊、细进度条、圆钮。 */
     val Full: RoundedCornerShape = RoundedCornerShape(50)
+}
+
+/** 间距：4 的倍数；页边 20，卡片里 16，区块之间 24（docs/ui.md）。 */
+internal object Spacing {
+    val Page = 20.dp
+    val Card = 16.dp
+    val Section = 24.dp
+    /** 细线的粗细。 */
+    val Hairline = 0.5.dp
 }
 
 /** 设置页的配色，取自 miuix 的配色方案；[tint] 是强调色（选中、链接、开关、滑块）。 */
@@ -231,21 +262,33 @@ internal data class GroupedColors(
     val success: Color,
     val switchOn: Color,
     val dark: Boolean,
+    /** 墨：唯一的实心主按钮、开着的开关、勾上的勾选框（纸本里强调色只留给“要你决定”的地方）。 */
+    val ink: Color = label,
+    /** 墨色底上的字（纸色）。 */
+    val onInk: Color = background,
+    /** 次要按钮、标签的 0.5dp 描边，开关关着的轨道。 */
+    val outline: Color = separator,
+    /** 朱浅：选中行、待处理的底。 */
+    val accentSoft: Color = tint.copy(alpha = 0.12f),
+    /** 第三层（白）：卡片里的引文、分段控件选中的那格。 */
+    val raised: Color = cell,
+    /** 进度条、热力图的底槽。 */
+    val track: Color = fill,
 ) {
-    /** 分段控件选中格上的字：强调色，在 [segment] 上不够 4.5:1 时往黑或白里调到够（很浅的自选强调色、Monet 下也一样）。 */
-    val segmentLabel: Color = tint.readableOn(listOf(segment))
+    /** 分段控件选中格上的字：墨色，在 [segment] 上不够 4.5:1 时往黑或白里调到够。 */
+    val segmentLabel: Color = label.readableOn(listOf(segment))
 
     /** 分段控件没选中的字：次要色，在底槽 [fill] 上同样调到够 4.5:1。 */
     val segmentIdle: Color = secondary.readableOn(listOf(fill))
 }
 
 /**
- * 提醒、成功的基准色：浅色底用深一些的橙和绿，深色底用亮一些的；实际取值再按卡片底调到够对比度。
+ * 提醒、成功的基准色：提醒用纸本的赭（建议、提醒），成功是浅色深一些、深色亮一些的绿；实际取值再按卡片底调到够对比度。
  * 深色的两种降了饱和度（以前是 iOS 的 #FF9F0A、#30D158，在暖墨底上太艳，定稿方块、进度条一片荧光绿），
  * 明度照旧够 4.5:1。
  */
-private val WarningLight = Color(0xFFA85500)
-internal val WarningDark = Color(0xFFE8A33C)
+private val WarningLight = PaperTokens.Light.ochre
+internal val WarningDark = PaperTokens.Dark.ochre
 private val SuccessLight = Color(0xFF15803D)
 internal val SuccessDark = Color(0xFF5FBF7A)
 
@@ -264,23 +307,31 @@ internal fun Colors.grouped(tint: Color, dark: Boolean): GroupedColors {
     return GroupedColors(
         background = surface,
         cell = surfaceContainer,
-        pressed = secondaryContainer,
+        // 按下的底比卡片深一点点，浅纸、墨夜上都看得出。
+        pressed = lerp(surfaceContainer, onSurface, if (dark) 0.08f else 0.06f),
         separator = dividerLine,
         label = onSurface,
         secondary = onSurfaceVariantSummary,
         tertiary = onSurfaceVariantActions,
         fill = secondaryContainer,
-        // 选中格比底槽亮一档：浅色是卡片白，深色往字色提一点。不用深色的 secondary——纸色方案里它是开关关着时的浅米色轨道，
-        // 拿来垫强调色字只有 1.1:1；Monet 深色的 secondary 也是浅色。
-        segment = if (dark) lerp(secondaryContainer, onSurface, 0.08f) else surfaceContainer,
+        // 选中格比底槽亮一档：浅色是白（第三层），深色往字色提一点。不用深色的 secondary——纸本里它是浅米色，
+        // 拿来垫字只有 1.1:1；Monet 深色的 secondary 也是浅色。
+        segment = if (dark) lerp(secondaryContainer, onSurface, 0.08f) else surfaceContainerHigh,
         tint = tint,
         // miuix 自己配的 onPrimary 保留品牌对比；很浅的自选强调色则在黑白里挑可读字色。
         onTint = if (tint == primary && contrastRatio(onPrimary, tint) >= 3f) onPrimary else contentColorOn(tint),
         destructive = destructive,
         warning = warning,
         success = (if (dark) SuccessDark else SuccessLight).readableOn(cards),
-        switchOn = tint,
+        switchOn = onSurface,
         dark = dark,
+        ink = onSurface,
+        onInk = surface,
+        outline = outline,
+        // 配色自带的强调色容器（纸本是朱浅）；页面配了别的强调色时按它调一块淡底。
+        accentSoft = if (tint == primary) primaryContainer else lerp(surface, tint, if (dark) 0.18f else 0.10f),
+        raised = surfaceContainerHigh,
+        track = surfaceContainerHighest,
     )
 }
 
@@ -318,8 +369,13 @@ internal fun readerGroupedColors(palette: ReaderPalette, tint: Color): GroupedCo
             destructive = destructive,
             warning = warning,
             success = SuccessDark.readableOn(listOf(cell, sheet)),
-            switchOn = tint,
+            switchOn = palette.text,
             dark = true,
+            // 描边、关着的开关轨道用不透明的颜色：半透明的叠在书页上，深浅跟着底变。
+            outline = lerp(cell, palette.text, 0.3f),
+            accentSoft = lerp(sheet, tint, 0.18f),
+            raised = up(cell, 0.06f),
+            track = lerp(cell, palette.text, 0.16f),
         )
     } else {
         val sheet = up(bg, 0.45f)
@@ -341,8 +397,12 @@ internal fun readerGroupedColors(palette: ReaderPalette, tint: Color): GroupedCo
             destructive = destructive,
             warning = warning,
             success = SuccessLight.readableOn(listOf(cell, sheet)),
-            switchOn = tint,
+            switchOn = palette.text,
             dark = false,
+            outline = lerp(cell, palette.text, 0.24f),
+            accentSoft = lerp(sheet, tint, 0.10f),
+            raised = Color.White,
+            track = lerp(cell, palette.text, 0.12f),
         )
     }
 }
@@ -418,7 +478,7 @@ internal class GroupedSectionScope {
     }
 }
 
-/** 一组：组名（可无）、圆角卡片里的各行、卡片下的说明小字（可无）。 */
+/** 一组：组名（可无）、浅纸圆角卡片（18dp，不画阴影）里的各行、卡片下的说明小字（可无）。卡片离屏幕边 20dp。 */
 @Composable
 internal fun GroupedSection(
     modifier: Modifier = Modifier,
@@ -428,21 +488,64 @@ internal fun GroupedSection(
 ) {
     val c = LocalGroupedColors.current
     val scope = GroupedSectionScope().apply(content)
-    Column(modifier.fillMaxWidth().padding(bottom = 10.dp)) {
-        // 组名用灰色小字，不用强调色：组名是标签，不该比里面的内容还抢眼。
-        if (header != null) SmallTitle(header, textColor = c.secondary)
+    Column(modifier.fillMaxWidth().padding(bottom = 20.dp)) {
+        // 组名用次墨小字，不用强调色：组名是标签，不该比里面的内容还抢眼。
+        if (header != null) SectionHeader(header)
         if (scope.rows.isNotEmpty()) {
-            Card(
+            Column(
                 // 开关带出附属行、加载完多出几行时，卡片平滑长高，不一下跳开。
-                modifier = Modifier.padding(horizontal = 12.dp).fillMaxWidth().animateHeightChanges(),
-                cornerRadius = Radius.Large,
-                colors = CardDefaults.defaultColors(color = c.cell),
+                Modifier
+                    .padding(horizontal = Spacing.Page)
+                    .fillMaxWidth()
+                    .animateHeightChanges()
+                    .clip(RoundedCornerShape(Radius.Large))
+                    .background(c.cell),
             ) {
-                scope.rows.forEach { it() }
+                scope.rows.forEachIndexed { i, row ->
+                    // 行与行之间一道 0.5dp 细线，从文字起头处画起；画在行的顶边上，不占高度。
+                    if (i == 0) row() else Box(Modifier.hairlineTop(c.separator, inset = Spacing.Card)) { row() }
+                }
             }
         }
-        if (footer != null) FooterText(footer, Modifier.padding(start = 28.dp, end = 28.dp, top = 8.dp))
+        if (footer != null) FooterText(footer, Modifier.padding(start = 36.dp, end = 36.dp, top = 8.dp))
     }
+}
+
+/**
+ * 组名：卡片上方一行次墨小字（13/18 中等字重，字距 0.08），离屏幕边 36dp（和卡片里的字对齐），下面留 6dp。
+ * 读屏当标题念。[trailing] 放在同一行右边（“＋ 新的一章”这类）。
+ */
+@Composable
+internal fun SectionHeader(text: String, modifier: Modifier = Modifier, color: Color = LocalGroupedColors.current.secondary) {
+    Text(
+        text,
+        color = color,
+        fontSize = TypeScale.Caption,
+        lineHeight = 18.sp, // 组名比说明紧一点：13/18，样稿的书眉
+        fontWeight = FontWeight.Medium,
+        letterSpacing = TypeScale.HeaderTracking,
+        modifier = modifier.fillMaxWidth().padding(start = 36.dp, end = 36.dp, top = 4.dp, bottom = 6.dp).semantics { heading() },
+    )
+}
+
+/** 在顶边画一道 0.5dp 细线，左边缩进 [inset]；只画不占地方，排版不变。 */
+internal fun Modifier.hairlineTop(color: Color, inset: Dp = 0.dp): Modifier = drawWithContent {
+    drawContent()
+    val w = Spacing.Hairline.toPx()
+    drawRect(color, topLeft = Offset(inset.toPx(), 0f), size = Size(size.width - inset.toPx(), w))
+}
+
+/** 在底边画一道 0.5dp 细线（顶栏、底栏的分界）。 */
+internal fun Modifier.hairlineBottom(color: Color): Modifier = drawWithContent {
+    drawContent()
+    val w = Spacing.Hairline.toPx()
+    drawRect(color, topLeft = Offset(0f, size.height - w), size = Size(size.width, w))
+}
+
+/** 0.5dp 的细线（纸本只用细线分层，不用阴影）。 */
+@Composable
+internal fun Hairline(modifier: Modifier = Modifier, color: Color = LocalGroupedColors.current.separator) {
+    Box(modifier.fillMaxWidth().height(Spacing.Hairline).background(color))
 }
 
 /** 卡片下的说明最多露几行：再长的折起来，后面一个“展开”（design.md 原则 2：说明不比控件还占地方）。 */
@@ -486,7 +589,7 @@ internal fun FooterText(text: String, modifier: Modifier = Modifier) {
 /** 图标行（miuix 卡片不画分隔线，和 [GroupedSectionScope.row] 一样）。 */
 internal fun GroupedSectionScope.iconRow(content: @Composable () -> Unit) = row(content = content)
 
-/** 一行的外壳：至少 52dp 高，左右 16dp；紧凑显示并保留足够的触控范围。 */
+/** 一行的外壳：至少 56dp 高（列表行 56 起），左右 16dp。 */
 @Composable
 internal fun GroupedRow(
     modifier: Modifier = Modifier,
@@ -506,7 +609,7 @@ internal fun GroupedRow(
     Row(
         modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = 56.dp)
             .background(pressHighlight(pressed))
             .then(clickable)
             .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -515,16 +618,16 @@ internal fun GroupedRow(
     )
 }
 
-/** 设置入口图标：淡色底托住细线图形，不用高饱和实心方块抢过文字。 */
+/**
+ * 行首图标：次墨的细线图形，20dp，不垫色块（纸本里颜色只留给要你决定的地方）。
+ * [background] 以前是图标块的分类色，留着参数只为不动调用处。
+ */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun RowIcon(icon: ImageVector, background: Color) {
     val c = LocalGroupedColors.current
-    val ink = lerp(c.label, background, 0.5f).readableOn(listOf(c.cell, c.background))
-    val fill = lerp(c.cell, ink, if (c.dark) 0.20f else 0.12f)
-    Box(Modifier.size(28.dp).clip(RoundedCornerShape(Radius.Small)).background(fill), contentAlignment = Alignment.Center) {
-        Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(17.dp))
-    }
-    Spacer(Modifier.width(12.dp))
+    Icon(icon, contentDescription = null, tint = c.secondary, modifier = Modifier.size(20.dp))
+    Spacer(Modifier.width(14.dp))
 }
 
 @Composable
@@ -617,7 +720,7 @@ internal fun ToggleRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = 56.dp)
             .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -662,7 +765,7 @@ internal fun ActionRow(
 /** 不能点的动作行字的透明度：还看得出是强调色的按钮，又明显点不了。 */
 internal const val DISABLED_ACTION_ALPHA = 0.4f
 
-/** 单选列表里的一项：选中的名字变强调色，右边打勾。 */
+/** 单选列表里的一项：选中的那行垫朱浅、名字变强调色，右边打勾。 */
 @Composable
 internal fun CheckRow(
     title: String,
@@ -675,10 +778,12 @@ internal fun CheckRow(
     val c = LocalGroupedColors.current
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
+    val selectedBack by animateColorAsState(if (selected) c.accentSoft else c.accentSoft.copy(alpha = 0f), Motion.color(), label = "checkBack")
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
+            .background(selectedBack)
             .background(pressHighlight(pressed))
             .semantics { this.selected = selected }
             .combinedClickable(
@@ -726,7 +831,7 @@ internal fun CheckboxRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = 56.dp)
             .background(pressHighlight(pressed))
             .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, interactionSource = source, indication = null, onValueChange = onChange)
             .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -821,7 +926,7 @@ internal fun <T> PickerRow(
             alignment = PopupPositionProvider.Align.End,
             onDismissRequest = { expanded = false },
         ) {
-            GlassMenu {
+            PaperMenu {
                 ListPopupColumn {
                     options.forEach { (value, label) ->
                         LingYueMenuItem(label, selected = value == selected) {
@@ -895,16 +1000,14 @@ internal fun LabeledSliderRow(
 }
 
 /**
- * 开关关着时的轨道和把手。miuix 默认拿配色的 secondary 当关着的轨道：纸色深色方案里它是浅米色，
- * 关着的开关比开着的强调色还亮，看一眼像是开着；浅色里是深褐，也太重。
- * 这里关着一律用底槽色往字色提一档的灰（深色是比卡片亮一点的深块），把手浅色白、深色第三级灰，
- * 都比开着时（强调色轨道）暗、不抢眼；墨水屏灰阶下靠把手的位置分。
+ * 开关关着时的轨道和把手：轨道是描边色（比细线深一档的米灰），把手和开着时一样是纸色。
+ * 开着是墨色轨道（纸本里强调色只留给要你决定的地方，开关用墨）；墨水屏灰阶下靠把手的位置分。
  */
-internal fun switchOffTrack(c: GroupedColors): Color = lerp(c.fill, c.label, if (c.dark) 0.10f else 0.16f)
+internal fun switchOffTrack(c: GroupedColors): Color = c.outline
 
-internal fun switchOffThumb(c: GroupedColors): Color = if (c.dark) c.tertiary else Color.White
+internal fun switchOffThumb(c: GroupedColors): Color = c.onInk
 
-/** miuix 开关，强调色取 [LocalGroupedColors]。只画样子，点击由所在的行处理。 */
+/** 开关：开着墨色轨道、纸色把手，关着描边色轨道。只画样子，点击由所在的行处理。 */
 @Composable
 internal fun LingYueSwitch(checked: Boolean, enabled: Boolean = true) {
     val c = LocalGroupedColors.current
@@ -921,7 +1024,7 @@ internal fun LingYueSwitch(checked: Boolean, enabled: Boolean = true) {
                 .padding(4.dp),
             contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
         ) {
-            Box(Modifier.size(20.dp).clip(CircleShape).background(if (checked) c.onTint else offThumb))
+            Box(Modifier.size(20.dp).clip(CircleShape).background(c.onInk))
         }
         return
     }
@@ -930,7 +1033,7 @@ internal fun LingYueSwitch(checked: Boolean, enabled: Boolean = true) {
         onCheckedChange = null,
         enabled = enabled,
         colors = SwitchDefaults.switchColors(
-            checkedThumbColor = c.onTint,
+            checkedThumbColor = c.onInk,
             uncheckedThumbColor = offThumb,
             checkedTrackColor = c.switchOn,
             uncheckedTrackColor = offTrack,
@@ -941,15 +1044,14 @@ internal fun LingYueSwitch(checked: Boolean, enabled: Boolean = true) {
 }
 
 /**
- * 勾选框：没勾是第三级灰的空心圈（不是实心灰圆——miuix 的未选样子深色下是一块浅米色，看着像“在做”或“不可用”），
- * 勾上是强调色实心圈里一个 [GroupedColors.onTint] 的勾。看着 22dp。
+ * 勾选框：20dp 的小方块（6dp 圆角），没勾是 1.5dp 描边色的空框，勾上是墨色实心块里一个纸色的勾。
  * 给了 [onClick] 时自己能点（读屏是勾选框）；放在整行能点的 [CheckboxRow] 里时传空，只画样子。
  */
 @Composable
 internal fun LingYueCheckbox(checked: Boolean, onClick: (() -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val c = LocalGroupedColors.current
-    val fill by animateColorAsState(if (checked) c.tint else c.tint.copy(alpha = 0f), Motion.color(), label = "checkFill")
-    val ring by animateColorAsState(if (checked) c.tint else c.tertiary, Motion.color(), label = "checkRing")
+    val fill by animateColorAsState(if (checked) c.ink else c.ink.copy(alpha = 0f), Motion.color(), label = "checkFill")
+    val ring by animateColorAsState(if (checked) c.ink else c.outline, Motion.color(), label = "checkRing")
     val toggle = if (onClick != null) {
         Modifier.toggleable(value = checked, enabled = enabled, role = Role.Checkbox) { onClick() }
     } else Modifier
@@ -960,12 +1062,13 @@ internal fun LingYueCheckbox(checked: Boolean, onClick: (() -> Unit)?, modifier:
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(22.dp)) {
+        Canvas(Modifier.size(20.dp)) {
             val w = 1.5.dp.toPx()
-            drawCircle(fill)
-            drawCircle(ring, radius = size.minDimension / 2 - w / 2, style = Stroke(w))
+            val r = CornerRadius(6.dp.toPx())
+            drawRoundRect(fill, cornerRadius = r)
+            drawRoundRect(ring, topLeft = Offset(w / 2, w / 2), size = Size(size.width - w, size.height - w), cornerRadius = r, style = Stroke(w))
         }
-        if (checked) Icon(LingYueIcons.Check, contentDescription = null, tint = c.onTint, modifier = Modifier.size(14.dp))
+        if (checked) Icon(LingYueIcons.Check, contentDescription = null, tint = c.onInk, modifier = Modifier.size(14.dp))
     }
 }
 
@@ -999,12 +1102,13 @@ internal fun LingYueSlider(
         valueRange = valueRange,
         steps = steps,
         onValueChangeFinished = onValueChangeFinished,
-        colors = SliderDefaults.sliderColors(foregroundColor = c.tint),
+        // 滑块和开关一样用墨色：强调色只留给要你决定的地方。
+        colors = SliderDefaults.sliderColors(foregroundColor = c.ink),
     )
 }
 
 /**
- * 分段控件（miuix 的带轮廓标签栏样子）：浅灰底槽，选中的那格是白块（深色是亮一档的深块）、强调色字；两到五个选项。
+ * 分段控件：浅纸色的全圆底槽，选中的那格是白块（深色是亮一档的深块）、描一道细线，墨色字；两到五个选项。
  * [fontFamily] 给要用书页字体才认得出的格子（排版设置的“中文引号 “””：界面字体里弯引号小得像两点）。
  */
 @Composable
@@ -1012,7 +1116,7 @@ internal fun <T> SegmentedControl(
     options: List<Pair<T, String>>,
     selected: T?,
     modifier: Modifier = Modifier,
-    height: Dp = 36.dp,
+    height: Dp = 40.dp,
     fontFamily: FontFamily? = null,
     onSelect: (T) -> Unit,
 ) {
@@ -1020,7 +1124,7 @@ internal fun <T> SegmentedControl(
     val index = options.indexOfFirst { it.first == selected }
     val position by animateFloatAsState(index.coerceAtLeast(0).toFloat(), Motion.settle(), label = "segment")
     BoxWithConstraints(modifier.fillMaxWidth().height(maxOf(48.dp, height))) {
-        Box(Modifier.align(Alignment.Center).fillMaxWidth().height(height).clip(RoundedCornerShape(height * 0.35f)).background(c.fill))
+        Box(Modifier.align(Alignment.Center).fillMaxWidth().height(height).clip(Radius.Full).background(c.fill))
         val cell = (maxWidth - 6.dp) / options.size
         if (index >= 0) {
             Box(
@@ -1029,8 +1133,9 @@ internal fun <T> SegmentedControl(
                     .offset { IntOffset((3.dp + cell * position).roundToPx(), 0) }
                     .width(cell)
                     .height(height - 6.dp)
-                    .clip(RoundedCornerShape(height * 0.35f - 3.dp)) // 选中格比底槽每边缩 3dp，圆角跟着少 3dp
-                    .background(c.segment),
+                    .clip(Radius.Full)
+                    .background(c.segment)
+                    .border(Spacing.Hairline, c.separator, Radius.Full),
             )
         }
         Row(Modifier.fillMaxSize()) {
@@ -1096,19 +1201,21 @@ internal fun EmptyState(
     modifier: Modifier = Modifier,
     action: Pair<String, () -> Unit>? = null,
 ) {
-    val scheme = MiuixTheme.colorScheme
+    val c = currentGroupedColorsOrTheme()
     Column(
         modifier.fillMaxWidth().padding(start = 32.dp, end = 32.dp, top = 56.dp, bottom = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(50.dp).clip(CircleShape).background(scheme.secondaryContainer), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, tint = scheme.onSurfaceVariantSummary, modifier = Modifier.size(23.dp))
+        Box(Modifier.size(52.dp).clip(CircleShape).background(c.cell), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = c.secondary, modifier = Modifier.size(24.dp))
         }
-        Text(title, color = scheme.onSurface, fontSize = TypeScale.Headline, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp))
+        // 空状态的一句话用宋体：像书页上的一行字，不像报错。
+        Text(title, color = c.label, fontSize = TypeScale.Headline, lineHeight = TypeScale.HeadlineLine, fontFamily = Fonts.Song, fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp))
         if (body != null) {
             Text(
                 body,
-                color = scheme.onSurfaceVariantSummary,
+                color = c.secondary,
                 fontSize = TypeScale.Caption,
                 lineHeight = TypeScale.CaptionLine,
                 textAlign = TextAlign.Center,
@@ -1116,12 +1223,8 @@ internal fun EmptyState(
             )
         }
         if (action != null) {
-            top.yukonga.miuix.kmp.basic.Button(
-                onClick = action.second,
-                colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.buttonColorsPrimary(),
-                modifier = Modifier.padding(top = 16.dp).widthIn(min = 148.dp),
-            ) {
-                Text(action.first, color = scheme.onPrimary, fontWeight = FontWeight.Medium)
+            ProvideGroupedColorsValue(c) {
+                PrimaryButton(action.first, action.second, Modifier.padding(top = 16.dp).widthIn(min = 148.dp), fill = false)
             }
         }
     }
@@ -1421,7 +1524,8 @@ private fun FieldDecoration(
 ) {
     val c = currentGroupedColorsOrTheme()
     val focused by source.collectIsFocusedAsState()
-    val border by animateColorAsState(if (focused && enabled) c.tint else c.tint.copy(alpha = 0f), Motion.color(), label = "fieldBorder")
+    // 平时一道 0.5dp 细线（浅纸卡片里的输入框也认得出边），聚焦时换成 1dp 的墨色。
+    val border by animateColorAsState(if (focused && enabled) c.ink else c.separator, Motion.color(), label = "fieldBorder")
     val shape = RoundedCornerShape(Radius.Medium)
     Row(
         Modifier
@@ -1429,7 +1533,7 @@ private fun FieldDecoration(
             .heightIn(min = 48.dp)
             .clip(shape)
             .background(c.fill)
-            .border(1.5.dp, border, shape),
+            .border(if (focused && enabled) 1.dp else Spacing.Hairline, border, shape),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         leadingIcon?.invoke()
@@ -1455,8 +1559,8 @@ private fun FieldDecoration(
 // ---------- 按钮、标签 ----------
 
 /**
- * 整宽的主按钮（“开始阅读”“保存”）：至少 50dp 高、16dp 圆角，强调色底配 [GroupedColors.onTint] 的字；
- * 删除类（[destructive]）用红底。左右和下面的卡片对齐由调用处给边距。
+ * 主按钮（“开始阅读”“写本章”）：一页只有一个。墨色底、纸色字、两头全圆，至少 48dp 高，默认整宽（[fill] 为假时按字宽）。
+ * 删除类（[destructive]）用红底。左右和下面的卡片对齐由调用处给边距；次要的动作用描边的 [PillButton]。
  */
 @Composable
 internal fun PrimaryButton(
@@ -1465,18 +1569,19 @@ internal fun PrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     destructive: Boolean = false,
+    fill: Boolean = true,
 ) {
     val c = LocalGroupedColors.current
     val source = remember { MutableInteractionSource() }
-    val (fill, text) = buttonColors(c, filled = true, enabled = enabled, destructive = destructive)
-    val background by animateColorAsState(fill, Motion.color(), label = "primaryFill")
+    val (back, text) = buttonColors(c, filled = true, enabled = enabled, destructive = destructive)
+    val background by animateColorAsState(back, Motion.color(), label = "primaryFill")
     val content by animateColorAsState(text, Motion.color(), label = "primaryText")
     Box(
         modifier
-            .fillMaxWidth()
+            .then(if (fill) Modifier.fillMaxWidth() else Modifier)
             .heightIn(min = 48.dp)
             .pressScale(source, 0.97f)
-            .clip(RoundedCornerShape(Radius.Medium))
+            .clip(Radius.Full)
             .background(background)
             .clickable(interactionSource = source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -1484,28 +1589,58 @@ internal fun PrimaryButton(
         Text(
             label,
             color = content,
-            fontSize = TypeScale.Headline,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = TypeScale.Body,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp),
         )
+    }
+}
+
+/**
+ * 次要按钮：和 [PrimaryButton] 一样高、两头全圆，透明底、0.5dp 描边、墨色字（“回去改”“先看细纲”“取消”）。
+ * 默认整宽（[fill] 为假时按字宽）。
+ */
+@Composable
+internal fun OutlineButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    fill: Boolean = true,
+) {
+    val c = LocalGroupedColors.current
+    val source = remember { MutableInteractionSource() }
+    val content by animateColorAsState(if (enabled) c.label else c.tertiary, Motion.color(), label = "outlineText")
+    Box(
+        modifier
+            .then(if (fill) Modifier.fillMaxWidth() else Modifier)
+            .heightIn(min = 48.dp)
+            .pressScale(source, 0.97f)
+            .clip(Radius.Full)
+            .border(Spacing.Hairline, c.outline, Radius.Full)
+            .clickable(interactionSource = source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = content, fontSize = TypeScale.Body, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
     }
 }
 
 /** 胶囊按钮的样子。 */
 internal enum class PillStyle {
-    /** 强调色底、[GroupedColors.onTint] 字：一排里最主要的那个（“采纳”“接在后面”）。 */
+    /** 墨色底、纸色字：一排里最主要的那个（“采纳”“接在后面”）。 */
     Filled,
-    /** 淡强调色底、强调色字：次要但要让人看见的（“复习 N”）。 */
+    /** 朱浅底、朱色字：要你处理的（“2 章待整理 ›”“复习 N”）。 */
     Tinted,
-    /** 灰底、正文色字：其余的（“复制”“再来一次”“不用了”）。 */
+    /** 透明底、0.5dp 描边、墨色字：其余的（“复制”“再来一次”“不用了”）。 */
     Plain,
 }
 
 /**
- * 胶囊按钮：看着 36dp 高、两头全圆，能点的范围至少 48dp（触控大小），一排并列时用 8dp 间距。
- * 按下缩到 0.95 倍；[destructive] 时强调色换成红色。
+ * 胶囊按钮：看着 40dp 高、两头全圆，能点的范围至少 48dp（触控大小），一排并列时用 8dp 间距。
+ * 按下缩到 0.95 倍；[destructive] 时字换成红色（实心的是红底）。
  */
 @Composable
 internal fun PillButton(
@@ -1515,17 +1650,20 @@ internal fun PillButton(
     style: PillStyle = PillStyle.Plain,
     enabled: Boolean = true,
     destructive: Boolean = false,
+    /** 撑满给的宽度（对话框底下两键等宽）。 */
+    fill: Boolean = false,
 ) {
     val c = LocalGroupedColors.current
     val source = remember { MutableInteractionSource() }
     val accent = if (destructive) c.destructive else c.tint
-    val (fill, text) = when {
+    val (fillColor, text) = when {
         style == PillStyle.Filled || !enabled -> buttonColors(c, filled = style == PillStyle.Filled, enabled = enabled, destructive = destructive)
-        style == PillStyle.Tinted -> accent.copy(alpha = 0.12f) to accent
-        else -> c.fill to (if (destructive) c.destructive else c.label)
+        style == PillStyle.Tinted -> (if (destructive) accent.copy(alpha = 0.12f) else c.accentSoft) to accent
+        else -> Color.Transparent to (if (destructive) c.destructive else c.label)
     }
-    val background by animateColorAsState(fill, Motion.color(), label = "pillFill")
+    val background by animateColorAsState(fillColor, Motion.color(), label = "pillFill")
     val content by animateColorAsState(text, Motion.color(), label = "pillText")
+    val outlined = style == PillStyle.Plain && enabled
     Box(
         modifier
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -1534,11 +1672,13 @@ internal fun PillButton(
     ) {
         Box(
             Modifier
+                .then(if (fill) Modifier.fillMaxWidth() else Modifier)
                 .pressScale(source, 0.95f)
-                .heightIn(min = 36.dp)
+                .heightIn(min = 40.dp)
                 .clip(CircleShape)
                 .background(background)
-                .padding(horizontal = 12.dp, vertical = 7.dp),
+                .then(if (outlined) Modifier.border(Spacing.Hairline, c.outline, CircleShape) else Modifier)
+                .padding(horizontal = 16.dp, vertical = 9.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(label, color = content, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, maxLines = 1)
@@ -1547,14 +1687,14 @@ internal fun PillButton(
 }
 
 /**
- * 实心按钮（主按钮、实心胶囊、对话框的确认键）的底色和字色：强调色配 onTint；删除类红底白字——
- * miuix 的删除色配白字不到 4.5:1（浅色 #E94634 只有 3.9:1），把红压深到够为止，不换成黑字；不可用时灰底灰字。
+ * 实心按钮（主按钮、实心胶囊、对话框的确认键）的底色和字色：墨色底配纸色字（纸本只有一种实心按钮）；删除类红底白字——
+ * miuix 的删除色配白字不到 4.5:1（浅色 #E94634 只有 3.9:1），把红压深到够为止，不换成黑字；不可用时浅纸底灰字。
  */
 internal fun buttonColors(c: GroupedColors, filled: Boolean = true, enabled: Boolean = true, destructive: Boolean = false): Pair<Color, Color> = when {
     !enabled -> c.fill to c.tertiary
     !filled -> c.fill to (if (destructive) c.destructive else c.label)
     destructive -> c.destructive.readableOn(listOf(Color.White)) to Color.White
-    else -> c.tint to c.onTint
+    else -> c.ink to c.onInk
 }
 
 /**
@@ -1563,7 +1703,7 @@ internal fun buttonColors(c: GroupedColors, filled: Boolean = true, enabled: Boo
  */
 @Composable
 internal fun Tag(text: String, color: Color, modifier: Modifier = Modifier) {
-    Box(modifier.clip(RoundedCornerShape(Radius.Small)).background(color.copy(alpha = 0.14f)).padding(horizontal = 6.dp, vertical = 1.dp)) {
+    Box(modifier.clip(Radius.Full).background(color.copy(alpha = 0.12f)).padding(horizontal = 8.dp, vertical = 2.dp)) {
         Text(text, color = color, fontSize = TypeScale.Footnote, maxLines = 1)
     }
 }
@@ -1575,8 +1715,8 @@ internal fun Tag(text: String, color: Color, modifier: Modifier = Modifier) {
 @Composable
 internal fun GroupedHeaderRow(text: String, modifier: Modifier = Modifier, action: @Composable () -> Unit) {
     val c = LocalGroupedColors.current
-    Row(modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        SmallTitle(text, modifier = Modifier.weight(1f), textColor = c.secondary)
+    Row(modifier.fillMaxWidth().padding(end = Spacing.Page), verticalAlignment = Alignment.CenterVertically) {
+        SectionHeader(text, modifier = Modifier.weight(1f), color = c.secondary)
         action()
     }
 }
@@ -1612,7 +1752,8 @@ internal fun HeaderButton(
                 .pressScale(source, 0.95f)
                 .heightIn(min = 28.dp)
                 .clip(Radius.Full)
-                .background(if (active) c.tint.copy(alpha = 0.12f) else c.fill)
+                .background(if (active) c.accentSoft else Color.Transparent)
+                .then(if (active) Modifier else Modifier.border(Spacing.Hairline, c.outline, Radius.Full))
                 .padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1649,8 +1790,8 @@ internal fun DropdownChip(text: String, onClick: () -> Unit, description: String
                 .pressScale(source, 0.95f)
                 .heightIn(min = 36.dp)
                 .clip(Radius.Full)
-                .background(c.fill)
-                .padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                .border(Spacing.Hairline, c.outline, Radius.Full)
+                .padding(start = 14.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(text, color = c.label, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -1673,7 +1814,7 @@ internal fun <T> DropdownChipPicker(
     Box {
         DropdownChip(options.firstOrNull { it.first == selected }?.second.orEmpty(), { expanded = true }, description)
         OverlayListPopup(show = expanded, alignment = PopupPositionProvider.Align.Start, onDismissRequest = { expanded = false }) {
-            GlassMenu {
+            PaperMenu {
                 ListPopupColumn {
                     options.forEach { (value, label) ->
                         LingYueMenuItem(label, selected = value == selected) {
@@ -1750,23 +1891,10 @@ internal fun DialogButtons(
     destructive: Boolean = false,
     confirmEnabled: Boolean = true,
 ) {
-    val c = LocalGroupedColors.current
-    val (fill, text) = buttonColors(c, destructive = destructive)
     Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        // 取消键用设置页的灰底：阅读页的面板里也跟着书页配色。
-        TextButton(
-            text = dismissText,
-            onClick = onDismiss,
-            modifier = Modifier.weight(1f),
-            colors = ButtonDefaults.textButtonColors(color = c.fill, textColor = c.label),
-        )
-        TextButton(
-            text = confirmText,
-            onClick = onConfirm,
-            enabled = confirmEnabled,
-            modifier = Modifier.weight(1f),
-            colors = ButtonDefaults.textButtonColors(color = fill, textColor = text),
-        )
+        // 取消是描边的次要按钮，确认是墨色的主按钮（删除类红底）；阅读页的面板里跟着书页配色。
+        OutlineButton(dismissText, onDismiss, Modifier.weight(1f))
+        PrimaryButton(confirmText, onConfirm, Modifier.weight(1f), enabled = confirmEnabled, destructive = destructive)
     }
 }
 
@@ -2063,7 +2191,7 @@ internal fun ToolTileGrid(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
-                            Icon(tile.icon, contentDescription = null, tint = c.tint, modifier = Modifier.size(20.dp))
+                            Icon(tile.icon, contentDescription = null, tint = c.label, modifier = Modifier.size(20.dp))
                             Text(
                                 tile.label,
                                 color = c.label,
@@ -2207,12 +2335,10 @@ internal fun SheetNavBar(title: String, back: String?, action: Pair<String, () -
                     .semantics { contentDescription = "返回$back"; role = Role.Button },
                 contentAlignment = Alignment.Center,
             ) {
-                Box(Modifier.size(36.dp).clip(CircleShape).background(c.fill), contentAlignment = Alignment.Center) {
-                    Icon(LingYueIcons.ChevronBackward, contentDescription = null, tint = c.label, modifier = Modifier.size(20.dp))
-                }
+                Icon(LingYueIcons.ChevronBackward, contentDescription = null, tint = c.label, modifier = Modifier.size(22.dp))
             }
         }
-        Text(title, color = c.label, fontSize = TypeScale.Headline, fontWeight = FontWeight.Medium, modifier = Modifier.align(Alignment.Center))
+        Text(title, color = c.label, fontSize = TypeScale.Headline, fontFamily = Fonts.Song, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.Center))
         if (action != null) {
             Text(
                 action.first,
@@ -2231,12 +2357,12 @@ internal fun SheetNavBar(title: String, back: String?, action: Pair<String, () -
 }
 
 /**
- * 二级页的骨架：玻璃小标题栏（左边返回，右边 [actions]，文字按钮用 [BarTextAction]）、设置页的浅灰底、提示条。
- * 自己提供 [ProvideGroupedColors]；[content] 拿到的边距已经让出标题栏和系统栏，列表照
+ * 二级页的骨架：纸色顶栏（左边返回，宋体标题和一行次墨小字，右边 [actions]，文字按钮用 [BarTextAction]）、纸色底、提示条。
+ * 自己提供 [ProvideGroupedColors]；[content] 拿到的边距已经让出顶栏和系统栏，列表照
  * `contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 32.dp)` 来排。
- * 所有二级页都用它，不在页面里直接写 miuix 的 SmallTopAppBar（以前三套写法，返回钮边距、标题字号各差一点）。
- * - [subtitle]：标题下面一行次要色小字（设定包文档的类别）；
- * - [barBottom]：标题栏下面跟着的一块（搜索页的输入框），一起是玻璃底。
+ * 所有二级页都用它，不在页面里直接写顶栏（以前三套写法，返回钮边距、标题字号各差一点）。
+ * - [subtitle]：标题下面一行次墨小字（“《渡灯》 · 128 条”）；
+ * - [barBottom]：顶栏下面跟着的一块（搜索页的输入框），一起是纸色底。
  */
 @Composable
 internal fun SubPageScaffold(
@@ -2248,32 +2374,134 @@ internal fun SubPageScaffold(
     barBottom: (@Composable () -> Unit)? = null,
     containerColor: Color? = null,
     contentWindowInsets: WindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
+    bottomBar: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     ProvideGroupedColors {
         val c = LocalGroupedColors.current
-        GlassScaffold(
+        PaperScaffold(
             containerColor = containerColor ?: c.background,
             contentWindowInsets = contentWindowInsets,
-            topBar = {
-                SmallTopAppBar(
-                    color = Color.Transparent,
-                    modifier = Modifier.glassBar(),
-                    title = title,
-                    subtitle = subtitle.orEmpty(),
-                    subtitleColor = c.secondary,
-                    navigationIcon = {
-                        IconButton(onClick = onBack, modifier = Modifier.padding(start = 12.dp)) {
-                            Icon(LingYueIcons.Back, contentDescription = "返回")
-                        }
-                    },
-                    actions = actions,
-                    bottomContent = { barBottom?.invoke() },
-                )
-            },
+            topBar = { SubPageTopBar(title, onBack, subtitle = subtitle, actions = actions, bottom = barBottom, background = containerColor ?: c.background) },
+            bottomBar = { if (bottomBar != null) PaperBottomBar(content = bottomBar) },
             snackbarHost = { if (snackbar != null) SnackbarHost(snackbar) },
             content = content,
         )
+    }
+}
+
+/**
+ * 钉在页底的操作条：顶上一道细线，纸色不透明底，左右 20 的页边；一页的主按钮（墨色）放这里，旁边可有一个描边的次要按钮。
+ * 自己让出系统导航条。
+ */
+@Composable
+internal fun PaperBottomBar(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    val c = LocalGroupedColors.current
+    Row(
+        modifier
+            .fillMaxWidth()
+            .background(c.background)
+            .hairlineTop(c.separator)
+            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .padding(horizontal = Spacing.Page, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
+}
+
+/**
+ * 二级页的顶栏：左边 48dp 的返回钮，宋体 20 的标题（下面可有一行 12 的次墨小字），右边最多两个图标或一个文字按钮。
+ * 纸色不透明底，自己让出状态栏；[bottom] 跟在下面（搜索框这类）。
+ */
+@Composable
+internal fun SubPageTopBar(
+    title: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+    bottom: (@Composable () -> Unit)? = null,
+    background: Color = LocalGroupedColors.current.background,
+) {
+    val c = LocalGroupedColors.current
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(background)
+            .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+    ) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            BarIconButton(LingYueIcons.Back, "返回", onBack)
+            Column(Modifier.weight(1f).padding(start = 2.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)) {
+                Text(
+                    title,
+                    color = c.label,
+                    style = TypeScale.title,
+                    lineHeight = 26.sp, // 二级页标题：宋体 20/26，比卡片里的区块标题紧一点
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { heading() },
+                )
+                if (!subtitle.isNullOrEmpty()) {
+                    Text(subtitle, color = c.secondary, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, content = actions)
+        }
+        bottom?.invoke()
+    }
+}
+
+/**
+ * 首页五页的顶栏：宋体 30 的大标题靠左，右边最多两个图标（[BarIconButton]）；[summary] 是标题下面一行 13 的次墨小字
+ * （“7 本　在读 3”），[bottom] 跟在下面（书架的分组、搜索框）。纸色不透明底，自己让出状态栏。
+ */
+@Composable
+internal fun PageTopBar(
+    title: String,
+    modifier: Modifier = Modifier,
+    summary: String? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+    bottom: (@Composable () -> Unit)? = null,
+) {
+    // 首页各页不一定包了设置页配色：没有就按主题补一套，顶栏里的按钮、筛选条都用它。
+    val c = currentGroupedColorsOrTheme()
+    ProvideGroupedColorsValue(c) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(c.background)
+            .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+    ) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = Spacing.Page, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = c.label, style = TypeScale.pageTitle, maxLines = 1, modifier = Modifier.weight(1f).semantics { heading() })
+            Row(verticalAlignment = Alignment.CenterVertically, content = actions)
+        }
+        if (summary != null) {
+            Text(summary, color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = Spacing.Page).padding(bottom = 8.dp))
+        }
+        bottom?.invoke()
+    }
+    }
+}
+
+/** 顶栏上的图标按钮：48dp 能点，图形 22dp 墨色；读屏念 [description]。 */
+@Composable
+internal fun BarIconButton(icon: ImageVector, description: String, onClick: () -> Unit, enabled: Boolean = true, tint: Color = LocalGroupedColors.current.label) {
+    val c = LocalGroupedColors.current
+    val source = remember { MutableInteractionSource() }
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(pressHighlight(source.collectIsPressedAsState().value && enabled))
+            .clickable(interactionSource = source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = if (enabled) tint else c.tertiary, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -2302,7 +2530,7 @@ internal fun BarTextAction(text: String, onClick: () -> Unit, enabled: Boolean =
 @Composable
 internal fun GroupedListCell(first: Boolean, last: Boolean, modifier: Modifier = Modifier, gap: Dp = 12.dp, content: @Composable () -> Unit) {
     val c = LocalGroupedColors.current
-    val r = 16.dp
+    val r = Radius.Large
     val shape = RoundedCornerShape(
         topStart = if (first) r else 0.dp,
         topEnd = if (first) r else 0.dp,
@@ -2310,7 +2538,14 @@ internal fun GroupedListCell(first: Boolean, last: Boolean, modifier: Modifier =
         bottomEnd = if (last) r else 0.dp,
     )
     Box(modifier.fillMaxWidth().padding(bottom = if (last) gap else 0.dp)) {
-        Column(Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(shape).background(c.cell)) {
+        Column(
+            Modifier
+                .padding(horizontal = Spacing.Page)
+                .fillMaxWidth()
+                .clip(shape)
+                .background(c.cell)
+                .then(if (first) Modifier else Modifier.hairlineTop(c.separator, inset = Spacing.Card)),
+        ) {
             content()
         }
     }
@@ -2319,13 +2554,13 @@ internal fun GroupedListCell(first: Boolean, last: Boolean, modifier: Modifier =
 /** 长列表的组名：和 [GroupedSection] 的组名一样，卡片上方的灰色小字。 */
 @Composable
 internal fun GroupedListHeader(text: String, modifier: Modifier = Modifier) {
-    SmallTitle(text, modifier = modifier, textColor = LocalGroupedColors.current.secondary)
+    SectionHeader(text, modifier = modifier)
 }
 
 /** 长列表卡片下的说明小字（和 [GroupedSection] 的 footer 一样）：末格用 `gap = 8.dp`，下面再留 12dp。 */
 @Composable
 internal fun GroupedListFooter(text: String, modifier: Modifier = Modifier) {
-    FooterText(text, modifier.padding(start = 28.dp, end = 28.dp, bottom = 12.dp))
+    FooterText(text, modifier.padding(start = 36.dp, end = 36.dp, bottom = 12.dp))
 }
 
 // ---------- 进度与入口卡片 ----------
@@ -2368,7 +2603,7 @@ internal fun ProgressRing(
             val w = stroke.toPx()
             val topLeft = Offset(w / 2, w / 2)
             val arc = Size(this.size.width - w, this.size.height - w)
-            drawArc(c.fill, 0f, 360f, false, topLeft, arc, style = Stroke(w))
+            drawArc(c.track, 0f, 360f, false, topLeft, arc, style = Stroke(w))
             if (shown > 0f) drawArc(color, -90f, 360f * shown, false, topLeft, arc, style = Stroke(w, cap = StrokeCap.Round))
         }
         content()
@@ -2391,7 +2626,7 @@ internal fun FillBar(
     val shown = if (animate) animatedFraction(fraction) else fraction.coerceIn(0f, 1f)
     Canvas(modifier.height(height)) {
         val r = CornerRadius(this.size.height / 2)
-        drawRoundRect(c.fill, cornerRadius = r)
+        drawRoundRect(c.track, cornerRadius = r)
         if (shown > 0f) drawRoundRect(color, size = Size(maxOf(this.size.height, this.size.width * shown), this.size.height), cornerRadius = r)
     }
 }
@@ -2407,9 +2642,13 @@ internal fun EntryCard(
     icon: ImageVector,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    /** 一组入口里最常用的那个：墨色底、纸色字（一页只有这一块是实心的）。 */
+    primary: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val c = LocalGroupedColors.current
+    val base = LocalGroupedColors.current
+    // 墨色那块把配色反过来：底是墨、字是纸色，图标、箭头、说明跟着变浅。
+    val c = if (primary && enabled) base.copy(cell = base.ink, label = base.onInk, secondary = base.onInk.copy(alpha = 0.72f), tertiary = base.onInk.copy(alpha = 0.6f)) else base
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     Column(
@@ -2422,7 +2661,7 @@ internal fun EntryCard(
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            RowIcon(icon, c.tint)
+            Icon(icon, contentDescription = null, tint = c.label, modifier = Modifier.size(20.dp))
             Spacer(Modifier.weight(1f))
             Icon(LingYueIcons.ChevronForward, contentDescription = null, tint = c.tertiary, modifier = Modifier.size(14.dp))
         }
@@ -2590,7 +2829,7 @@ internal fun SegmentBar(segments: List<Pair<Int, Color>>, description: String, m
     val c = LocalGroupedColors.current
     val total = maxOf(segments.sumOf { it.first }, scale).coerceAtLeast(1)
     Canvas(modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(height / 2)).semantics { contentDescription = description }) {
-        drawRect(c.fill)
+        drawRect(c.track)
         val gap = 2.dp.toPx()
         var x = 0f
         segments.filter { it.first > 0 }.forEach { (n, color) ->
@@ -2675,5 +2914,94 @@ internal fun FieldCard(
         }
         if (always != null) Column(Modifier.fillMaxWidth().padding(bottom = 6.dp), content = always)
         if (expanded) Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp), content = content)
+    }
+}
+
+// ---------- 审读严重度、旁批 ----------
+
+/** 审读意见的轻重：必改、建议、可选。 */
+internal enum class Severity(val label: String) { MUST("必改"), SUGGEST("建议"), OPTIONAL("可选") }
+
+/**
+ * 严重度标签：形状不同，不只靠颜色（色弱、墨水屏下也分得出）。
+ * 必改是朱色实心块、白字（24dp 高）；建议是赭色 1dp 实线框；可选是次墨 1dp 虚线框（都 22dp 高）。两头全圆。
+ */
+@Composable
+internal fun SeverityTag(severity: Severity, modifier: Modifier = Modifier, text: String = severity.label) {
+    val c = LocalGroupedColors.current
+    when (severity) {
+        Severity.MUST -> Box(
+            modifier.heightIn(min = 24.dp).clip(Radius.Full).background(c.tint).padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(text, color = c.onTint, fontSize = TypeScale.Footnote, fontWeight = FontWeight.Medium, maxLines = 1)
+        }
+        Severity.SUGGEST -> Box(
+            modifier.heightIn(min = 22.dp).border(1.dp, c.warning, Radius.Full).padding(horizontal = 9.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(text, color = c.warning, fontSize = TypeScale.Footnote, fontWeight = FontWeight.Medium, maxLines = 1)
+        }
+        Severity.OPTIONAL -> Box(
+            modifier
+                .heightIn(min = 22.dp)
+                .drawBehind {
+                    val w = 1.dp.toPx()
+                    drawRoundRect(
+                        c.secondary,
+                        topLeft = Offset(w / 2, w / 2),
+                        size = Size(size.width - w, size.height - w),
+                        cornerRadius = CornerRadius(size.height / 2),
+                        style = Stroke(w, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx()))),
+                    )
+                }
+                .padding(horizontal = 9.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(text, color = c.secondary, fontSize = TypeScale.Footnote, maxLines = 1)
+        }
+    }
+}
+
+/**
+ * 印章：22dp 的朱色小方块（5dp 圆角，像一方小印），里面一个宋体白字（“批”“改”“续”）。旁批、AI 的话前面用。
+ */
+@Composable
+internal fun Seal(char: String, modifier: Modifier = Modifier, color: Color = LocalGroupedColors.current.tint) {
+    val c = LocalGroupedColors.current
+    Box(
+        // 印章照实物的小圆角，不用界面的档。
+        modifier.size(22.dp).clip(RoundedCornerShape(5.dp)).background(color).clearAndSetSemantics {},
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(char, color = contentColorOn(color, c.onTint), fontSize = TypeScale.Footnote, fontFamily = Fonts.Song, maxLines = 1)
+    }
+}
+
+/**
+ * AI 旁批：前面一枚小朱印（[seal]，默认“批”），后面楷体 15/24 的话。用在 AI 的意见、审读的改法、批注这类“有人在旁边说一句”的地方。
+ * [raised] 为真时垫一层白（卡片里），否则透明；读屏念“批注：……”（[label] 改前缀）。
+ */
+@Composable
+internal fun SideNote(
+    text: String,
+    modifier: Modifier = Modifier,
+    seal: String = "批",
+    raised: Boolean = false,
+    label: String = "批注",
+    color: Color = LocalGroupedColors.current.label,
+    maxLines: Int = Int.MAX_VALUE,
+) {
+    val c = LocalGroupedColors.current
+    Row(
+        modifier
+            .fillMaxWidth()
+            .then(if (raised) Modifier.clip(RoundedCornerShape(Radius.Medium)).background(c.raised).padding(horizontal = 14.dp, vertical = 12.dp) else Modifier)
+            .semantics(mergeDescendants = true) { contentDescription = "$label：$text" },
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Seal(seal, Modifier.padding(top = 1.dp))
+        Text(text, color = color, style = TypeScale.note, maxLines = maxLines, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
     }
 }

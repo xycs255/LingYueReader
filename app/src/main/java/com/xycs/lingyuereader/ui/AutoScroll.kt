@@ -1,7 +1,6 @@
 package com.xycs.lingyuereader.ui
 
-import com.xycs.lingyuereader.ui.glass.LocalGlassBackdrop
-import com.xycs.lingyuereader.ui.glass.readerGlass
+import com.xycs.lingyuereader.ui.glass.readerSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,7 +14,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -49,7 +47,7 @@ internal fun AutoScrollBar(
             .windowInsetsPadding(WindowInsets.navigationBars)
             .padding(start = 16.dp, end = 16.dp, bottom = 36.dp)
             .fillMaxWidth()
-            .readerGlass(RoundedCornerShape(Radius.XLarge), palette, LocalGlassBackdrop.current)
+            .readerSurface(RoundedCornerShape(Radius.XLarge), palette)
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

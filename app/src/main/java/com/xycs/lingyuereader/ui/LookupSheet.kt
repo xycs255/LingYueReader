@@ -429,7 +429,7 @@ private fun ImportedSection(dict: DictInfo, entries: List<MdictEntry>, vm: AppVi
         a{color:$accent}img{max-width:100%;height:auto}</style></head><body>$body</body></html>"""
     // 释义里引用、却在词典里找不到的文件（多半是图片）：列出来，好知道是没导入 .mdd 还是词典本身缺。
     val missing = remember(html) { mutableStateListOf<String>().apply { addAll(notFound) } }
-    // 释义区最高占屏幕六成，长的在里面滚。整页撑开的话，几千像素高的网页画在玻璃面板里会闪，
+    // 释义区最高占屏幕六成，长的在里面滚。整页撑开的话，几千像素高的网页画在面板里会闪，
     // 面板的高度也会跟着释义一变再变。
     val maxHeight = with(LocalDensity.current) { (LocalWindowInfo.current.containerSize.height * 0.6f).toDp() }
     val footer = if (missing.isEmpty()) null else buildString {

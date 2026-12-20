@@ -720,7 +720,7 @@ private fun DisplayPage(settings: ReaderSettings, update: ((ReaderSettings) -> R
     GroupedSection(header = "方向") {
         row { SegmentedRow(ReadingOrientation.entries.map { it to it.label }, settings.orientation) { v -> update { it.copy(orientation = v) } } }
     }
-    GroupedSection(footer = "关掉玻璃、动画和环境光变色，书页纯黑白，翻页不带动画。墨水屏阅读器配合左右翻页最好。") {
+    GroupedSection(footer = "关掉动画和环境光变色，书页纯黑白，翻页不带动画。墨水屏阅读器配合左右翻页最好。") {
         row { ToggleRow("墨水屏 / 省电模式", settings.eInk) { v -> update { it.copy(eInk = v) } } }
     }
 }

@@ -78,7 +78,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -147,13 +146,9 @@ import com.xycs.lingyuereader.data.displayText
 import com.xycs.lingyuereader.data.layoutKey
 import com.xycs.lingyuereader.tts.ReadAloud
 import com.xycs.lingyuereader.tts.ReadAloudEngine
-import com.xycs.lingyuereader.ui.glass.GlassMenu
+import com.xycs.lingyuereader.ui.glass.PaperMenu
 import com.xycs.lingyuereader.ui.glass.GlassSheet
-import com.xycs.lingyuereader.ui.glass.LocalGlassBackdrop
-import com.xycs.lingyuereader.ui.glass.glassHighlight
-import com.xycs.lingyuereader.ui.glass.readerGlass
-import com.xycs.lingyuereader.ui.glass.recordGlass
-import com.xycs.lingyuereader.ui.glass.rememberGlassBackdrop
+import com.xycs.lingyuereader.ui.glass.readerSurface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -168,7 +163,6 @@ import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.abs
@@ -390,7 +384,7 @@ private fun Reader(
     var catalogDescending by rememberSaveable(entry.id) { mutableStateOf(false) }
     // AI 工具面板（对话记录、人物表、读书笔记）。
     var aiTool by remember { mutableStateOf<AiTool?>(null) }
-    // 面板一打开，菜单就收起：不然菜单的玻璃条压在面板后面，关掉面板时还挂在那儿。
+    // 面板一打开，菜单就收起：不然菜单条压在面板后面，关掉面板时还挂在那儿。
     LaunchedEffect(sheet) { if (sheet != null) menuVisible = false }
     val turner = remember { Turner() }
     val context = LocalContext.current
@@ -643,8 +637,6 @@ private fun Reader(
     DisposableEffect(images) { onDispose { images.close() } }
     val screenHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
 
-    val glassBackdrop = rememberGlassBackdrop(palette.background)
-    CompositionLocalProvider(LocalGlassBackdrop provides glassBackdrop) {
     Box(
         Modifier
             .fillMaxSize()
@@ -739,8 +731,8 @@ private fun Reader(
                 }
             },
     ) {
-        // 书页（正文和状态行）记录成玻璃的取样源，菜单栏、控制条、操作条和底部面板都透出它。
-        Box(Modifier.fillMaxSize().recordGlass(glassBackdrop)) {
+        // 书页：正文和状态行。
+        Box(Modifier.fillMaxSize()) {
         val landingBlock = screen.blockIndex ?: -1
         CompositionLocalProvider(
             LocalLanding provides remember(landingBlock, landing) { Landing(landingBlock) { landing.value } },
@@ -889,7 +881,7 @@ private fun Reader(
         ) {
             Row(
                 Modifier
-                    .readerGlass(Radius.Full, palette, glassBackdrop)
+                    .readerSurface(Radius.Full, palette)
                     .padding(horizontal = 22.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -908,7 +900,7 @@ private fun Reader(
             exit = Effects.exit(slideOutVertically(Motion.exit()) { it / 2 } + fadeOut(Motion.exit())),
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset + 4.dp),
         ) {
-            back?.let { ReturnChip(it.chapterTitle, palette, glassBackdrop, onReturn = vm::jumpBack, onDismiss = vm::clearReturnPoint) }
+            back?.let { ReturnChip(it.chapterTitle, palette, onReturn = vm::jumpBack, onDismiss = vm::clearReturnPoint) }
         }
         AnimatedVisibility(
             visible = listening != null && !menuVisible,
@@ -955,7 +947,7 @@ private fun Reader(
                     .fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.statusBars)
                     .padding(horizontal = 12.dp, vertical = 6.dp)
-                    .readerGlass(Radius.Full, palette, glassBackdrop)
+                    .readerSurface(Radius.Full, palette)
                     .padding(horizontal = 4.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -987,7 +979,7 @@ private fun Reader(
                             Icon(LingYueIcons.Sparkle, contentDescription = "AI", tint = palette.text)
                         }
                         OverlayListPopup(show = aiMenu, alignment = PopupPositionProvider.Align.End, onDismissRequest = { aiMenu = false }) {
-                            GlassMenu {
+                            PaperMenu {
                                 ListPopupColumn {
                                     val block = pos.block.coerceAtLeast(0)
                                     AiMenuItems(
@@ -1021,7 +1013,7 @@ private fun Reader(
                         Icon(LingYueIcons.More, contentDescription = "更多", tint = palette.text)
                     }
                     OverlayListPopup(show = more, alignment = PopupPositionProvider.Align.End, onDismissRequest = { more = false }) {
-                        GlassMenu {
+                        PaperMenu {
                             ListPopupColumn {
                                 LingYueMenuItem(if (settings.pageMode == PageMode.SCROLL) "自动滚动" else "自动翻页", selected = autoScroll) {
                                     more = false
@@ -1057,7 +1049,7 @@ private fun Reader(
                     .fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.navigationBars)
                     .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
-                    .readerGlass(RoundedCornerShape(Radius.XLarge), palette, glassBackdrop)
+                    .readerSurface(RoundedCornerShape(Radius.XLarge), palette)
                     .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
             ) {
                 BookProgress(
@@ -1154,7 +1146,6 @@ private fun Reader(
         BreakReminder(enabled = settings.breakReminder, paused = listening != null, palette = palette)
         zoomed?.let { src -> ZoomedImage(src, images) { zoomed = null } }
     }
-    }
 
     // 面板的强调色：没在“主题设置”里挑过强调色、也没开 Monet 时，跟着书页走（纸白朱砂、墨夜琥珀）；挑过就用挑的。
     val appearance by vm.appearance.collectAsStateWithLifecycle()
@@ -1211,7 +1202,6 @@ private fun Reader(
         show = sheet is ReaderSheet.Settings,
         title = null,
         background = readerGroupedColors(palette, appTint).background,
-        highlight = glassHighlight(palette.isDark, big = true),
         onDismissRequest = { sheet = null },
     ) {
         val fonts by vm.fonts.collectAsStateWithLifecycle()
@@ -1228,7 +1218,6 @@ private fun Reader(
         show = sheet == ReaderSheet.ReadAloud && aloud != null,
         title = null,
         background = readerGroupedColors(palette, appTint).background,
-        highlight = glassHighlight(palette.isDark, big = true),
         onDismissRequest = { sheet = null },
     ) {
         aloud?.let { a ->
@@ -1253,7 +1242,6 @@ private fun Reader(
         show = paragraph != null && paragraphText != null,
         title = null,
         background = readerGroupedColors(palette, appTint).background,
-        highlight = glassHighlight(palette.isDark, big = true),
         onDismissRequest = { sheet = null },
     ) {
         if (paragraph != null && paragraphText != null) {
@@ -1283,7 +1271,6 @@ private fun Reader(
         show = sheet == ReaderSheet.MultiNote,
         title = null,
         background = readerGroupedColors(palette, appTint).background,
-        highlight = glassHighlight(palette.isDark, big = true),
         onDismissRequest = { sheet = null },
     ) {
         MultiNoteSheet(vm.selectionText().orEmpty(), palette, appTint) { color, note ->
@@ -1298,7 +1285,6 @@ private fun Reader(
         show = sheet is ReaderSheet.Card,
         title = null,
         background = readerGroupedColors(palette, appTint).background,
-        highlight = glassHighlight(palette.isDark, big = true),
         onDismissRequest = { sheet = null },
     ) {
         lastCard?.let { c ->
@@ -1313,7 +1299,6 @@ private fun Reader(
         show = footnote != null,
         title = null,
         background = readerGroupedColors(palette, appTint).background,
-        highlight = glassHighlight(palette.isDark, big = true),
         onDismissRequest = { footnote = null },
     ) {
         FootnoteSheet(lastFootnote?.let { content.notes[it] } ?: "这本书里找不到这条注释。", palette, styles.fontFamily, appTint) { footnote = null }
@@ -1325,7 +1310,6 @@ private fun Reader(
         show = aiSession != null,
         title = null,
         background = readerGroupedColors(palette, appTint).background,
-        highlight = glassHighlight(palette.isDark, big = true),
         onDismissRequest = vm::closeAi,
     ) {
         lastAi?.let { s ->
@@ -1393,7 +1377,7 @@ private fun SelectionBarRow(
     onCard: () -> Unit,
 ) {
     Box(Modifier.height(48.dp).widthIn(max = 340.dp)) {
-        Box(Modifier.matchParentSize().padding(vertical = 5.dp).shadow(8.dp, Radius.Full).clip(Radius.Full).background(palette.text))
+        Box(Modifier.matchParentSize().padding(vertical = 5.dp).clip(Radius.Full).background(palette.text))
         Row(
             Modifier.horizontalScroll(rememberScrollState()).height(48.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1429,7 +1413,6 @@ private fun LookupOverlay(vm: AppViewModel, palette: ReaderPalette, tint: Color,
         show = lookup != null,
         title = null,
         background = readerGroupedColors(palette, tint).background,
-        highlight = glassHighlight(palette.isDark, big = true),
         onDismissRequest = vm::closeLookup,
     ) {
         last?.let { l ->
@@ -1663,10 +1646,10 @@ private fun PressRingOverlay(ring: PressRing, color: Color) {
 
 /** 跳转后浮在页底的“回到刚才”。 */
 @Composable
-private fun ReturnChip(title: String, palette: ReaderPalette, backdrop: Backdrop?, onReturn: () -> Unit, onDismiss: () -> Unit) {
+private fun ReturnChip(title: String, palette: ReaderPalette, onReturn: () -> Unit, onDismiss: () -> Unit) {
     Row(
         Modifier
-            .readerGlass(Radius.Full, palette, backdrop)
+            .readerSurface(Radius.Full, palette)
             .padding(start = 4.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -8,7 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 
 /**
- * 墨水屏 / 省电模式的总开关：开着时不画玻璃、不做动画、书页纯黑白。
+ * 墨水屏 / 省电模式的总开关：开着时不做动画、书页纯黑白。
  * 墨水屏刷新慢，动画和半透明只会留下残影；旧手机上也能省些电。
  */
 object Effects {
@@ -16,7 +16,7 @@ object Effects {
 
     /**
      * 系统里关掉了动画（无障碍“移除动画”，或开发者选项里动画时长缩放为 0）。
-     * 对前庭敏感、看动画头晕的人，非必要的动效都应能关掉（WCAG 2.3.3）；只关动效，玻璃和配色照旧。
+     * 对前庭敏感、看动画头晕的人，非必要的动效都应能关掉（WCAG 2.3.3）；只关动效，配色照旧。
      */
     var systemNoMotion by mutableStateOf(false)
 

@@ -217,8 +217,12 @@ private fun Answer(turn: AiTurn, actions: AiActions) {
     val context = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (turn.answer.isNotEmpty()) {
-            SelectionContainer {
-                Text(cited(turn.answer, c.tint), color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine)
+            // AI 说的话是“旁批”：前面一枚朱印，楷体，和你问的（黑体气泡）一眼分开。
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Seal("批", Modifier.padding(top = 1.dp))
+                SelectionContainer(Modifier.weight(1f)) {
+                    Text(cited(turn.answer, c.tint), color = c.label, style = TypeScale.note)
+                }
             }
         }
         when {

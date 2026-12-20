@@ -20,7 +20,7 @@ import com.xycs.lingyuereader.data.Chapter
 import com.xycs.lingyuereader.data.Marks
 import com.xycs.lingyuereader.data.ReaderTheme
 import com.xycs.lingyuereader.data.SearchHit
-import com.xycs.lingyuereader.ui.glass.GlassScaffold
+import com.xycs.lingyuereader.ui.glass.PaperScaffold
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -168,7 +168,7 @@ class ReaderPanelsMotionUiTest {
         var opened: Pair<String, String>? = null
         compose.setContent {
             LingYueTheme {
-                GlassScaffold { LibrarySearchList(state, PaddingValues()) { book, hit -> opened = book.entry.title to hit.match } }
+                PaperScaffold { LibrarySearchList(state, PaddingValues()) { book, hit -> opened = book.entry.title to hit.match } }
             }
         }
         // 进度写在卡片里的一行，不写在组名里。

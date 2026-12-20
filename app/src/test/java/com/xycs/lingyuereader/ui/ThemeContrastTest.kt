@@ -95,10 +95,11 @@ class ThemeContrastTest {
         assertTrue(c.segment != scheme.secondary)
         assertTrue("选中格要比底槽深色时亮一档", c.segment.luminanceOf() > c.fill.luminanceOf() && contrastRatio(c.segment, c.fill) >= 1.15f)
         assertContrast("深色纸色选中格的字", c.segmentLabel, c.segment)
-        // 浅色的选中格还是卡片白，强调色字本来就够，不改。
+        // 纸本：浅色的选中格是浅纸底槽上的一块白（比卡片浅纸高一层），字是墨色，不再用强调色。
         val light = paperAppColors(false).let { it.grouped(it.primary, false) }
-        assertEquals(light.cell, light.segment)
-        assertEquals(light.tint, light.segmentLabel)
+        assertEquals(light.raised, light.segment)
+        assertEquals(light.label, light.segmentLabel)
+        assertContrast("浅色纸色选中格的字", light.segmentLabel, light.segment)
     }
 
     @Test

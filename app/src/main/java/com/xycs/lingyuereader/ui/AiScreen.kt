@@ -47,8 +47,7 @@ import com.xycs.lingyuereader.ai.QuickAsk
 import com.xycs.lingyuereader.ai.SpeechConfig
 import com.xycs.lingyuereader.ai.SpeechPresets
 import com.xycs.lingyuereader.ui.glass.GlassDialog
-import com.xycs.lingyuereader.ui.glass.GlassScaffold
-import com.xycs.lingyuereader.ui.glass.glassBar
+import com.xycs.lingyuereader.ui.glass.PaperScaffold
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch

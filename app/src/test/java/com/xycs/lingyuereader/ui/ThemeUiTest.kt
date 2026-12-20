@@ -17,7 +17,6 @@ import com.xycs.lingyuereader.data.PageTransition
 import com.xycs.lingyuereader.data.PaletteStyle
 import com.xycs.lingyuereader.data.Prefs
 import com.xycs.lingyuereader.data.ThemeMode
-import com.xycs.lingyuereader.ui.glass.GlassStyle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -74,7 +73,7 @@ class ThemeUiTest {
     }
 
     @Test
-    fun darkModeAccentAndGlassSwitchesApply() {
+    fun darkModeAndAccentApply() {
         openThemePage()
         val bars = WindowCompat.getInsetsController(compose.activity.window, compose.activity.window.decorView)
         assertTrue("浅色页面应使用深色状态栏图标", bars.isAppearanceLightStatusBars)
@@ -83,7 +82,6 @@ class ThemeUiTest {
         assertFalse("手动深色应使用浅色状态栏图标", bars.isAppearanceLightStatusBars)
         compose.onNodeWithContentDescription("强调色 #D49A57").performScrollTo().performClick()
         waitForText("配色风格")
-        compose.onNodeWithText("悬浮底栏").performScrollTo().performClick()
         compose.mainClock.advanceTimeBy(1_000)
         // 外观选中了“深色”。
         assertTrue(compose.onNodeWithContentDescription("深色外观").performScrollTo().fetchSemanticsNode().config[SemanticsProperties.Selected])
@@ -94,14 +92,13 @@ class ThemeUiTest {
         val card = root[(title.left - 6).toInt(), title.center.y.toInt()]
         assertTrue("卡片底色 $card", card.luminance() < 0.2f)
 
-        compose.onNodeWithText("模糊").performScrollTo().performClick()
+        // 纸本没有玻璃：模糊、液态玻璃、悬浮底栏三个开关不再出现在主题页。
+        assertTrue(compose.onAllNodesWithText("模糊").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("悬浮底栏").fetchSemanticsNodes().isEmpty())
         compose.waitForIdle()
         val a = Prefs(context).appearance()
         assertEquals(ThemeMode.DARK, a.mode)
         assertEquals(Appearance.ACCENTS[1], a.accent)
-        assertFalse(a.blur)
-        assertFalse(a.floatingBar)
-        assertFalse(GlassStyle.blur)
     }
 
     @Test

@@ -56,7 +56,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.Dp
@@ -507,7 +506,7 @@ internal fun readingTime(minutes: Float): String? {
     }
 }
 
-/** 目录顶上的小书封：纸色书面、书脊一道阴影，书名竖着写。 */
+/** 目录顶上的小书封：纸色书面、书脊一道暗边，书名竖着写。 */
 @Composable
 private fun MiniCover(title: String) {
     val c = LocalGroupedColors.current
@@ -515,7 +514,6 @@ private fun MiniCover(title: String) {
         Modifier
             .size(44.dp, 62.dp)
             // 书脊小封面：照实物书的书脊、书口画的圆角和字号，不用界面的档。
-            .shadow(3.dp, RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 6.dp, bottomEnd = 6.dp))
             .clip(RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 6.dp, bottomEnd = 6.dp))
             .background(if (c.dark) Color(0xFF3A342C) else Color(0xFFE9DFCB))
             .drawBehind { drawRect(Color.Black.copy(alpha = 0.12f), size = androidx.compose.ui.geometry.Size(4.dp.toPx(), size.height)) },

@@ -71,9 +71,8 @@ import com.xycs.lingyuereader.data.PackImportItem
 import com.xycs.lingyuereader.data.PackKind
 import com.xycs.lingyuereader.data.WordCount
 import com.xycs.lingyuereader.ui.glass.GlassDialog
-import com.xycs.lingyuereader.ui.glass.GlassMenu
-import com.xycs.lingyuereader.ui.glass.GlassScaffold
-import com.xycs.lingyuereader.ui.glass.glassBar
+import com.xycs.lingyuereader.ui.glass.PaperMenu
+import com.xycs.lingyuereader.ui.glass.PaperScaffold
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -173,7 +172,7 @@ fun WorkPackScreen(vm: AppViewModel, workId: String, initialPreview: List<PackIm
                 Box(Modifier.padding(end = 12.dp)) {
                     IconButton(onClick = { menu = true }, enabled = !busy) { Icon(LingYueIcons.More, contentDescription = "更多") }
                     OverlayListPopup(show = menu, alignment = PopupPositionProvider.Align.End, onDismissRequest = { menu = false }) {
-                        GlassMenu {
+                        PaperMenu {
                             ListPopupColumn {
                                 listOf<Pair<String, () -> Unit>>(
                                     "导入文件" to { pickFiles.launch(arrayOf("*/*")) },
@@ -723,7 +722,7 @@ fun PackDocScreen(vm: AppViewModel, workId: String, docId: String, draft: String
         Box(Modifier.padding(end = 8.dp)) {
             IconButton(onClick = { menu = true }, enabled = aiRun == null) { Icon(LingYueIcons.More, contentDescription = "更多") }
             OverlayListPopup(show = menu, alignment = PopupPositionProvider.Align.End, onDismissRequest = { menu = false }) {
-                GlassMenu {
+                PaperMenu {
                     ListPopupColumn {
                         buildList<Pair<String, () -> Unit>> {
                             if (current != null) {

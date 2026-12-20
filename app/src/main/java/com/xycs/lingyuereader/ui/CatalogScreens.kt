@@ -76,9 +76,8 @@ import com.xycs.lingyuereader.remote.RemoteItem
 import com.xycs.lingyuereader.remote.RemotePage
 import com.xycs.lingyuereader.remote.sameCatalogOrigin
 import com.xycs.lingyuereader.ui.glass.GlassDialog
-import com.xycs.lingyuereader.ui.glass.GlassScaffold
+import com.xycs.lingyuereader.ui.glass.PaperScaffold
 import com.xycs.lingyuereader.ui.glass.GlassSheet
-import com.xycs.lingyuereader.ui.glass.glassBar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch

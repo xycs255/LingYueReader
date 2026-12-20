@@ -29,7 +29,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xycs.lingyuereader.ui.glass.GlassDialog
-import com.xycs.lingyuereader.ui.glass.GlassScaffold
+import com.xycs.lingyuereader.ui.glass.PaperScaffold
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -163,7 +163,7 @@ class GroupedFoundationUiTest {
         val reader = readerGroupedColors(com.xycs.lingyuereader.data.ReaderTheme.NIGHT.palette(), Color(0xFFE0905F))
         compose.setContent {
             LingYueTheme {
-                GlassScaffold {
+                PaperScaffold {
                     GlassDialog(show = true, title = "主题配色") {
                         Text("主题里", color = LocalGroupedColors.current.label)
                     }
@@ -250,7 +250,8 @@ class GroupedFoundationUiTest {
         assertEquals(Color.White, text)
         assertTrue(contrastRatio(text, red) >= 4.5f)
         assertTrue("删除确认键是红底", dominant(compose.onNodeWithText("删除").captureToImage().asAndroidBitmap(), red) > 0.5f)
-        assertTrue("普通确认键是强调色底", dominant(compose.onNodeWithText("确定").captureToImage().asAndroidBitmap(), c.tint) > 0.5f)
+        // 纸本：一页只有一个墨色的主按钮，普通的确认键是墨色底，不再是强调色。
+        assertTrue("普通确认键是墨色底", dominant(compose.onNodeWithText("确定").captureToImage().asAndroidBitmap(), c.ink) > 0.5f)
     }
 
     @Test

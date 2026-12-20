@@ -24,8 +24,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import com.xycs.lingyuereader.ui.glass.GlassDialog
-import com.xycs.lingyuereader.ui.glass.GlassScaffold
-import com.xycs.lingyuereader.ui.glass.glassBar
+import com.xycs.lingyuereader.ui.glass.PaperScaffold
 import androidx.compose.ui.graphics.Color
 import android.content.Intent
 import android.net.Uri
@@ -135,22 +134,16 @@ fun MeScreen(vm: AppViewModel) {
 
     ProvideGroupedColors {
         val c = LocalGroupedColors.current
-        val scrollBehavior = MiuixScrollBehavior()
-        GlassScaffold(
+        PaperScaffold(
             containerColor = c.background,
             topBar = {
-                TopAppBar(
-                    color = Color.Transparent,
-                    modifier = Modifier.glassBar(),
-                    title = "我的",
-                    scrollBehavior = scrollBehavior,
-                )
+                PageTopBar(title = "我的")
             },
             snackbarHost = { SnackbarHost(snackbar, modifier = Modifier.padding(bottom = LocalTabBarInset.current)) },
         ) { padding ->
             Box(Modifier.fillMaxSize()) {
                 LazyColumn(
-                    Modifier.fillMaxSize().overScrollVertical().nestedScroll(scrollBehavior.nestedScrollConnection),
+                    Modifier.fillMaxSize().overScrollVertical(),
                     contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + LocalTabBarInset.current + 24.dp),
                     overscrollEffect = null,
                 ) {
@@ -242,7 +235,7 @@ fun MeScreen(vm: AppViewModel) {
                                 row { NavRow("现在备份一次", icon = LingYueIcons.Upload, iconBackground = RowIconColors.Upload, enabled = !busy, onClick = vm::backupNow) }
                             }
                         }
-                        GroupedSection(header = "关于", footer = "灵阅：开源、无广告，默认不联网（只在你使用 AI 服务、书源或下载离线语音模型时联网）。代码以 Apache-2.0 发布。") {
+                        GroupedSection(header = "关于", footer = "灵阅：开源、无广告，默认不联网（只在你使用 AI 服务、书源或下载离线语音模型时联网）。代码以 Apache-2.0 发布；楷体用的是霞鹜文楷（SIL OFL 1.1，许可证随安装包附在 assets/licenses 里）。") {
                             row { ValueRow("版本", version, icon = LingYueIcons.Info, iconBackground = RowIconColors.Info) }
                             row { NavRow("项目主页", "GitHub", icon = LingYueIcons.External, iconBackground = RowIconColors.Link) { openHome() } }
                             row {

@@ -54,15 +54,21 @@ class VisualTokensTest {
             TypeScale.Footnote to TypeScale.FootnoteLine,
             TypeScale.Micro to TypeScale.MicroLine,
         )
-        assertEquals(listOf(34f, 22f, 17f, 15f, 13f, 12f, 11f), steps.map { it.first.value })
+        // 纸本字阶：大数字 40、区块标题 20、标题行 17、列表主文 15、说明 13、标注 12、底栏小字 11。
+        assertEquals(listOf(40f, 20f, 17f, 15f, 13f, 12f, 11f), steps.map { it.first.value })
         // 从大到小排、互不相同；行高至少是字号的 1.15 倍，多行说明不挤（大数字本来就紧一些）。
         assertEquals(steps.map { it.first.value }.sortedDescending(), steps.map { it.first.value })
         steps.forEach { (size, line) -> assertTrue("$size 的行高 $line", line.value >= size.value * 1.15f) }
+        // 页面标题宋体 30/38，正文宋体 17/30，旁批楷体 15/24。
+        assertEquals(30f to 38f, TypeScale.PageTitle.value to TypeScale.PageTitleLine.value)
+        assertEquals(17f to 30f, TypeScale.Prose.value to TypeScale.ProseLine.value)
+        assertEquals(15f to 24f, TypeScale.Note.value to TypeScale.NoteLine.value)
     }
 
     @Test
     fun radiusHasFourStepsPlusFull() {
-        assertEquals(listOf(8.dp, 12.dp, 16.dp, 20.dp), listOf(Radius.Small, Radius.Medium, Radius.Large, Radius.XLarge))
+        // 大卡片 18、小块 12；按钮和标签全圆。
+        assertEquals(listOf(8.dp, 12.dp, 18.dp, 20.dp), listOf(Radius.Small, Radius.Medium, Radius.Large, Radius.XLarge))
     }
 
     /** 行是能点的、会合并子节点：按文字找没合并的那个 Text 节点。 */
@@ -97,7 +103,8 @@ class VisualTokensTest {
         assertEquals(TypeScale.Body, text("一个动作").fontSize())
         assertEquals(TypeScale.Caption, text("说明").fontSize())
         assertEquals(TypeScale.Footnote, text("定稿").fontSize())
-        assertEquals(TypeScale.Headline, text("开始阅读").fontSize())
+        // 纸本的主按钮是墨色胶囊，字和列表主文一样大（15），不再用 17 的标题字。
+        assertEquals(TypeScale.Body, text("开始阅读").fontSize())
         assertEquals(TypeScale.Body, text("复制").fontSize())
         assertEquals(TypeScale.Headline, text("空的标题").fontSize())
         assertEquals(TypeScale.Caption, text("空的说明").fontSize())

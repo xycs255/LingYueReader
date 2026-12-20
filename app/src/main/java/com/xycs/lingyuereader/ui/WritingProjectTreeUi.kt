@@ -3,6 +3,7 @@ package com.xycs.lingyuereader.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -46,8 +47,12 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
@@ -75,7 +80,7 @@ import com.xycs.lingyuereader.data.Volume
 import com.xycs.lingyuereader.data.Digests
 import com.xycs.lingyuereader.data.Work
 import com.xycs.lingyuereader.data.WorkChapter
-import com.xycs.lingyuereader.ui.glass.GlassMenu
+import com.xycs.lingyuereader.ui.glass.PaperMenu
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
@@ -277,9 +282,10 @@ internal fun TreeDragGhost(drag: TreeDragController, modifier: Modifier = Modifi
             .padding(horizontal = 16.dp)
             .fillMaxWidth()
             .alpha(0.88f)
-            .shadow(8.dp, RoundedCornerShape(Radius.Medium))
             .clip(RoundedCornerShape(Radius.Medium))
             .background(c.cell)
+            // 拖着的那张卡不投影，描一道墨色细线浮出来。
+            .border(1.dp, c.outline, RoundedCornerShape(Radius.Medium))
             .heightIn(min = 52.dp)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.CenterStart,
@@ -503,7 +509,7 @@ private fun TreeVolumeRow(
             }
         }
         OverlayListPopup(show = menuOpen, alignment = PopupPositionProvider.Align.End, onDismissRequest = actions.onDismissVolumeMenu) {
-            GlassMenu {
+            PaperMenu {
                 ListPopupColumn {
                     TreeMenuAction("改名", c.label) { actions.onDismissVolumeMenu(); actions.onRenameVolume(volume) }
                     if (digest != null) TreeMenuAction("卷摘要", c.label) { actions.onDismissVolumeMenu(); actions.onVolumeDigest(volume) }
@@ -514,12 +520,41 @@ private fun TreeVolumeRow(
     }
 }
 
-/** 章节点前面的状态记号：和作品页色块同一种形状与颜色（细纲空心、草稿半满、修订中间留空、定稿实心）。 */
+/**
+ * 章节点前面的状态记号：一个小方块里写一个字，颜色之外再靠形状分（灰阶墨水屏、色弱也分得开）——
+ * 定稿墨色实心“定”，修订赭色实线框“修”，草稿朱色实心“草”，细纲次墨虚线框“纲”。读屏不念它（后面一行字已经写了状态）。
+ */
 @Composable
 internal fun StatusGlyph(status: ChapterStatus, modifier: Modifier = Modifier) {
     val c = LocalGroupedColors.current
     val color = statusColor(status, c)
-    Canvas(modifier.size(10.dp)) { drawStatusTile(status, color, c.cell, Offset.Zero, size.minDimension) }
+    val filled = status == ChapterStatus.FINAL || status == ChapterStatus.DRAFT
+    Box(
+        modifier
+            .size(20.dp)
+            .drawBehind {
+                val r = CornerRadius(5.dp.toPx())
+                val w = 1.dp.toPx()
+                when (status) {
+                    ChapterStatus.FINAL, ChapterStatus.DRAFT -> drawRoundRect(color, cornerRadius = r)
+                    ChapterStatus.REVISION -> drawRoundRect(color, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), r, style = Stroke(w))
+                    ChapterStatus.OUTLINE -> drawRoundRect(
+                        color, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), r,
+                        style = Stroke(w, pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.dp.toPx()))),
+                    )
+                }
+            }
+            .clearAndSetSemantics {},
+        contentAlignment = Alignment.Center,
+    ) {
+        val glyph = when (status) {
+            ChapterStatus.FINAL -> "定"
+            ChapterStatus.REVISION -> "修"
+            ChapterStatus.DRAFT -> "草"
+            ChapterStatus.OUTLINE -> "纲"
+        }
+        Text(glyph, color = if (filled) contentColorOn(color, c.onInk) else color, fontSize = TypeScale.Micro, lineHeight = TypeScale.MicroLine, fontFamily = Fonts.Song, maxLines = 1)
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -739,7 +774,7 @@ private fun TreeAddRow(lastVolume: Boolean, indicator: TreeDrop?, onClick: () ->
 internal fun ChapterMenuPopup(show: Boolean, chapter: WorkChapter, actions: WritingTreeActions, onDismiss: () -> Unit) {
     val c = LocalGroupedColors.current
     OverlayListPopup(show = show, alignment = PopupPositionProvider.Align.End, onDismissRequest = onDismiss) {
-        GlassMenu {
+        PaperMenu {
             ListPopupColumn {
                 TreeMenuAction("改名", c.label) { onDismiss(); actions.onRenameChapter(chapter) }
                 TreeMenuAction("状态：${chapter.status.label}", c.label) { onDismiss(); actions.onStatusChapter(chapter) }

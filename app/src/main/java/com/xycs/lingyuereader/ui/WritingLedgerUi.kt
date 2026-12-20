@@ -64,7 +64,7 @@ import com.xycs.lingyuereader.data.PromiseState
 import com.xycs.lingyuereader.data.KnowStance
 import com.xycs.lingyuereader.data.StoryLedger
 import com.xycs.lingyuereader.ui.glass.GlassDialog
-import com.xycs.lingyuereader.ui.glass.GlassMenu
+import com.xycs.lingyuereader.ui.glass.PaperMenu
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -266,7 +266,7 @@ fun WorkLedgerScreen(vm: AppViewModel, screen: Screen.WorkLedger) {
                 Box(Modifier.padding(end = 12.dp)) {
                     IconButton(onClick = { menu = true }) { Icon(LingYueIcons.More, contentDescription = "更多") }
                     OverlayListPopup(show = menu, alignment = PopupPositionProvider.Align.End, onDismissRequest = { menu = false }) {
-                        GlassMenu {
+                        PaperMenu {
                             ListPopupColumn {
                                 listOf<Pair<String, () -> Unit>>(
                                     "从设定包导入" to { startImport() },

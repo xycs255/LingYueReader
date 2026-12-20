@@ -43,8 +43,7 @@ import com.xycs.lingyuereader.data.Appearance
 import com.xycs.lingyuereader.data.PageTransition
 import com.xycs.lingyuereader.data.PaletteStyle
 import com.xycs.lingyuereader.data.ThemeMode
-import com.xycs.lingyuereader.ui.glass.GlassScaffold
-import com.xycs.lingyuereader.ui.glass.glassBar
+import com.xycs.lingyuereader.ui.glass.PaperScaffold
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
@@ -54,7 +53,7 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /**
  * 主题设置，照苹果“显示与亮度”的样子：顶上三部小手机选外观（跟随系统 / 浅色 / 深色），
- * 下面是分组列表——强调色、玻璃效果、墨水屏、动画与缩放，解释写在每组下面。
+ * 下面是分组列表——强调色、墨水屏、动画与缩放，解释写在每组下面。
  */
 @Composable
 fun ThemeScreen(vm: AppViewModel) {
@@ -101,15 +100,10 @@ fun ThemeScreen(vm: AppViewModel) {
                         }
                     }
                 }
-                // 每个开关的作用写在它自己下面，不堆在组末一大段。
-                GroupedSection(header = "效果") {
-                    row { ToggleRow("模糊", a.blur, enabled = !settings.eInk, subtitle = "顶栏、底栏和面板透出后面的内容") { v -> update { it.copy(blur = v) } } }
-                    row { ToggleRow("液态玻璃", a.liquidGlass, enabled = !settings.eInk, subtitle = "玻璃边缘的折射和高光") { v -> update { it.copy(liquidGlass = v) } } }
-                    row { ToggleRow("悬浮底栏", a.floatingBar, subtitle = "底栏浮在内容上，按住可以左右拖动") { v -> update { it.copy(floatingBar = v) } } }
-                }
+                // 纸本界面没有玻璃：原来的模糊、液态玻璃、悬浮底栏开关去掉了（设置项留在备份里，不影响恢复旧备份）。
                 GroupedSection {
                     row {
-                        ToggleRow("墨水屏 / 省电模式", settings.eInk, subtitle = "关掉玻璃、动画和环境光变色，书页纯黑白") { v -> vm.updateSettings { it.copy(eInk = v) } }
+                        ToggleRow("墨水屏 / 省电模式", settings.eInk, subtitle = "关掉动画和环境光变色，书页纯黑白") { v -> vm.updateSettings { it.copy(eInk = v) } }
                     }
                 }
                 val steps = Appearance.SCALES

@@ -2,21 +2,21 @@ package com.xycs.lingyuereader.ui
 
 import androidx.compose.ui.graphics.Color
 import com.xycs.lingyuereader.ai.SuggestKind
-import com.xycs.lingyuereader.ui.glass.READER_GLASS_SOLID_ALPHA
-import com.xycs.lingyuereader.ui.glass.glassSurfaceAlpha
+import com.xycs.lingyuereader.data.ReaderTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 阅读玻璃没有模糊时的不透明度、编辑器标记的底色和线形、统计页各本书的条。纯函数，不用起界面。 */
+/** 阅读页浮层的底色、编辑器标记的底色和线形、统计页各本书的条。纯函数，不用起界面。 */
 class ReadingGlassAndMarksTest {
     @Test
-    fun readerGlassIsNearlyOpaqueWithoutBlur() {
-        // 开着模糊照旧透一些（模糊把背后的字糊开了），关了模糊至少 92%，章名和进度不压在透出来的正文上。
-        assertEquals(0.62f, glassSurfaceAlpha(0.62f, blurOn = true, solid = READER_GLASS_SOLID_ALPHA), 0f)
-        assertTrue(glassSurfaceAlpha(0.62f, blurOn = false, solid = READER_GLASS_SOLID_ALPHA) >= 0.92f)
-        // 本来就更不透明的不往回降。
-        assertEquals(0.97f, glassSurfaceAlpha(0.97f, blurOn = false, solid = READER_GLASS_SOLID_ALPHA), 0f)
+    fun readerSurfacesAreOpaque() {
+        // 纸本没有玻璃：菜单栏、控制条画在不透明的书页色上，章名和进度不压在透出来的正文上；次要字在它上面也够 4.5:1。
+        ReaderTheme.entries.forEach { theme ->
+            val p = theme.palette()
+            assertEquals(theme.name, 1f, p.bar.alpha, 0f)
+            assertTrue(theme.name, contrastRatio(p.secondary, p.bar) >= 4.5f)
+        }
     }
 
     @Test

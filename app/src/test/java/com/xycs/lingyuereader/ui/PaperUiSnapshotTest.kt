@@ -113,8 +113,9 @@ class PaperUiSnapshotTest {
     @Test
     fun fiveHomeDestinationsUseTheSamePaperSystem() {
         val palette = paperAppColors(false)
-        assertEquals(Color(0xFFF6F2EA), palette.surface)
-        assertEquals(Color(0xFFA94B36), palette.primary)
+        // 纸本色板：纸 #FBF8F2，朱 #A43E2A。
+        assertEquals(Color(0xFFFBF8F2), palette.surface)
+        assertEquals(Color(0xFFA43E2A), palette.primary)
         waitFor("渡口夜话")
         capture("paper-shelf")
         compose.onNodeWithText("写作").performClick()
@@ -171,7 +172,8 @@ class PaperUiSnapshotTest {
     @Test
     fun manuallySelectedDarkThemeUsesWarmInkAcrossPages() {
         val palette = paperAppColors(true)
-        assertEquals(Color(0xFF1E1B18), palette.surface)
+        // 墨夜：深纸 #1A1714。
+        assertEquals(Color(0xFF1A1714), palette.surface)
         waitFor("渡口夜话")
         compose.onNodeWithText("我的").performClick()
         waitFor("主题设置")

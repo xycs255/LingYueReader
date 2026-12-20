@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -87,7 +88,20 @@ fun ChapterFinishScreen(vm: AppViewModel, workId: String, chapterId: String) {
         backToEditor()
     }
 
-    SubPageScaffold("这章写完了", onBack = { vm.back() }, snackbar = snackbar) { padding ->
+    fun finished(message: String) {
+        vm.writing.loadPack(workId)
+        vm.writing.loadChanges(workId)
+        vm.showMessage(message)
+        if ((vm.stack.value.lastOrNull() as? Screen.ChapterFinish)?.chapterId == chapterId) vm.back()
+    }
+
+    val confirming = run != null && (run.stage == FinishStage.CONFIRM || run.stage == FinishStage.APPLYING || run.stage == FinishStage.DONE)
+    SubPageScaffold(
+        "这章写完了",
+        onBack = { vm.back() },
+        snackbar = snackbar,
+        bottomBar = if (confirming) ({ FinishApplyBar(vm, run, onBack = { backToEditor() }, then = ::finished) }) else null,
+    ) { padding ->
         LazyColumn(
             Modifier.fillMaxSize().overScrollVertical(),
             contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 32.dp),
@@ -114,16 +128,23 @@ fun ChapterFinishScreen(vm: AppViewModel, workId: String, chapterId: String) {
                     FinishProgress(vm, run, lookup, onReview = { vm.open(Screen.ChapterReview(workId, chapterId)) })
                 }
                 FinishStage.CONFIRM, FinishStage.APPLYING, FinishStage.DONE -> {
-                    finishConfirm(vm, run, onJump = ::jump) { message ->
-                        vm.writing.loadPack(workId)
-                        vm.writing.loadChanges(workId)
-                        vm.showMessage(message)
-                        if ((vm.stack.value.lastOrNull() as? Screen.ChapterFinish)?.chapterId == chapterId) vm.back()
-                    }
+                    finishConfirm(vm, run, onJump = ::jump)
                 }
             }
         }
     }
+}
+
+/** 确认页底部的操作条：描边的“回去改”回编辑器，墨色的“完成收尾”依次写入、定稿。 */
+@Composable
+private fun RowScope.FinishApplyBar(vm: AppViewModel, run: FinishRun, onBack: () -> Unit, then: (String) -> Unit) {
+    OutlineButton("回去改", onBack, fill = false)
+    PrimaryButton(
+        if (run.failedWrite != null) "重试剩下的步骤" else "完成收尾",
+        onClick = { vm.writingAi.applyFinish(finalize = { w, c -> vm.writing.setStatusNow(w, c, ChapterStatus.FINAL) }, then = then) },
+        modifier = Modifier.weight(1f),
+        enabled = run.stage == FinishStage.CONFIRM,
+    )
 }
 
 /** 别的章还在收尾时：说一声是哪章，可以去看看，或者先停下它（正在写入时停不了，只能等）。 */
@@ -287,7 +308,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.finishConfirm(
     vm: AppViewModel,
     run: FinishRun,
     onJump: (SyncItem) -> Unit,
-    then: (String) -> Unit,
 ) {
     val busy = run.stage != FinishStage.CONFIRM
     if (run.options.summary && run.draft.isNotBlank()) item(key = "summary") {
@@ -466,12 +486,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.finishConfirm(
                 }
             }
             if (run.stage == FinishStage.APPLYING) GroupedSection { row { LoadingRow("正在写入……") } }
-            PrimaryButton(
-                if (run.failedWrite != null) "重试剩下的步骤" else "完成收尾",
-                onClick = { vm.writingAi.applyFinish(finalize = { w, c -> vm.writing.setStatusNow(w, c, ChapterStatus.FINAL) }, then = then) },
-                modifier = Modifier.padding(horizontal = 12.dp),
-                enabled = !busy,
-            )
+            // “完成收尾”钉在页底的操作条里（[FinishApplyBar]），长的整理结果滚到哪都点得到。
         }
     }
 }
