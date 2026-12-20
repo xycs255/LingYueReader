@@ -230,7 +230,7 @@ class WritingDraftUiTest {
 
         compose.runOnUiThread { vm.open(Screen.Editor(workId, c2)) }
         ui.waitFor { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
-        // “写好了 2 章的摘要”的提示盖在底栏上：等它收起再点“写”。
+        // “写好了 2 章的摘要”的提示盖在底栏上：等它收起再点“AI”。
         ui.waitFor { compose.onAllNodesWithText("写好了", substring = true).fetchSemanticsNodes().isEmpty() }
         ui.clickDescription("AI 写作")
         ui.click("整章草稿")

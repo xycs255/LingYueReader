@@ -60,6 +60,7 @@ import com.xycs.lingyuereader.data.Work
 import com.xycs.lingyuereader.data.WorkChapter
 import com.xycs.lingyuereader.data.WorkExport
 import com.xycs.lingyuereader.data.WorkStore
+import com.xycs.lingyuereader.data.staleLedger
 import com.xycs.lingyuereader.data.WritingReference
 import com.xycs.lingyuereader.data.ReferencePart
 import com.xycs.lingyuereader.data.ReferenceExcerpt
@@ -669,6 +670,9 @@ class WritingModel(
         if (ledger.none { it.kind == LedgerKind.HOLD }) return@withContext emptyList()
         withContext(Dispatchers.Default) { Holdings.check(ledger).filter { chapterId in it.chapterIds } }
     }
+
+    /** 账本里可能过时的条目 id：收尾以后又改过的章，那一章记的几条（见 [com.xycs.lingyuereader.data.StaleLedger]）。 */
+    suspend fun staleLedger(workId: String): Set<String> = withContext(disk) { store.staleLedger(workId) }
 
     /** 手动登记一条设定变更（和章节无关的也行）。 */
     fun addCanonChange(workId: String, reason: String) {

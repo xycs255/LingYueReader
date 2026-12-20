@@ -88,7 +88,7 @@ class PaperUiSnapshotTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
     }
 
-    /** 底栏“写”展开的那排大图标：等“灵感”那一格。 */
+    /** 底栏“AI”展开的那排大图标：等“灵感”那一格。 */
     private fun waitForToolsPanel() {
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("灵感").fetchSemanticsNodes().isNotEmpty()

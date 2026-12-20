@@ -134,7 +134,7 @@ class WritingInlineUiTest {
         assertEquals(text, store.text(workId, chapterId))
         // 提示条盖在键盘上方那一排上：等它收起再切回 AI 操作。
         ui.waitFor { compose.onAllNodesWithText("AI 写的还没采纳或撤回", substring = true).fetchSemanticsNodes().isEmpty() }
-        ui.clickDescription("返回“写”")
+        ui.clickDescription("返回“AI”")
         val ask = prompts.first { "【光标在这里】" in it }
         assertTrue("杜娘抬头看他，说老周昨夜就死了。\n【光标在这里】" in ask && "写完眼下这一场就停" in ask)
 

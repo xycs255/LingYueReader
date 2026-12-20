@@ -155,7 +155,7 @@ class WritingEditorKeyboardUiTest {
         openEditor()
         compose.onNodeWithContentDescription("AI 写作").performClick()
         waitFor { has("灵感") }
-        fun compact() = hasDescription("收起“写”")
+        fun compact() = hasDescription("收起“AI”")
         val seen = listOf(470f, 450f, 490f, 470f, 510f).map { left ->
             leave(left)
             ShadowLooper.idleMainLooper()
@@ -179,13 +179,13 @@ class WritingEditorKeyboardUiTest {
         waitFor { !has("菜单挪到底部了") }
     }
 
-    /** 系统字号调大（1.15 倍），360dp 宽的矮屏：展开的“写”那排五格仍在一行，不折成两行。 */
+    /** 系统字号调大（1.15 倍），360dp 宽的矮屏：展开的“AI”那排五格仍在一行，不折成两行。 */
     @Test
     @Config(qualifiers = "w360dp-h320dp")
     fun compactRowStaysOnOneLineWithLargeFont() {
         openEditor()
         compose.onNodeWithContentDescription("AI 写作").performClick()
-        waitFor { hasDescription("收起“写”") }
+        waitFor { hasDescription("收起“AI”") }
         val tops = editorTabEntries(EditorToolGroup.WRITE, locked = false, lastChapter = true).map { e ->
             waitFor { hasDescription(e.label) }
             compose.onNodeWithContentDescription(e.label).getUnclippedBoundsInRoot().top

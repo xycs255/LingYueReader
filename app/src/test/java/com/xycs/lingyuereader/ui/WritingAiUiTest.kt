@@ -212,7 +212,7 @@ class WritingAiUiTest {
         // 问主意在灵感面板里（AI 条上不再有“灵感…”）。
         ui.clickDescription("AI 写作")
         assertTrue(compose.onAllNodesWithText("灵感…").fetchSemanticsNodes().isEmpty())
-        // 灵感面板（问主意、范本）在“写”里，入口和面板同名。
+        // 灵感面板（问主意、范本）在“AI”里，入口和面板同名。
         ui.click("灵感")
         ui.waitForText("问主意")
         listOf("细节和描写", "起名", "卡文了", "随便问").forEach { ui.waitForText(it) }

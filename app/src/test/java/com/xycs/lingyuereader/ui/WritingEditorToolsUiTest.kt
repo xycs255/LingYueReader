@@ -295,7 +295,9 @@ class WritingEditorToolsUiTest {
         assertEquals("章节状态", entryLabel(EditorEntry.STATUS, locked = false))
         assertFalse(EditorEntry.NEW_CHAPTER in editorTabEntries(EditorToolGroup.MORE, locked = false, lastChapter = false))
         assertTrue(EditorEntry.NEW_CHAPTER in editorTabEntries(EditorToolGroup.MORE, locked = false, lastChapter = true))
-        // 读屏：只有一个字的“写”念“AI 写作”，底栏“更多”和右上“⋯”（更多）分开。
+        // 读屏：“AI”念“AI 写作”，底栏“更多”和右上“⋯”（更多）分开；第一个标签不再叫“写”（和写作台的主按钮“写”重名）。
+        assertEquals("AI", EditorToolGroup.WRITE.label)
+        assertTrue(EditorToolGroup.entries.none { it.label == "写" })
         assertEquals("AI 写作", EditorToolGroup.WRITE.description)
         assertEquals("更多工具", EditorToolGroup.MORE.description)
     }

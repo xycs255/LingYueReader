@@ -50,7 +50,7 @@ import java.io.File
 import java.net.InetSocketAddress
 
 /**
- * 编辑器的新入口：底栏“写 / 查 / 整理 / 更多”四个标签（每项点下去进对地方）、顶栏的上一章 / 下一章、
+ * 编辑器的新入口：底栏“AI / 查 / 整理 / 更多”四个标签（每项点下去进对地方）、顶栏的上一章 / 下一章、
  * ✦ 按位置推荐、一次性的“菜单挪到底部了”提示；以 shot 开头的几个出截图给作者看（ink 开头深色、eink 开头墨水屏）。
  */
 @RunWith(AndroidJUnit4::class)
@@ -165,7 +165,7 @@ class WritingEditorTabsUiTest {
         compose.onNodeWithContentDescription("正文").performTextInputSelection(TextRange(text.length))
         compose.onNodeWithContentDescription("插入……").performClick()
         waitFor { body() == "$text……" }
-        // 再点一次“写”：收起。
+        // 再点一次“AI”：收起。
         tab(EditorToolGroup.WRITE).performClick()
         waitFor { !hasDescription("插入……") }
 
@@ -395,7 +395,7 @@ class WritingEditorTabsUiTest {
         waitForText("灵感")
         compose.mainClock.advanceTimeBy(600)
         // 合成一行：左边是“收起”的标签，原来的四个标签不在了。
-        waitFor { hasDescription("收起“写”") }
+        waitFor { hasDescription("收起“AI”") }
         assertFalse(has("整理"))
         val body = compose.onNodeWithContentDescription("正文").getUnclippedBoundsInRoot()
         val back = compose.onNodeWithContentDescription("返回").getUnclippedBoundsInRoot()

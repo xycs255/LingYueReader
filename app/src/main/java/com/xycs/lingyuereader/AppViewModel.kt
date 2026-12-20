@@ -1483,6 +1483,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     /** 写作台（写作模式 v2）：要点、待收块、选中改；请求都走 [com.xycs.lingyuereader.ai.WritingTaskRunner]。 */
     val desk = WritingDesk(writing, com.xycs.lingyuereader.ai.WritingTaskRunner(workStore, assistant, container.clock::now), assistant, viewModelScope, container.clock::now) { showMessage(it) }
+
+    /** 写作台的体检、收尾（写作模式 v2）：“AI 收到了什么”记在 [desk] 的记录里；收好以后重读账本、作品 AI 设置、下一章的要点。 */
+    val deskWrap = WritingDeskWrap(
+        writing, com.xycs.lingyuereader.ai.WritingTaskRunner(workStore, assistant, container.clock::now), assistant, viewModelScope, container.clock::now,
+        message = { showMessage(it) }, record = desk::record,
+    ) { workId, nextId ->
+        writing.loadLedger(workId)
+        writingAi.loadAssist(workId)
+        if (nextId != null) desk.open(workId, nextId)
+    }
     val referenceAi = WritingReferenceAi(workStore, assistant, viewModelScope) { showMessage(it) }
     val writingMethodMap = WritingMethodMap(workStore, assistant, viewModelScope) { showMessage(it) }
     private val companionChoices = app.getSharedPreferences("writing_companion", android.content.Context.MODE_PRIVATE)

@@ -81,6 +81,11 @@ data class ChapterCard(
      * 这时按旧细纲推导（[ChapterPoints.derive]），不写盘；作者一改就存下来，最多 [ChapterPoints.MAX] 条。旧字段照留。
      */
     val points: List<ChapterPoint>? = null,
+    /**
+     * 体检（写作模式 v2）里作者点了“不改”的几条（[com.xycs.lingyuereader.CheckItem.key]：哪一类、哪条规则、所在的那一句），
+     * 这一章以后体检不再列；那一句改了，键就对不上，又会列出来。最多 [CHECK_SKIPS] 条，留最近的。旧卡没有，读成空的。
+     */
+    val checkSkips: List<String> = emptyList(),
 ) {
     /** 写之前的六项是不是都空着：判断要不要从细纲提取、算不算作者手写的细纲时看它。 */
     val outlineEmpty: Boolean get() = listOf(facts, boundary, pov, countdown, hook, threads).all { it.isBlank() }
@@ -104,6 +109,14 @@ data class ChapterCard(
         auto = 0,
         aiOutline = true,
     )
+
+    /** 记下一条体检“不改”（[checkSkips]）：去重，最多留最近 [CHECK_SKIPS] 条。 */
+    fun skipCheck(key: String): ChapterCard = copy(checkSkips = (checkSkips - key + key).takeLast(CHECK_SKIPS))
+
+    companion object {
+        /** 一章最多记多少条体检“不改”。 */
+        const val CHECK_SKIPS = 200
+    }
 }
 
 /** 变更登记的种类。 */
@@ -2647,6 +2660,7 @@ class WorkStore(
                     require(!cardJson.has(key) || cardJson.opt(key) is Boolean) { "备份细纲卡标记损坏" }
                 }
                 require(!cardJson.has("moves") || cardJson.opt("moves") is JSONArray) { "备份细纲卡伏笔动作损坏" }
+                require(!cardJson.has("checkSkips") || cardJson.opt("checkSkips") is JSONArray) { "备份细纲卡体检记录损坏" }
                 cardJson.checkedInteger("auto", Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong(), "备份细纲卡指纹损坏")
                 cardJson.checkedInteger("updatedAt", 0, Long.MAX_VALUE, "备份细纲卡时间损坏")
                 cardJson.toCard()
@@ -3144,6 +3158,7 @@ class WorkStore(
             .put("change", change).put("moves", ForeshadowMoves.toJson(moves))
             .apply { if (summaryStale) put("summaryStale", true) }
             .apply { points?.let { put("points", ChapterPoints.toJson(it)) } }
+            .apply { if (checkSkips.isNotEmpty()) put("checkSkips", JSONArray(checkSkips)) }
 
         // 旧卡片没有节拍两项、AI 拟的两个标记、本章改变了什么和伏笔动作：读成空的、没标。
         private fun JSONObject.toCard() =
@@ -3157,7 +3172,9 @@ class WorkStore(
                 points = if (!has("points") || isNull("points")) null else opt("points").let { raw ->
                     require(raw is JSONArray) { "本章要点损坏" }
                     ChapterPoints.fromJson(raw)
-                })
+                },
+                // 体检“不改”的几条：只认字符串，别的丢掉（不要紧的显示记录，不为它整张卡读不出）。
+                checkSkips = optJSONArray("checkSkips")?.let { a -> (0 until a.length()).mapNotNull { a.opt(it) as? String } }.orEmpty())
 
         private fun ChangeEntry.toJson(): JSONObject = JSONObject()
             .put("id", id).put("at", at).put("kind", kind.name).put("chapterId", chapterId).put("chapterTitle", chapterTitle)

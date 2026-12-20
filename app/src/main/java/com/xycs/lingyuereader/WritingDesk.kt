@@ -570,7 +570,8 @@ class WritingDesk(
         _writing.update { it - id }
     }
 
-    private fun record(id: String, r: ContextRecord) = _records.update { it + (id to r) }
+    /** 记下一次请求的“AI 收到了什么”（体检、收尾的请求也记在这里，见 [WritingDeskWrap]）。 */
+    internal fun record(id: String, r: ContextRecord) = _records.update { it + (id to r) }
 
     private fun replace(k: String, block: PendingBlock) = replaceById(k, block.id) { block }
 
