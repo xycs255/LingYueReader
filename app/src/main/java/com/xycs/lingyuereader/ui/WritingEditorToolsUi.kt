@@ -383,6 +383,8 @@ internal fun EditorBottomBar(
     problems: Int = 0,
     onRow: (EditorRow?) -> Unit,
     onSpark: (EditorRecommendation) -> Unit,
+    /** 最右边的主按钮“写”（写作台，[DeskWriteButton]）；矮屏合成一行时也留着。 */
+    write: (@Composable () -> Unit)? = null,
     content: @Composable (EditorRow) -> Unit,
 ) {
     val c = LocalGroupedColors.current
@@ -424,7 +426,7 @@ internal fun EditorBottomBar(
                     val more = ready && first.enabled && spark.size > 1
                     // 系统字号调大时四个标签跟着变宽：最多占到给 ✦（和“+N”）留下 [SPARK_MIN_WIDTH] 以后的宽，
                     // 再宽就在这一段里左右滑，✦ 不被挤得只剩一个字。平常字号下标签放得下，和原来一样。
-                    val reserve = SPARK_MIN_WIDTH + 4.dp + if (more) 44.dp else 0.dp
+                    val reserve = SPARK_MIN_WIDTH + 4.dp + (if (more) 44.dp else 0.dp) + (if (write != null) 48.dp else 0.dp)
                     Row(
                         Modifier
                             .layout { measurable, constraints ->
@@ -453,6 +455,7 @@ internal fun EditorBottomBar(
                         MoreSparkButton(spark.size - 1, open) { onRow(if (open) null else EditorRow.Spark) }
                     }
                 }
+                write?.invoke()
             }
         }
     }

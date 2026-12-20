@@ -79,7 +79,7 @@ jobs:
           if-no-files-found: error
       - name: Verify paper UI screenshots
         run: |
-          for screen in shelf writing work editor vocabulary stats me theme reader; do
+          for screen in shelf writing work editor desk desk-revise vocabulary stats me theme reader; do
             test -s "app/build/outputs/ui-check/paper-$screen.png"
           done
           for screen in theme me writing; do

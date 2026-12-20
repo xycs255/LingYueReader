@@ -29,15 +29,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -162,6 +159,9 @@ class WritingSelectionMenuUiTest {
 
     private val toolbar = FakeToolbar()
 
+    /** 点按钮等它停稳（面板升起、要点卡长高时位置还在变）。 */
+    private val ui by lazy { com.xycs.lingyuereader.testing.ComposeUi(compose) }
+
     /** 打开编辑器；选中文字时的操作条换成一排写着菜单项名字的块（和系统操作条用的是同一份菜单）。 */
     private fun open(): AppViewModel {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
@@ -197,10 +197,9 @@ class WritingSelectionMenuUiTest {
 
     /** 双击“林月”那几个字：选中一个词，弹出操作条（长按会出放大镜，Robolectric 里收不掉）。 */
     private fun select() {
-        // 第一行在屏幕上 82dp 左右（顶栏下面）；正文框的顶不一定贴着屏幕顶，按它的位置换算。
-        val top = compose.onNodeWithContentDescription("正文").getUnclippedBoundsInRoot().top
+        // 正文框（它的语义范围从上留白下面算起）里第一行的上半截：正文框在本章要点卡下面，按正文框自己的坐标点。
         compose.onNodeWithContentDescription("正文").performTouchInput {
-            doubleClick(Offset(112.dp.toPx(), (82.dp - top).toPx()))
+            doubleClick(Offset(112.dp.toPx(), FIRST_LINE.toPx()))
         }
         waitFor { has("润色") }
     }
@@ -217,12 +216,12 @@ class WritingSelectionMenuUiTest {
         // 系统自带的几项还在前面。
         assertTrue(has("复制") || has("Copy"))
         capture("selection-menu")
-        compose.onNodeWithText("润色").performClick()
+        ui.click("润色")
         waitFor { prompts.any { "润色这段文字" in it } }
         // 和 AI 条一样：先在面板里看对比，采纳才换进正文。
         waitFor { has("采纳") }
         assertEquals(text, body())
-        compose.onNodeWithText("采纳").performClick()
+        ui.click("采纳")
         waitFor { body().contains("林月笑了笑") }
         waitFor { WorkStore(writingDir).text(workId, chapterId).contains("林月笑了笑") }
     }
@@ -244,3 +243,6 @@ class WritingSelectionMenuUiTest {
         output.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }
+
+/** 正文第一行在正文框里的高度（第一行约 29dp 高，点在上半截）。 */
+private val FIRST_LINE = 10.dp

@@ -143,6 +143,17 @@ class WritingModel(
         _works.update { list -> (listOf(work) + list.filterNot { it.id == work.id }).sortedByDescending { it.updatedAt } }
     }
 
+    /**
+     * 写作台（[WritingDesk]）的读写也排进同一条写盘队列：收下待收块、选中改收下时先存编辑框里的正文再改，
+     * 和自动保存按先后来，不会拿旧正文把刚收下的盖掉。改了作品的把它交回来（[Pair.second]），更新作品列表。
+     */
+    internal suspend fun <T> onDisk(block: WorkStore.() -> Pair<T, Work?>): T {
+        val (value, work) = withContext(disk) { store.block() }
+        publish(work)
+        if (work != null) _stats.value = withContext(disk) { store.stats() }
+        return value
+    }
+
     /** 在写盘队列里做 [block]；做完更新作品列表。 */
     private fun change(failure: String, block: () -> Work?, then: (Work) -> Unit = {}) {
         scope.launch {

@@ -26,15 +26,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -167,6 +164,9 @@ class WritingSelectionPendingUiTest {
 
     private val toolbar = FakeToolbar()
 
+    /** 点按钮等它停稳（面板升起、要点卡长高时位置还在变）。 */
+    private val ui by lazy { com.xycs.lingyuereader.testing.ComposeUi(compose) }
+
     /** 打开编辑器；选中文字时的操作条换成一排写着菜单项名字的块（和系统操作条用的是同一份菜单）。 */
     private fun open(): AppViewModel {
         // 自己建 ViewModel、不向活动要：和 WritingSelectionMenuUiTest 同在一个 API 26 的沙盒里时，向活动要到的那个
@@ -204,10 +204,9 @@ class WritingSelectionPendingUiTest {
 
     /** 双击“林月”那几个字：选中一个词，弹出操作条（长按会出放大镜，Robolectric 里收不掉）。 */
     private fun select() {
-        // 第一行在屏幕上 82dp 左右（顶栏下面）；正文框的顶不一定贴着屏幕顶，按它的位置换算。
-        val top = compose.onNodeWithContentDescription("正文").getUnclippedBoundsInRoot().top
+        // 正文框（它的语义范围从上留白下面算起）里第一行的上半截：正文框在本章要点卡下面，按正文框自己的坐标点。
         compose.onNodeWithContentDescription("正文").performTouchInput {
-            doubleClick(Offset(112.dp.toPx(), (82.dp - top).toPx()))
+            doubleClick(Offset(112.dp.toPx(), FIRST_LINE.toPx()))
         }
         waitFor { has("润色") }
     }
@@ -221,26 +220,25 @@ class WritingSelectionPendingUiTest {
         val vm = open()
         waitFor { body() == text }
         select()
-        compose.onNodeWithText("润色").performClick()
+        ui.click("润色")
         waitFor { prompts.any { "润色这段文字" in it } }
         waitFor { vm.writingAi.state.value?.let { !it.loading && it.text == "林月笑了笑" } == true && has("采纳") }
         val pending = vm.writingAi.state.value
         // 又选中一段：菜单照样弹出，点“扩写”只提示。
         compose.onNodeWithContentDescription("正文").performTouchInput { click(Offset(1f, 1f)) }
         waitFor { toolbar.shown == null }
-        val top = compose.onNodeWithContentDescription("正文").getUnclippedBoundsInRoot().top
-        compose.onNodeWithContentDescription("正文").performTouchInput { doubleClick(Offset(112.dp.toPx(), (82.dp - top).toPx())) }
+        compose.onNodeWithContentDescription("正文").performTouchInput { doubleClick(Offset(112.dp.toPx(), FIRST_LINE.toPx())) }
         waitFor { toolbar.shown != null && has("扩写") }
-        compose.onNodeWithText("扩写").performClick()
+        ui.click("扩写")
         waitFor { has("先采纳或放弃上一个结果") }
         // 提示条盖在底栏上：等它收起再点底栏。
         waitFor { !has("先采纳或放弃上一个结果") }
         // 底栏“写 → 改稿 → 扩写”也一样。
-        compose.onNodeWithContentDescription("AI 写作").performClick()
+        ui.clickDescription("AI 写作")
         waitFor { has("改稿") }
-        compose.onNodeWithText("改稿").performClick()
+        ui.click("改稿")
         waitFor { compose.onAllNodesWithText("扩写").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("扩写").performClick()
+        ui.click("扩写")
         waitFor { has("先采纳或放弃上一个结果") }
         assertEquals("没有发出新的请求", 1, prompts.size)
         assertEquals("候选稿还是原来那份", pending, vm.writingAi.state.value)
@@ -249,3 +247,6 @@ class WritingSelectionPendingUiTest {
 
     private fun body() = compose.onNodeWithContentDescription("正文").fetchSemanticsNode().config[SemanticsProperties.EditableText].text
 }
+
+/** 正文第一行在正文框里的高度（第一行约 29dp 高，点在上半截）。 */
+private val FIRST_LINE = 10.dp

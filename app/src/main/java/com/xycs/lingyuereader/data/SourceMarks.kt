@@ -124,8 +124,8 @@ object SourceMarks {
         return out.ifEmpty { whole }
     }
 
-    /** 在 [offset] 处插进 [length] 个字、标成 [origin]（收下待收块）：后面的标记往后挪，插在某一段中间的把那一段切成两半。 */
-    fun insert(spans: List<MarkSpan>, newText: String, offset: Int, length: Int, origin: MarkOrigin, at: Long): List<MarkSpan> {
+    /** 在 [offset] 处插进 [length] 个字、标成 [origin]（收下待收块）：后面的标记往后挪，插在某一段中间的把那一段切成两半。头 [skipLead]、尾 [skipTrail] 个字只占位置、不标。 */
+    fun insert(spans: List<MarkSpan>, newText: String, offset: Int, length: Int, origin: MarkOrigin, at: Long, skipLead: Int = 0, skipTrail: Int = 0): List<MarkSpan> {
         val out = ArrayList<MarkSpan>()
         for (span in spans) when {
             span.end <= offset -> out += span
@@ -135,8 +135,27 @@ object SourceMarks {
                 out += span.copy(start = offset + length, end = span.end + length)
             }
         }
-        if (length > 0) out += MarkSpan(offset, offset + length, origin, at)
+        // 插进去的头尾几个字（待收块自成一段时前后带的换行）不算 AI 写的：只挪位置，不标。
+        if (length - skipLead - skipTrail > 0) out += MarkSpan(offset + skipLead, offset + length - skipTrail, origin, at)
         return normalize(out, newText, merge = false)
+    }
+
+    /**
+     * 把正文 [newText] 里的几段 [ranges]（起点、终点不含）标成 [origin]（选中改收下的 AI 改法）：这几段上原来的标记切掉，
+     * 其余原样。[spans] 已经对上 [newText]（先 [rebase] 过）。
+     */
+    fun overwrite(spans: List<MarkSpan>, newText: String, ranges: List<IntRange>, origin: MarkOrigin, at: Long): List<MarkSpan> {
+        val cuts = ranges.map { it.first.coerceIn(0, newText.length) to (it.last + 1).coerceIn(0, newText.length) }.filter { it.second > it.first }
+        var kept = spans
+        for ((a, b) in cuts) {
+            kept = kept.flatMap { s ->
+                when {
+                    s.end <= a || s.start >= b -> listOf(s)
+                    else -> listOfNotNull(s.copy(end = a).takeIf { a > s.start }, s.copy(start = b).takeIf { b < s.end })
+                }
+            }
+        }
+        return normalize(kept + cuts.map { (a, b) -> MarkSpan(a, b, origin, at) }, newText)
     }
 
     /**

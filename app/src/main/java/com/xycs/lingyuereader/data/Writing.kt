@@ -1769,7 +1769,9 @@ class WorkStore(
             val text = text(workId, chapterId)
             val (next, at) = PendingBlocks.insert(text, block)
             val base = currentMarks(workId, chapterId, text) ?: ChapterMarks(SourceMarks.hash(text), emptyList())
-            val marks = ChapterMarks(SourceMarks.hash(next), SourceMarks.insert(base.spans, next, at, block.text.length, MarkOrigin.AI, clock()), base.inferred)
+            val lead = block.text.length - block.text.trimStart('\n').length
+            val trail = if (lead == block.text.length) 0 else block.text.length - block.text.trimEnd('\n').length
+            val marks = ChapterMarks(SourceMarks.hash(next), SourceMarks.insert(base.spans, next, at, block.text.length, MarkOrigin.AI, clock(), lead, trail), base.inferred)
             val rest = all.filterNot { it.id == blockId }
             if (text.isNotBlank()) snapshot(workId, chapterId, text)
             val saved = saveTextLocked(workId, chapterId, next, today, count, parts = listOf(
@@ -1779,6 +1781,24 @@ class WorkStore(
             // 改稿学习照旧记下这段 AI 原稿（和别的采纳入口一样）；记不下不挡收下。
             if (block.text.isNotBlank()) runCatching { updateLearning(workId) { EditLearning.record(it, chapterId, block.text, clock()) } }
             saved
+        }
+
+    /**
+     * 存一章正文，其中 [ai] 这几段（新正文里的位置，终点含）是刚收下的 AI 改法（写作台的选中改）：来源标记先按这次的改动平移，
+     * 再把这几段标成 AI 写的，和正文同一次保存。[count] 同 [saveText]（AI 的字不计今天的码字数）。返回改后的作品。
+     */
+    @Synchronized
+    fun saveAiText(workId: String, chapterId: String, text: String, ai: List<IntRange>, today: LocalDate = LocalDate.now(), count: Boolean = false): Work? =
+        synchronized(processLock) {
+            recoverPendingSave(workId)
+            check(!pendingSave(workId).exists()) { "上次写作保存未能修复，暂不能覆盖正文" }
+            val work = get(workId) ?: return@synchronized null
+            if (work.chapter(chapterId) == null) return@synchronized null
+            val old = text(workId, chapterId)
+            val base = currentMarks(workId, chapterId, old) ?: ChapterMarks(SourceMarks.hash(old), emptyList())
+            val spans = SourceMarks.overwrite(SourceMarks.rebase(old, text, base.spans), text, ai, MarkOrigin.AI, clock())
+            val marks = ChapterMarks(SourceMarks.hash(text), spans, base.inferred)
+            saveTextLocked(workId, chapterId, text, today, count, parts = listOf(SavePart("marks", SourceMarks.toJson(marks).toString().toByteArray())))
         }
 
     /**

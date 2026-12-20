@@ -157,14 +157,16 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
      * 写完本章剩下的要点：没写的要点（[ChapterPoint.done] 为假的）依次写完，一条一块（每块进一个待收块）。
      * 输出：每块开头单独一行“【要点 k】”（k 是本章要点里的编号），下面是这一条的正文。
      * 只剩一条又没写标记的，整段算这一条；缺了几条、编号不对的写进 problems。
+     * [skip] 是这次不写的几条（写作台上已经有待收块的、空着的），按没写的要点算时跳过。
      */
-    class WriteRest(val ask: String = "", val length: IntRange = POINT_LENGTH) : WritingTask<List<PointBlock>>("写完本章剩下的要点", AiFeature.INLINE) {
+    class WriteRest(val ask: String = "", val length: IntRange = POINT_LENGTH, val skip: Set<String> = emptySet()) :
+        WritingTask<List<PointBlock>>("写完本章剩下的要点", AiFeature.INLINE) {
         private var left = 1
         override val output: Int get() = left * (length.last * 2 + 300)
         override val prose: Boolean get() = true
 
         override fun frame(src: ContextSource): TaskFrame {
-            val rest = src.points.withIndex().filter { !it.value.done }
+            val rest = src.points.withIndex().filter { !it.value.done && it.value.id !in skip }
             if (rest.isEmpty()) throw AiException(if (src.points.isEmpty()) "先写两三条本章要点，再让 AI 写" else "本章要点都写完了")
             left = rest.size
             return TaskFrame(
@@ -179,16 +181,28 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
             )
         }
 
-        override fun parse(answer: String, sent: ContextRecord): TaskResult<List<PointBlock>> {
-            val rest = sent.points.withIndex().filter { !it.value.done }
-            if (rest.isEmpty()) return TaskResult.fail("本章要点都写完了")
-            val marker = Regex("^\\s*[【\\[]\\s*要点\\s*(\\d+)\\s*[】\\]]\\s*$")
-            val parts = mutableListOf<Pair<Int, StringBuilder>>()
-            var head = StringBuilder()
-            answer.lines().forEach { line ->
-                val m = marker.find(line)
-                if (m != null) parts += m.groupValues[1].toInt() to StringBuilder() else (parts.lastOrNull()?.second ?: head).append(line).append('\n')
+        companion object {
+            private val MARKER = Regex("^\\s*[【\\[]\\s*要点\\s*(\\d+)\\s*[】\\]]\\s*$")
+
+            /**
+             * 按“【要点 k】”一行分块：第一个标记前面的几行、各块（编号和正文）。写到一半的回答也能分
+             * （写作台流式显示时，每块的字进各自的待收块）。
+             */
+            fun split(answer: String): Pair<String, List<Pair<Int, String>>> {
+                val parts = mutableListOf<Pair<Int, StringBuilder>>()
+                val head = StringBuilder()
+                answer.lines().forEach { line ->
+                    val m = MARKER.find(line)
+                    if (m != null) parts += m.groupValues[1].toInt() to StringBuilder() else (parts.lastOrNull()?.second ?: head).append(line).append('\n')
+                }
+                return head.toString() to parts.map { it.first to it.second.toString() }
             }
+        }
+
+        override fun parse(answer: String, sent: ContextRecord): TaskResult<List<PointBlock>> {
+            val rest = sent.points.withIndex().filter { !it.value.done && it.value.id !in skip }
+            if (rest.isEmpty()) return TaskResult.fail("本章要点都写完了")
+            val (head, parts) = split(answer)
             if (parts.isEmpty()) {
                 if (rest.size != 1) return TaskResult.fail("AI 没有按【要点 k】分块，读不出哪段是哪一条")
                 return prose(head.toString(), sent.banned).let { r ->

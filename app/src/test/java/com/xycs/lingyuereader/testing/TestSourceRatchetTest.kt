@@ -80,8 +80,6 @@ class TestSourceRatchetTest {
         "ui/WritingRulesUiTest.kt" to 9,
         "ui/WritingSecondBatchPanelsUiTest.kt" to 3,
         "ui/WritingSecondBatchUiTest.kt" to 6,
-        "ui/WritingSelectionMenuUiTest.kt" to 2,
-        "ui/WritingSelectionPendingUiTest.kt" to 5,
         "ui/WritingStreamUiTest.kt" to 1,
         "ui/WritingSyncUiTest.kt" to 17,
         "ui/WritingThinkingUiTest.kt" to 13,
