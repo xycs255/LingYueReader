@@ -234,7 +234,8 @@ class WritingDeskUiTest {
         val rewrite = fake.requests.last()
         assertEquals(AiFeature.DRAFT, rewrite.feature)
         assertTrue("作者加的一句要求发给了 AI", "写短一点，人站到船头" in rewrite.body)
-        assertEquals("重写的块写盘了", "雨小了，沈默收起伞，站在船头。", store.blocks(workId, chapterId).single().let(DeskBlocks::body))
+        // 写完先在内存里换好（马上显示），写盘随后排队：等它落盘。
+        ui.waitFor(what = "重写的块写盘了") { store.blocks(workId, chapterId).singleOrNull()?.let(DeskBlocks::body) == "雨小了，沈默收起伞，站在船头。" }
         // 不要：块没了，正文没动。
         ui.clickDescription("不要第 1 块")
         ui.waitFor(what = "块拿掉") { blocks().isEmpty() && store.blocks(workId, chapterId).isEmpty() }
