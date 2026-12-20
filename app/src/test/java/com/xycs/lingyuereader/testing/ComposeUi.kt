@@ -108,8 +108,15 @@ class ComposeUi(
                 if (nodes.isEmpty()) onMissing?.invoke()
                 return@waitFor false
             }
-            if (scroll) byId(found.id).performScrollTo()
-            val node = byId(found.id).fetchSemanticsNode()
+            // 刚找到的节点可能马上被换掉（比如按钮由不可点变可点，重组出一个新节点）：按旧 id 找不到就下次重新找。
+            val node = try {
+                if (scroll) byId(found.id).performScrollTo()
+                byId(found.id).fetchSemanticsNode()
+            } catch (e: AssertionError) {
+                why = "节点刚换掉：${e.message.orEmpty().lineSequence().firstOrNull().orEmpty()}"
+                last = null
+                return@waitFor false
+            }
             val now = node.boundsInRoot
             val steady = now == last
             last = now
