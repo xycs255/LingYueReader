@@ -76,6 +76,11 @@ data class ChapterCard(
      * 摘要一改就清掉（[WorkStore.saveCard]、[WorkStore.updateCard]）。
      */
     val summaryStale: Boolean = false,
+    /**
+     * 本章要点（写作模式 v2 的章纲），见 [ChapterPoints]。空（null）是还没存过要点：旧卡、没写过要点的章都是这样，
+     * 这时按旧细纲推导（[ChapterPoints.derive]），不写盘；作者一改就存下来，最多 [ChapterPoints.MAX] 条。旧字段照留。
+     */
+    val points: List<ChapterPoint>? = null,
 ) {
     /** 写之前的六项是不是都空着：判断要不要从细纲提取、算不算作者手写的细纲时看它。 */
     val outlineEmpty: Boolean get() = listOf(facts, boundary, pov, countdown, hook, threads).all { it.isBlank() }
@@ -156,6 +161,12 @@ data class BibleEntry(val id: String, val kind: BibleKind, val name: String, val
 
 /** 作者采纳过的一次 AI 修改：润色时拿最近几条当例子，让 AI 贴近作者的改法。 */
 data class StyleExample(val action: String, val before: String, val after: String, val at: Long)
+
+/**
+ * 作者样章（写作模式 v2 的“写法”）：作者自己写的一段，AI 照着它的语感写。[from] 是从哪一章挑出来的（章 id），自己贴的为空。
+ * 一部作品最多 [WorkAssist.MAX_SAMPLES] 段、每段最多 [WorkAssist.SAMPLE_CHARS] 字。
+ */
+data class AuthorSample(val id: String, val text: String, val from: String? = null)
 
 /** 作者为本章候选稿填写的要求；与候选正文一起随作品备份。 */
 data class DraftIntent(val instruction: String = "", val targetLength: String = "", val workflowChoice: Boolean? = null)
@@ -256,6 +267,11 @@ data class WorkAssist(
      * 长篇伏笔埋二三十章很正常，默认 30。只在改过时写进存盘。
      */
     val staleForeshadow: Int = Foreshadows.STALE,
+    /**
+     * 作者样章（[AuthorSample]，写作模式 v2）：空的时候写法页请作者从自己写的章里挑一段（候选来自 [StyleSamples.pick]，作者确认才存）。
+     * 旧数据没有，空着；和自动挑的文风范例（[sampleLimit] 那几项）是两回事，那几项照旧。
+     */
+    val samples: List<AuthorSample> = emptyList(),
 ) {
     /** 挑文风范例用的设置。 */
     val sampleOptions: SampleOptions get() = SampleOptions(sampleLimit, sampleSkip.toSet(), sampleShift)
@@ -272,6 +288,13 @@ data class WorkAssist(
     /** 去掉一条学到的规则。 */
     fun unlearn(rule: String): WorkAssist = copy(learned = learned - rule)
 
+    /** 加一段作者样章（去掉两头空白）。已经有 [MAX_SAMPLES] 段、这段超过 [SAMPLE_CHARS] 字或是空的都报错，不悄悄截。 */
+    fun addSample(text: String, from: String? = null): WorkAssist =
+        copy(samples = samples + AuthorSample(java.util.UUID.randomUUID().toString(), text.trim(), from)).also { checkSamples(it.samples) }
+
+    /** 去掉一段作者样章。 */
+    fun removeSample(id: String): WorkAssist = copy(samples = samples.filterNot { it.id == id })
+
     companion object {
         /** 采纳的修改最多记这么多条。 */
         const val KEEP_EXAMPLES = 20
@@ -281,6 +304,16 @@ data class WorkAssist(
         /** 学到的写法规则最多记这么多条；写正文时只带最近的 [PROMPT_LEARNED] 条（多了模型顾不过来，也挤占篇幅）。 */
         const val KEEP_LEARNED = 50
         const val PROMPT_LEARNED = 12
+        /** 作者样章最多几段、每段最多多少字。 */
+        const val MAX_SAMPLES = 3
+        const val SAMPLE_CHARS = 1500
+
+        /** 要存的作者样章：最多 [MAX_SAMPLES] 段，每段不空、不超过 [SAMPLE_CHARS] 字，id 不空不重复。 */
+        fun checkSamples(samples: List<AuthorSample>) {
+            require(samples.size <= MAX_SAMPLES) { "作者样章最多 $MAX_SAMPLES 段" }
+            require(samples.all { it.text.isNotBlank() && it.text.length <= SAMPLE_CHARS }) { "作者样章每段不能空着，也不能超过 $SAMPLE_CHARS 字" }
+            require(samples.all { it.id.isNotBlank() } && samples.map { it.id }.toSet().size == samples.size) { "作者样章的 id 无效" }
+        }
 
         /** 学到的规则整理：同黑名单，去空白、去重、超过上限丢最旧的。 */
         fun cleanLearned(list: List<String>): List<String> =
@@ -412,18 +445,42 @@ class WorkStore(
         "ledger" -> File(dir(workId), LEDGER)
         "commits" -> File(dir(workId), LEDGER_COMMITS)
         "pending" -> File(dir(workId), SYNC_PENDING)
+        "blocks" -> blocksFile(workId, id)
+        "marks" -> marksFile(workId, id)
         else -> error("写作保存日志的组件类型无效")
     }
 
+    /**
+     * 和主组件一起保存的附带文件（同一章的待收块 `blocks`、来源标记 `marks`）：[bytes] 为空是删掉这个文件。
+     * 附带文件先写、主组件（正文）最后写：主组件写好了就是整次保存成了，没写好就把附带文件换回原样（见 [recoverPendingSaveLocked]）。
+     */
+    private class SavePart(val kind: String, val bytes: ByteArray?)
+
     private fun beginSave(workId: String, kind: String, componentId: String, bytes: ByteArray,
                           day: LocalDate? = null, statsBefore: Int? = null, statsAfter: Int? = null,
-                          draftSource: ByteArray? = null, draftRevision: ByteArray? = null) {
+                          draftSource: ByteArray? = null, draftRevision: ByteArray? = null, parts: List<SavePart> = emptyList()) {
         recoverPendingSave(workId)
         check(!pendingSave(workId).exists()) { "上次写作保存未能修复，暂不能覆盖作品" }
         val component = componentFile(workId, kind, componentId)
         val original = component.takeIf { it.isFile }?.readBytes() ?: byteArrayOf()
         val marker = JSONObject().put("kind", kind).put("id", componentId).put("digest", digest(bytes))
             .put("beforeDigest", digest(original))
+        if (parts.isNotEmpty()) {
+            require(kind != "draft") { "草稿不能附带别的文件" }
+            // 附带文件原来的样子先暂存（和草稿共用暂存区）：正文没写成时换回去。
+            val previous = draftPrevious(workId)
+            check(!previous.exists() || previous.deleteRecursively()) { "无法清理旧的保存暂存区" }
+            check(previous.mkdirs()) { "无法暂存原文件" }
+            marker.put("parts", JSONArray().apply {
+                parts.forEach { part ->
+                    val file = componentFile(workId, part.kind, componentId)
+                    val before = file.takeIf { it.isFile }?.readBytes()
+                    if (before != null) check(DurableFiles.write(File(previous, PART_PREFIX + part.kind), before)) { "无法暂存原文件" }
+                    put(JSONObject().put("kind", part.kind).put("exists", part.bytes != null).put("digest", digest(part.bytes ?: byteArrayOf()))
+                        .put("beforeExists", before != null).put("beforeDigest", digest(before ?: byteArrayOf())))
+                }
+            })
+        }
         if (kind == "draft") {
             require(bytes.isEmpty() == (draftSource == null)) { "草稿正文与来源必须一起保存" }
             require(bytes.isNotEmpty() || draftRevision == null) { "空草稿不能附带创作初稿" }
@@ -490,6 +547,36 @@ class WorkStore(
         return false
     }
 
+    /**
+     * 带附带文件的保存（收下待收块：正文 + 待收块 + 来源标记）中断以后：主组件和附带文件都是新的，返回 true，照常往下修复；
+     * 主组件还是原样（附带文件先写，可能写了一半），把附带文件换回原样、清掉日志，返回 false（整次保存当没发生）；
+     * 别的样子（主组件既不是新的也不是原样）留着日志不动，返回 false。
+     */
+    private fun recoverParts(workId: String, id: String, component: File, marker: JSONObject): Boolean {
+        val raw = marker.getJSONArray("parts")
+        val parts = (0 until raw.length()).map { raw.getJSONObject(it) }.map { it to componentFile(workId, it.getString("kind"), id) }
+        fun matches(file: File, exists: Boolean, hash: String): Boolean =
+            if (!exists) !file.exists() else file.isFile && digest(file.readBytes()) == hash
+        val actual = digest(component.takeIf { it.isFile }?.readBytes() ?: byteArrayOf())
+        if (actual == marker.getString("digest") && parts.all { (p, f) -> matches(f, p.getBoolean("exists"), p.getString("digest")) }) return true
+        if (actual != marker.getString("beforeDigest")) return false
+        val previous = draftPrevious(workId)
+        parts.forEach { (p, file) ->
+            if (!p.getBoolean("beforeExists")) {
+                check(!file.exists() || file.delete()) { "无法删除未完成的附带文件" }
+                return@forEach
+            }
+            val saved = File(previous, PART_PREFIX + p.getString("kind"))
+            check(saved.isFile) { "原文件暂存丢失，已保留保存日志" }
+            val bytes = saved.readBytes()
+            check(digest(bytes) == p.getString("beforeDigest")) { "原文件暂存损坏，已保留保存日志" }
+            if (!file.isFile || !file.readBytes().contentEquals(bytes)) check(DurableFiles.write(file, bytes)) { "无法找回原文件" }
+        }
+        check(pendingSave(workId).delete()) { "无法清理已回退的写作保存日志" }
+        check(!previous.exists() || previous.deleteRecursively()) { "无法清理保存暂存区" }
+        return false
+    }
+
     /** Repair a committed component; roll back a draft only when its body/source pair is incomplete. */
     private fun recoverPendingSave(workId: String) = synchronized(processLock) { recoverPendingSaveLocked(workId) }
 
@@ -512,6 +599,7 @@ class WorkStore(
             check(!previous.exists() || previous.deleteRecursively()) { "无法清理原草稿暂存区" }
             return
         }
+        if (marker.has("parts") && !recoverParts(workId, id, component, marker)) return
         val actualDigest = digest(component.takeIf { it.isFile }?.readBytes() ?: byteArrayOf())
         if (actualDigest != marker.getString("digest")) {
             // A crash before the first component write leaves the original bytes intact.
@@ -519,8 +607,8 @@ class WorkStore(
             if (actualDigest == marker.getString("beforeDigest")) check(markerFile.delete()) { "无法清理未开始的写作保存" }
             return
         }
-        if (kind == "pending") {
-            // 暂存的整理结果只是本机的草稿状态：文件已经写好，清掉日志就完了。不改作品的修改时间、不留修复标记
+        if (kind == "pending" || kind == "marks") {
+            // 暂存的整理结果只是本机的草稿状态；单独保存的来源标记跟着正文走，也一样：文件已经写好，清掉日志就完了。不改作品的修改时间、不留修复标记
             // （不该让本机的作品看起来比备份新，也不该让恢复备份时把本机当成修复过的）。
             check(markerFile.delete()) { "无法清理写作保存日志" }
             val previous = draftPrevious(workId)
@@ -641,6 +729,18 @@ class WorkStore(
     private fun chapterFile(workId: String, chapterId: String): File {
         require(ID.matches(chapterId)) { "章节 id 无效" }
         return File(dir(workId), "$chapterId.txt")
+    }
+
+    /** 一章的待收块（写作模式 v2，见 [PendingBlocks]）。 */
+    private fun blocksFile(workId: String, chapterId: String): File {
+        require(ID.matches(chapterId)) { "章节 id 无效" }
+        return File(dir(workId), "$chapterId$BLOCKS_SUFFIX")
+    }
+
+    /** 一章的来源标记（写作模式 v2，见 [SourceMarks]）。 */
+    private fun marksFile(workId: String, chapterId: String): File {
+        require(ID.matches(chapterId)) { "章节 id 无效" }
+        return File(dir(workId), "$chapterId$MARKS_SUFFIX")
     }
 
     private fun historyDir(workId: String, chapterId: String): File {
@@ -775,6 +875,8 @@ class WorkStore(
         draftFile(workId, chapterId).delete()
         draftReferenceFile(workId, chapterId).delete()
         draftRevisionFile(workId, chapterId).delete()
+        blocksFile(workId, chapterId).delete()
+        marksFile(workId, chapterId).delete()
         // 指向这章的范本分析一起清掉；清不掉也不挡删章，备份和恢复会跳过这类孤儿分析。
         runCatching { WritingReferences.forgetTarget(File(dir(workId), WritingReferences.DIRECTORY), chapterId) }
         // 这章的 AI 原稿和改法计数也清掉；清不掉也不挡删章（备份时按现有的章过滤）。
@@ -1153,6 +1255,32 @@ class WorkStore(
         return true
     }
 
+    /**
+     * 给账本补章 id（写作模式 v2，[LedgerIds.fill]）：有条目缺章 id、又能按现在的目录补上时补一次，走 [applyLedger]
+     * （改之前的样子存一版历史，说明“补章 id”），章号不动。打开作品时调。没有可补的什么都不写。返回补了几条。
+     */
+    @Synchronized
+    fun fillLedgerIds(workId: String): Int = synchronized(processLock) {
+        if (!File(dir(workId), LEDGER).isFile) return@synchronized 0
+        val work = get(workId) ?: return@synchronized 0
+        checkLedgerWritable(workId)
+        val before = ledger(workId)
+        if (before.none(LedgerIds::missing)) return@synchronized 0
+        val after = LedgerIds.fill(before, work, work.chapters.associate { it.id to card(workId, it.id) })
+        val changed = before.indices.filter { after[it] !== before[it] }
+        if (changed.isEmpty()) return@synchronized 0
+        applyLedgerLocked(workId, changed.map { LedgerOp.Update(after[it], expected = before[it], exact = true) }, LedgerIds.LABEL)
+        // 各章的整理记录带着整理后那一刻的样子（撤回时比对）：补了章 id 的条目，记录里的样子跟着换，不然补完以后哪一章都撤不回了。
+        // 写不进去不挡补章 id（和整理时一样：只是这几章撤回不了，要从历史版本核对）。
+        val filled = changed.associate { before[it] to after[it] }
+        runCatching {
+            val commits = ledgerCommits(workId)
+            val next = LedgerIds.refreshExpected(commits, filled)
+            if (next != commits) saveCommits(workId, next)
+        }
+        changed.size
+    }
+
     private fun cardFile(workId: String, chapterId: String): File {
         require(ID.matches(chapterId)) { "章节 id 无效" }
         return File(dir(workId), "$chapterId.card.json")
@@ -1331,6 +1459,7 @@ class WorkStore(
     fun saveCard(workId: String, chapterId: String, card: ChapterCard) {
         require(get(workId)?.chapter(chapterId) != null) { "章节不在了" }
         val old = card(workId, chapterId)
+        if (card.points != old.points) card.points?.let(ChapterPoints::check)
         val next = linkMoves(workId, card).let { if (it.summary != old.summary) it.copy(summaryStale = false) else it }
             .copy(updatedAt = maxOf(clock(), old.updatedAt + 1))
         check(DurableFiles.write(cardFile(workId, chapterId), next.toJson().toString().toByteArray())) { "无法保存细纲卡" }
@@ -1356,6 +1485,7 @@ class WorkStore(
         val changed = transform(old).let { if (it.moves != old.moves) linkMoves(workId, it) else it }
             .let { if (it.summary != old.summary) it.copy(summaryStale = false) else it }
         if (changed.copy(updatedAt = old.updatedAt) == old) return old
+        if (changed.points != old.points) changed.points?.let(ChapterPoints::check)
         val next = changed.copy(updatedAt = maxOf(clock(), old.updatedAt + 1))
         check(DurableFiles.write(cardFile(workId, chapterId), next.toJson().toString().toByteArray())) { "无法保存细纲卡" }
         update(workId) { it }
@@ -1507,20 +1637,35 @@ class WorkStore(
     fun saveText(workId: String, chapterId: String, text: String, today: LocalDate = LocalDate.now(), count: Boolean = true): Work? =
         synchronized(processLock) { saveTextLocked(workId, chapterId, text, today, count) }
 
-    private fun saveTextLocked(workId: String, chapterId: String, text: String, today: LocalDate, count: Boolean): Work? {
+    /**
+     * [parts] 是和正文同一次保存的附带文件（收下待收块时的待收块、来源标记）：先写它们，正文最后写，中断了要么都成、要么都没发生。
+     * 调用方没带来源标记、这一章又有来源标记文件时，标记按这次的改动平移（[SourceMarks.rebase]），一起保存。
+     */
+    private fun saveTextLocked(workId: String, chapterId: String, text: String, today: LocalDate, count: Boolean,
+                               parts: List<SavePart> = emptyList()): Work? {
         recoverPendingSave(workId)
         check(!pendingSave(workId).exists()) { "上次写作保存未能修复，暂不能覆盖正文" }
         val work = get(workId) ?: return null
         val old = work.chapter(chapterId) ?: return null
         val file = chapterFile(workId, chapterId)
         val words = WordCount.of(text)
-        val sameText = file.isFile && file.readText() == text
-        if (sameText && old.words == words) return work
+        val oldText = if (file.isFile) file.readText() else null
+        val sameText = oldText == text
+        if (sameText && old.words == words && parts.isEmpty()) return work
         if (!sameText) check(!old.locked) { "这一章已定稿，先解锁再改" }
+        val all = if (sameText || parts.any { it.kind == "marks" }) parts
+            else parts + listOfNotNull(rebasedMarks(workId, chapterId, oldText.orEmpty(), text))
         // 统计坏了（原文件已另存一份）：正文照常保存，只是这次不计数，也不覆盖坏的统计文件。
         val previousStats = if (count && words != old.words) statsOrDamaged() else null
         val before = previousStats?.on(today)
-        beginSave(workId, "text", chapterId, text.toByteArray(), today, before, before?.plus(words - old.words))
+        beginSave(workId, "text", chapterId, text.toByteArray(), today, before, before?.plus(words - old.words), parts = all)
+        all.forEach { part ->
+            val target = componentFile(workId, part.kind, chapterId)
+            val bytes = part.bytes
+            if (bytes == null) check(!target.exists() || target.delete()) { "无法删除附带文件" }
+            else check(DurableFiles.write(target, bytes)) { "无法保存附带文件" }
+            savePhaseHook?.invoke("part-${part.kind}")
+        }
         check(DurableFiles.write(file, text.toByteArray())) { "无法保存正文" }
         previousStats?.let { s -> saveStats(s.copy(days = s.days + (today to s.on(today) + words - old.words))) }
         val saved = update(workId) { w ->
@@ -1534,6 +1679,132 @@ class WorkStore(
         completeSave(workId)
         return saved
     }
+
+    /**
+     * 正文从 [oldText] 改成 [newText] 时这一章的来源标记跟着平移（[SourceMarks.rebase]）；没有标记文件为空。
+     * 标记文件读不出：另存原件、这次不动它（读的时候再按改稿学习推断）。
+     */
+    private fun rebasedMarks(workId: String, chapterId: String, oldText: String, newText: String): SavePart? {
+        val file = marksFile(workId, chapterId)
+        if (!file.isFile) return null
+        val current = try {
+            SourceMarks.parse(file.readText())
+        } catch (e: Exception) {
+            DurableFiles.keepDamaged(file)
+            return null
+        }
+        val synced = SourceMarks.sync(current, oldText)
+        val next = synced.copy(textHash = SourceMarks.hash(newText), spans = SourceMarks.rebase(oldText, newText, synced.spans))
+        return SavePart("marks", SourceMarks.toJson(next).toString().toByteArray())
+    }
+
+    // ---------- 待收块与来源标记（写作模式 v2） ----------
+
+    /**
+     * 这一章的待收块（[PendingBlock]），按存的先后。没有为空。上次进程死的时候还在写的，按写完了显示（[PendingBlocks.interrupted]）。
+     * 读不出时另存原件（存不下就报错），当作没有：之后的保存不会把唯一的一份盖掉。
+     */
+    @Synchronized
+    fun blocks(workId: String, chapterId: String): List<PendingBlock> {
+        val file = blocksFile(workId, chapterId)
+        if (!file.isFile) return emptyList()
+        val raw = file.readBytes()
+        return try {
+            PendingBlocks.interrupted(PendingBlocks.parse(raw.toString(Charsets.UTF_8)), PROCESS_START)
+        } catch (e: Exception) {
+            check(DurableFiles.keptDamaged(file, raw)) { "待收块损坏，且无法保存原件" }
+            emptyList()
+        }
+    }
+
+    /** 存这一章的待收块（空的就删掉文件）：走写作保存日志，改作品时间（待收块也是要进备份的内容）。没变不写。 */
+    @Synchronized
+    fun saveBlocks(workId: String, chapterId: String, blocks: List<PendingBlock>) = synchronized(processLock) { saveBlocksLocked(workId, chapterId, blocks) }
+
+    /** 按 [transform] 改这一章的待收块：读改写在同一把锁里。返回改后的。 */
+    @Synchronized
+    fun updateBlocks(workId: String, chapterId: String, transform: (List<PendingBlock>) -> List<PendingBlock>): List<PendingBlock> =
+        synchronized(processLock) {
+            val old = blocks(workId, chapterId)
+            val next = transform(old)
+            if (next != old) saveBlocksLocked(workId, chapterId, next)
+            next
+        }
+
+    private fun saveBlocksLocked(workId: String, chapterId: String, blocks: List<PendingBlock>) {
+        recoverPendingSave(workId)
+        check(!pendingSave(workId).exists()) { "上次写作保存未能修复，暂不能保存待收块" }
+        require(get(workId)?.chapter(chapterId) != null) { "章节不在了" }
+        require(blocks.all { ID.matches(it.id) } && blocks.map { it.id }.toSet().size == blocks.size) { "待收块的 id 无效或重复" }
+        val file = blocksFile(workId, chapterId)
+        if (file.isFile) {
+            val raw = file.readBytes()
+            if (runCatching { PendingBlocks.parse(raw.toString(Charsets.UTF_8)) }.isFailure)
+                check(DurableFiles.keptDamaged(file, raw)) { "待收块损坏，且无法保存原件" }
+        }
+        val bytes = if (blocks.isEmpty()) null else PendingBlocks.toJson(blocks).toString().toByteArray()
+        if (bytes == null && !file.exists()) return
+        if (bytes != null && file.isFile && file.readBytes().contentEquals(bytes)) return
+        beginSave(workId, "blocks", chapterId, bytes ?: byteArrayOf())
+        if (bytes == null) check(file.delete()) { "无法删除待收块" } else check(DurableFiles.write(file, bytes)) { "无法保存待收块" }
+        update(workId) { it }
+        completeSave(workId)
+    }
+
+    /**
+     * 收下一个待收块：在锚点处（[PendingBlocks.locate]，找不到落在章末）把块的字插进正文（现在的正文先存一个历史版本），
+     * 删掉这个块，这段字标成 AI 写的（[SourceMarks.insert]）。正文、待收块、来源标记是同一次保存（写作保存日志），
+     * 中断了下次启动要么都成、要么都没发生。[count] 同 [saveText]（AI 写的字计不计今天的码字数，现在按不计）。
+     * 返回改后的作品；块不在了报错。
+     */
+    @Synchronized
+    fun acceptBlock(workId: String, chapterId: String, blockId: String, today: LocalDate = LocalDate.now(), count: Boolean = false): Work? =
+        synchronized(processLock) {
+            recoverPendingSave(workId)
+            check(!pendingSave(workId).exists()) { "上次写作保存未能修复，暂不能收下待收块" }
+            val work = get(workId) ?: return@synchronized null
+            if (work.chapter(chapterId) == null) return@synchronized null
+            val all = blocks(workId, chapterId)
+            val block = all.firstOrNull { it.id == blockId } ?: throw IllegalStateException("这个待收块不在了")
+            val text = text(workId, chapterId)
+            val (next, at) = PendingBlocks.insert(text, block)
+            val base = currentMarks(workId, chapterId, text) ?: ChapterMarks(SourceMarks.hash(text), emptyList())
+            val marks = ChapterMarks(SourceMarks.hash(next), SourceMarks.insert(base.spans, next, at, block.text.length, MarkOrigin.AI, clock()), base.inferred)
+            val rest = all.filterNot { it.id == blockId }
+            if (text.isNotBlank()) snapshot(workId, chapterId, text)
+            val saved = saveTextLocked(workId, chapterId, next, today, count, parts = listOf(
+                SavePart("blocks", if (rest.isEmpty()) null else PendingBlocks.toJson(rest).toString().toByteArray()),
+                SavePart("marks", SourceMarks.toJson(marks).toString().toByteArray()),
+            ))
+            // 改稿学习照旧记下这段 AI 原稿（和别的采纳入口一样）；记不下不挡收下。
+            if (block.text.isNotBlank()) runCatching { updateLearning(workId) { EditLearning.record(it, chapterId, block.text, clock()) } }
+            saved
+        }
+
+    /**
+     * 现在的来源标记，对上正文 [text]：有标记文件的按它（指纹对不上的重新定位，[SourceMarks.sync]）；读不出的另存原件（存不下就报错），
+     * 当作没有；没有的按改稿学习推断（[SourceMarks.infer]）。都没有为空。
+     */
+    private fun currentMarks(workId: String, chapterId: String, text: String): ChapterMarks? {
+        val file = marksFile(workId, chapterId)
+        if (file.isFile) {
+            val raw = file.readBytes()
+            try {
+                return SourceMarks.sync(SourceMarks.parse(raw.toString(Charsets.UTF_8)), text)
+            } catch (e: Exception) {
+                check(DurableFiles.keptDamaged(file, raw)) { "来源标记损坏，且无法保存原件" }
+            }
+        }
+        val originals = learning(workId).originals[chapterId].orEmpty()
+        return if (originals.isEmpty()) null else SourceMarks.infer(originals, text)
+    }
+
+    /**
+     * 这一章的来源标记（[ChapterMarks]），对上现在的正文。没有标记文件的章按改稿学习记下的 AI 原稿推断（标“推断”，不写盘）；
+     * 都没有为空。
+     */
+    @Synchronized
+    fun marks(workId: String, chapterId: String): ChapterMarks? = currentMarks(workId, chapterId, text(workId, chapterId))
 
     // ---------- 历史版本 ----------
 
@@ -1587,7 +1858,10 @@ class WorkStore(
     fun updateAssist(workId: String, transform: (WorkAssist) -> WorkAssist): WorkAssist {
         val d = dir(workId)
         require(File(d, WORK).isFile) { "作品不在了" }
-        val next = transform(assist(workId))
+        val old = assist(workId)
+        val next = transform(old)
+        // 样章只在改了的时候核对：以后的版本放宽了上限、存了更多段，这一版改别的设置时不该因此存不进去。
+        if (next.samples != old.samples) WorkAssist.checkSamples(next.samples)
         check(DurableFiles.write(File(d, ASSIST), next.toJson().toString().toByteArray())) { "无法保存设定" }
         update(workId) { it }
         return next
@@ -2156,9 +2430,25 @@ class WorkStore(
             val cards = JSONObject().apply { w.chapters.forEach { c ->
                 val source = cardFile(w.id, c.id)
                 val card = if (source.isFile) component(source, "「${c.title}」的细纲卡读不出，没有放进备份") { JSONObject(it).toCard() } else ChapterCard()
-                card?.takeIf { !it.isEmpty || it.summary.isNotBlank() || it.plan.isNotBlank() || it.auto != 0 || it.beatsDone.isNotEmpty() }
+                // 除了修改时间以外有任何一项不是默认值就放进去：以前只看六项、节拍、摘要、细纲章号、指纹和已写的拍，
+                // 只写了“本章改变了什么”、伏笔动作、AI 拟的标记、摘要过期标记的卡会被漏掉；要点也要带上。
+                card?.takeIf { it.copy(updatedAt = 0) != ChapterCard() }
                     ?.let { put(c.id, it.toJson()) }
             } }
+            // 待收块、来源标记（写作模式 v2）：每章都放一项，没有文件的放空的（恢复时把那台手机上的也清掉）；读不出的不放这一章
+            // （恢复时保留那台手机上原来的），报告出来。
+            val blocks = JSONObject()
+            val marks = JSONObject()
+            w.chapters.forEach { c ->
+                val blockSource = blocksFile(w.id, c.id)
+                if (!blockSource.isFile) blocks.put(c.id, JSONArray())
+                else component(blockSource, "「${c.title}」的待收块读不出，没有放进备份") { PendingBlocks.parse(it) }
+                    ?.let { blocks.put(c.id, PendingBlocks.toJson(it).getJSONArray("blocks")) }
+                val markSource = marksFile(w.id, c.id)
+                if (!markSource.isFile) marks.put(c.id, JSONObject.NULL)
+                else component(markSource, "「${c.title}」的来源标记读不出，没有放进备份") { SourceMarks.parse(it) }
+                    ?.let { marks.put(c.id, SourceMarks.toJson(it)) }
+            }
             val changesSource = File(dir(w.id), changesFile)
             val changes = if (changesSource.isFile) component(changesSource, "变更登记读不出，没有放进备份") { text ->
                 JSONArray(text).also { raw -> (0 until raw.length()).forEach { i -> requireNotNull(raw.getJSONObject(i).toChange()) { "变更登记损坏" } } }
@@ -2169,16 +2459,25 @@ class WorkStore(
             // 读不出的项不放这个键：恢复时没有这个键就保留那台手机上原来的。
             val entry = read(w.id).toJson().put("texts", texts).put("cards", cards).put("drafts", drafts)
                 .put("draftSources", draftSources).put("draftRevisions", draftRevisions)
+                .put("blocks", blocks).put("marks", marks)
             assist?.let { entry.put("assist", it.toJson()) }
             pack?.let { entry.put("pack", it) }
             changes?.let { entry.put("changes", it) }
             val ledgerSource = File(dir(w.id), LEDGER)
+            // 条目照旧只写章号那一份（旧版 App 读账本只认它知道的字段，多一项整份拒绝），章 id 另放 ledgerIds，见 [LedgerIds]。
             if (ledgerSource.isFile) component(ledgerSource, "故事账本读不出，没有放进备份") { StoryLedger.parse(it) }
-                ?.let { entry.put("ledger", StoryLedger.toJson(it).getJSONArray("entries")) }
+                ?.let { all ->
+                    entry.put("ledger", JSONArray().apply { all.forEach { put(it.toJson(chapterIds = false)) } })
+                    LedgerIds.backupIds(all)?.let { entry.put("ledgerIds", it) }
+                }
             // 各章整理进账本的记录（撤回整理用）：只带还在的章。读不出就不放这个键，恢复时按账本换没换决定留不留本机的。
             val commitsSource = File(dir(w.id), LEDGER_COMMITS)
             if (commitsSource.isFile) component(commitsSource, "账本的整理记录读不出，没有放进备份") { LedgerCommits.parse(it) }
-                ?.let { all -> entry.put("ledgerCommits", LedgerCommits.toJson(all.filter { c -> w.chapter(c.chapterId) != null }).getJSONArray("commits")) }
+                ?.let { all ->
+                    val kept = all.filter { c -> w.chapter(c.chapterId) != null }
+                    entry.put("ledgerCommits", LedgerCommits.toJson(LedgerIds.stripCommits(kept)).getJSONArray("commits"))
+                    LedgerIds.backupCommitIds(kept)?.let { entry.put("ledgerCommitIds", it) }
+                }
             // 改稿学习（AI 原稿、改法计数、不再提的）：只带还在的章。读不出就不放这个键，恢复时保留那台手机上原来的。
             val learnSource = File(dir(w.id), LEARN)
             if (learnSource.isFile) component(learnSource, "改稿学习的记录读不出，没有放进备份") { EditLearning.fromJson(JSONObject(it)) }
@@ -2256,6 +2555,10 @@ class WorkStore(
         val digests: Digests? = null,
         /** 各章整理进账本的记录；旧备份没有这一项（空），账本没换时保留本机的。 */
         val commits: List<LedgerCommit>? = null,
+        /** 各章的待收块（空列表是那一章没有）；旧备份没有这一项（空），保留本机的。备份里没有的章也保留本机的。 */
+        val blocks: Map<String, List<PendingBlock>>? = null,
+        /** 各章的来源标记（null 是那一章没有）；旧备份没有这一项（空），保留本机的。 */
+        val marks: Map<String, ChapterMarks?>? = null,
     )
 
     /**
@@ -2355,12 +2658,29 @@ class WorkStore(
         } else null
         val ledger = if (o.has("ledger")) {
             val raw = o.getJSONArray("ledger")
-            (0 until raw.length()).map { index ->
+            val entries = (0 until raw.length()).map { index ->
                 requireNotNull(LedgerEntry.fromJson(raw.getJSONObject(index))) { "备份故事账本无效" }
             }
+            // 章 id 另放在 ledgerIds（见 [LedgerIds]）；旧备份没有。
+            LedgerIds.restoreIds(entries, if (o.has("ledgerIds")) o.getJSONArray("ledgerIds") else null)
         } else null
         val commits = if (o.has("ledgerCommits")) LedgerCommits.parse(JSONObject().put("commits", o.getJSONArray("ledgerCommits")).toString())
+            .let { LedgerIds.restoreCommitIds(it, if (o.has("ledgerCommitIds")) o.getJSONArray("ledgerCommitIds") else null) }
             .filter { it.chapterId in chapterIds } else null
+        val blocks = if (o.has("blocks")) {
+            val raw = o.getJSONObject("blocks")
+            raw.keys().asSequence().associateWith { id ->
+                require(id in chapterIds) { "备份待收块引用未知章节" }
+                PendingBlocks.fromJsonArray(raw.getJSONArray(id))
+            }
+        } else null
+        val marks = if (o.has("marks")) {
+            val raw = o.getJSONObject("marks")
+            raw.keys().asSequence().associateWith { id ->
+                require(id in chapterIds) { "备份来源标记引用未知章节" }
+                if (raw.isNull(id)) null else SourceMarks.fromJson(raw.getJSONObject(id))
+            }
+        } else null
         val assist = if (o.has("assist")) o.getJSONObject("assist").toAssist() else null
         val learn = if (o.has("learn")) EditLearning.fromJson(o.getJSONObject("learn")).keep(chapterIds.toSet()) else null
         val handoffs = if (o.has("handoffs")) Handoffs.fromJsonAll(o.getJSONObject("handoffs")).filterKeys { it in chapterIds } else null
@@ -2498,7 +2818,7 @@ class WorkStore(
         }
         return RestoreWork(incoming, local, texts, drafts?.filterKeys { it !in omittedDrafts },
             draftSources?.filterKeys { it !in omittedDrafts }, draftRevisions?.filterKeys { it !in omittedDrafts }, cards, changes, ledger,
-            pack, localPack, assist, references, learn, handoffs, digests, commits)
+            pack, localPack, assist, references, learn, handoffs, digests, commits, blocks, marks)
     }
 
     /** Validate writing data before the outer app restore replaces any books. */
@@ -2544,7 +2864,7 @@ class WorkStore(
         val incoming = plan.incoming
         plan.local?.chapters?.filter { incoming.chapter(it.id) == null }?.forEach { old ->
             listOf(old.id + ".txt", old.id + ".card.json", old.id + ".review.json", old.id + ".draft.txt",
-                old.id + ".draft.reference.json", old.id + ".draft.revision.json")
+                old.id + ".draft.reference.json", old.id + ".draft.revision.json", old.id + BLOCKS_SUFFIX, old.id + MARKS_SUFFIX)
                 .forEach { name -> check(!File(destination, name).exists() || File(destination, name).delete()) { "无法暂存章节删除" } }
         }
         // 正文被备份换掉的章（改稿学习用：本机记的 AI 原稿对的是换掉之前的正文）。
@@ -2571,6 +2891,17 @@ class WorkStore(
         }
         plan.cards?.forEach { (id, card) ->
             check(DurableFiles.write(File(destination, id + ".card.json"), card.toJson().toString().toByteArray())) { "无法暂存细纲卡" }
+        }
+        // 待收块、来源标记：备份里有这一章的就用备份的（空的、null 是没有，删掉本机的），没有的章保留本机的。
+        plan.blocks?.forEach { (id, list) ->
+            val file = File(destination, id + BLOCKS_SUFFIX)
+            if (list.isEmpty()) check(!file.exists() || file.delete()) { "无法暂存待收块删除" }
+            else check(DurableFiles.write(file, PendingBlocks.toJson(list).toString().toByteArray())) { "无法暂存待收块" }
+        }
+        plan.marks?.forEach { (id, marks) ->
+            val file = File(destination, id + MARKS_SUFFIX)
+            if (marks == null) check(!file.exists() || file.delete()) { "无法暂存来源标记删除" }
+            else check(DurableFiles.write(file, SourceMarks.toJson(marks).toString().toByteArray())) { "无法暂存来源标记" }
         }
         plan.changes?.let { entries ->
             val value = JSONArray().apply { entries.forEach { put(it.toJson()) } }
@@ -2760,6 +3091,12 @@ class WorkStore(
         private const val PENDING_SAVE = ".pending-save.json"
         private const val RECOVERED_SAVE = ".recovered-save.json"
         private const val DRAFT_PREVIOUS = ".draft-save-previous"
+        /** 附带文件原来的样子在暂存区里的文件名前缀（见 [SavePart]）。 */
+        private const val PART_PREFIX = "part-"
+        private const val BLOCKS_SUFFIX = ".blocks.json"
+        private const val MARKS_SUFFIX = ".marks.json"
+        /** 这个进程开始用写作数据的时间：比它早开始写、还标着“在写”的待收块，是上次进程死的时候断下的。 */
+        private val PROCESS_START = System.currentTimeMillis()
         private const val RESTORE_PREFIX = ".restore-writing-"
         /** 文件名写着“已定”“定稿”的正文是定稿；前面是“未”“待”“非”“不”的不算。 */
         private val FINAL_NAME = Regex("(?<![未待非不])(?:已定|定稿)")
@@ -2786,6 +3123,7 @@ class WorkStore(
             .put("aiOutline", aiOutline).put("aiBeats", aiBeats)
             .put("change", change).put("moves", ForeshadowMoves.toJson(moves))
             .apply { if (summaryStale) put("summaryStale", true) }
+            .apply { points?.let { put("points", ChapterPoints.toJson(it)) } }
 
         // 旧卡片没有节拍两项、AI 拟的两个标记、本章改变了什么和伏笔动作：读成空的、没标。
         private fun JSONObject.toCard() =
@@ -2794,7 +3132,12 @@ class WorkStore(
                 beatsDone = optJSONArray("beatsDone")?.let { a -> (0 until a.length()).mapNotNull { (a.opt(it) as? Number)?.toInt() } }.orEmpty(),
                 aiOutline = optBoolean("aiOutline"), aiBeats = optBoolean("aiBeats"),
                 change = optString("change"), moves = ForeshadowMoves.fromJson(optJSONArray("moves")),
-                summaryStale = optBoolean("summaryStale"))
+                summaryStale = optBoolean("summaryStale"),
+                // 旧卡片没有要点：空着（按旧细纲推导，见 [ChapterPoints.derive]）。有却损坏的整张按读不出处理，另存原件。
+                points = if (!has("points") || isNull("points")) null else opt("points").let { raw ->
+                    require(raw is JSONArray) { "本章要点损坏" }
+                    ChapterPoints.fromJson(raw)
+                })
 
         private fun ChangeEntry.toJson(): JSONObject = JSONObject()
             .put("id", id).put("at", at).put("kind", kind.name).put("chapterId", chapterId).put("chapterTitle", chapterTitle)
@@ -2813,11 +3156,18 @@ class WorkStore(
         private fun PackDoc.toJson(): JSONObject = JSONObject()
             .put("id", id).put("kind", kind.name).put("title", title).put("priority", priority).put("always", always)
             .put("updatedAt", updatedAt).put("words", words)
+            .apply { hideUntil?.let { put("hideUntil", it) } }
 
         private fun JSONObject.toPackDoc(): PackDoc? {
             val kind = runCatching { PackKind.valueOf(optString("kind")) }.getOrDefault(PackKind.REFERENCE)
             val id = optString("id").takeIf { it.isNotEmpty() } ?: return null
-            return PackDoc(id, kind, optString("title"), optInt("priority", kind.priority).coerceIn(0, 9), optBoolean("always", kind.always), optLong("updatedAt"), optInt("words"))
+            // 旧索引没有“隐藏到哪一章”：不隐藏。有却不是章 id 的是坏数据，整份按读不出处理（另存原件），不悄悄当成不隐藏。
+            val hideUntil = if (!has("hideUntil") || isNull("hideUntil")) null else opt("hideUntil").let { value ->
+                require(value is String && (value.isEmpty() || ID.matches(value))) { "设定文档的隐藏章节无效" }
+                value.ifEmpty { null }
+            }
+            return PackDoc(id, kind, optString("title"), optInt("priority", kind.priority).coerceIn(0, 9), optBoolean("always", kind.always), optLong("updatedAt"), optInt("words"),
+                hideUntil)
         }
 
         private fun WorkAssist.toJson(): JSONObject = JSONObject()
@@ -2851,6 +3201,9 @@ class WorkStore(
             .put("holdings", holdings).put("planOptions", planOptions)
             .apply { if (autoRevise) put("autoRevise", true) }
             .apply { if (staleForeshadow != Foreshadows.STALE) put("staleForeshadow", staleForeshadow) }
+            .apply { if (samples.isNotEmpty()) put("samples", JSONArray().apply { samples.forEach { e ->
+                put(JSONObject().put("id", e.id).put("text", e.text).apply { e.from?.let { put("from", it) } })
+            } }) }
             .put("draftIntents", JSONObject().apply { draftIntents.forEach { (id, intent) ->
                 put(id, JSONObject().put("instruction", intent.instruction).put("targetLength", intent.targetLength).apply {
                     intent.workflowChoice?.let { put("workflowChoice", it) }
@@ -2951,6 +3304,22 @@ class WorkStore(
                 autoRevise = optBoolean("autoRevise", false),
                 // 旧数据没有这一项：伏笔 30 章没推进算冷了。坏数据（不是正数）也按默认。
                 staleForeshadow = optInt("staleForeshadow", Foreshadows.STALE).takeIf { it > 0 } ?: Foreshadows.STALE,
+                // 旧数据没有作者样章：空着。有却损坏的（不是数组、哪一段缺 id 或正文）整份按读不出处理、另存原件，不悄悄丢掉几段。
+                samples = if (!has("samples") || isNull("samples")) emptyList() else opt("samples").let { raw ->
+                    require(raw is JSONArray) { "作者样章损坏" }
+                    (0 until raw.length()).map { i ->
+                        val e = raw.opt(i)
+                        require(e is JSONObject) { "作者样章损坏" }
+                        val id = e.opt("id")
+                        val text = e.opt("text")
+                        require(id is String && id.isNotBlank() && text is String) { "作者样章损坏" }
+                        val from = if (!e.has("from") || e.isNull("from")) null else e.get("from").let {
+                            require(it is String && (it.isEmpty() || ID.matches(it))) { "作者样章的来源章节损坏" }
+                            it.ifEmpty { null }
+                        }
+                        AuthorSample(id, text, from)
+                    }
+                },
             )
         }
 

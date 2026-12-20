@@ -459,6 +459,8 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
     val packs by vm.writing.packs.collectAsStateWithLifecycle()
     val pack = packs[workId]
     LaunchedEffect(workId) {
+        // 先补账本的章 id（每部作品这次启动只补一次），再读各项。
+        vm.writing.openWork(workId)
         vm.writingAi.loadAssist(workId)
         vm.writing.loadPack(workId)
         vm.writing.loadChanges(workId)

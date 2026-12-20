@@ -40,7 +40,45 @@ data class PackDoc(
     val always: Boolean = kind.always,
     val updatedAt: Long = 0,
     val words: Int = 0,
-)
+    /**
+     * 对 AI 隐藏到哪一章（章 id，写作模式 v2 的“设定隐藏”）：写到这一章之前的章时不发这份文档，到了这一章起照发。
+     * 空着是不隐藏（旧文档都没有这一项）。指向的章删掉了，上下文组装照旧藏着（宁可少发，见 [com.xycs.lingyuereader.ai.WritingContext.hideReason]），设定页标提醒（[hideLost]）。
+     */
+    val hideUntil: String? = null,
+) {
+    /** v2 的分组（设定 / 写法 / 状态来源 / 附件），只影响显示和上下文组装；见 [PackGroup]。 */
+    val group: PackGroup get() = if (kind == PackKind.REFERENCE && title == LEDGER_EXPORT_TITLE) PackGroup.ATTACHMENT else kind.group
+
+    /**
+     * 写 [work] 的 [chapterId] 这一章时这份文档要不要对 AI 藏起来：这一章在目录里排在 [hideUntil] 那一章前面才藏。
+     * 没设、指向的章不在目录里（删了）、这一章不在目录里，都返回假；上下文组装用更严的 [com.xycs.lingyuereader.ai.WritingContext.hideReason]，后两种照旧藏着。
+     */
+    fun hiddenFor(work: Work, chapterId: String): Boolean {
+        val until = hideUntil ?: return false
+        val order = work.chapters.map { it.id }
+        val at = order.indexOf(until)
+        val here = order.indexOf(chapterId)
+        return at >= 0 && here >= 0 && here < at
+    }
+
+    /** 设了隐藏到某章、那一章却不在目录里了（删掉了）：[hiddenFor] 判不出先后，上下文组装照旧藏着，设定页要提醒作者重设。 */
+    fun hideLost(work: Work): Boolean = hideUntil != null && work.chapter(hideUntil) == null
+}
+
+/**
+ * 写作模式 v2 里设定包文档的分组：作者只看到“设定”“写法”，导入过一次的察觉表、伏笔表算“状态来源”（只读展示，状态以账本为准），
+ * 工作说明、卷纲细纲、账本导出是“附件”（只读，以后不发 AI；不发 AI 是上下文组装那一步的事，这里只分组）。
+ */
+enum class PackGroup(val label: String) { SETTING("设定"), METHOD("写法"), STATE_SOURCE("状态来源"), ATTACHMENT("附件") }
+
+/** 文档类别默认归哪一组；资料里标题是“故事账本（导出）”的另归附件，见 [PackDoc.group]。 */
+val PackKind.group: PackGroup
+    get() = when (this) {
+        PackKind.OUTLINE, PackKind.INVARIANT, PackKind.CANON, PackKind.CHARACTER, PackKind.VOICE, PackKind.REFERENCE -> PackGroup.SETTING
+        PackKind.STYLE, PackKind.RULES, PackKind.TECHNIQUE -> PackGroup.METHOD
+        PackKind.AWARENESS, PackKind.FORESHADOW -> PackGroup.STATE_SOURCE
+        PackKind.INSTRUCTION, PackKind.VOLUME -> PackGroup.ATTACHMENT
+    }
 
 /** 导入时的一份文件：认成哪类、要不要导、是当设定还是当正文拆成章节。 */
 data class PackImportItem(

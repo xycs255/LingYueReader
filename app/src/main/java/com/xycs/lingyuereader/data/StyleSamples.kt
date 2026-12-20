@@ -351,3 +351,32 @@ object StyleSamples {
         }
     }.getOrDefault(emptyList())
 }
+
+/**
+ * 写 [chapterId] 时带的文风范例（[chapterId] 为空时按“写下一章”挑），总字数上限 [limit]（0 是不带）。读盘，在调用方的线程上做。
+ * 挑选结果按来源章（id、字数、修改时间、状态）和设置缓存在作品目录里：定稿章没变就不重读正文、不重挑。
+ * [scene] 为真时（写正文）避开和这一章细纲、节拍高度重合的段，也不挑上一章结尾里已经带了的段。
+ * 编辑器的写正文（[com.xycs.lingyuereader.WritingAi.stylePick]）和写作模式 v2 的上下文组装共用这一份。
+ */
+fun WorkStore.stylePick(workId: String, chapterId: String?, assist: WorkAssist, limit: Int, scene: Boolean): SamplePick {
+    if (limit <= 0) return SamplePick(emptyList())
+    val work = get(workId) ?: return SamplePick(emptyList())
+    val chapters = work.chapters
+    val before = chapterId?.let { id -> chapters.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
+    val options = assist.sampleOptions.copy(limit = limit).let { o ->
+        if (!scene || chapterId == null || before == null) o
+        else o.copy(
+            avoid = plannedCard(workId, chapterId).card.let { listOf(it.facts, it.beats).joinToString("\n") },
+            shown = chapters.getOrNull(before - 1)?.let { com.xycs.lingyuereader.ai.WritePrompts.ending(text(workId, it.id)) }.orEmpty(),
+        )
+    }
+    val (sources, fallback) = StyleSamples.sources(chapters, before, assist.sampleFallback)
+    if (sources.isEmpty()) return SamplePick(emptyList())
+    val sig = StyleSamples.signature(sources, fallback, options)
+    val cache = StyleSamples.decodeCache(sampleCache(workId))
+    cache.firstOrNull { it.first == sig }?.let { return it.second }
+    val texts = sources.map { SampleChapter(it.id, it.title, text(workId, it.id)) }
+    val pick = SamplePick(StyleSamples.pick(texts, options), fallback, sources.size)
+    runCatching { saveSampleCache(workId, StyleSamples.encodeCache(cache.filter { it.first != sig } + (sig to pick))) }
+    return pick
+}
