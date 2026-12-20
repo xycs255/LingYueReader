@@ -1,7 +1,6 @@
 package com.xycs.lingyuereader.ui
 
 import com.xycs.lingyuereader.data.brief
-
 import android.content.Context
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -9,14 +8,11 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.sun.net.httpserver.HttpServer
 import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.MainActivity
 import com.xycs.lingyuereader.Screen
@@ -31,10 +27,7 @@ import com.xycs.lingyuereader.data.ReviewGate
 import com.xycs.lingyuereader.data.ReviewIssue
 import com.xycs.lingyuereader.data.ReviewSeverity
 import com.xycs.lingyuereader.data.WorkStore
-import org.json.JSONArray
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -42,10 +35,12 @@ import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowLooper
 import java.io.File
-import java.net.InetSocketAddress
 import java.util.Collections
+import com.xycs.lingyuereader.testing.FakeAiServer
+import com.xycs.lingyuereader.testing.ComposeUi
+import com.xycs.lingyuereader.testing.AiReply
+
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36], qualifiers = "w411dp-h891dp")
@@ -54,7 +49,7 @@ class WritingReviewUiTest {
     private val writingDir get() = File(context.filesDir, "writing")
     private var workId = ""
     private var chapterId = ""
-    private lateinit var server: HttpServer
+    private lateinit var ai: FakeAiServer
     /** 发给假服务商的（系统提示，用户消息）。 */
     private val asked: MutableList<Pair<String, String>> = Collections.synchronizedList(mutableListOf())
     private val chapterText = "林月早就知道玉佩的来历。她笑了笑，把门闩上。"
@@ -64,27 +59,18 @@ class WritingReviewUiTest {
 
     private val seed = object : ExternalResource() {
         override fun before() {
-            server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-                createContext("/v1/chat/completions") { ex ->
-                    val msgs = JSONObject(ex.requestBody.readBytes().decodeToString()).getJSONArray("messages")
-                    val system = (0 until msgs.length()).map { msgs.getJSONObject(it) }.firstOrNull { it.getString("role") == "system" }?.getString("content").orEmpty()
-                    val user = msgs.getJSONObject(msgs.length() - 1).getString("content")
-                    asked += system to user
-                    // 事实关等测试放行再回答：测试在审的途中去看别的章。
-                    if (slowFact && "请做事实审稿" in user) factGate.await(30, java.util.concurrent.TimeUnit.SECONDS)
-                    val answer = when {
-                        "请做事实审稿" in user ->
-                            """{"issues":[{"quote":"林月早就知道玉佩的来历","problem":"察觉表里林月第五章才知道玉佩来历","fix":"改成她只觉得眼熟"}]}"""
-                        else -> """{"issues":[]}"""
-                    }
-                    val bytes = JSONObject().put("choices", JSONArray().put(JSONObject().put("message", JSONObject().put("content", answer)).put("finish_reason", "stop")))
-                        .toString().toByteArray()
-                    ex.responseHeaders.add("Content-Type", "application/json")
-                    ex.sendResponseHeaders(200, bytes.size.toLong())
-                    ex.responseBody.use { it.write(bytes) }
+            ai = FakeAiServer(concurrent = true) { call ->
+                val system = call.system
+                val user = call.user
+                asked += system to user
+                // 事实关等测试放行再回答：测试在审的途中去看别的章。
+                if (slowFact && "请做事实审稿" in user) factGate.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                val answer = when {
+                    "请做事实审稿" in user ->
+                        """{"issues":[{"quote":"林月早就知道玉佩的来历","problem":"察觉表里林月第五章才知道玉佩来历","fix":"改成她只觉得眼熟"}]}"""
+                    else -> """{"issues":[]}"""
                 }
-                executor = java.util.concurrent.Executors.newCachedThreadPool()
-                start()
+                AiReply.Chat(answer)
             }
             val files = context.filesDir
             File(files, "books").deleteRecursively()
@@ -92,9 +78,7 @@ class WritingReviewUiTest {
             File(files, "books/index.json").writeText("[]")
             writingDir.deleteRecursively()
             context.getSharedPreferences("reader", Context.MODE_PRIVATE).edit().clear().commit()
-            context.getSharedPreferences("ai", Context.MODE_PRIVATE).edit().clear()
-                .putBoolean("enabled", true).putString("preset", "local").putString("protocol", "OPENAI")
-                .putString("baseUrl", "http://127.0.0.1:${server.address.port}/v1").putString("model", "test-model").commit()
+            ai.configure(context)
             val store = WorkStore(writingDir)
             val w = store.create("长夜")
             val v = w.volumes[0].id
@@ -117,7 +101,7 @@ class WritingReviewUiTest {
 
         override fun after() {
             factGate.countDown()
-            server.stop(0)
+            ai.close()
         }
     }
     private val compose = createAndroidComposeRule<MainActivity>()
@@ -125,43 +109,28 @@ class WritingReviewUiTest {
     @get:Rule
     val rules: RuleChain = RuleChain.outerRule(seed).around(compose)
 
-    /**
-     * 等不到时先把各线程在做什么打出来再抛出：CI 上偶尔等满 15 秒（本机加压、单核、全量顺序都复现不出来），
-     * 下次再遇到能看出卡在写盘队列、锁上还是界面没重组。
-     */
-    private fun waitFor(timeout: Long = 15_000, condition: () -> Boolean) = try {
-        compose.waitUntil(timeout) {
-            ShadowLooper.idleMainLooper()
-            condition()
-        }
-    } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
-        Thread.getAllStackTraces().filter { (t, _) -> t.isAlive }.forEach { (t, st) ->
-            System.err.println("线程 ${t.name}（${t.state}）\n" + st.take(20).joinToString("\n") { "    at $it" })
-        }
-        throw e
-    }
-
-    private fun waitForText(text: String) = waitFor { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    /** 等不到时 ui.waitFor 会把界面树、各线程在做什么、假 AI 收到的请求打出来再抛出。 */
+    private val ui = ComposeUi(compose)
 
     /** 每道审稿的结果写在卡片第一行，读屏念成“事实关：1 处”（组名里不再写状态）。 */
-    private fun waitForGate(text: String) = waitFor { compose.onAllNodesWithContentDescription(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun waitForGate(text: String) = ui.waitFor { compose.onAllNodesWithContentDescription(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
 
     @Test
     fun threeGatesThenJumpBackToTheSentence() {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         compose.runOnUiThread { vm.open(Screen.Editor(workId, chapterId)) }
         // 这一章计划回收的伏笔，编辑器上方提醒。
-        waitForText("这一章计划回收的伏笔：半块玉佩")
+        ui.waitForText("这一章计划回收的伏笔：半块玉佩")
         // 三道审稿在底栏“查”里（右上“⋯”不再重复）。
-        compose.onNodeWithText("查").performClick()
-        compose.onNodeWithText("三道审稿").performClick()
-        waitForText("还没有审过")
-        compose.onNodeWithText("开始审稿").performClick()
+        ui.click("查")
+        ui.click("三道审稿")
+        ui.waitForText("还没有审过")
+        ui.click("开始审稿")
         waitForGate("事实关：1 处")
         waitForGate("写法关：没挑出问题")
         waitForGate("规则关：1 处")
         // 规则关的命中只在编辑器的问题面板里列，这里给条数和入口，不再列一遍。
-        waitForText("在编辑器的“问题”里看")
+        ui.waitForText("在编辑器的“问题”里看")
         assertTrue(compose.onAllNodesWithText("「笑了笑」1 处，不用", substring = true).fetchSemanticsNodes().isEmpty())
 
         // 事实关：设定包的知识库整份在前面（人物档案、察觉表），后面是这一章的提示：出场人物、还不该知道的事、该回收的伏笔。
@@ -175,13 +144,13 @@ class WritingReviewUiTest {
         assertTrue(asked.first { "只按上面的写作规范" in it.second }.second.contains("对白要像人说话"))
         // 审完存下来了。
         val store = WorkStore(writingDir)
-        waitFor { store.review(workId, chapterId)?.gate(ReviewGate.RULES) != null }
+        ui.waitFor { store.review(workId, chapterId)?.gate(ReviewGate.RULES) != null }
         assertEquals(chapterText.hashCode(), store.review(workId, chapterId)!!.textHash)
 
         // 点事实关的问题：回到编辑器，选中那一句。
-        compose.onNodeWithText("察觉表里林月第五章才知道玉佩来历").performScrollTo().performClick()
-        compose.onNodeWithText("去原文").performClick()
-        waitFor {
+        ui.click("察觉表里林月第五章才知道玉佩来历", scroll = true)
+        ui.click("去原文")
+        ui.waitFor {
             runCatching { compose.onNodeWithContentDescription("正文").fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange] }.getOrNull() == TextRange(0, 11)
         }
     }
@@ -190,24 +159,24 @@ class WritingReviewUiTest {
     fun briefAndForeshadowScreens() {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         compose.runOnUiThread { vm.open(Screen.ChapterBrief(workId, chapterId)) }
-        waitForText("第 3 章 · 第 1 卷")
-        waitForText("出场：林月")
-        waitForText("还不该知道的")
-        waitForText("计划这一章回收")
+        ui.waitForText("第 3 章 · 第 1 卷")
+        ui.waitForText("出场：林月")
+        ui.waitForText("还不该知道的")
+        ui.waitForText("计划这一章回收")
 
         // 原来的“伏笔”页并进了故事账本的“伏笔”标签：账本还空着，设定包伏笔表里的那条照样列出来、能标为已回收。
         compose.runOnUiThread { vm.open(Screen.WorkLedger(workId, promises = true)) }
-        waitForText("该回收了")
-        compose.onNodeWithText("半块玉佩").performClick()
-        compose.onNodeWithText("标为已回收").performClick()
+        ui.waitForText("该回收了")
+        ui.click("半块玉佩")
+        ui.click("标为已回收")
         val store = WorkStore(writingDir)
-        waitFor { store.pack(workId).first { it.kind == PackKind.FORESHADOW }.let { "已回收" in store.packText(workId, it.id) } }
+        ui.waitFor { store.pack(workId).first { it.kind == PackKind.FORESHADOW }.let { "已回收" in store.packText(workId, it.id) } }
         // 旧表回收也记到账本；给 AI 的下一章资料不再把它当作未收的伏笔。
         val closed = store.ledger(workId).single { it.kind == LedgerKind.PROMISE && it.text == "半块玉佩" }
         assertTrue(closed.done)
         assertEquals(3, closed.closed)
         assertTrue(store.brief(workId, chapterId)!!.ledger?.open.orEmpty().none { it.id == closed.id })
-        waitForText("已回收")
+        ui.waitForText("已回收")
     }
 
     @Test
@@ -224,14 +193,14 @@ class WritingReviewUiTest {
         )
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         compose.runOnUiThread { vm.open(Screen.WorkLedger(workId, promises = true)) }
-        waitForText("合成样本：未送出的纸鹤")
+        ui.waitForText("合成样本：未送出的纸鹤")
         assertEquals(1, compose.onAllNodesWithText("半块玉佩").fetchSemanticsNodes().size)
         // 已收的那条没有“标为已回收”；没收的卡片上点它，再在对话框里确认。
         assertEquals(1, compose.onAllNodesWithText("标为已回收").fetchSemanticsNodes().size)
-        compose.onNodeWithText("标为已回收").performScrollTo().performClick()
-        waitFor { compose.onAllNodesWithText("标为已回收").fetchSemanticsNodes().size == 2 }
+        ui.click("标为已回收", scroll = true)
+        ui.waitFor { compose.onAllNodesWithText("标为已回收").fetchSemanticsNodes().size == 2 }
         compose.onAllNodesWithText("标为已回收").onLast().performClick()
-        waitFor { store.ledger(workId).all { it.kind != LedgerKind.PROMISE || it.done } }
+        ui.waitFor { store.ledger(workId).all { it.kind != LedgerKind.PROMISE || it.done } }
         assertTrue(store.brief(workId, chapterId)!!.ledger?.open.orEmpty().isEmpty())
     }
 
@@ -240,17 +209,17 @@ class WritingReviewUiTest {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         val store = WorkStore(writingDir)
         compose.runOnUiThread { vm.open(Screen.Editor(workId, chapterId)) }
-        waitForText("这一章计划回收的伏笔")
+        ui.waitForText("这一章计划回收的伏笔")
         // 三道审稿在底栏“查”里（右上“⋯”不再重复）。
-        compose.onNodeWithText("查").performClick()
-        compose.onNodeWithText("三道审稿").performClick()
-        waitForText("还没有审过")
-        compose.onNodeWithText("开始审稿").performClick()
+        ui.click("查")
+        ui.click("三道审稿")
+        ui.waitForText("还没有审过")
+        ui.click("开始审稿")
         waitForGate("事实关：1 处")
         waitForGate("规则关：1 处")
-        compose.onNodeWithText("察觉表里林月第五章才知道玉佩来历").performScrollTo().performClick()
-        compose.onNodeWithText("按这条让 AI 改").performClick()
-        waitFor { vm.writingAi.state.value?.loading == false }
+        ui.click("察觉表里林月第五章才知道玉佩来历", scroll = true)
+        ui.click("按这条让 AI 改")
+        ui.waitFor { vm.writingAi.state.value?.loading == false }
         compose.runOnUiThread { vm.writingAi.close() }
         assertTrue(store.review(workId, chapterId)!!.gate(ReviewGate.FACT)!!.issues.single().open)
         assertEquals(chapterText, store.text(workId, chapterId))
@@ -269,13 +238,13 @@ class WritingReviewUiTest {
         )
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         compose.runOnUiThread { vm.open(Screen.ChapterBrief(workId, chapterId)) }
-        waitForText("故事账本 · 到第 3 章为止")
-        waitForText("林月·位置：在渡口等船")
-        waitForText("顾长风说三日后再来")
-        waitForText("该收")
+        ui.waitForText("故事账本 · 到第 3 章为止")
+        ui.waitForText("林月·位置：在渡口等船")
+        ui.waitForText("顾长风说三日后再来")
+        ui.waitForText("该收")
         // 第 9 章才知道的，列为还不知道。
-        waitForText("林月：杜娘是卧底")
-        waitForText("还不知道 · 第 9 章起")
+        ui.waitForText("林月：杜娘是卧底")
+        ui.waitForText("还不知道 · 第 9 章起")
     }
 
     @Test
@@ -284,19 +253,19 @@ class WritingReviewUiTest {
         val store = WorkStore(writingDir)
         slowFact = true
         compose.runOnUiThread { vm.open(Screen.ChapterReview(workId, chapterId)) }
-        waitForText("还没有审过")
-        compose.onNodeWithText("开始审稿").performClick()
-        waitForText("正在审事实关")
+        ui.waitForText("还没有审过")
+        ui.click("开始审稿")
+        ui.waitForText("正在审事实关")
         // 第三章在审时去看第一章的审稿页：第一章还没审过，第三章照样在审。
         compose.runOnUiThread { vm.replaceTop(Screen.ChapterReview(workId, firstId)) }
-        waitForText("还没有审过")
+        ui.waitForText("还没有审过")
         assertEquals(ReviewGate.FACT, vm.writingAi.reviews.value[workId to chapterId]?.running)
         factGate.countDown()
         // 回到第三章：接着审完、存下。
         compose.runOnUiThread { vm.replaceTop(Screen.ChapterReview(workId, chapterId)) }
         waitForGate("事实关：1 处")
         waitForGate("规则关：1 处")
-        waitFor { store.review(workId, chapterId)?.gate(ReviewGate.RULES) != null }
+        ui.waitFor { store.review(workId, chapterId)?.gate(ReviewGate.RULES) != null }
         assertEquals(null, store.review(workId, firstId))
     }
 
@@ -305,10 +274,10 @@ class WritingReviewUiTest {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         compose.runOnUiThread { vm.open(Screen.Editor(workId, chapterId)) }
         // 跳转只要正文读进编辑框；伏笔提醒另要读设定包、挑本章资料，跟这里无关（提醒本身在第一条测试里查）。
-        waitFor { runCatching { compose.onNodeWithContentDescription("正文").fetchSemanticsNode().config[SemanticsProperties.EditableText].text == chapterText }.getOrDefault(false) }
+        ui.waitFor { runCatching { compose.onNodeWithContentDescription("正文").fetchSemanticsNode().config[SemanticsProperties.EditableText].text == chapterText }.getOrDefault(false) }
         // 开头十几个字一样、后面不一样：不按开头猜，不选中，也不让 AI 改。
         compose.runOnUiThread { vm.writing.jump.value = com.xycs.lingyuereader.Jump(chapterId, "林月早就知道玉佩的来历。她却一直没说", "改成她只觉得眼熟") }
-        waitForText("正文里没找到这一句")
+        ui.waitForText("正文里没找到这一句")
         val selection = compose.onNodeWithContentDescription("正文").fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
         assertTrue(selection.collapsed)
         assertTrue(vm.writingAi.state.value == null)
@@ -332,10 +301,10 @@ class WritingReviewUiTest {
         compose.runOnUiThread { vm.open(Screen.ChapterReview(workId, chapterId)) }
         waitForGate("事实关：2 处，1 处待核")
         waitForGate("写法关：没挑出问题")
-        waitForText("冲突来源：故事账本·第5章「杜娘说出玉佩来历」")
-        waitForText("人物认知")
-        waitForText("来源待核")
-        waitForText("AI 审读约能发现一半的问题，仍请自己通读")
+        ui.waitForText("冲突来源：故事账本·第5章「杜娘说出玉佩来历」")
+        ui.waitForText("人物认知")
+        ui.waitForText("来源待核")
+        ui.waitForText("AI 审读约能发现一半的问题，仍请自己通读")
         // 必改的排在最前，原句对不上的排在最后。
         fun top(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().first().boundsInRoot.top
         assertTrue(top("林月第五章才知道玉佩来历") < top("门闩上一章就坏了"))
@@ -357,10 +326,10 @@ class WritingReviewUiTest {
         )))
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         compose.runOnUiThread { vm.open(Screen.ChapterReview(workId, chapterId)) }
-        waitForText("违反写作规范里的视角要求")
-        waitForText("这类你常标不改，已折叠 1 条")
+        ui.waitForText("违反写作规范里的视角要求")
+        ui.waitForText("这类你常标不改，已折叠 1 条")
         assertTrue(compose.onAllNodesWithText("这句可以更利落").fetchSemanticsNodes().isEmpty())
-        compose.onNodeWithText("这类你常标不改，已折叠 1 条").performScrollTo().performClick()
-        waitForText("这句可以更利落")
+        ui.click("这类你常标不改，已折叠 1 条", scroll = true)
+        ui.waitForText("这句可以更利落")
     }
 }

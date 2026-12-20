@@ -5,11 +5,9 @@ import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -26,6 +24,8 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import com.xycs.lingyuereader.testing.Timeouts
+import com.xycs.lingyuereader.testing.ComposeUi
 
 /** 统计页“各本书”：书多时先列读得最久的 10 本，点“查看全部”再展开。 */
 @RunWith(AndroidJUnit4::class)
@@ -58,9 +58,7 @@ class StatsBookListUiTest {
     @get:Rule
     val rules: RuleChain = RuleChain.outerRule(seed).around(compose)
 
-    private fun waitForText(text: String) {
-        compose.waitUntil(10_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
-    }
+    private val ui = ComposeUi(compose, Timeouts.SHORT)
 
     private fun capture(name: String) {
         compose.waitForIdle()
@@ -73,16 +71,16 @@ class StatsBookListUiTest {
 
     @Test
     fun longBookListShowsTheTopTenUntilExpanded() {
-        waitForText("林月第")
-        compose.onNodeWithText("统计").performClick()
-        waitForText("查看全部 12 本")
+        ui.waitForText("林月第")
+        ui.click("统计")
+        ui.waitForText("查看全部 12 本")
         // 只检查统计列表里的行，避免页面过渡期间书架同名节点影响数量。
         compose.onNodeWithTag("stats-book-b12").assertDoesNotExist()
         compose.onNodeWithText("查看全部 12 本").performScrollTo()
         // 自动滚动只保证节点在视口内；悬浮底栏盖住视口底部，像用户一样再上滑一段。
         compose.onRoot().performTouchInput { swipeUp() }
-        compose.onNodeWithText("查看全部 12 本").performClick()
-        waitForText("收起")
+        ui.click("查看全部 12 本")
+        ui.waitForText("收起")
         compose.onNodeWithTag("stats-book-b12").assertExists()
         compose.mainClock.advanceTimeBy(700)
         compose.onNodeWithText("收起").performScrollTo()

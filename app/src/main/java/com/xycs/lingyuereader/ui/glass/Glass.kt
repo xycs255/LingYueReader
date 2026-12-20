@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -142,7 +143,7 @@ fun GlassDialog(
         show = show,
         title = title,
         summary = summary,
-        modifier = Modifier.border(Spacing.Hairline, edgeOn(grouped.background, grouped.separator, grouped.label), shape),
+        modifier = Modifier.testTag(DIALOG_TEST_TAG).border(Spacing.Hairline, edgeOn(grouped.background, grouped.separator, grouped.label), shape),
         backgroundColor = grouped.background,
         cornerRadius = DIALOG_RADIUS,
         onDismissRequest = onDismissRequest,
@@ -152,6 +153,9 @@ fun GlassDialog(
 
 /** 对话框、底部面板的圆角。 */
 private val DIALOG_RADIUS = 24.dp
+
+/** 对话框、底部面板那一块的测试标签：界面测试只在对话框里找字（ComposeUi.inDialog），只加语义，不影响显示。 */
+const val DIALOG_TEST_TAG = "glass-dialog"
 
 /**
  * 不动的对话框：减少动效时用。miuix 的对话框没有关动画的开关（进出场写死在 OverlayDialog 里，只认 show），
@@ -193,6 +197,7 @@ private fun StillDialog(
         ) {
             Column(
                 Modifier
+                    .testTag(DIALOG_TEST_TAG)
                     .widthIn(max = DialogDefaults.MaxWidth)
                     .fillMaxWidth()
                     .clip(shape)
@@ -275,7 +280,7 @@ fun GlassSheet(
         OverlayBottomSheet(
             show = show,
             title = null,
-            modifier = Modifier.border(Spacing.Hairline, line, shape),
+            modifier = Modifier.testTag(DIALOG_TEST_TAG).border(Spacing.Hairline, line, shape),
             backgroundColor = background,
             cornerRadius = radius,
             dragHandleColor = lerp(background, titleColor, 0.28f),
@@ -332,6 +337,7 @@ private fun StillSheet(
         ) {
             Column(
                 Modifier
+                    .testTag(DIALOG_TEST_TAG)
                     .widthIn(max = 640.dp)
                     .fillMaxWidth()
                     .heightIn(max = maxHeight * 0.92f)

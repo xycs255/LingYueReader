@@ -1,3 +1,5 @@
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.gradle.api.tasks.testing.logging.TestLogEvent
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.util.Properties
 
@@ -78,6 +80,12 @@ android {
     buildFeatures {
         compose = true
     }
+    lint {
+        // 测试代码不进 lint：只查应用本身，测试里的写法（比如故意丢掉返回值）不该算进来。
+        ignoreTestSources = true
+        // CI 单独跑 :app:lint（见 .github/workflows/build.yml），assembleRelease 里不再重复跑一遍 release 的 lintVital。
+        checkReleaseBuilds = false
+    }
     packaging {
         jniLibs {
             // 原生库压缩存放：安装包小一半，装好后系统再解压。
@@ -121,7 +129,29 @@ dependencies {
     debugImplementation(libs.androidx.ui.test.manifest)
 }
 
+/*
+ * CI 把单元测试分两半并行跑（-PtestShard=heavy 或 rest，见 .github/workflows/build.yml）：
+ * heavy 是写作界面测试（55 个类，本机约 3 分钟），rest 是其余全部（约 250 个类，约 2.5 分钟）。
+ * 两边用同一张名单一个包含、一个排除，合起来正好是全部测试，不会漏。不传 testShard 时照旧全跑（本机、发布前的整套检查）。
+ */
+val heavyTests = listOf("com.xycs.lingyuereader.ui.Writing*")
+val testShard = providers.gradleProperty("testShard").orNull
+
 tasks.withType<Test>().configureEach {
+    when (testShard) {
+        null -> Unit
+        "heavy" -> filter { heavyTests.forEach { includeTestsMatching(it) } }
+        "rest" -> filter { heavyTests.forEach { excludeTestsMatching(it) } }
+        else -> throw GradleException("testShard 只能是 heavy 或 rest：$testShard")
+    }
+    // 失败时在构建日志里打出完整的异常和堆栈（连同等待超时时挂上的界面现场），不用下载测试报告才知道为什么。
+    testLogging {
+        events(TestLogEvent.FAILED)
+        exceptionFormat = TestExceptionFormat.FULL
+        showExceptions = true
+        showCauses = true
+        showStackTraces = true
+    }
     // Robolectric 在 JDK 17+ 上需要访问这些内部包。
     jvmArgs(
         "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
