@@ -146,6 +146,21 @@ class WritingTasksTest {
     }
 
     @Test
+    fun checksAndWrapStillSendTheStateOnASmallContextModel() {
+        // 32K 的局域网模型：自动预算 8000，体检、收尾给正文留的 9000 超过了预算，只留三分之一，状态照样发得出去。
+        val local = book.config.copy(preset = AiPresets.LOCAL)
+        val text = "林月站在渡口，右臂一点也不疼。\n她把玉佩翻过来，背面刻着杜字。"
+        listOf(WritingTask.StateCheck(), WritingTask.ReaderCheck(), WritingTask.WrapUp()).forEach { t ->
+            val r = t.build(book.source(2, text), local)
+            assertEquals(8_000, r.budget.input)
+            assertTrue(t.label, "右臂受伤" in r.system && "玉佩的来历" in r.system)
+            assertTrue(t.label, text in r.user)
+        }
+        // 预算宽的模型：照旧留 9000，不受影响。
+        assertEquals(32_000, WritingTask.StateCheck().build(book.source(2, text), book.config).budget.input)
+    }
+
+    @Test
     fun readerCheckAsksThreeThingsWithQuotes() {
         val text = "林月站在渡口。\n门外有人敲了三下。"
         val t = WritingTask.ReaderCheck()

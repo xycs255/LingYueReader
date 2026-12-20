@@ -302,7 +302,7 @@ class WritingDetailSnapshotTest {
         waitForDescription("AI 写作")
     }
 
-    /** 点底栏“写”：上面展开一排大图标。 */
+    /** 点底栏“AI”：上面展开一排大图标。 */
     private fun openTools() {
         compose.onNodeWithContentDescription("AI 写作").performClick()
         waitForDescription("灵感")

@@ -60,11 +60,12 @@ import com.xycs.lingyuereader.data.Beat
 import com.xycs.lingyuereader.data.ChapterStatus
 
 /**
- * 编辑器底栏的四个标签。[description] 是读屏念的（只有一个字的“写”念“AI 写作”，“更多”和右上角“⋯”分开叫“更多工具”），
- * 为空时念 [label]。
+ * 编辑器底栏的四个标签。[description] 是读屏念的（“AI”念“AI 写作”，“更多”和右上角“⋯”分开叫“更多工具”），
+ * 为空时念 [label]。第一个标签以前也叫“写”，和右边写作台的主按钮“写”重名了：它里面是旧的 AI 写作工具（AI 写、灵感、整章草稿、
+ * 改稿、标点），改叫“AI”。
  */
 internal enum class EditorToolGroup(val label: String, val description: String? = null) {
-    WRITE("写", "AI 写作"), CHECK("查"), ORGANIZE("整理"), MORE("更多", "更多工具")
+    WRITE("AI", "AI 写作"), CHECK("查"), ORGANIZE("整理"), MORE("更多", "更多工具")
 }
 
 internal enum class EditorRecommendationKind {
@@ -174,11 +175,15 @@ internal enum class EditorEntry(val label: String, val legacy: List<String> = li
     REVISE("改稿", listOf("润色", "更生动", "扩写", "缩写", "挑错", "按要求改…", "读者点评", "去 AI 腔")),
     PUNCTUATION("标点", listOf("快捷标点")),
     PROBLEMS("问题"),
+    /** 写作台的体检（写作模式 v2）：本机检查、对照状态、读者快检，一条条定位、让 AI 改、不改。 */
+    CHECKUP("体检"),
     BRIEF("本章资料"),
     LEDGER("故事账本"),
     REVIEW("三道审稿"),
     CARD("细纲卡"),
     FINISH("这章写完了"),
+    /** 写作台的收尾（写作模式 v2）：摘要、状态更新清单、下一章要点，“收好”一次写进去。旧的“这章写完了”先留着（第 7 步删）。 */
+    WRAP("收尾"),
     FORMAT("自动排版"),
     HISTORY("历史版本"),
     STATUS("章节状态", listOf("章节状态", "解锁修改")),
@@ -201,8 +206,8 @@ internal enum class EditorEntry(val label: String, val legacy: List<String> = li
  */
 internal fun editorTabEntries(group: EditorToolGroup, locked: Boolean, lastChapter: Boolean): List<EditorEntry> = when (group) {
     EditorToolGroup.WRITE -> listOf(EditorEntry.AI_WRITE, EditorEntry.IDEAS, EditorEntry.DRAFT, EditorEntry.REVISE, EditorEntry.PUNCTUATION)
-    EditorToolGroup.CHECK -> listOf(EditorEntry.PROBLEMS, EditorEntry.BRIEF, EditorEntry.LEDGER, EditorEntry.REVIEW)
-    EditorToolGroup.ORGANIZE -> listOfNotNull(EditorEntry.CARD, EditorEntry.FINISH.takeIf { !locked }, EditorEntry.FORMAT, EditorEntry.HISTORY)
+    EditorToolGroup.CHECK -> listOf(EditorEntry.CHECKUP, EditorEntry.PROBLEMS, EditorEntry.BRIEF, EditorEntry.LEDGER, EditorEntry.REVIEW)
+    EditorToolGroup.ORGANIZE -> listOfNotNull(EditorEntry.CARD, EditorEntry.WRAP, EditorEntry.FINISH.takeIf { !locked }, EditorEntry.FORMAT, EditorEntry.HISTORY)
     EditorToolGroup.MORE -> listOfNotNull(EditorEntry.STATUS, EditorEntry.RENAME, EditorEntry.PREVIEW, EditorEntry.LISTEN, EditorEntry.NEW_CHAPTER.takeIf { lastChapter })
 }
 
@@ -325,11 +330,13 @@ internal fun entryIcon(entry: EditorEntry): ImageVector = when (entry) {
     EditorEntry.REVISE -> LingYueIcons.Polish
     EditorEntry.PUNCTUATION -> LingYueIcons.Punctuation
     EditorEntry.PROBLEMS -> LingYueIcons.Highlight
+    EditorEntry.CHECKUP -> LingYueIcons.Check
     EditorEntry.BRIEF -> LingYueIcons.Info
     EditorEntry.LEDGER -> LingYueIcons.Book
     EditorEntry.REVIEW -> LingYueIcons.Search
     EditorEntry.CARD -> LingYueIcons.ListView
     EditorEntry.FINISH -> LingYueIcons.Check
+    EditorEntry.WRAP -> LingYueIcons.Threads
     EditorEntry.FORMAT -> LingYueIcons.Format
     EditorEntry.HISTORY -> LingYueIcons.History
     EditorEntry.STATUS -> LingYueIcons.Flag
@@ -383,6 +390,8 @@ internal fun EditorBottomBar(
     problems: Int = 0,
     onRow: (EditorRow?) -> Unit,
     onSpark: (EditorRecommendation) -> Unit,
+    /** 最右边的主按钮“写”（写作台，[DeskWriteButton]）；矮屏合成一行时也留着。 */
+    write: (@Composable () -> Unit)? = null,
     content: @Composable (EditorRow) -> Unit,
 ) {
     val c = LocalGroupedColors.current
@@ -424,7 +433,7 @@ internal fun EditorBottomBar(
                     val more = ready && first.enabled && spark.size > 1
                     // 系统字号调大时四个标签跟着变宽：最多占到给 ✦（和“+N”）留下 [SPARK_MIN_WIDTH] 以后的宽，
                     // 再宽就在这一段里左右滑，✦ 不被挤得只剩一个字。平常字号下标签放得下，和原来一样。
-                    val reserve = SPARK_MIN_WIDTH + 4.dp + if (more) 44.dp else 0.dp
+                    val reserve = SPARK_MIN_WIDTH + 4.dp + (if (more) 44.dp else 0.dp) + (if (write != null) 48.dp else 0.dp)
                     Row(
                         Modifier
                             .layout { measurable, constraints ->
@@ -453,6 +462,7 @@ internal fun EditorBottomBar(
                         MoreSparkButton(spark.size - 1, open) { onRow(if (open) null else EditorRow.Spark) }
                     }
                 }
+                write?.invoke()
             }
         }
     }

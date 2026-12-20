@@ -423,7 +423,10 @@ object WritingContext {
 
         // 前四层：按“预算减去正文、要点、任务这些后面的东西”挑。
         val points = pointsText(src)
-        val tail = listOf(points, frame.instruction, frame.point, frame.ask).sumOf { budget.tokens(it) } + frame.reserve
+        // 留给正文的超过预算一半（体检、收尾留 9000，32K 的局域网模型预算只有 8000）：只留三分之一，不然前四层一样都放不下，
+        // 状态、设定全被挤掉，对照状态就没有可对照的了。本机模型（预算不到 [ContextBudget.AUTO_MIN]）照旧。
+        val reserve = if (frame.reserve * 2 > budget.input && budget.input >= ContextBudget.AUTO_MIN) budget.input / 3 else frame.reserve
+        val tail = listOf(points, frame.instruction, frame.point, frame.ask).sumOf { budget.tokens(it) } + reserve
         val room = budget.input - budget.tokens(preamble(src.work.title)) - tail
         val trimmed = mutableListOf<Trimmed>()
         trim(pieces, budget, room, trimmed)

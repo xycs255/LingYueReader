@@ -250,19 +250,20 @@ class WritingEditorToolsUiTest {
         EditorToolGroup.entries.forEach { g -> assertTrue(g.label, editorTabEntries(g, locked = false, lastChapter = true).size in 3..5) }
     }
 
-    /** 状态行放不下时：先省“写作建议已开”，再省字数、保存状态、章节状态。问题数不在这一行（挂在“查”的角标上）。 */
+    /** 状态行放不下时：先省“写作建议已开”，再省“你改过 x%”、字数、保存状态、章节状态。问题数不在这一行（挂在“查”的角标上）。 */
     @Test fun statusLineDropsTheTailThenWordsThenSaving() {
         val all = EditorStatusPart.entries
-        assertEquals(listOf(EditorStatusPart.STATE, EditorStatusPart.WORDS, EditorStatusPart.SAVING, EditorStatusPart.TAIL), all)
-        val widths = mapOf(EditorStatusPart.STATE to 2, EditorStatusPart.WORDS to 5, EditorStatusPart.SAVING to 3, EditorStatusPart.TAIL to 6)
+        assertEquals(listOf(EditorStatusPart.STATE, EditorStatusPart.WORDS, EditorStatusPart.EDITED, EditorStatusPart.SAVING, EditorStatusPart.TAIL), all)
+        val widths = mapOf(EditorStatusPart.STATE to 2, EditorStatusPart.WORDS to 5, EditorStatusPart.EDITED to 4, EditorStatusPart.SAVING to 3, EditorStatusPart.TAIL to 6)
         fun fitsIn(n: Int): (List<EditorStatusPart>) -> Boolean = { l -> l.sumOf { widths.getValue(it) } <= n }
         assertEquals(all, editorStatusShown(all, fitsIn(100)))
-        assertEquals(all - EditorStatusPart.TAIL, editorStatusShown(all, fitsIn(10)))
+        assertEquals(all - EditorStatusPart.TAIL, editorStatusShown(all, fitsIn(14)))
+        assertEquals(listOf(EditorStatusPart.STATE, EditorStatusPart.WORDS, EditorStatusPart.SAVING), editorStatusShown(all, fitsIn(13)))
         assertEquals(listOf(EditorStatusPart.STATE, EditorStatusPart.SAVING), editorStatusShown(all, fitsIn(9)))
         assertEquals(listOf(EditorStatusPart.STATE), editorStatusShown(all, fitsIn(4)))
         assertEquals(emptyList<EditorStatusPart>(), editorStatusShown(all, fitsIn(1)))
-        // 写作建议没开时照样按顺序省。
-        val calm = all - EditorStatusPart.TAIL
+        // 写作建议没开、没有 AI 写的字时照样按顺序省。
+        val calm = all - EditorStatusPart.TAIL - EditorStatusPart.EDITED
         assertEquals(listOf(EditorStatusPart.STATE, EditorStatusPart.SAVING), editorStatusShown(calm, fitsIn(6)))
     }
 
@@ -294,7 +295,9 @@ class WritingEditorToolsUiTest {
         assertEquals("章节状态", entryLabel(EditorEntry.STATUS, locked = false))
         assertFalse(EditorEntry.NEW_CHAPTER in editorTabEntries(EditorToolGroup.MORE, locked = false, lastChapter = false))
         assertTrue(EditorEntry.NEW_CHAPTER in editorTabEntries(EditorToolGroup.MORE, locked = false, lastChapter = true))
-        // 读屏：只有一个字的“写”念“AI 写作”，底栏“更多”和右上“⋯”（更多）分开。
+        // 读屏：“AI”念“AI 写作”，底栏“更多”和右上“⋯”（更多）分开；第一个标签不再叫“写”（和写作台的主按钮“写”重名）。
+        assertEquals("AI", EditorToolGroup.WRITE.label)
+        assertTrue(EditorToolGroup.entries.none { it.label == "写" })
         assertEquals("AI 写作", EditorToolGroup.WRITE.description)
         assertEquals("更多工具", EditorToolGroup.MORE.description)
     }

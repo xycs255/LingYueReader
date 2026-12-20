@@ -3,9 +3,6 @@ package com.xycs.lingyuereader.ui
 import android.content.Context
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -21,6 +18,7 @@ import com.xycs.lingyuereader.data.WorkStore
 import com.xycs.lingyuereader.data.importReference
 import com.xycs.lingyuereader.data.saveReferenceAnalysis
 import com.xycs.lingyuereader.data.selectedChapterExcerpt
+import com.xycs.lingyuereader.testing.ComposeUi
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -32,7 +30,6 @@ import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowLooper
 import java.io.File
 import java.net.InetSocketAddress
 import java.util.Collections
@@ -111,16 +108,14 @@ class WritingDraftReferenceUiTest {
     @get:Rule
     val rules: RuleChain = RuleChain.outerRule(seed).around(compose)
 
-    private fun waitFor(timeout: Long = 15_000, condition: () -> Boolean) = compose.waitUntil(timeout) {
-        ShadowLooper.idleMainLooper()
-        condition()
-    }
+    private val ui by lazy { ComposeUi(compose) }
 
     private fun shown(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
-    private fun waitForText(text: String) = waitFor { shown(text) }
+    private fun waitForText(text: String) = ui.waitForText(text)
 
-    private fun click(text: String) = compose.onNodeWithText(text).performScrollTo().performClick()
+    /** 按语义点：等按钮位置稳定再点（上方的细纲、范本卡晚一步读完会把它往下挤，按旧位置点会点空）。 */
+    private fun click(text: String) = ui.click(text, scroll = true)
 
     private fun open(): AppViewModel {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
@@ -143,10 +138,10 @@ class WritingDraftReferenceUiTest {
         assertEquals("拦下时不发请求", 0, asked.size)
         click("重新核验范本")
         waitForText("范本核验通过")
-        waitFor { store.draftContent(workId, chapterId).reference?.verified == true }
+        ui.waitFor { store.draftContent(workId, chapterId).reference?.verified == true }
         assertTrue("核验通过以后不再显示出路", !shown("不用范本，直接审读这一稿"))
         click("审读此稿")
-        waitFor { reviews() == 1 && vm.writingAi.drafts.value[workId to chapterId]?.loading == false }
+        ui.waitFor { reviews() == 1 && vm.writingAi.drafts.value[workId to chapterId]?.loading == false }
         assertNull(vm.writingAi.drafts.value[workId to chapterId]?.error)
         waitForText("待你采纳")
         // 稿子还挂着原来的范本。
@@ -160,7 +155,7 @@ class WritingDraftReferenceUiTest {
         // 先放一稿照抄了范本的：不能去掉范本直接审读，说清楚是哪一段。
         val copied = draft + "\n" + selected
         vm.writingAi.updateDraftText(workId, chapterId, copied)
-        waitFor { store.draft(workId, chapterId) == copied }
+        ui.waitFor { store.draft(workId, chapterId) == copied }
         click("不用范本，直接审读这一稿")
         waitForText("一字不差：“")
         waitForText("改掉那几处再重新核验")
@@ -169,14 +164,14 @@ class WritingDraftReferenceUiTest {
 
         // 改掉照抄的那段：去掉范本关联、正文不动，直接审读；下次写用的范本选择也清掉。
         vm.writingAi.updateDraftText(workId, chapterId, draft)
-        waitFor { store.draft(workId, chapterId) == draft }
+        ui.waitFor { store.draft(workId, chapterId) == draft }
         click("不用范本，直接审读这一稿")
-        waitFor { reviews() == 1 && vm.writingAi.drafts.value[workId to chapterId]?.loading == false }
+        ui.waitFor { reviews() == 1 && vm.writingAi.drafts.value[workId to chapterId]?.loading == false }
         val d = vm.writingAi.drafts.value[workId to chapterId]!!
         assertNull(d.error)
         assertNull(d.referenceAnalysisId)
         assertEquals(draft, d.text)
-        waitFor { store.draftContent(workId, chapterId).let { it.text == draft && it.reference == null } }
+        ui.waitFor { store.draftContent(workId, chapterId).let { it.text == draft && it.reference == null } }
         assertNull(vm.companionReference(workId, chapterId))
         waitForText("待你采纳")
         waitForText("来源：本章任务资料 · 未使用范本")

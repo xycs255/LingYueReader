@@ -154,6 +154,18 @@ fun WorkLedgerScreen(vm: AppViewModel, screen: Screen.WorkLedger) {
         }
     }
     var closing by remember { mutableStateOf<WritingForeshadow?>(null) }
+    // 可能过时的条目：收尾以后又改过的章，那一章记进来的几条（只是标出来，见 StaleLedger）；账本、收尾记录变了重算。
+    var stale by remember { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(workId, entries, assists[workId]?.synced) {
+        stale = try {
+            vm.writing.staleLedger(workId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            com.xycs.lingyuereader.CrashLog.caught(e)
+            emptySet()
+        }
+    }
     // 能翻到的章（章号要读细纲卡，在后台算）；章节改了重算。
     var chapters by remember { mutableStateOf<List<LedgerChapter>?>(null) }
     LaunchedEffect(workId, work) { chapters = vm.writing.ledgerChapters(workId) }
@@ -389,7 +401,7 @@ fun WorkLedgerScreen(vm: AppViewModel, screen: Screen.WorkLedger) {
                                             onKnown = open, onUnknown = { quickKnowledge = it },
                                         )
                                         LedgerVisualTab.RECORDS -> {
-                                            if (view.chapter == null) allEntries(list, view.person, open)
+                                            if (view.chapter == null) allEntries(list, view.person, open, stale)
                                             else snapshotEntries(list, view.chapter, view.person, open)
                                         }
                                     }
@@ -533,13 +545,20 @@ internal fun ledgerHeadFooter(chapter: LedgerChapter?, tab: LedgerVisualTab, ent
 }
 
 /** 一组条目：组名、连成一张卡片的各条、卡片下的说明。空的不出。键带上 [key]，同一条在别的组里也不重。 */
-private fun LazyListScope.ledgerGroup(key: String, header: String, footer: String?, list: List<LedgerEntry>, onOpen: ((LedgerEntry) -> Unit)?) {
+private fun LazyListScope.ledgerGroup(
+    key: String,
+    header: String,
+    footer: String?,
+    list: List<LedgerEntry>,
+    onOpen: ((LedgerEntry) -> Unit)?,
+    stale: Set<String> = emptySet(),
+) {
     if (list.isEmpty()) return
     // 增删、换位时其余的条目滑到新位置，新的淡入、删掉的淡出；减少动效时不动。
     item(key = "$key:head", contentType = "header") { GroupedListHeader(header, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) }
     itemsIndexed(list, key = { _, e -> "$key:${e.id}" }, contentType = { _, _ -> "entry" }) { i, e ->
         GroupedListCell(i == 0, i == list.lastIndex, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()), gap = if (footer != null) 8.dp else 12.dp) {
-            LedgerRow(e, onOpen?.let { open -> { open(e) } })
+            LedgerRow(e, onOpen?.let { open -> { open(e) } }, stale = e.id in stale)
         }
     }
     if (footer != null) item(key = "$key:foot", contentType = "footer") { GroupedListFooter(footer, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) }
@@ -549,11 +568,14 @@ private fun LazyListScope.ledgerGroup(key: String, header: String, footer: Strin
 private fun aspectOrder(e: LedgerEntry) = LEDGER_ASPECTS.indexOf(e.aspect).let { if (it < 0) LEDGER_ASPECTS.size else it }
 
 /** “全部”：按类别分组（[LedgerKind] 的顺序），组名是类别，组下写说明；人物状态再按人物分开。 */
-private fun LazyListScope.allEntries(entries: List<LedgerEntry>, person: String?, onOpen: ((LedgerEntry) -> Unit)?) {
+private fun LazyListScope.allEntries(entries: List<LedgerEntry>, person: String?, onOpen: ((LedgerEntry) -> Unit)?, stale: Set<String> = emptySet()) {
     val shown = if (person == null) entries else entries.filter { it.subject == person }
     // 改定稿后核对标了“待复核”的先单列在最上面：变更登记点“去看账本”就落在这里，几百条里不用一条条找。历史版本里只看不改，不单列。
     if (onOpen != null) ledgerGroup("recheck", "待复核", "定稿后又改了正文，这些条目的原句在正文里找不到了：点开核对，改好了点保存就不再标待复核。",
         shown.filter { it.recheck }.sortedBy { it.from ?: -1 }, onOpen)
+    // 收尾以后又改过那一章：那一章记的几条可能过时了，也单列在上面；再收尾一次那一章就不标了。
+    if (onOpen != null) ledgerGroup("stale", "可能过时", "收尾以后又改过这几条所在的章：核对一下还对不对；回到那一章再收尾一次就不再标。",
+        shown.filter { it.id in stale }.sortedBy { it.from ?: -1 }, onOpen, stale)
     LedgerKind.entries.forEach { kind ->
         val list = shown.filter { it.kind == kind }
         if (kind == LedgerKind.STATE) {
@@ -566,10 +588,11 @@ private fun LazyListScope.allEntries(entries: List<LedgerEntry>, person: String?
                     if (i == people.lastIndex) kind.hint else null,
                     group.sortedWith(compareBy({ aspectOrder(it) }, { it.from ?: -1 })),
                     onOpen,
+                    stale,
                 )
             }
         } else {
-            ledgerGroup(kind.name, kind.label, kind.hint, list.sortedBy { it.from ?: -1 }, onOpen)
+            ledgerGroup(kind.name, kind.label, kind.hint, list.sortedBy { it.from ?: -1 }, onOpen, stale)
         }
     }
 }
@@ -600,7 +623,7 @@ private fun LazyListScope.snapshotEntries(entries: List<LedgerEntry>, chapter: L
  * [onClick] 为空时只看不能点（历史版本里）。
  */
 @Composable
-private fun LedgerRow(e: LedgerEntry, onClick: (() -> Unit)?) {
+private fun LedgerRow(e: LedgerEntry, onClick: (() -> Unit)?, stale: Boolean = false) {
     val c = LocalGroupedColors.current
     val subtitle = listOf(
         e.subject,
@@ -622,10 +645,12 @@ private fun LedgerRow(e: LedgerEntry, onClick: (() -> Unit)?) {
             Text(e.knowText, color = c.label, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium)
             if (subtitle.isNotEmpty()) Text(subtitle, color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 2,
                 overflow = TextOverflow.Ellipsis)
-            if (recheck || e.secret || state != null || stance != null) {
+            if (recheck || stale || e.secret || state != null || stance != null) {
                 FlowRow(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     // 待复核是“看一眼、核对一下”，不是出错：用提醒色，红色只留给放不下、出错。
                     if (recheck) Tag("待复核", c.warning)
+                    // 可能过时：收尾以后又改了那一章，只是提醒核对一下（不改账本）。
+                    if (stale) Tag("可能过时", c.warning)
                     if (e.secret) Tag("只有作者知道", c.warning)
                     if (state != null) Tag(state.label, promiseStateColor(state, c))
                     if (stance != null) Tag(stance.label, if (stance == KnowStance.MISTAKEN) c.warning else c.secondary)

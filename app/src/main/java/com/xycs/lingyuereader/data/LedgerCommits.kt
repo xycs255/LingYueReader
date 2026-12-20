@@ -149,11 +149,51 @@ object LedgerCommits {
 fun WorkStore.chapterLedgerCount(workId: String, chapterId: String): Int {
     val ledger = runCatching { ledger(workId) }.getOrDefault(emptyList())
     if (ledger.isEmpty()) return 0
-    val ids = ledger.map { it.id }.toSet()
+    return chapterLedgerIds(ledger, ledgerCommits(workId), chapterId).size
+}
+
+/** [ledger] 里这一章记进去的条目 id：[LedgerEntry.chapterId] 是这一章的，加上整理记录里这一章改过、现在还在的（收、推进、不再成立）。 */
+fun chapterLedgerIds(ledger: List<LedgerEntry>, commits: List<LedgerCommit>, chapterId: String): Set<String> {
+    val ids = ledger.mapTo(HashSet()) { it.id }
     val own = ledger.filter { it.chapterId == chapterId }.map { it.id }
-    val touched = ledgerCommits(workId).filter { it.chapterId == chapterId }
-        .flatMap { c -> LedgerCommits.touched(c.inverse) }.filter { it in ids }
-    return (own + touched).toSet().size
+    val touched = commits.filter { it.chapterId == chapterId }.flatMap { c -> LedgerCommits.touched(c.inverse) }.filter { it in ids }
+    return (own + touched).toCollection(LinkedHashSet())
+}
+
+/**
+ * 状态里“可能过时”的条目（写作模式 v2，没有定稿锁）：一章收尾（或旧的整理进设定包）时记下了正文的指纹
+ * （[WorkAssist.synced]），以后又改了这一章（排版不算），这一章记进账本的那几条（[chapterLedgerIds]）就可能过时了。
+ * 只是显示，不改账本；下次收尾这一章，指纹换成新的就不再标。没收尾过、收尾后没改过的章没有。
+ * 不另存标记：全靠收尾时记的指纹算（旧版 App、备份都照旧带着这份指纹）。
+ */
+object StaleLedger {
+    /** 这一章正文 [text] 和收尾时的不一样了：这一章记进 [ledger] 的条目 id；没收尾过、没改过为空。 */
+    fun chapter(mark: SyncMark?, text: String, ledger: List<LedgerEntry>, commits: List<LedgerCommit>, chapterId: String): Set<String> {
+        if (mark == null || ChapterSyncs.isSynced(mark, text)) return emptySet()
+        return chapterLedgerIds(ledger, commits, chapterId)
+    }
+}
+
+/** 这一章可能过时的条目 id（见 [StaleLedger]）；[text] 是这一章现在的正文（空着读存盘的）。没收尾过的章不读账本。 */
+fun WorkStore.staleLedger(workId: String, chapterId: String, text: String? = null): Set<String> {
+    val mark = assist(workId).synced[chapterId] ?: return emptySet()
+    val now = text ?: text(workId, chapterId)
+    if (ChapterSyncs.isSynced(mark, now)) return emptySet()
+    val ledger = runCatching { ledger(workId) }.getOrDefault(emptyList())
+    if (ledger.isEmpty()) return emptySet()
+    return StaleLedger.chapter(mark, now, ledger, ledgerCommits(workId), chapterId)
+}
+
+/** 整部作品里可能过时的条目 id（账本页标出来用，见 [StaleLedger]）。 */
+fun WorkStore.staleLedger(workId: String): Set<String> {
+    val work = get(workId) ?: return emptySet()
+    val marks = assist(workId).synced
+    val changed = work.chapters.filter { c -> marks[c.id]?.let { !ChapterSyncs.isSynced(it, text(workId, c.id)) } == true }
+    if (changed.isEmpty()) return emptySet()
+    val ledger = runCatching { ledger(workId) }.getOrDefault(emptyList())
+    if (ledger.isEmpty()) return emptySet()
+    val commits = ledgerCommits(workId)
+    return changed.flatMapTo(LinkedHashSet()) { c -> chapterLedgerIds(ledger, commits, c.id) }
 }
 
 /** 有整理记录、能撤回整理的章（id）。 */

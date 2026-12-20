@@ -19,16 +19,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import top.yukonga.miuix.kmp.basic.Text
 
 /**
- * 编辑器顶栏章名下面那一行的几段：章节状态、字数、保存状态、“写作建议已开”。
+ * 编辑器顶栏章名下面那一行的几段：章节状态、字数、“你改过 x%”（AI 写的字里改过多少，写作台）、保存状态、“写作建议已开”。
  * 问题数不在这一行：挂在底栏“查”的角标上（360dp 宽时这一行连着问题数一起被截，问题面板的入口跟着没了）。
  */
-internal enum class EditorStatusPart { STATE, WORDS, SAVING, TAIL }
+internal enum class EditorStatusPart { STATE, WORDS, EDITED, SAVING, TAIL }
 
 /** 这一行实际露出了哪几段（给测试核对：读屏念的是完整的一句，不跟着省）。 */
 internal val EditorStatusShown = SemanticsPropertyKey<List<EditorStatusPart>>("EditorStatusShown")
 
-/** 放不下时先省的在前：“写作建议已开”、字数、保存状态、章节状态。 */
-private val DROP_ORDER = listOf(EditorStatusPart.TAIL, EditorStatusPart.WORDS, EditorStatusPart.SAVING, EditorStatusPart.STATE)
+/** 放不下时先省的在前：“写作建议已开”、“你改过 x%”、字数、保存状态、章节状态。 */
+private val DROP_ORDER = listOf(EditorStatusPart.TAIL, EditorStatusPart.EDITED, EditorStatusPart.WORDS, EditorStatusPart.SAVING, EditorStatusPart.STATE)
 
 /**
  * 状态行这次露哪几段：整行放得下就全露；放不下按 [DROP_ORDER] 一段一段省，直到放得下（[fits] 量的是省过以后的那一行）。

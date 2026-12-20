@@ -16,7 +16,7 @@ data class TaskOutcome<T>(val record: ContextRecord, val answer: String, val res
  * 写作模式 v2 的 AI 任务怎么发：读原料、按任务组装（[WritingTask.build]）、发出去、读回答，
  * 每一次都记进作品的 AI 记录（ailog.json，带“看 AI 收到了什么”的摘要，见 [ContextRecord.summary]）。
  * 发请求还是走 [AiAssistant]（连接、重试、记用量都在 [AiClient]），这里只管拼和读。
- * 写作台（下一步）接上它；现在还没有界面用它，旧的写正文路径照旧。
+ * 写作台（[com.xycs.lingyuereader.WritingDesk]）的要点、待收块、选中改都走它；旧的写正文路径照旧。
  */
 class WritingTaskRunner(
     private val store: WorkStore,
@@ -37,15 +37,20 @@ class WritingTaskRunner(
 
     /**
      * 跑一次 [task]：组装、发出、读回答。[onText] 是流式出来的字（写正文的接进待收块）。
+     * [onRecord] 在组装好、发出去之前调一次（写作台写着的时候就能看“AI 收到了什么”）。
      * 发不出去（连不上、服务商报错、超过模型上限）抛 [AiException]；回答读不懂不抛，在 [TaskOutcome.result] 里。
      */
-    suspend fun <T> run(task: WritingTask<T>, workId: String, chapterId: String, text: String? = null, onText: (String) -> Unit = {}): TaskOutcome<T> {
+    suspend fun <T> run(
+        task: WritingTask<T>, workId: String, chapterId: String, text: String? = null,
+        onRecord: (ContextRecord) -> Unit = {}, onText: (String) -> Unit = {},
+    ): TaskOutcome<T> {
         val config = ai.currentConfig
         val (record, sampling) = withContext(Dispatchers.IO) {
             val src = WritingContext.gather(store, workId, chapterId, text, config.onDevice)
             task.build(src, config) to if (task.prose) ProseSampling(src.assist.temperature, src.assist.thinking) else null
         }
         _last.value = record
+        onRecord(record)
         // 自定义服务商不知道模型多大、本机模型另有截断，不拦（同 WritingAi.checkFits）。
         if (!config.onDevice && config.preset != AiPresets.CUSTOM && record.inputTokens + task.output > config.contextTokens) {
             throw AiException("资料太多，超过模型上限：这次要发约 ${record.inputTokens} token，${config.providerLabel} 按 ${config.contextTokens} token 算。没有发送")

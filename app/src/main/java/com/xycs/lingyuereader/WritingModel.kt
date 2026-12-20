@@ -60,6 +60,7 @@ import com.xycs.lingyuereader.data.Work
 import com.xycs.lingyuereader.data.WorkChapter
 import com.xycs.lingyuereader.data.WorkExport
 import com.xycs.lingyuereader.data.WorkStore
+import com.xycs.lingyuereader.data.staleLedger
 import com.xycs.lingyuereader.data.WritingReference
 import com.xycs.lingyuereader.data.ReferencePart
 import com.xycs.lingyuereader.data.ReferenceExcerpt
@@ -141,6 +142,17 @@ class WritingModel(
     private fun publish(work: Work?) {
         if (work == null) return
         _works.update { list -> (listOf(work) + list.filterNot { it.id == work.id }).sortedByDescending { it.updatedAt } }
+    }
+
+    /**
+     * 写作台（[WritingDesk]）的读写也排进同一条写盘队列：收下待收块、选中改收下时先存编辑框里的正文再改，
+     * 和自动保存按先后来，不会拿旧正文把刚收下的盖掉。改了作品的把它交回来（[Pair.second]），更新作品列表。
+     */
+    internal suspend fun <T> onDisk(block: WorkStore.() -> Pair<T, Work?>): T {
+        val (value, work) = withContext(disk) { store.block() }
+        publish(work)
+        if (work != null) _stats.value = withContext(disk) { store.stats() }
+        return value
     }
 
     /** 在写盘队列里做 [block]；做完更新作品列表。 */
@@ -658,6 +670,9 @@ class WritingModel(
         if (ledger.none { it.kind == LedgerKind.HOLD }) return@withContext emptyList()
         withContext(Dispatchers.Default) { Holdings.check(ledger).filter { chapterId in it.chapterIds } }
     }
+
+    /** 账本里可能过时的条目 id：收尾以后又改过的章，那一章记的几条（见 [com.xycs.lingyuereader.data.StaleLedger]）。 */
+    suspend fun staleLedger(workId: String): Set<String> = withContext(disk) { store.staleLedger(workId) }
 
     /** 手动登记一条设定变更（和章节无关的也行）。 */
     fun addCanonChange(workId: String, reason: String) {
