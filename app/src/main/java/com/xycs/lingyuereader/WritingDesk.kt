@@ -6,9 +6,11 @@ import com.xycs.lingyuereader.ai.TextDiff
 import com.xycs.lingyuereader.ai.WritingTask
 import com.xycs.lingyuereader.ai.WritingTaskRunner
 import com.xycs.lingyuereader.data.BlockState
+import com.xycs.lingyuereader.data.ChapterCard
 import com.xycs.lingyuereader.data.ChapterMarks
 import com.xycs.lingyuereader.data.ChapterPoint
 import com.xycs.lingyuereader.data.ChapterPoints
+import com.xycs.lingyuereader.data.ForeshadowMoves
 import com.xycs.lingyuereader.data.PendingBlock
 import com.xycs.lingyuereader.data.PendingBlocks
 import com.xycs.lingyuereader.data.WorkStore
@@ -36,6 +38,34 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** 写作台上的本章要点：[saved] 为假是按旧细纲推导出来、还没存进卡的（作者一改才存）。 */
 data class DeskPoints(val points: List<ChapterPoint>, val saved: Boolean)
+
+/**
+ * 要点卡下面“视角与伏笔”的三项：视角人物、伏笔动作（一行一条，“埋：……”“推进：……”）、事实边界（后文不能和哪些点冲突）。
+ * 都是细纲卡上原有的字段，v2 上下文组装照读；细纲卡页删了以后在这里看、改。[moves] 是编辑框里的原文，存的时候才读成一条条。
+ */
+data class DeskFrame(val pov: String = "", val moves: String = "", val boundary: String = "") {
+    companion object {
+        /** 按 [card]（实际用的那张，含从细纲提取的几项）显示。 */
+        fun of(card: ChapterCard) = DeskFrame(card.pov, ForeshadowMoves.format(card.moves), card.boundary)
+
+        /**
+         * 把写作台上改的三项写回细纲卡。[latest] 是盘上的卡，[planned] 是实际用的那张（跟着细纲走时多了从细纲提取的几项，否则就是 [latest]）。
+         * 只写和实际用的不一样的项，别的字段（要点、摘要、节拍……）都用盘上的；一项都没变就原样返回。
+         * 改了视角或事实边界、卡又还跟着细纲走时，从细纲提取的几项一起存下（和原来的细纲卡页一样：作者改过一项，这张卡就不再跟着细纲变），
+         * 不然只存一项，别的提取项就没了。改过的卡算作者认过，不再标“AI 拟的”。
+         */
+        fun apply(latest: ChapterCard, planned: ChapterCard, frame: DeskFrame): ChapterCard {
+            val outline = frame.pov != planned.pov || frame.boundary != planned.boundary
+            val moves = ForeshadowMoves.parse(frame.moves, latest.moves)
+            if (!outline && moves == latest.moves) return latest
+            val base = if (!outline) latest else latest.copy(
+                facts = planned.facts, countdown = planned.countdown, hook = planned.hook, threads = planned.threads, auto = planned.auto,
+                pov = frame.pov, boundary = frame.boundary,
+            )
+            return base.copy(moves = moves, aiOutline = false)
+        }
+    }
+}
 
 /** 给我 3 个走向：[loading] 在问；[result] 问到的（读出了一部分时 [problems] 里说）；[error] 没问成。[requestId] 认“AI 收到了什么”。 */
 data class DeskDirections(
@@ -192,6 +222,11 @@ class WritingDesk(
     private val _points = MutableStateFlow<Map<String, DeskPoints>>(emptyMap())
     val points: StateFlow<Map<String, DeskPoints>> = _points.asStateFlow()
 
+    private val _frames = MutableStateFlow<Map<String, DeskFrame>>(emptyMap())
+
+    /** 各章要点卡下面的视角、伏笔动作、事实边界（见 [DeskFrame]）。 */
+    val frames: StateFlow<Map<String, DeskFrame>> = _frames.asStateFlow()
+
     private val _directions = MutableStateFlow<Map<String, DeskDirections>>(emptyMap())
     val directions: StateFlow<Map<String, DeskDirections>> = _directions.asStateFlow()
 
@@ -237,6 +272,10 @@ class WritingDesk(
     private val pendingPoints = ConcurrentHashMap<String, List<ChapterPoint>>()
     private val pointSaves = ConcurrentHashMap<String, Job>()
 
+    /** 改了还没写盘的视角、伏笔动作、事实边界（停一下再存，和要点一样）。 */
+    private val pendingFrames = ConcurrentHashMap<String, DeskFrame>()
+    private val frameSaves = ConcurrentHashMap<String, Job>()
+
     private var revisionJob: Job? = null
 
     private val ready: Boolean
@@ -247,6 +286,7 @@ class WritingDesk(
         val k = key(workId, chapterId)
         scope.launch {
             val (disk, points, marks) = writing.onDisk { Triple(blocks(workId, chapterId), deskPoints(workId, chapterId), readMarks(workId, chapterId)) to null }
+            val frame = writing.onDisk { deskFrame(workId, chapterId) to null }
             _blocks.update { all ->
                 val memory = all[k].orEmpty().associateBy { it.id }
                 val running = memory.filterKeys { jobs.containsKey(it) }
@@ -258,6 +298,7 @@ class WritingDesk(
                 all + (k to merged)
             }
             if (pendingPoints[k] == null) _points.update { it + (k to points) }
+            if (pendingFrames[k] == null) _frames.update { it + (k to frame) }
             showMarks(k, marks)
         }
     }
@@ -305,6 +346,38 @@ class WritingDesk(
 
     private fun currentPoints(k: String): List<ChapterPoint> = _points.value[k]?.points.orEmpty()
 
+    // ---------- 视角、伏笔动作、事实边界 ----------
+
+    /** 改视角、伏笔动作、事实边界：马上显示，停一下再存进细纲卡（只存改了的那几项，见 [DeskFrame.apply]）。 */
+    fun setFrame(workId: String, chapterId: String, frame: DeskFrame) {
+        val k = key(workId, chapterId)
+        _frames.update { it + (k to frame) }
+        pendingFrames[k] = frame
+        frameSaves.remove(k)?.cancel()
+        frameSaves[k] = scope.launch(Dispatchers.Default) {
+            delay(POINTS_SAVE_DELAY)
+            flushFrame(workId, chapterId)
+        }
+    }
+
+    /** 没存的视角、伏笔动作、事实边界马上存。 */
+    suspend fun flushFrame(workId: String, chapterId: String) {
+        val frame = pendingFrames.remove(key(workId, chapterId)) ?: return
+        try {
+            writing.onDisk { updateCard(workId, chapterId) { latest -> DeskFrame.apply(latest, plannedCard(workId, chapterId).card, frame) } to null }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            message("视角、伏笔没存上：" + (e.message ?: "写入出错"))
+        }
+    }
+
+    /** 请求之前：没存的要点、视角、伏笔动作都先存上（请求按存盘的细纲卡组装）。 */
+    private suspend fun flushCard(workId: String, chapterId: String) {
+        flushPoints(workId, chapterId)
+        flushFrame(workId, chapterId)
+    }
+
     /** 给我 3 个走向：作者要了才问。 */
     fun askDirections(workId: String, chapterId: String, text: String) {
         if (!ready) return
@@ -313,7 +386,7 @@ class WritingDesk(
         val id = UUID.randomUUID().toString()
         _directions.update { it + (k to DeskDirections(requestId = id)) }
         scope.launch {
-            flushPoints(workId, chapterId)
+            flushCard(workId, chapterId)
             val next = try {
                 val out = runner.run(WritingTask.ThreeDirections(), workId, chapterId, text, onRecord = { r -> record(id, r) })
                 DeskDirections(loading = false, result = out.result.value, problems = out.result.problems, error = out.result.error, requestId = id)
@@ -358,7 +431,7 @@ class WritingDesk(
         if (!ready) return
         val k = key(workId, chapterId)
         scope.launch {
-            flushPoints(workId, chapterId)
+            flushCard(workId, chapterId)
             val (point, why) = nextPoint(k)
             if (point == null) {
                 message(why)
@@ -376,7 +449,7 @@ class WritingDesk(
         if (!ready) return
         val k = key(workId, chapterId)
         scope.launch {
-            flushPoints(workId, chapterId)
+            flushCard(workId, chapterId)
             val points = currentPoints(k)
             val taken = _blocks.value[k].orEmpty().mapNotNull { it.pointId }.toSet()
             val todo = points.filter { !it.done && it.text.isNotBlank() && it.id !in taken }
@@ -441,7 +514,7 @@ class WritingDesk(
             return
         }
         scope.launch {
-            flushPoints(workId, chapterId)
+            flushCard(workId, chapterId)
             // 按块现在挂的地方定前后的换行（正文在它周围可能改过）。
             val shape = DeskBlocks.shapeAt(text, PendingBlocks.locate(text, old.anchor).offset)
             val fresh = DeskBlocks.withBody(old, "", shape).copy(state = BlockState.WRITING, ask = ask.takeIf { it.isNotBlank() }, at = clock())
@@ -631,7 +704,7 @@ class WritingDesk(
         val original = text.substring(start, end)
         _revision.value = DeskRevision(workId, chapterId, mode, ask, start, original, id)
         revisionJob = scope.launch {
-            flushPoints(workId, chapterId)
+            flushCard(workId, chapterId)
             val next = try {
                 val out = runner.run(WritingTask.EditSelection(mode, start, end, ask), workId, chapterId, text, onRecord = { r -> record(id, r) })
                 val r = out.result.value
@@ -709,6 +782,10 @@ class WritingDesk(
         const val POINTS_SAVE_DELAY = 400L
 
         /** 这一章现在的要点：卡上存过就用存的，没存过按旧细纲推导（不写盘）。 */
+        /** 这一章现在的视角、伏笔动作、事实边界：按实际用的那张卡（跟着细纲走时含提取的几项）。 */
+        fun WorkStore.deskFrame(workId: String, chapterId: String): DeskFrame =
+            DeskFrame.of(runCatching { plannedCard(workId, chapterId).card }.getOrElse { card(workId, chapterId) })
+
         fun WorkStore.deskPoints(workId: String, chapterId: String): DeskPoints {
             val card = card(workId, chapterId)
             val planned = runCatching { plannedCard(workId, chapterId).card }.getOrNull()

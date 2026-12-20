@@ -37,7 +37,7 @@ import java.io.File
 
 /**
  * Issue #17 收尾：设定包的分类格（点了筛选、空的点了新建）和“AI 每次带多少”（点开明细、放不下标红），
- * 细纲卡的彩色小卡片（就地展开改、存盘，AI 拟的点确认后标签消失），以及读屏念的文字。
+ * 以及读屏念的文字。
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36], qualifiers = "w411dp-h891dp")
@@ -148,49 +148,5 @@ class WritingPackGridUiTest {
         // “去调上限”进高级设置。
         compose.onNodeWithText("去调上限").performClick()
         waitFor { shown("知识库上限") }
-    }
-
-    @Test
-    fun aCardFieldEditsInPlaceAndConfirmingRemovesTheAiTags() {
-        compose.runOnUiThread { vm.open(Screen.ChapterCard(workId, chapterId)) }
-        waitFor { shown("林月到渡口，得知封航") }
-        // 填了的几张挂“AI 拟的·待确认”，节拍卡挂“AI 拆的·待确认”；空的写“未填”。
-        waitFor { compose.onAllNodesWithText(AI_PENDING, substring = true).fetchSemanticsNodes().size == 3 }
-        assertTrue(shown(AI_PENDING_BEATS))
-        assertTrue(shown("未填", substring = false))
-        // 节拍卡一直列着各拍，已写的勾着。
-        assertTrue(shown("2 拍 · 已写 1"))
-        assertTrue(shown("1. 林月到渡口"))
-
-        // 读屏：项名、内容、标签连起来念，再念收着还是展开。
-        val pov = compose.onNode(hasText("视角人物", substring = false) and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "已收起"))
-        pov.assertExists()
-        // 点开“视角人物”就地改：存进细纲卡，改过就算作者确认，AI 拟的标签没了。
-        pov.performClick()
-        compose.onNode(hasText("视角人物", substring = false) and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "已展开")).assertExists()
-        compose.onNode(hasSetTextAction() and hasText("林月", substring = false)).performTextReplacement("沈默")
-        waitFor { WorkStore(writingDir).card(workId, chapterId).pov == "沈默" }
-        assertFalse(WorkStore(writingDir).card(workId, chapterId).aiOutline)
-        waitFor { !shown(AI_PENDING) }
-
-        // 节拍：点“确认这些节拍”，标签消失，节拍原文不动。
-        compose.onNodeWithText("确认这些节拍").performScrollTo().performClick()
-        waitFor { !WorkStore(writingDir).card(workId, chapterId).aiBeats }
-        waitFor { !shown(AI_PENDING_BEATS) }
-        assertEquals("林月到渡口\n老周说封航了", WorkStore(writingDir).card(workId, chapterId).beats)
-        // 上一章交接、本章摘要照旧在（本章摘要的文本框一直露着）。
-        assertTrue(shown("本章摘要", substring = true))
-    }
-
-    @Test
-    fun confirmingTheOutlineRemovesEveryPendingTag() {
-        compose.runOnUiThread { vm.open(Screen.ChapterCard(workId, chapterId)) }
-        waitFor { compose.onAllNodesWithText(AI_PENDING, substring = true).fetchSemanticsNodes().size == 3 }
-        compose.onNodeWithText("确认这份细纲").performClick()
-        waitFor { !WorkStore(writingDir).card(workId, chapterId).aiOutline }
-        waitFor { !shown(AI_PENDING) }
-        // 内容没变，节拍那张还等着确认。
-        assertEquals("林月到渡口，得知封航", WorkStore(writingDir).card(workId, chapterId).facts)
-        assertTrue(shown(AI_PENDING_BEATS))
     }
 }

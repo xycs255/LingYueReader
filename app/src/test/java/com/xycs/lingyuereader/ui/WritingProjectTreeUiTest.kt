@@ -37,9 +37,8 @@ class WritingProjectTreeUiTest {
     private val work = Work("w1", "长夜", volumes = listOf(volume))
 
     @Test
-    fun chapterStillOpensEditorWhileTaskCardAndLongPressRemainReachable() {
+    fun chapterOpensTheEditorAndLongPressStaysReachable() {
         var openedChapter: String? = null
-        var openedCard: String? = null
         var openedOutline = false
         var longPressed: String? = null
         compose.setContent {
@@ -57,7 +56,6 @@ class WritingProjectTreeUiTest {
                             actions = actions(
                                 onOutline = { openedOutline = true },
                                 onChapter = { openedChapter = it.id },
-                                onCard = { openedCard = it.id },
                                 onChapterMenu = { longPressed = it.id },
                             ),
                         )
@@ -76,13 +74,9 @@ class WritingProjectTreeUiTest {
         assertEquals(first.id, longPressed)
         compose.onNodeWithText("未整理", substring = true).assertExists()
 
-        // 细纲卡图标一点直接进细纲卡页，不再先展开一行。
-        val cardButton = compose.onNodeWithContentDescription("打开${first.title}细纲卡")
-        val bounds = cardButton.getUnclippedBoundsInRoot()
-        assertTrue(bounds.right - bounds.left >= 48.dp && bounds.bottom - bounds.top >= 48.dp)
-        cardButton.performClick()
-        assertEquals(first.id, openedCard)
-        compose.onNodeWithText("事实结果 · 承接边界 · 章末去向").assertDoesNotExist()
+        // 细纲卡页删了：章行右边没有细纲卡图标，说明里也不再说“点右侧卡片看细纲”。
+        compose.onNodeWithContentDescription("打开${first.title}细纲卡").assertDoesNotExist()
+        compose.onNodeWithText("点右侧卡片", substring = true).assertDoesNotExist()
         compose.onNodeWithText("新的一章").assertExists()
     }
 
@@ -133,17 +127,13 @@ class WritingProjectTreeUiTest {
         compose.onNodeWithContentDescription("下移${second.title}").assertIsNotEnabled()
         compose.onNodeWithContentDescription("上移${second.title}").performClick()
         assertEquals(second.id to -1, move)
-        // 调整模式里不显示细纲卡按钮，完成后回来。
-        compose.onNodeWithContentDescription("打开${first.title}细纲卡").assertDoesNotExist()
         compose.onNodeWithContentDescription("完成调整").performClick()
-        compose.onNodeWithContentDescription("打开${first.title}细纲卡").assertExists()
         compose.onNodeWithContentDescription("下移${first.title}").assertDoesNotExist()
     }
 
     private fun actions(
         onOutline: () -> Unit = {},
         onChapter: (WorkChapter) -> Unit = {},
-        onCard: (WorkChapter) -> Unit = {},
         onChapterMenu: (WorkChapter) -> Unit = {},
         onToggleVolume: (String) -> Unit = {},
         onToggleReorder: () -> Unit = {},
@@ -156,7 +146,6 @@ class WritingProjectTreeUiTest {
         onRenameVolume = {},
         onDeleteVolume = {},
         onOpenChapter = onChapter,
-        onOpenCard = onCard,
         onOpenChapterMenu = onChapterMenu,
         onDismissChapterMenu = {},
         onRenameChapter = {},

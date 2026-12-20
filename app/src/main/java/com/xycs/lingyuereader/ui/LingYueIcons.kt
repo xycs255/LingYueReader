@@ -803,20 +803,6 @@ object LingYueIcons {
         }
     }
 
-    /** 章末钩子：一只鱼钩，上端一个小环。 */
-    val Hook by lazy {
-        glyph("Hook") {
-            trace {
-                moveTo(13f, 3.5f)
-                arcTo(1.6f, 1.6f, 0f, true, true, 12.99f, 3.5f)
-                moveTo(13f, 6.7f); lineTo(13f, 15f)
-                arcTo(4f, 4f, 0f, false, true, 5f, 15f)
-                lineTo(5f, 12.5f)
-                lineTo(7.5f, 14.5f)
-            }
-        }
-    }
-
     /** 推进的线：两条并行的波浪线，一条在上、一条在下。 */
     val Threads by lazy {
         glyph("Threads") {

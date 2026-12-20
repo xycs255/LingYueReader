@@ -116,10 +116,6 @@ internal sealed interface AiBarItem {
         override val label = "AI 写…"
     }
 
-    data object Review : AiBarItem {
-        override val label = "读者点评"
-    }
-
     /** 本章有 AI 腔、黑名单命中时才出现：把标出的段落发给 AI，只改那几处。 */
     data object Cliche : AiBarItem {
         override val label = "去 AI 腔"
@@ -129,12 +125,9 @@ internal sealed interface AiBarItem {
 internal val AI_BAR = listOf(
     AiBarItem.Write,
     AiBarItem.Edit(WriteAction.POLISH),
-    AiBarItem.Edit(WriteAction.VIVID),
     AiBarItem.Edit(WriteAction.EXPAND),
     AiBarItem.Edit(WriteAction.CONDENSE),
-    AiBarItem.Edit(WriteAction.PROOFREAD),
     AiBarItem.Custom,
-    AiBarItem.Review,
 )
 
 /**
@@ -608,8 +601,6 @@ internal fun AiWriteDialog(
     useReference: Boolean,
     onUseReference: (Boolean) -> Unit,
     onDismiss: () -> Unit,
-    /** 本章还没有节拍时“先拆节拍”：去细纲卡拆（拆好的给作者看过再用）。空时不显示。 */
-    onSplitBeats: (() -> Unit)? = null,
     onPick: (AiWriteChoice) -> Unit,
 ) {
     val list = card?.let(::beats).orEmpty()
@@ -632,11 +623,6 @@ internal fun AiWriteDialog(
                         doneLabel = "已写",
                     ) { chosen = InlineMode.BEAT to b.index }
                 }
-            }
-            // 还没有节拍：给一个“先拆节拍”，拆好以后这里就能一拍一拍写；不拆也照样按下面的写法写。
-            if (list.isEmpty() && onSplitBeats != null) {
-                DialogSectionLabel("写这一拍")
-                ActionRow("本章还没有节拍 · 先拆节拍") { onSplitBeats() }
             }
             DialogSectionLabel("写多少")
             AI_WRITE_MODES.forEach { m ->
@@ -903,8 +889,8 @@ fun WorkAiScreen(vm: AppViewModel, workId: String) {
                     GroupedSection(footer = "文风范例、查 AI 腔、写作建议、AI 用量在“高级设置”里，和知识库、本章资料的上限放在一起。") {
                         row { NavRow("高级设置") { vm.open(Screen.WorkAiAdvanced(workId)) } }
                     }
-                    // AI 记录常回来看（标有用、没用），放在首屏最底下，不再藏进高级设置。
-                    GroupedSection(footer = "灵感、读者点评、AI 写的章都记在这里（最近 ${com.xycs.lingyuereader.data.WriteRecord.KEEP} 条），可以标有用、没用。") {
+                    // AI 记录常回来看（AI 收到了什么、回了什么），放在首屏最底下，不再藏进高级设置。
+                    GroupedSection(footer = "写作台写的、体检、收尾这些 AI 请求都记在这里（最近 ${com.xycs.lingyuereader.data.WriteRecord.KEEP} 条），可以回头看、复制。") {
                         row { NavRow("AI 记录") { vm.open(Screen.WorkAiLog(workId)) } }
                     }
                 }

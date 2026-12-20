@@ -44,7 +44,6 @@ class WritingEditorToolsUiTest {
         val tasks = listOf(
             WriteAiTask.Edit(WriteAction.POLISH, "原文", 0, 2) to "核对润色候选",
             WriteAiTask.Idea(IdeaKind.NEXT) to "查看灵感结果",
-            WriteAiTask.Review to "查看读者点评",
         )
         tasks.forEach { (task, label) ->
             val result = recommendation(aiState = WriteAiState("work", "chapter", task, text = "结果", loading = false))
@@ -52,11 +51,11 @@ class WritingEditorToolsUiTest {
             assertEquals(EditorRecommendationKind.PENDING_AI, result.kind)
             assertFalse(result.enabled)
         }
-        val loading = recommendation(aiState = WriteAiState("work", "chapter", WriteAiTask.Review))
-        assertEquals("正在生成点评", loading.label)
+        val loading = recommendation(aiState = WriteAiState("work", "chapter", WriteAiTask.Idea(IdeaKind.NEXT)))
+        assertEquals("正在构思灵感", loading.label)
         assertFalse(loading.enabled)
-        val failed = recommendation(aiState = WriteAiState("work", "chapter", WriteAiTask.Review, loading = false, error = "网络失败"))
-        assertEquals("读者点评失败", failed.label)
+        val failed = recommendation(aiState = WriteAiState("work", "chapter", WriteAiTask.Idea(IdeaKind.NEXT), loading = false, error = "网络失败"))
+        assertEquals("接下来怎么写失败", failed.label)
         assertFalse(failed.enabled)
     }
 
@@ -225,13 +224,13 @@ class WritingEditorToolsUiTest {
 
     // ---------- 标签归属 ----------
 
-    /** 改前的盘点：右上菜单、AI 条、工具四组、底栏的每一项（见 docs 里的盘点）。 */
+    /** 改前的盘点：右上菜单、AI 条、工具四组、底栏的每一项（见 docs 里的盘点）；删掉的（更生动、挑错、读者点评、细纲卡）不在里面。 */
     private val inventory = listOf(
         // 右上菜单
-        "细纲卡", "章节状态", "解锁修改", "这章写完了", "AI 写整章草稿", "三道审稿", "整理本章进设定包", "本章资料", "故事账本",
+        "章节状态", "解锁修改", "这章写完了", "AI 写整章草稿", "三道审稿", "整理本章进设定包", "本章资料", "故事账本",
         "从范本找写法", "问题", "自动排版", "历史版本", "预览本章", "听本章", "改章名", "上一章", "下一章", "写下一章",
         // AI 条、标点条、书灵
-        "AI 写…", "润色", "更生动", "扩写", "缩写", "挑错", "按要求改…", "读者点评", "去 AI 腔", "快捷标点", "书灵",
+        "AI 写…", "润色", "扩写", "缩写", "按要求改…", "去 AI 腔", "快捷标点", "书灵",
         // 工具四组里另有的
         "设定包", "整理入账", "范本写法",
     )

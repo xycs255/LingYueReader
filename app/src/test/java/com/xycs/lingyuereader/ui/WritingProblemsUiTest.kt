@@ -271,7 +271,7 @@ class WritingProblemsUiTest {
         openEditor()
         compose.onNodeWithContentDescription("AI 写作").performClick()
         compose.onNodeWithText("改稿").performClick()
-        compose.onNodeWithText("读者点评").performScrollTo()
+        compose.onNodeWithText("按要求改…").performScrollTo()
         assertEquals(0, count("矛盾检查"))
 
         // 写作建议挪进了“高级设置”。

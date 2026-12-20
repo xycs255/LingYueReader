@@ -121,22 +121,4 @@ class WritingPlanUiTest {
         compose.onNodeWithText("标为已同步").performClick()
         waitFor { !store.changes(workId).first().pending }
     }
-
-    @Test
-    fun theChapterCardIsSavedAsYouType() {
-        val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
-        val store = WorkStore(writingDir)
-        compose.runOnUiThread { vm.open(Screen.ChapterCard(workId, chapterId)) }
-        waitForText("本章事实与结果")
-        // 细纲卡的几项是小卡片：点开“本章事实与结果”，它的文本框排在最前面。
-        compose.onNodeWithText("本章事实与结果").performClick()
-        compose.onAllNodes(hasSetTextAction())[0].performTextInput("护送队十二人到石桥")
-        waitFor { store.card(workId, chapterId).facts == "护送队十二人到石桥" }
-        // 从这里也能改状态：点章名那一行。
-        compose.onNodeWithText("第1章").performClick()
-        waitForText("的状态")
-        statusTab("修订").performClick()
-        compose.onNodeWithText("好").performClick()
-        waitFor { store.get(workId)!!.chapter(chapterId)!!.status == ChapterStatus.REVISION }
-    }
 }

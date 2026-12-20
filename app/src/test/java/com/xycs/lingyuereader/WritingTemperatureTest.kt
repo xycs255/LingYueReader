@@ -32,7 +32,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** 作品设的“写正文的温度”只出现在写正文、改正文的请求里；挑错、灵感、拟细纲、摘要都不带。 */
+/** 作品设的“写正文的温度”只出现在写正文、改正文的请求里；灵感、拟细纲都不带。 */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36])
 @LooperMode(LooperMode.Mode.PAUSED)
@@ -134,15 +134,13 @@ class WritingTemperatureTest {
         })
         ai.discardInline()
         assertEquals(1.1, temperatureOf("写本章", { ai.writeDraft(workId, chapterId) }) { ai.drafts.value[workId to chapterId]?.loading == false })
-        listOf(WriteAction.POLISH, WriteAction.VIVID, WriteAction.EXPAND, WriteAction.CONDENSE, WriteAction.CUSTOM).forEach { action ->
+        listOf(WriteAction.POLISH, WriteAction.EXPAND, WriteAction.CONDENSE, WriteAction.CUSTOM).forEach { action ->
             assertEquals(action.label, 1.1, runTask(WriteAiTask.Edit(action, "杜娘抬头看他。", 10, 17, instruction = "多写神态")))
         }
         assertEquals(1.1, runTask(WriteAiTask.Edit(WriteAction.CONTINUE, "", text.length, text.length)))
 
-        // 挑错（只改错，求稳）、灵感、读者点评、拟细纲、摘要：不带。
-        assertEquals(null, runTask(WriteAiTask.Edit(WriteAction.PROOFREAD, "杜娘抬头看他。", 10, 17)))
+        // 灵感、拟细纲：不带。
         assertEquals(null, runTask(WriteAiTask.Idea(IdeaKind.NEXT)))
-        assertEquals(null, runTask(WriteAiTask.Review))
         var planned = false
         assertEquals(null, temperatureOf("拟细纲", { runBlocking { runCatching { ai.planCard(workId, chapterId) }; planned = true } }) { planned })
         var summarized = false

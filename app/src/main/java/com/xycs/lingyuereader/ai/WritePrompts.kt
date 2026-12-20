@@ -41,10 +41,8 @@ import org.json.JSONObject
 /** 改一段文字的几种做法。[instruction] 是发给模型的要求。 */
 enum class WriteAction(val label: String, val instruction: String) {
     POLISH("润色", "润色这段文字：让句子更通顺、用词更准确、节奏更好，改掉啰嗦和重复。不改变意思、情节和人称，保留作者的口吻和风格，能不改的地方就不改。"),
-    VIVID("更生动", "把这段写得更生动：多用具体的动作、感官细节和画面，少用概括和形容词堆砌。不改变情节，篇幅可以略长一些。"),
     EXPAND("扩写", "扩写这段：补充动作、神态、环境和心理细节，篇幅扩到原来的一倍半到两倍。不添加新的情节转折，不改变人物性格。"),
     CONDENSE("缩写", "精简这段：删去重复、拖沓和可有可无的话，篇幅减到原来的一半到三分之二，保留关键情节和对话。"),
-    PROOFREAD("挑错", "只改错：错别字、用错的词、病句、标点错误。没有错的地方一个字也不要动，不要做文风上的修改。"),
     CONTINUE("续写", "接着上文往下写大约 300 字。顺着已有的情节和人物性格，不要跳到大结局，不要另起炉灶，也不要重复上文。只写续写的部分。"),
     CUSTOM("按要求改", ""),
 }
@@ -195,12 +193,6 @@ object WritePrompts {
         append("category 只能是：").append(ReviewCategory.labels).append("。severity 只能是必改、建议、可选，和 required 一致：required=true 的写必改。")
         append("事实错误及明确违反作者要求的写法才required=true；可取舍的审美建议required=false，至多 ").append(DraftChecks.STYLE_MAX).append(" 条，挑最值得改的。没有问题如实返回空数组，不伪填通过记录。")
     }
-
-    /**
-     * 哪些改稿要带文风范例和写法要求（[voiceTail]）：要写出新句子的（润色、更生动、扩写、缩写、按要求改、续写）。
-     * 挑错只改错字，不学文风；写作建议、审稿、整理进设定包等也不带。
-     */
-    fun usesSamples(action: WriteAction): Boolean = action != WriteAction.PROOFREAD
 
     /** 改稿时带上前文多少字、后文多少字。 */
     const val BEFORE_CHARS = 1_500
@@ -739,7 +731,7 @@ object WritePrompts {
 
     /**
      * 改一段：[target] 是要改的文字（续写时是光标前的上文），[before]、[after] 是它前后的原文。
-     * [voice] 是写法要求（[voiceTail]），接在最后；挑错只改错字，不带（见 [usesSamples]）。
+     * [voice] 是写法要求（[voiceTail]），接在最后（改稿都要写出新句子：润色、扩写、缩写、按要求改、续写都带）。
      */
     fun edit(action: WriteAction, target: String, before: String, after: String, chapterTitle: String, instruction: String = "", voice: String = ""): String = withVoice(buildString {
         if (chapterTitle.isNotBlank()) append("章节：").append(chapterTitle).append('\n')
@@ -755,7 +747,7 @@ object WritePrompts {
         if (after.isNotBlank()) append("后文（只作语境，不要改）：\n").append(after.take(AFTER_CHARS)).append("\n\n")
         append(if (action == WriteAction.CUSTOM) "按作者的要求改这段文字：" + instruction.trim() else action.instruction)
         append("\n只输出改好的“要改的文字”这一部分。")
-    }, if (usesSamples(action)) voice else "")
+    }, voice)
 
     /**
      * 整章草稿写长了，压到约 [ProseBudget.target] 字（草稿页“压到约 N 字”）：和缩写一样删拖沓、留关键情节，
@@ -813,15 +805,6 @@ object WritePrompts {
             IdeaKind.ASK -> append("作者的问题：").append(extra.trim())
         }
         append("\n用纯文本分条回答，简洁，不要客套话。")
-    }
-
-    /** 读者视角点评一章。 */
-    fun review(chapter: String, chapterTitle: String): String = buildString {
-        append("下面是作者新写的一章「").append(chapterTitle).append("」：\n\n").append(chapter.take(CHAPTER_CHARS)).append("\n\n")
-        append("请你以网文老读者的身份读完这一章，直说感受：\n")
-        append("1. 节奏：哪里拖、哪里赶；\n2. 看点：最吸引人的地方，有没有让人想往下翻的钩子；\n")
-        append("3. 弃书风险：哪些地方可能让读者失去耐心或出戏；\n4. 三条最值得改的具体建议（指出是哪一段）。\n")
-        append("说真话，不要客套，也不要全盘否定。纯文本分条，总共不超过 500 字。")
     }
 
     /** 没有设定包时的写作建议：几段刚写的文字，让模型挑出明显的错字、用词和标点错误，回 JSON。 */

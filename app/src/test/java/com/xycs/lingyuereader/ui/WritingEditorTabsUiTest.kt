@@ -179,13 +179,10 @@ class WritingEditorTabsUiTest {
         waitFor { top() is Screen.ChapterBrief }
         back()
 
-        // 整理：细纲卡进细纲卡页；自动排版打开排版预览。
+        // 整理：自动排版打开排版预览。细纲卡页删了，这一排没有它。
         tab(EditorToolGroup.ORGANIZE).performClick()
-        listOf("细纲卡", "这章写完了", "自动排版", "历史版本").forEach { waitForText(it) }
-        compose.onNodeWithText("细纲卡").performClick()
-        waitFor { top() is Screen.ChapterCard }
-        back()
-        tab(EditorToolGroup.ORGANIZE).performClick()
+        listOf("收尾", "这章写完了", "自动排版", "历史版本").forEach { waitForText(it) }
+        assertFalse(has("细纲卡"))
         compose.onNodeWithText("自动排版").performClick()
         waitFor { hasDescription("排版设置", substring = true) || has("排版设置") }
 
@@ -404,7 +401,7 @@ class WritingEditorTabsUiTest {
         assertTrue("正文只剩 $visible 高，放不下 5 行", visible >= 32.dp * 5)
         capture("small360-keyboard-tab-write")
         compose.onNodeWithText("改稿").performClick()
-        waitForText("更生动")
+        waitForText("扩写")
         capture("small360-keyboard-revise")
     }
 

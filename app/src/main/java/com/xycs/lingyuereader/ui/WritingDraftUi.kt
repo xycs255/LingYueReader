@@ -435,20 +435,15 @@ fun ChapterDraftScreen(vm: AppViewModel, workId: String, chapterId: String) {
                         workflow && writeBlocking.isNotEmpty() -> writeBlocking.joinToString("；") +
                             if (prepOn && writeBlocking.any { "章组" in it }) "。" + ChapterWritingTask.GROUP_HINT else ""
                         prepNames.isNotEmpty() -> "写本章时，AI 先" + prepNames.joinToString("、") +
-                            "，存进细纲卡、标成“AI 拟的”等你确认，再一拍一拍写。也可以先自己写细纲卡。"
+                            "，存进细纲卡、标成“AI 拟的”等你确认，再一拍一拍写。"
                         card?.isEmpty == true -> "这一章还没有细纲卡。项目包写作需要先确定本章事实与章界。"
                         workflow && autoRevise -> "创作、审读与修订分开进行；有必改意见时自动修订一轮，并重新审读。会发起多次 AI 请求，实际用量显示在稿件下方。通过后仍等你采纳，不会自动定稿。"
                         workflow -> "写完先审读一遍，可能的问题一条条列在“本稿审读”里，改不改由你定；要修订点“按必改意见修订”或某一条的“按这条修订”。实际用量显示在稿件下方，不会自动定稿。"
                         else -> "按本章资料写一版候选稿。篇幅依本章细纲或这次明确要求；参考样章、规划和未定稿正文不能当成已定前文。"
                     },
                 ) {
-                    // 细纲卡全空：2×2 四格“未填写”合成一行入口（这时它就是本页去细纲卡的那一处）。
-                    val ideaEmpty = draftIdeaEmpty(card)
-                    if (ideaEmpty) row {
-                        NavRow("先写细纲卡", subtitle = "核心事件、视角人物、承接边界、章末钩子都空着") {
-                            vm.open(Screen.ChapterCard(workId, chapterId))
-                        }
-                    } else row { DraftIdeaSummary(card) }
+                    // 细纲卡全空：不排四格“未填写”。细纲卡页删了，视角、承接边界在写作台要点卡下面的“视角与伏笔”里改。
+                    if (!draftIdeaEmpty(card)) row { DraftIdeaSummary(card) }
                     row {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
                             GroupedTextField(
@@ -492,14 +487,12 @@ fun ChapterDraftScreen(vm: AppViewModel, workId: String, chapterId: String) {
                             ) { showTask = true }
                         }
                     }
-                    // 本页唯一一处去细纲卡的入口（上面“你的构思”就是细纲卡里的几项；节拍也在细纲卡里改）。四项都空时在上面那一行。
-                    if (!ideaEmpty) row { NavRow("编辑细纲卡") { vm.open(Screen.ChapterCard(workId, chapterId)) } }
                 }
                 if (beatList.isNotEmpty()) {
                     val written = draft?.beats?.takeIf { it.total == beatList.size && text.isNotBlank() }?.written ?: 0
                     GroupedSection(
                         header = "节拍",
-                        footer = "本章有节拍：一拍一拍地写，每拍存一次候选稿，中途停下“接着写”从下一拍开始。节拍在细纲卡里改。",
+                        footer = "本章有节拍：一拍一拍地写，每拍存一次候选稿，中途停下“接着写”从下一拍开始。",
                     ) {
                         beatList.forEach { b ->
                             row {
@@ -1015,7 +1008,7 @@ private fun beatsOf(card: ChapterCard?): List<Beat> = card?.let(::beats).orEmpty
 
 /**
  * 草稿页上方“这一章是按下面的细纲和节拍写的”：可折叠，列本章事实与结果和各拍；一键写本章时 AI 拟的、拆的挂小标签，
- * 作者在细纲卡里改过或确认过就没了。改细纲卡走“你的构思”里那一行“编辑细纲卡”（本页只留这一处），这里只有“按改过的重写”。
+ * 作者改过或确认过就没了。这里只有“按改过的重写”。
  */
 @Composable
 private fun DraftBasisSection(card: ChapterCard?, beatList: List<Beat>, showBasis: Boolean, expanded: Boolean, onToggle: () -> Unit,
@@ -1059,7 +1052,7 @@ private fun DraftBasisSection(card: ChapterCard?, beatList: List<Beat>, showBasi
     }
 }
 
-/** 细纲卡全空（六项、节拍都没写）：“你的构思”不排四格“未填写”，合成一行“先写细纲卡”。还没读出来（空）时照常排四格，不闪一下。 */
+/** 细纲卡全空（六项、节拍都没写）：“你的构思”不排四格“未填写”。还没读出来（空）时照常排四格，不闪一下。 */
 internal fun draftIdeaEmpty(card: ChapterCard?): Boolean = card?.isEmpty == true
 
 /** Only the author's actual chapter-card fields appear here; no AI-invented plot nodes. */
@@ -1161,5 +1154,27 @@ private fun DraftFindingRow(finding: DraftFinding, ignored: Boolean, onClick: ()
         }
         if (ignored) Tag("不改", c.secondary, Modifier.padding(start = 8.dp))
         Icon(LingYueIcons.ChevronForward, contentDescription = null, tint = c.tertiary, modifier = Modifier.padding(start = 4.dp).size(16.dp))
+    }
+}
+
+/**
+ * 3 个走向（[com.xycs.lingyuereader.ai.WritePrompts.planOptions]）一个一张选择卡（[ChoiceCard]）：序号、发生什么，下面“看点 / 本章改变 / 章末停在”几行小字，
+ * 整张能点，点了就选；三张竖着排，360dp 宽也不挤。草稿页一键写本章停下来等挑的时候用（原来细纲卡页也用，细纲卡页删了）。
+ */
+@Composable
+internal fun DirectionOptions(options: List<com.xycs.lingyuereader.ai.WritePrompts.PlanOption>, onPick: (com.xycs.lingyuereader.ai.WritePrompts.PlanOption) -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEachIndexed { i, o ->
+            ChoiceCard(
+                i + 1,
+                o.what,
+                listOfNotNull(
+                    o.hook.takeIf { it.isNotBlank() }?.let { "看点" to it },
+                    o.change.takeIf { it.isNotBlank() }?.let { "本章改变" to it },
+                    o.end.takeIf { it.isNotBlank() }?.let { "章末停在" to it },
+                ),
+                onClick = { onPick(o) },
+            )
+        }
     }
 }

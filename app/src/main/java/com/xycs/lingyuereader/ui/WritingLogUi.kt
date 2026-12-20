@@ -95,12 +95,9 @@ internal fun SentDialog(sent: SentRequest, onDismiss: () -> Unit) {
     }
 }
 
-/** AI 记录里点开一条之后能做的（删除另外放在最后、红色）。 */
-private enum class LogAction(val label: String) { USEFUL("有用"), USELESS("没用"), COPY("复制") }
-
 /**
- * 写作 AI 的记录：灵感、读者点评、AI 写的章（以前的“矛盾检查”记录照样列着），新的在前。点开看全文、复制，标有用或没用（作者自己判断提示词好不好用），
- * 也可以删掉（删了不能恢复，要再确认一次）。
+ * 写作 AI 的记录：写作台写的、体检、收尾、灵感、AI 写的章（以前的“读者点评”“矛盾检查”记录照样列着），新的在前。点开看全文、复制，
+ * 也可以删掉（删了不能恢复，要再确认一次）。以前标过的“有用”“没用”还存在记录里（[WriteRecord.rating]），不再显示。
  */
 @Composable
 fun WorkAiLogScreen(vm: AppViewModel, workId: String) {
@@ -127,7 +124,7 @@ fun WorkAiLogScreen(vm: AppViewModel, workId: String) {
                     EmptyState(
                         LingYueIcons.Sparkle,
                         "还没有 AI 记录",
-                        "要过的灵感、读者点评和 AI 写的章都会记在这里，可以回头看、复制，标有用还是没用。",
+                        "写作台写的、体检、收尾这些 AI 请求都会记在这里，可以回头看、复制。",
                     )
                 }
                 else -> {
@@ -136,23 +133,10 @@ fun WorkAiLogScreen(vm: AppViewModel, workId: String) {
                         GroupedListCell(r === all.first(), r === all.last(), Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()), gap = 8.dp) {
                             NavRow(
                                 r.kind + (if (r.chapterTitle.isNotBlank()) " · ${r.chapterTitle}" else ""),
-                                value = when (r.rating) {
-                                    1 -> "有用"
-                                    -1 -> "没用"
-                                    else -> null
-                                },
                                 subtitle = whenLabel(r.at) + (r.usage?.let { u -> com.xycs.lingyuereader.ai.AiPricing.brief(u, r.cost ?: com.xycs.lingyuereader.ai.AiCost())?.let { " · $it" } }.orEmpty()) +
                                     " · " + r.text.replace('\n', ' ').take(60),
                             ) { open = r }
                         }
-                    }
-                    item(key = "footer") {
-                        val rated = all.filter { it.rating != 0 }
-                        GroupedListFooter(
-                            if (rated.isEmpty()) "点开一条，可以标“有用”或“没用”。攒多了能看出哪类请求 AI 做得好、哪类不行。"
-                            else "标过的 ${rated.size} 条里，有用 ${rated.count { it.rating > 0 }} 条，没用 ${rated.count { it.rating < 0 }} 条。",
-                            Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()),
-                        )
                     }
                 }
             }
@@ -168,24 +152,13 @@ fun WorkAiLogScreen(vm: AppViewModel, workId: String) {
                 Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                     SelectionContainer { Text(r.text, color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine) }
                 }
-                // 标有用 / 没用（标过的再点一次就取消）、复制：一行一项，标过的打勾；删除单独放最后、红色，还要再确认。
+                // 复制；删除单独放最后、红色，还要再确认。
                 DialogOptionList(
-                    LogAction.entries.map { it to it.label },
+                    listOf(Unit to "复制"),
                     modifier = Modifier.padding(top = 12.dp),
-                    selected = when (r.rating) {
-                        1 -> LogAction.USEFUL
-                        -1 -> LogAction.USELESS
-                        else -> null
-                    },
-                    onPick = { action ->
-                        when (action) {
-                            LogAction.USEFUL -> vm.writingAi.rateLog(workId, r.id, if (r.rating == 1) 0 else 1)
-                            LogAction.USELESS -> vm.writingAi.rateLog(workId, r.id, if (r.rating == -1) 0 else -1)
-                            LogAction.COPY -> {
-                                clipboard.setText(AnnotatedString(r.text))
-                                vm.showMessage("已复制")
-                            }
-                        }
+                    onPick = {
+                        clipboard.setText(AnnotatedString(r.text))
+                        vm.showMessage("已复制")
                         open = null
                     },
                 )

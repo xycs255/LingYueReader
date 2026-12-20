@@ -102,7 +102,6 @@ internal data class WritingTreeActions(
     val onRenameVolume: (Volume) -> Unit,
     val onDeleteVolume: (Volume) -> Unit,
     val onOpenChapter: (WorkChapter) -> Unit,
-    val onOpenCard: (WorkChapter) -> Unit,
     val onOpenChapterMenu: (WorkChapter) -> Unit,
     val onDismissChapterMenu: () -> Unit,
     val onRenameChapter: (WorkChapter) -> Unit,
@@ -400,7 +399,7 @@ internal fun LazyListScope.writingPlanningTreeItems(
     item(key = "tree:hint", contentType = "tree-hint") {
         GroupedListFooter(
             if (reorderMode) "用每章右侧的箭头上移、下移，调好了点标题右边的“完成”。"
-            else "点章写正文，点右侧卡片看细纲；长按章节弹出菜单，长按后拖动可以直接调整顺序。",
+            else "点章写正文；长按章节弹出菜单，长按后拖动可以直接调整顺序。",
         )
     }
 }
@@ -615,11 +614,6 @@ private fun TreeChapterRow(
                             animate = false,
                         )
                     }
-                    if (marks != null) {
-                        val card = listOfNotNull("有细纲".takeIf { marks.outline }, "${marks.beats} 拍".takeIf { marks.beats > 0 }).joinToString(" · ")
-                        if (card.isNotEmpty()) Tag(card, c.tint)
-                        if (marks.aiPending) Tag("AI 拟的·待确认", c.warning)
-                    }
                 }
             }
             if (reorderMode) {
@@ -628,10 +622,6 @@ private fun TreeChapterRow(
                 MoveArrow(up = false, enabled = canMoveDown, label = "下移${chapter.title}") { actions.onMoveChapter(chapter, 1) }
             } else {
                 if (marks != null && (marks.planted > 0 || marks.payoff > 0)) ForeshadowMark(chapter, marks) { actions.onOpenLedger(chapter) }
-                // 点一下直接进细纲卡页。原来先展开一行，那一行只有固定的说明字，没有别的信息，去掉了少点一下。
-                IconButton(onClick = { actions.onOpenCard(chapter) }, modifier = Modifier.size(48.dp)) {
-                    Icon(LingYueIcons.Notes, contentDescription = "打开${chapter.title}细纲卡", tint = c.tint, modifier = Modifier.size(18.dp))
-                }
             }
         }
         ChapterMenuPopup(menuOpen, chapter, actions, actions.onDismissChapterMenu)
@@ -784,7 +774,6 @@ internal fun ChapterMenuPopup(show: Boolean, chapter: WorkChapter, actions: Writ
             ListPopupColumn {
                 TreeMenuAction("改名", c.label) { onDismiss(); actions.onRenameChapter(chapter) }
                 TreeMenuAction("状态：${chapter.status.label}", c.label) { onDismiss(); actions.onStatusChapter(chapter) }
-                TreeMenuAction("细纲卡", c.label) { onDismiss(); actions.onOpenCard(chapter) }
                 TreeMenuAction("上移", c.label) { onDismiss(); actions.onMoveChapter(chapter, -1) }
                 TreeMenuAction("下移", c.label) { onDismiss(); actions.onMoveChapter(chapter, 1) }
                 if (chapter.id in actions.revertable) TreeMenuAction("撤回这一章的整理", c.label) { onDismiss(); actions.onRevertSync(chapter) }

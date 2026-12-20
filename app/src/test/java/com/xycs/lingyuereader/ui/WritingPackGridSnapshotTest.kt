@@ -42,8 +42,8 @@ import org.robolectric.shadows.ShadowLooper
 import java.io.File
 
 /**
- * Issue #17 收尾三页的实测截图：设定包的分类格和“AI 每次带多少”（浅色、深色、墨水屏、放不下标红），
- * 细纲卡的彩色小卡片（浅色、深色、AI 拟的待确认），写作 AI 设置的首屏和“高级设置”，以及 360dp 小屏上的三页。
+ * Issue #17 收尾两页的实测截图：设定包的分类格和“AI 每次带多少”（浅色、深色、墨水屏、放不下标红），
+ * 写作 AI 设置的首屏和“高级设置”，以及 360dp 小屏上的这两页。
  * 只出图供设计复核（app/build/outputs/ui-check/pack-*.png），不做像素断言；每张前都断言关键文字，确认真的到了那个状态。
  */
 @RunWith(AndroidJUnit4::class)
@@ -58,14 +58,12 @@ class WritingPackGridSnapshotTest {
         private var ink = false
         private var eInk = false
         private var overflow = false
-        private var drafted = false
 
         override fun apply(base: Statement, description: Description): Statement {
             val name = description.methodName.orEmpty()
             ink = name.startsWith("ink")
             eInk = name.startsWith("eink")
             overflow = "Overflow" in name
-            drafted = "Drafted" in name
             return super.apply(base, description)
         }
 
@@ -77,7 +75,7 @@ class WritingPackGridSnapshotTest {
             File(files, "writing").deleteRecursively()
             context.getSharedPreferences("reader", Context.MODE_PRIVATE).edit().clear().commit()
             context.getSharedPreferences("ai", Context.MODE_PRIVATE).edit().clear().commit()
-            seedWork(WorkStore(File(files, "writing")), overflow, drafted)
+            seedWork(WorkStore(File(files, "writing")), overflow)
             Prefs(context).saveAppearance(Appearance(mode = if (ink) ThemeMode.DARK else ThemeMode.LIGHT, blur = false, liquidGlass = false))
             if (eInk) context.getSharedPreferences("reader", Context.MODE_PRIVATE).edit().putBoolean("eInk", true).commit()
         }
@@ -87,10 +85,9 @@ class WritingPackGridSnapshotTest {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(seed).around(compose)
 
     /**
-     * 作品《长夜》：两章、第 2 章的细纲卡，设定包七类文档；[drafted] 时细纲卡是一键写本章时 AI 拟的、拆的（待确认），
-     * [overflow] 时再加两份大设定、知识库上限调到 3 万字。
+     * 作品《长夜》：两章、第 2 章的细纲卡，设定包七类文档；[overflow] 时再加两份大设定、知识库上限调到 3 万字。
      */
-    private fun seedWork(store: WorkStore, overflow: Boolean, drafted: Boolean) {
+    private fun seedWork(store: WorkStore, overflow: Boolean) {
         val w = store.create("长夜", "沈青禾")
         workId = w.id
         val v = w.volumes[0].id
@@ -101,7 +98,6 @@ class WritingPackGridSnapshotTest {
         store.saveCard(w.id, chapterId, ChapterCard(
             facts = "林月求老周夜里渡河，老周拒绝；沈默出现，替她付了船钱", pov = "林月", countdown = "天亮前必须过河",
             hook = "船行到河心，沈默问起那半块玉佩", beats = "林月到渡口，船都拴着\n老周拒绝夜里开船\n沈默替她付了船钱", beatsDone = listOf(1),
-            aiOutline = drafted, aiBeats = drafted,
         ))
         store.saveText(w.id, chapterId, "渡口的灯还亮着，老周蹲在船头抽烟。林月把半块玉佩攥在手心。")
         store.addPackDoc(w.id, PackKind.INSTRUCTION, "工作说明", "先读细纲卡，再写正文；资料冲突以总纲为准。")
@@ -183,48 +179,6 @@ class WritingPackGridSnapshotTest {
     @Test
     @Config(sdk = [36], qualifiers = "w360dp-h740dp")
     fun narrowPack() = pack("360")
-
-    private fun openPlan() {
-        compose.runOnUiThread { vm.open(Screen.ChapterCard(workId, chapterId)) }
-        waitForText("上一章「第1章 雪夜」留下的")
-        waitForText("沈默出现，替她付了船钱")
-    }
-
-    private fun plan(prefix: String) {
-        openPlan()
-        waitForText("3 拍 · 已写 1")
-        capture("$prefix-plan")
-        // 点一张就地展开：视角人物下面露出文本框。
-        compose.onNodeWithText("视角人物", substring = true).performClick()
-        // 收着时只有“本章摘要”一个文本框，展开后多一个。
-        waitFor { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size == 2 }
-        capture("$prefix-plan-edit")
-        // 节拍卡：各拍一直列着、已写的勾着；下面本章摘要照旧露着。
-        compose.onNodeWithText("AI 概括正文").performScrollTo()
-        capture("$prefix-plan-beats")
-    }
-
-    @Test fun lightPlan() = plan("light")
-
-    @Test fun inkPlan() = plan("ink")
-
-    @Test
-    fun planDrafted() {
-        openPlan()
-        waitForText("确认这份细纲")
-        waitForText("AI 拆的·待确认")
-        capture("drafted-plan")
-    }
-
-    @Test
-    @Config(sdk = [36], qualifiers = "w360dp-h740dp")
-    fun narrowPlanDrafted() {
-        openPlan()
-        waitForText("确认这份细纲")
-        capture("360-plan")
-        compose.onNodeWithText("推进的线").performScrollTo()
-        capture("360-plan-cards")
-    }
 
     private fun aiSettings(prefix: String) {
         compose.runOnUiThread { vm.open(Screen.WorkAi(workId)) }

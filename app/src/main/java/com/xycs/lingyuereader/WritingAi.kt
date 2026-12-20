@@ -176,10 +176,6 @@ sealed interface WriteAiTask {
     data class Idea(val kind: IdeaKind, val extra: String = "") : WriteAiTask {
         override val title: String get() = kind.label
     }
-
-    data object Review : WriteAiTask {
-        override val title = "读者点评"
-    }
 }
 
 /** 写作助手面板：结果一段段长出来。 */
@@ -351,7 +347,7 @@ internal class StreamTick(private val every: Long = WritingAi.STREAM_REFRESH_MS,
 class TaskCompileError(message: String, cause: Throwable) : IllegalStateException(message, cause)
 
 /**
- * 写作的 AI：选中文字改写、灵感、读者点评、写作建议、整理设定集。
+ * 写作的 AI：选中文字改写、灵感、写作建议、整理设定集。
  * 除了写作建议（每部作品单独开，默认关），都是作者点了才发请求；结果只给作者看，作者点“采纳”才改稿。
  */
 class WritingAi(
@@ -505,16 +501,16 @@ class WritingAi(
                 }
                 // 本章资料（常用文档、出场人物、察觉、伏笔、提到这一章的小节），加上这一章的细纲卡：改稿、灵感都带上。
                 val pack = withContext(Dispatchers.IO) { chapterContext(workId, chapterId, text, style = true, task = taskSnapshot) }
-                // 改稿类（挑错除外）带上定稿章里挑的文风范例。
-                val samples = if (task is WriteAiTask.Edit && WritePrompts.usesSamples(task.action)) samplesFor(workId, chapterId) else null
+                // 改稿类带上定稿章里挑的文风范例。
+                val samples = if (task is WriteAiTask.Edit) samplesFor(workId, chapterId) else null
                 val (system, prompt) = when (task) {
                     is WriteAiTask.Edit -> {
                         val before = text.substring(0, task.start.coerceIn(0, text.length))
                         val after = text.substring(task.end.coerceIn(0, text.length))
                         // 本章开头的话，前文接上一章的结尾。
                         val context = if (before.length < WritePrompts.BEFORE_CHARS && previous.isNotBlank()) previous.takeLast(WritePrompts.BEFORE_CHARS - before.length) + "\n" + before else before
-                        // 文风范例、采纳过的改法、去 AI 腔和黑名单都接在请求最后（挑错不带，见 usesSamples）。
-                        val voice = if (WritePrompts.usesSamples(task.action)) WritePrompts.voiceTail(assist, samples, examples = task.action != WriteAction.CONTINUE) else ""
+                        // 文风范例、采纳过的改法、去 AI 腔和黑名单都接在请求最后。
+                        val voice = WritePrompts.voiceTail(assist, samples, examples = task.action != WriteAction.CONTINUE)
                         WritePrompts.system(work.title, assist, pack) to
                             WritePrompts.edit(task.action, task.original, context, after, title, task.instruction, voice)
                     }
@@ -522,12 +518,10 @@ class WritingAi(
                         val recent = (if (text.length < 6_000 && previous.isNotBlank()) previous.takeLast(6_000 - text.length) + "\n【" + title + "】\n" else "") + text.takeLast(6_000)
                         WritePrompts.system(work.title, assist, pack) to WritePrompts.idea(task.kind, recent, title, task.extra)
                     }
-                    WriteAiTask.Review -> WritePrompts.system(work.title, assist) to WritePrompts.review(text, title)
                 }
                 val label = when (task) {
                     is WriteAiTask.Edit -> task.action.label
                     is WriteAiTask.Idea -> task.kind.label
-                    WriteAiTask.Review -> "读者点评"
                 }
                 val onPiece: (String) -> Unit = { piece -> _state.update { s -> s?.takeIf { it.task === task }?.copy(text = s.text + piece) ?: s } }
                 val feature = when (task) {
@@ -535,17 +529,16 @@ class WritingAi(
                     else -> AiFeature.IDEA
                 }
                 val meter = AiMeter(feature, workId)
-                // 改稿类的结果要换进正文：被截断、拒答或中途断开（whole）就报错，不给采纳；灵感、点评只给人看，截断了照样显示。
-                val answer = if (task == WriteAiTask.Review) ask(label, workId, system, prompt, meter = meter, onText = onPiece)
-                else askWithPack(label, workId, system, prompt, whole = task is WriteAiTask.Edit, toolsUpTo = chapterId,
+                // 改稿类的结果要换进正文：被截断、拒答或中途断开（whole）就报错，不给采纳；灵感只给人看，截断了照样显示。
+                val answer = askWithPack(label, workId, system, prompt, whole = task is WriteAiTask.Edit, toolsUpTo = chapterId,
                     confirmedOnly = taskSnapshot?.project == true, requireTools = taskSnapshot?.project == true,
                     meter = meter,
-                    // 润色、扩写、续写这类改正文的用作品设的温度和思考开关；挑错只改错，求稳，不用。灵感也不用。
-                    prose = proseOf(assist).takeIf { task is WriteAiTask.Edit && task.action != WriteAction.PROOFREAD },
+                    // 润色、扩写、续写这类改正文的用作品设的温度和思考开关；灵感不用。
+                    prose = proseOf(assist).takeIf { task is WriteAiTask.Edit },
                     onReset = { _state.update { s -> s?.takeIf { it.task === task }?.copy(text = "") ?: s } }, onText = onPiece)
                 val final = if (task is WriteAiTask.Edit) WritePrompts.clean(answer, task.original) else answer.trim()
                 _state.update { s -> s?.takeIf { it.task === task }?.copy(text = final, loading = false, usage = meter.usage, cost = meter.cost) ?: s }
-                // 灵感、点评记下来，关了面板还能回头翻。
+                // 灵感记下来，关了面板还能回头翻。
                 if (task !is WriteAiTask.Edit) log(workId, chapterId, label, (task as? WriteAiTask.Idea)?.extra.orEmpty(), final, meter)
             } catch (e: CancellationException) {
                 throw e
@@ -1498,9 +1491,9 @@ class WritingAi(
         val budget = knowledgeBudget(workId)
         val stage = phase ?: when (label) {
             "写本章", "接着写", "在编辑器里写", "续写" -> WritingPhase.CREATE
-            "事实关", "写法关", "读者点评", "写作建议" -> WritingPhase.REVIEW
+            "事实关", "写法关", "写作建议" -> WritingPhase.REVIEW
             "整理本章" -> WritingPhase.SYNC
-            "润色", "更生动", "扩写", "缩写", "按要求改", "挑错" -> WritingPhase.REVISE
+            "润色", "扩写", "缩写", "按要求改" -> WritingPhase.REVISE
             else -> WritingPhase.ASSIST
         }
         val (prefix, tools) = withContext(Dispatchers.IO) {
@@ -1835,13 +1828,6 @@ class WritingAi(
     val logChanged: StateFlow<Int> = _logChanged.asStateFlow()
 
     suspend fun aiLog(workId: String): List<WriteRecord> = withContext(Dispatchers.IO) { store.aiLog(workId) }
-
-    fun rateLog(workId: String, id: String, rating: Int) {
-        scope.launch {
-            withContext(Dispatchers.IO) { runCatching { store.rateAiLog(workId, id, rating) } }
-            _logChanged.value = _logChanged.value + 1
-        }
-    }
 
     fun deleteLog(workId: String, id: String) {
         scope.launch {

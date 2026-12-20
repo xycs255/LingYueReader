@@ -11,7 +11,7 @@ import org.junit.Test
 
 /**
  * 写法要求（文风、范例、采纳过的改法、去 AI 腔、黑名单）：改稿接在请求最后；写正文时在任务卡前面（任务卡永远在最后）；
- * 系统提示里没有范例；挑错不带。
+ * 系统提示里没有范例；改稿都带。
  */
 class VoiceTailTest {
     private val samples = StyleSamples.HEADER + "\n【第一章 渡口·对白】\n“船呢？”沈默问。"
@@ -71,15 +71,11 @@ class VoiceTailTest {
     }
 
     @Test
-    fun editsThatWriteNewSentencesCarryItProofreadDoesNot() {
-        listOf(WriteAction.POLISH, WriteAction.VIVID, WriteAction.EXPAND, WriteAction.CONDENSE, WriteAction.CONTINUE, WriteAction.CUSTOM).forEach { a ->
+    fun everyEditCarriesIt() {
+        WriteAction.entries.forEach { a ->
             val p = WritePrompts.edit(a, "风很大。", "他推门进来。", "", "第一章", "短一点", tail)
             assertTrue(a.name, p.endsWith(tail))
         }
-        val proof = WritePrompts.edit(WriteAction.PROOFREAD, "风很大。", "他推门进来。", "", "第一章", "", tail)
-        assertFalse(WritePrompts.VOICE_HEADER in proof)
-        assertFalse(StyleSamples.HEADER in proof)
-        assertFalse("嘴角勾起" in proof)
     }
 
     @Test
@@ -92,7 +88,6 @@ class VoiceTailTest {
         assertTrue("第三人称，冷峻" in s)
         // 审稿、拟细纲、摘要、写作建议不带写法要求。
         listOf(
-            WritePrompts.review("正文", "第一章"),
             WritePrompts.plan("第一章", "", null, null, ""),
             WritePrompts.summary("正文", "第一章"),
             WritePrompts.suggest(listOf("他推门进来。"), setOf(SuggestKind.TYPO)),
