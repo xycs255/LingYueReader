@@ -895,6 +895,21 @@ class WritingModel(
     /** 各作品的故事账本（打开过的才有）。 */
     val ledgers: StateFlow<Map<String, List<LedgerEntry>>> = _ledgers.asStateFlow()
 
+    /** 这次启动以来打开过的作品：账本的章 id 每部只在第一次打开时补一次（见 [openWork]）。 */
+    private val ledgerIdsFilled: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /**
+     * 打开作品（作品页）：给账本补一次章 id（写作模式 v2，[WorkStore.fillLedgerIds]：能补的才补，记一版账本历史“补章 id”，章号不动）。
+     * 每部作品这次启动只补一次，不在每次重读账本时补（不然每整理一章都多一版历史）。补不成不挡打开；补了就重读账本。
+     */
+    fun openWork(workId: String) {
+        if (!ledgerIdsFilled.add(workId)) return
+        scope.launch {
+            val filled = withContext(disk) { runCatching { store.fillLedgerIds(workId) }.getOrDefault(0) }
+            if (filled > 0) loadLedger(workId)
+        }
+    }
+
     fun loadLedger(workId: String) {
         scope.launch {
             try {

@@ -104,7 +104,18 @@ data class LedgerEntry(
      */
     val correctedIn: String = "",
     val correctedQuote: String = "",
+    /**
+     * 写作模式 v2：[from]、[until]、[payoff]、[closed] 各自对应的章（章 id）。章号照留（旧逻辑、降级回旧版都按章号算），
+     * 章 id 写在旁边：挪章、删章以后也认得是哪一章。旧账本没有，空着；打开作品时能补的补一次（[LedgerIds.fill]）。
+     */
+    val fromId: String? = null,
+    val untilId: String? = null,
+    val payoffId: String? = null,
+    val closedId: String? = null,
 ) {
+    /** 记了哪一项的章 id（写作模式 v2）。 */
+    val hasChapterIds: Boolean get() = fromId != null || untilId != null || payoffId != null || closedId != null
+
     /** 知情是哪一种：记了 [stance] 的按它；没记的看旧账本内容前面的“（误会）”“（隐瞒）”；都没有是知道了。 */
     val knowStance: KnowStance
         get() = stance ?: KnowStance.PREFIX.find(text)?.takeIf { kind == LedgerKind.KNOW }?.let { KnowStance.of(it.groupValues[1]) } ?: KnowStance.KNOWS
@@ -160,7 +171,8 @@ data class LedgerEntry(
             return parts.joinToString("，")
         }
 
-    fun toJson(): JSONObject = JSONObject().apply {
+    /** [chapterIds] 为假时不写章 id 那四项（备份里给旧版 App 读的那一份，章 id 另放，见 [LedgerIds]）。 */
+    fun toJson(chapterIds: Boolean = true): JSONObject = JSONObject().apply {
         put("id", id).put("kind", kind.name).put("text", text)
         if (subject.isNotEmpty()) put("subject", subject)
         if (aspect.isNotEmpty()) put("aspect", aspect)
@@ -184,6 +196,12 @@ data class LedgerEntry(
         stance?.takeIf { it != KnowStance.KNOWS }?.let { put("stance", it.name) }
         if (correctedIn.isNotEmpty()) put("correctedIn", correctedIn)
         if (correctedQuote.isNotEmpty()) put("correctedQuote", correctedQuote)
+        if (chapterIds) {
+            fromId?.let { put("fromId", it) }
+            untilId?.let { put("untilId", it) }
+            payoffId?.let { put("payoffId", it) }
+            closedId?.let { put("closedId", it) }
+        }
     }
 
     companion object {
@@ -196,6 +214,8 @@ data class LedgerEntry(
             "stance",
             // 第四批：误会在哪一章、凭哪一句解开的。旧账本没有，读成空的。
             "correctedIn", "correctedQuote",
+            // 第五批（格式 2，写作模式 v2）：各章号对应的章 id。格式 1 的账本没有，读成空的。
+            "fromId", "untilId", "payoffId", "closedId",
         )
 
         private fun JSONObject.checkFields() {
@@ -285,8 +305,22 @@ data class LedgerEntry(
                         .takeIf { it != KnowStance.KNOWS },
                 correctedIn = o.string("correctedIn"),
                 correctedQuote = o.string("correctedQuote"),
+                fromId = o.chapterId("fromId"),
+                untilId = o.chapterId("untilId"),
+                payoffId = o.chapterId("payoffId"),
+                closedId = o.chapterId("closedId"),
             )
         }
+
+        /** 章 id：没有、空的是空；有却不像章 id 的整份报错（不悄悄丢）。 */
+        private fun JSONObject.chapterId(key: String): String? {
+            val value = string(key)
+            if (value.isEmpty()) return null
+            require(CHAPTER_ID.matches(value)) { "故事账本 $key 不是章 id" }
+            return value
+        }
+
+        private val CHAPTER_ID = Regex("""[A-Za-z0-9-]{1,64}""")
     }
 }
 
@@ -320,8 +354,14 @@ class LedgerConflict(val id: String) : IllegalStateException("这条已经被改
 data class LedgerVersion(val at: Long, val label: String, val count: Int)
 
 object StoryLedger {
-    /** 账本文件的格式版本。 */
-    const val FORMAT = 1
+    /**
+     * 账本文件的格式版本。2（写作模式 v2）：条目可以带章 id（[LedgerEntry.fromId] 等四项）；1 是以前的，没有这几项。
+     * 写盘写 2，两种都读。
+     */
+    const val FORMAT = 2
+
+    /** 读得懂的格式版本。 */
+    val READABLE = setOf(1, FORMAT)
 
     fun toJson(entries: List<LedgerEntry>): JSONObject =
         JSONObject().put("format", FORMAT).put("entries", JSONArray().apply { entries.forEach { put(it.toJson()) } })
@@ -330,7 +370,7 @@ object StoryLedger {
     fun parse(raw: String): List<LedgerEntry> {
         val o = JSONObject(raw)
         if (o.has("format")) {
-            require(runCatching { BigDecimal(o.get("format").toString()).intValueExact() == FORMAT }.getOrDefault(false)) {
+            require(runCatching { BigDecimal(o.get("format").toString()).intValueExact() in READABLE }.getOrDefault(false)) {
                 "故事账本格式版本不受支持"
             }
         }

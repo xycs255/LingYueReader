@@ -173,7 +173,8 @@ class StoryLedgerTest {
             val raw = JSONObject().put("entries", JSONArray().put(good).put(bad)).toString()
             assertTrue("bad=$bad", runCatching { StoryLedger.parse(raw) }.isFailure)
         }
-        assertTrue(runCatching { StoryLedger.parse(JSONObject().put("format", 2).put("entries", JSONArray().put(good)).toString()) }.isFailure)
+        // 格式 2 是写作模式 v2 的（带章 id），读得懂；再往后的版本不认识，整份拒绝。
+        assertTrue(runCatching { StoryLedger.parse(JSONObject().put("format", 3).put("entries", JSONArray().put(good)).toString()) }.isFailure)
     }
 
     @Test
