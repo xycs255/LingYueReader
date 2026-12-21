@@ -170,24 +170,17 @@ import kotlin.math.roundToInt
 fun ReaderScreen(vm: AppViewModel, screen: Screen.Reader) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val book by vm.openBook.collectAsStateWithLifecycle()
-    // 护眼：有光线传感器时按环境光定背景（很暗换夜间、昏暗压暗背景），否则按系统深色；日落后偏暖。
+    // 白天黑夜由应用的深浅色说了算（见 readerShownTheme）：应用是深色就换墨夜；自己开了跟随环境光的，很暗时也换、昏暗时压暗背景；日落后偏暖。
     // 墨水屏 / 省电模式：不读光线传感器，不变暖，书页纯黑白，配色不渐变。
     val eInk = settings.eInk
     val ambient = rememberAmbientLight(settings.ambientLight && !eInk)
     val lightLevel = ambient.level
     val warmth = rememberEveningWarmth(settings.eveningWarmth && !eInk)
     val systemDark = isSystemInDarkTheme()
-    // 应用是不是深色：手动选了深色，或跟随系统时系统是深色。老版本升级上来、没动过开关的照旧只认系统深色。
+    // 应用是不是深色：手动选了深色，或跟随系统时系统是深色。
     val appDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
-    val nightOutside = if (settings.autoNightSystemOnly) systemDark else appDark
-    val theme = when {
-        settings.theme == ReaderTheme.NIGHT -> ReaderTheme.NIGHT
-        // 自己选了深色的灰蓝，不再换成墨夜。
-        settings.theme == ReaderTheme.SLATE -> ReaderTheme.SLATE
-        lightLevel == LightLevel.DARK -> ReaderTheme.NIGHT
-        lightLevel == null && settings.autoNight && nightOutside -> ReaderTheme.NIGHT
-        else -> settings.theme
-    }
+    val shown = settings.shownTheme(appDark, systemDark, lightLevel)
+    val theme = shown.theme
     val dim = if (lightLevel == LightLevel.DIM && theme != ReaderTheme.NIGHT) 0.9f else 1f
     // 亲手换的配色（主题、自定义颜色）快速过渡；环境光、变暖慢慢来。
     val chosenPalette = Triple(settings.theme, settings.customBackground, settings.customText)
@@ -226,7 +219,7 @@ fun ReaderScreen(vm: AppViewModel, screen: Screen.Reader) {
                 }
             } else {
                 CompositionLocalProvider(LocalAmbientLight provides ambient) {
-                    Reader(vm, screen, loaded.entry, loaded.content, loaded.sourceContent, loaded.chinese, settings, palette)
+                    Reader(vm, screen, loaded.entry, loaded.content, loaded.sourceContent, loaded.chinese, settings, palette, shown.cause.takeIf { !eInk })
                 }
             }
             CoverToPaper(screen.bookId, palette.background, enabled = !Effects.noMotion && pageTransition != PageTransition.NONE)
@@ -337,6 +330,8 @@ private fun Reader(
     chinese: Boolean,
     settings: ReaderSettings,
     palette: ReaderPalette,
+    /** 书页没用自己选的配色、换成墨夜的原因（外观面板里写一句）；墨水屏下不写。 */
+    nightCause: NightCause?,
 ) {
     val marks by vm.marks.collectAsStateWithLifecycle()
     val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
@@ -1219,6 +1214,11 @@ private fun Reader(
                 tint = appTint,
                 startWithMore = lastSettings.more,
                 onDone = { sheet = null },
+                nightCause = nightCause,
+                onOpenTheme = {
+                    sheet = null
+                    vm.open(Screen.Theme)
+                },
             )
         }
     }

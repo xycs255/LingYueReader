@@ -29,8 +29,8 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 /**
- * “深色模式时用夜间背景”：应用里手动选了深色（系统是浅色），新安装打开书就是墨夜，不是亮的纸白；
- * 升级上来的老用户（迁移时记了只认系统深色）照旧是纸白，直到自己动一次开关。
+ * “深色时书页用墨夜”：应用里手动选了深色（系统是浅色），新安装打开书就是墨夜，不是亮的纸白；
+ * 升级上来、手动选了深色的老用户（迁移时记了只认系统深色）照旧是纸白，直到自己动一次开关。
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36], qualifiers = "w411dp-h891dp")
@@ -52,8 +52,9 @@ class NightFollowsAppDarkUiTest {
             File(files, "books/index.json").writeText(JSONArray().put(entry).toString())
             val sp = context.getSharedPreferences("reader", Context.MODE_PRIVATE)
             sp.edit().clear().commit()
-            // 老用户：已经存过设置、还没有设置版本号，迁移会记下只认系统深色。
-            if (upgraded) sp.edit().putFloat("fontSize", 19f).commit()
+            // 老用户：已经存过设置、手动选了深色、还没有设置版本号，迁移会记下只认系统深色
+            // （应用跟随系统的老用户两种认法一样，迁移 2 会改回跟着应用，所以这里先存上深色）。
+            if (upgraded) sp.edit().putFloat("fontSize", 19f).putString("ui.mode", ThemeMode.DARK.name).commit()
             val prefs = Prefs(context)
             prefs.saveAppearance(Appearance(mode = ThemeMode.DARK, blur = false, liquidGlass = false, transition = PageTransition.NONE))
             prefs.saveSettings(prefs.settings().copy(ambientLight = false, eveningWarmth = false))

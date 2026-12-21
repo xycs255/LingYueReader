@@ -86,6 +86,7 @@ import top.yukonga.miuix.kmp.basic.Text
  * - 菜单里的“外观”打开首页：字号、亮度、书页配色、字体、排版预设、翻页方式，最常调的几样一屏放下；
  * - 菜单里的“更多”（和首页最后一行“更多设置”）打开“更多设置”：其余按用途分成几页（排版细调、繁简、点按与按键、护眼、屏幕），
  *   字体、翻页方式只在首页，不在这里再列一次。从列表点进去，左上角返回。每页都是分组列表，一行一个短名字，解释写在组下面的小字里。
+ * - 管整个应用的两样不在这里改，只留跳到“我的 → 主题设置”的一行：深色时书页用不用墨夜（背景组，起作用时才出现）、墨水屏 / 省电模式（屏幕页）。
  */
 
 /** 面板里的各页。 */
@@ -117,6 +118,10 @@ internal fun SettingsSheet(
     startWithMore: Boolean = false,
     /** 首页右上角“完成”。 */
     onDone: () -> Unit = {},
+    /** 书页这会儿换成了墨夜的原因（没换为 null），写在“背景”组下面。 */
+    nightCause: NightCause? = null,
+    /** 去“我的 → 主题设置”：深色时用不用墨夜、墨水屏 / 省电模式都在那里。 */
+    onOpenTheme: () -> Unit = {},
 ) {
     ProvideReaderColors(palette, tint) {
         // 导航栈：点进去压一页，返回弹一页，回到起始页后再返回就关面板。
@@ -159,14 +164,14 @@ internal fun SettingsSheet(
             ) { st ->
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = 12.dp)) {
                     when (st.last()) {
-                        SettingsPage.MAIN -> MainPage(settings, update, fonts, ::open)
+                        SettingsPage.MAIN -> MainPage(settings, update, fonts, nightCause, onOpenTheme, ::open)
                         SettingsPage.MORE -> MorePage(settings, ::open)
                         SettingsPage.FONT -> FontPage(settings, fonts, update, onImportFonts, onDeleteFont)
                         SettingsPage.LAYOUT -> LayoutPage(settings, update)
                         SettingsPage.PAGING -> PagingPage(settings, update)
                         SettingsPage.TAP -> TapPage(settings, update)
                         SettingsPage.EYE -> EyePage(settings, ambient, update)
-                        SettingsPage.DISPLAY -> DisplayPage(settings, update)
+                        SettingsPage.DISPLAY -> DisplayPage(settings, update, onOpenTheme)
                         SettingsPage.TEXT -> TextPage(settings, update)
                         SettingsPage.COLORS -> ColorsPage(settings, update)
                     }
@@ -179,14 +184,23 @@ internal fun SettingsSheet(
 // ---------- 首页：字号、亮度、配色，和各项入口 ----------
 
 @Composable
-private fun MainPage(settings: ReaderSettings, update: ((ReaderSettings) -> ReaderSettings) -> Unit, fonts: List<String>, open: (SettingsPage) -> Unit) {
+private fun MainPage(
+    settings: ReaderSettings,
+    update: ((ReaderSettings) -> ReaderSettings) -> Unit,
+    fonts: List<String>,
+    nightCause: NightCause?,
+    onOpenTheme: () -> Unit,
+    open: (SettingsPage) -> Unit,
+) {
     // 一张卡片一件事：亮度；书页背景；文字（字号、字体、排版）；翻页和其余设置。每行左边写着是什么，右边是控件。
     GroupedSection {
         row { Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) { BrightnessRow(settings.brightness) { b -> update { it.copy(brightness = b) } } } }
     }
-    GroupedSection(header = "背景") {
+    // 圈选中的是自己选的纸；应用是深色（或周围很暗）时书页换成墨夜，组下面写明为什么，深色那条能直接去主题设置关。
+    GroupedSection(header = "背景", footer = nightNote(nightCause)) {
         row { Box(Modifier.padding(horizontal = 12.dp, vertical = 14.dp)) { ThemeCircles(settings) { theme -> update { it.copy(theme = theme) } } } }
         if (settings.theme == ReaderTheme.CUSTOM) row { NavRow("自定义配色", onClick = { open(SettingsPage.COLORS) }) }
+        if (nightCause == NightCause.DARK_MODE) row { NavRow("主题设置", "深色时书页用墨夜", onClick = onOpenTheme) }
     }
     GroupedSection(header = "文字") {
         row { FontSizeRow(settings.fontSize) { size -> update { it.copy(fontSize = size) } } }
@@ -213,11 +227,9 @@ private fun MorePage(settings: ReaderSettings, open: (SettingsPage) -> Unit) {
     GroupedSection {
         row { NavRow("点按与按键", if (settings.tapToTurn) "点按翻页" else "关闭点按") { open(SettingsPage.TAP) } }
         row { NavRow("护眼", eyeSummary(settings)) { open(SettingsPage.EYE) } }
-        row { NavRow("屏幕", if (settings.eInk) "墨水屏" else settings.orientation.label) { open(SettingsPage.DISPLAY) } }
+        row { NavRow("屏幕", if (settings.eInk) "墨水屏模式" else settings.orientation.label) { open(SettingsPage.DISPLAY) } }
     }
-    if (settings.theme == ReaderTheme.CUSTOM) {
-        GroupedSection { row { NavRow("自定义配色", onClick = { open(SettingsPage.COLORS) }) } }
-    }
+    // 自定义配色只在外观首页“背景”组里（选了自定义时），这里不再列一次。
 }
 
 /** 字号：左边写“字号”，右边一个步进器——小“A”、当前字号、大“A”。 */
@@ -686,20 +698,19 @@ private fun TapZoneGrid(zones: List<TapAction>, onChange: (List<TapAction>) -> U
 private fun EyePage(settings: ReaderSettings, ambient: AmbientLight?, update: ((ReaderSettings) -> ReaderSettings) -> Unit) {
     GroupedSection(
         footer = buildString {
-            append("昏暗时压暗背景，很暗时换夜间，减少屏幕与周围的亮度落差。")
+            append("昏暗时压暗背景，很暗时换墨夜，减少屏幕与周围的亮度落差。")
             when {
                 !settings.ambientLight -> {}
                 settings.eInk -> append("墨水屏 / 省电模式下不读光线传感器。")
                 ambient == null -> {}
-                !ambient.available -> append("这台手机没有光线传感器，按系统深色设置。")
+                !ambient.available -> append("这台手机没有光线传感器。")
                 ambient.lux >= 0 -> append("当前环境光约 ${ambient.lux} lx（${ambient.level?.label ?: "测量中"}）。")
                 else -> append("正在读取环境光…")
             }
         },
     ) {
         row { ToggleRow("跟随环境光", settings.ambientLight) { v -> update { it.copy(ambientLight = v) } } }
-        // 自己动过一次就按新的认法（应用是深色就换夜间），不再只认系统深色。
-        row { ToggleRow("深色模式时用夜间背景", settings.autoNight) { v -> update { it.copy(autoNight = v, autoNightSystemOnly = false) } } }
+        // “深色时书页用墨夜”挪到了“我的 → 主题设置”，和应用的深浅色放在一起：白天黑夜只在那一处定。
     }
     GroupedSection(footer = "日落后书页慢慢偏暖，只为看着柔和，不宣称护眼或助眠。") {
         row { ToggleRow("日落后逐渐变暖", settings.eveningWarmth) { v -> update { it.copy(eveningWarmth = v) } } }
@@ -712,7 +723,7 @@ private fun EyePage(settings: ReaderSettings, ambient: AmbientLight?, update: ((
 // ---------- 屏幕 ----------
 
 @Composable
-private fun DisplayPage(settings: ReaderSettings, update: ((ReaderSettings) -> ReaderSettings) -> Unit) {
+private fun DisplayPage(settings: ReaderSettings, update: ((ReaderSettings) -> ReaderSettings) -> Unit, onOpenTheme: () -> Unit) {
     GroupedSection {
         row { ToggleRow("全屏", settings.fullscreen, subtitle = null) { v -> update { it.copy(fullscreen = v) } } }
         row { ToggleRow("阅读时屏幕常亮", settings.keepScreenOn) { v -> update { it.copy(keepScreenOn = v) } } }
@@ -720,8 +731,9 @@ private fun DisplayPage(settings: ReaderSettings, update: ((ReaderSettings) -> R
     GroupedSection(header = "方向") {
         row { SegmentedRow(ReadingOrientation.entries.map { it to it.label }, settings.orientation) { v -> update { it.copy(orientation = v) } } }
     }
-    GroupedSection(footer = "关掉动画和环境光变色，书页纯黑白，翻页不带动画。墨水屏阅读器配合左右翻页最好。") {
-        row { ToggleRow("墨水屏 / 省电模式", settings.eInk) { v -> update { it.copy(eInk = v) } } }
+    // 墨水屏 / 省电模式管着整个应用的动画，开关只在“我的 → 主题设置”；这里留一行跳过去。
+    GroupedSection(footer = "关掉动画和环境光变色，书页纯黑白，翻页不带动画；整个应用一起生效，在主题设置里开关。墨水屏阅读器配合左右翻页最好。") {
+        row { NavRow("墨水屏 / 省电模式", if (settings.eInk) "已开启" else "未开启", onClick = onOpenTheme) }
     }
 }
 
