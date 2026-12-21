@@ -136,6 +136,8 @@
 - **写法**：作品 AI 设置加作者样章（1–3 段）；口味、黑名单、学到的、写作规范、检查规则原地不动。
 - **只有两样是新文件**：每章的待收块 `<章>.blocks.json`、来源标记 `<章>.marks.json`。没有来源标记的旧章，按改稿学习记下的 AI 原稿推断（标“推断”）。
 - 草稿页的候选稿 → 存成该章一个历史版本（删草稿页那一步做）。
+  - 已做（第 7 步第二个 PR）：打开作品时（`WritingModel.openWork` → `WorkStore.migrateDrafts`）每章的草稿存成一个历史版本；草稿带着创作初稿、对照修订稿（`<章>.draft.revision.json`）且和草稿不一样的，也各存一版，初稿最早、草稿最新。历史里已经有一模一样的一版就不再存。作品目录里的 `drafts-history.json` 记着每章转过的是哪一份（按草稿和初稿内容算的指纹），所以只转一次；恢复了带草稿的旧备份、草稿换了，再打开会再转那一份，没换就什么都不加。草稿文件、来源记录、初稿快照、备份里的 `drafts` 都不动，照读照存。
+  - 历史版本没有标签字段，看不出哪一版是从草稿来的（没为这个加盘上字段）；存的时间是转的那一刻，不按草稿原来的时间插到中间；每章照旧只留 40 版（`KEEP_SNAPSHOTS`），草稿和历史都多的章，最早的几版会被挤掉。
 - 备份 `writing.json` 仍是格式 1，新内容随对象走或放新键；旧备份照常恢复，旧版 App 恢复新备份也不报错（新键忽略）。
 
 ## 九、实施顺序（每步一个 PR，测试全绿、本地连跑两遍再推）
@@ -147,3 +149,6 @@
 5. **体检 + 收尾**：本机检查、AI 对照状态查、读者快检、状态更新清单。
 6. **开书向导 + 章纲页**。
 7. **删旧**：草稿页、审读、项目包模式、旧设置、旧入口、文档。
+   - 第一个 PR：细纲卡页和它的入口、光标书灵、AI 记录评分、读者点评、挑错和更生动（见第五节）。
+   - 第二个 PR：整章草稿页（`Screen.ChapterDraft`、候选稿、版本、“放进正文”对话框、`WritingModel.applyDraft`）、一键写本章（AI 拟细纲、AI 拆节拍、`planCard`/`splitBeats`）、拟细纲前先给 3 个走向（`DirectionOptions`、`planOptions`）、三道审读和本稿审读（`Screen.ChapterReview`）、写法图、草稿页的“接上一章”卡（`WritingHandoffUi`）、草稿页“这段不行”。设置里的“缺细纲、节拍时 AI 先补上”“拟细纲前先给 3 个走向”“创作后自动审读”“审读后自动修订一轮”去掉，存着的值照读照存、随备份走。旧收尾的“顺带三道审稿”一步去掉（`FinishOptions.review` 照读照存）；问题面板去掉“审稿”一类。✦ 推荐里空章的“写本章”改成“写”（按要点写一段，先放在待收块里，走写作台），修订中的章不再推荐审稿。线索体检的“带进下一章”改成给下一章加一条要点（以前写进草稿页的“作者这次的要求”`DraftIntent`，现在没人读了；字段照读照存）。挪走的：`QuoteMatch` 到 `data/QuoteMatch.kt`，`WriteRecord` 到 `data/WriteRecord.kt`，`ReviewCategory` 到 `data/EditLearning.kt`，`TwoLine`/`LedgerRow`/`WritingForeshadow`/`EditorNote` 等到 `ui/WritingCommonUi.kt`，剩下的本章资料页改名 `ui/WritingBriefUi.kt`。留着的：`DraftRevisionSnapshot`、`DraftReferenceProvenance`、`store.draftContent` 和草稿的存取（迁移、备份要读），`<章>.review.json` 留在盘上不再读。草稿迁成历史版本见第八节。
+     草稿流程测试里温度、思考开关、截断、出毛病不闪退这几类搬到写作台的任务上（`ai/WritingTaskProseTest`，不起界面）。搬的时候发现：回答到了输出上限被截断时，发请求那一层补在后面的“（回答太长，后面被截断了。）”会原样进待收块；现在写正文的任务读回答时去掉它（和“模型中途停止了回答”），改成提示一句“写到输出上限被截断了”。

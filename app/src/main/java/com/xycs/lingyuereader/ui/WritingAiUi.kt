@@ -725,11 +725,6 @@ internal fun AskDialog(title: String, hint: String, confirm: String, onDismiss: 
 
 // ---------- 作品的 AI 设置 ----------
 
-/** “这部书的口味”的占位提示。 */
-/** “缺细纲、节拍时 AI 先补上”的说明：作品 AI 设置首屏和“AI 写整章草稿”页是同一个开关。 */
-internal const val PLAN_OPTIONS_NOTE = "细纲卡页、一键写本章拟细纲之前，先出 3 个走向（每个 150 字以内，各有一句看点），你挑一个再展开；" +
-    "多一次小请求，用量记在“拟细纲”类。一键写本章会停在这一步等你挑。"
-
 /** 高级设置里“数值与持有”的说明。 */
 internal const val HOLDINGS_NOTE = "有修炼、金手指、货币、关键物品的书才用得上：整理入账时 AI 提议境界、钱财、法宝在谁手里（期初 → 变化 → 期末），" +
     "你确认了才记；本机对账，上一章的期末和这一章的期初对不上、一件东西同时在两个人手里，放进问题面板的“事实”。写正文时带上出场人物的当前值。"
@@ -737,8 +732,7 @@ internal const val HOLDINGS_NOTE = "有修炼、金手指、货币、关键物�
 /** “定稿时问要不要整理”的说明。 */
 internal const val SYNC_TIP_NOTE = "标为定稿时，这一章还没整理进设定包和账本就问一句"
 
-internal const val DRAFT_PREP_NOTE = "细纲卡没有“本章事实与结果”先拟一份，没有节拍先拆，存进细纲卡等你确认；你写了的不动。关了就有什么写什么。"
-
+/** “这部书的口味”的占位提示。 */
 internal const val FLAVOR_EXAMPLE = "轻松带吐槽的穿越历史爽文，主角爱用历史知识算计人，叙述者偶尔玩梗。"
 
 /**
@@ -771,7 +765,7 @@ private fun rememberAssistText(vm: AppViewModel, workId: String, read: (WorkAssi
 
 /**
  * 一部作品的 AI 设置：首屏只放最常用的几项（服务商、写正文的温度和先思考、这部书的口味、我的黑名单、从改稿学到的、
- * 对文风的要求、一键写本章的准备），其余一项不少地收进“高级设置”（[WorkAiAdvancedScreen]）。
+ * 对文风的要求），其余一项不少地收进“高级设置”（[WorkAiAdvancedScreen]）。
  */
 @Composable
 fun WorkAiScreen(vm: AppViewModel, workId: String) {
@@ -816,7 +810,7 @@ fun WorkAiScreen(vm: AppViewModel, workId: String) {
                 overscrollEffect = null,
             ) {
                 item {
-                    // 首屏只放最常调的：能不能写（服务商）、怎么写（温度、先思考、口味、文风）、别写什么（黑名单、学到的）、一键写本章的准备。
+                    // 首屏只放最常调的：能不能写（服务商）、怎么写（温度、先思考、口味、文风）、别写什么（黑名单、学到的）。
                     GroupedSection(
                         footer = "在编辑器底栏“写”里让 AI 写、改稿，问主意在“灵感”里；结果先给你看，点“采纳”才改稿。",
                     ) {
@@ -871,18 +865,6 @@ fun WorkAiScreen(vm: AppViewModel, workId: String) {
                                 label = "对文风的要求",
                                 modifier = Modifier.fillMaxWidth().padding(12.dp).heightIn(min = 80.dp, max = 200.dp),
                             )
-                        }
-                    }
-                    GroupedSection(header = "一键写本章") {
-                        row {
-                            ToggleRow("缺细纲、节拍时 AI 先补上", checked = assist.draftPrep, subtitle = DRAFT_PREP_NOTE) { on ->
-                                vm.writingAi.updateAssist(workId) { it.copy(draftPrep = on) }
-                            }
-                        }
-                        row {
-                            ToggleRow("拟细纲前先给 3 个走向", checked = assist.planOptions, subtitle = PLAN_OPTIONS_NOTE) { on ->
-                                vm.writingAi.updateAssist(workId) { it.copy(planOptions = on) }
-                            }
                         }
                     }
                     // 其余的收进二级页：值和存储都不变，只是换个地方放。

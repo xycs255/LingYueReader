@@ -4,9 +4,9 @@ import com.sun.net.httpserver.HttpServer
 import com.xycs.lingyuereader.ai.AiAssistant
 import com.xycs.lingyuereader.ai.AiConfig
 import com.xycs.lingyuereader.ai.AiPresets
+import com.xycs.lingyuereader.ai.InlineMode
 import com.xycs.lingyuereader.data.ChapterCard
 import com.xycs.lingyuereader.data.ChapterWritingTask
-import com.xycs.lingyuereader.data.DraftBeats
 import com.xycs.lingyuereader.data.LargePack
 import com.xycs.lingyuereader.data.PackKind
 import com.xycs.lingyuereader.data.WorkStore
@@ -25,7 +25,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -41,7 +40,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 本章任务同一时间只编一份：参数相同的一起等（单飞），没人等了就停；逐拍写、审读、修订用同一份；
+ * 本章任务同一时间只编一份：参数相同的一起等（单飞），没人等了就停；
  * 编的时候内存不够变成一句提示，不闪退。真机上的闪退就是几次编译叠在一起、OutOfMemoryError 又漏到没兜底的地方。
  */
 class WritingTaskFlightTest {
@@ -111,8 +110,6 @@ class WritingTaskFlightTest {
         }
     }
 
-    private val key get() = workId to chapterId
-    private fun draft() = writing.drafts.value[key]
 
     /** 换成数次数、看同时有几份在编的编译。 */
     private class Counting(private val store: WorkStore, private val hold: CountDownLatch? = null) {
@@ -154,7 +151,7 @@ class WritingTaskFlightTest {
         val release = CountDownLatch(1)
         val counting = Counting(store, release)
         writing.compiler = counting::compile
-        // 作者在草稿页上连着改要求：旧的那次没人等了，就停在下一个检查点。
+        // 作者连着改要求：旧的那次没人等了，就停在下一个检查点。
         val old = launch(Dispatchers.Default) { writing.writingTask(workId, chapterId, "旧要求") }
         waitFor("旧的开始编") { counting.calls.get() == 1 }
         val queued = (1..3).map { n -> async(Dispatchers.Default) { writing.writingTask(workId, chapterId, "要求 $n") } }
@@ -169,26 +166,6 @@ class WritingTaskFlightTest {
         assertTrue(escaped.isEmpty())
     }
 
-    @Test fun beatsReviewAndRevisionUseOneCompiledTask() {
-        // 修订也要用同一份任务：作者开着“审读后自动修订一轮”。
-        store.updateAssist(workId) { it.copy(autoRevise = true) }
-        writing.loadDraft(workId, chapterId)
-        waitFor("读草稿") { draft() != null }
-        val compiles = store.packCache.compiles.get()
-        val reads = store.packCache.reads.get()
-        writing.writeDraft(workId, chapterId, workflow = true)
-        waitFor("逐拍写完、审读、修订") { draft()?.loading == false }
-        assertNull(draft()?.error)
-        assertEquals(DraftBeats(4, 4), store.draftContent(workId, chapterId).beats)
-        assertTrue("审读过", prompts.any { "【当前阶段：审读】" in it })
-        assertTrue("修订过", draft()?.initialText != null)
-        assertEquals(4, prompts.count { Regex("只写第 \\d 拍").containsMatchIn(it) })
-        // 开头编一次；写完再编一次核对资料有没有在写的途中变（变了旧审读作废）。四拍、审读、修订都用开头那份。
-        assertEquals(2, store.packCache.compiles.get() - compiles)
-        assertTrue("设定包没变，最多读一次", store.packCache.reads.get() - reads <= 1)
-        assertTrue(escaped.isEmpty())
-    }
-
     @Test fun runningOutOfMemoryWhileCompilingIsAMessageNotACrash() {
         writing.compiler = { _, _, _, _, _ -> throw OutOfMemoryError("Failed to allocate a 48 byte allocation") }
         try {
@@ -199,19 +176,11 @@ class WritingTaskFlightTest {
             // 协程调试模式会把异常复制一层（原来的放进 cause），所以顺着 cause 找。
             assertTrue(generateSequence<Throwable>(e) { it.cause }.any { it is OutOfMemoryError })
         }
-        // 写本章（项目包流程和普通的）：停下、报这一句，不漏到协程外面。
-        writing.loadDraft(workId, chapterId)
-        waitFor("读草稿") { draft() != null }
-        for (workflow in listOf(true, false)) {
-            writing.writeDraft(workId, chapterId, workflow = workflow)
-            Thread.sleep(50)
-            waitFor("停下") { draft()?.loading == false }
-            val shown = "${draft()?.error} ${draft()?.notice}"
-            assertTrue(shown, WritingAi.TASK_TOO_LARGE in shown)
-        }
-        // 采纳前的核对、审读用的任务：也是普通异常，接得住。
-        val blocked = runCatching { runBlocking { writing.draftBlocked(workId, chapterId) } }
-        assertTrue(blocked.exceptionOrNull().let { it == null || it is TaskCompileError })
+        // 编辑器里“AI 写”：停下、报这一句，不漏到协程外面。
+        writing.writeInline(workId, chapterId, "", 0, InlineMode.SCENE)
+        waitFor("停下") { writing.inline.value?.loading == false }
+        val shown = "${writing.inline.value?.error}"
+        assertTrue(shown, WritingAi.TASK_TOO_LARGE in shown)
         assertTrue("没有漏出去的：$escaped", escaped.isEmpty())
         assertTrue("记进了闪退记录", CrashLog.entries().any { !it.fatal && "OutOfMemoryError" in it.trace })
     }

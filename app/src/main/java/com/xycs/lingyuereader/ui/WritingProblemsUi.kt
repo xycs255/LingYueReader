@@ -14,8 +14,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -28,16 +26,12 @@ import com.xycs.lingyuereader.RealtimeState
 import com.xycs.lingyuereader.ai.SuggestKind
 import com.xycs.lingyuereader.ai.WriteIssue
 import com.xycs.lingyuereader.data.AiCliche
-import com.xycs.lingyuereader.data.ChapterReview
 import com.xycs.lingyuereader.data.HoldIssue
 import com.xycs.lingyuereader.data.ToneIssue
 import com.xycs.lingyuereader.data.Monotony
 import com.xycs.lingyuereader.data.RepeatPhrase
 import com.xycs.lingyuereader.data.RepeatReport
 import com.xycs.lingyuereader.data.RepeatScan
-import com.xycs.lingyuereader.data.ReviewGate
-import com.xycs.lingyuereader.data.ReviewIssue
-import com.xycs.lingyuereader.data.ReviewSeverity
 import com.xycs.lingyuereader.data.ReviewTallies
 import com.xycs.lingyuereader.data.RuleHit
 import com.xycs.lingyuereader.data.RuleReport
@@ -54,8 +48,6 @@ internal enum class ProblemFilter(val label: String) {
     CLICHE("AI 腔"),
     /** 写作建议，和去 AI 腔给出的改法。 */
     SUGGEST("建议"),
-    /** 本章最近一次三道审稿里还没处理的（事实关、写法关；规则关和“规则”重复，不再列）。 */
-    REVIEW("审稿"),
     /** 本机对账查出来的事实问题：数值与持有前后对不上、一件东西同时在两个人手里（[com.xycs.lingyuereader.data.Holdings]）。 */
     FACT("事实"),
     /** 本书高频说法、句式单调（本机算，最近十章的叙述）：只是建议，单开一组，免得和写作建议的“改 / 忽略”混在一起。 */
@@ -63,8 +55,8 @@ internal enum class ProblemFilter(val label: String) {
 }
 
 /**
- * 问题面板里的一条。四个来源各自原有的数据，不另算一遍：规则、AI 腔来自本机检查的结果，
- * 建议来自写作建议的列表，审稿来自最近一次审稿结果（状态写回同一份，审稿页上看到的一样）。
+ * 问题面板里的一条。各个来源各自原有的数据，不另算一遍：规则、AI 腔来自本机检查的结果，
+ * 建议来自写作建议的列表和 AI 腔审读。
  */
 internal sealed interface Problem {
     val filter: ProblemFilter
@@ -123,30 +115,22 @@ internal sealed interface Problem {
     }
 
     /**
-     * 作者常标不改的那几类写法意见（AI 腔、写法关）折成的一行：[filter] 那一类里折了 [count] 条，点“展开”再列出来。
+     * 作者常标不改的那几类 AI 腔意见折成的一行：[filter] 那一类里折了 [count] 条，点“展开”再列出来。
      * 见 [com.xycs.lingyuereader.data.ReviewTallies]。
      */
     data class Folded(override val filter: ProblemFilter, val count: Int) : Problem {
         override val key: Any get() = "folded" to filter
         override val order get() = Int.MAX_VALUE
     }
-
-    /** 审稿里一处还没处理的问题。[at] 是原句在正文里的位置，找不到（改过了）为空。 */
-    data class Review(val gate: ReviewGate, val issue: ReviewIssue, val at: Int?) : Problem {
-        override val filter get() = ProblemFilter.REVIEW
-        override val key: Any get() = listOf("review", gate, issue.quote, issue.problem)
-        override val order get() = at ?: Int.MAX_VALUE
-    }
 }
 
 /**
- * 本章所有的问题，按在正文里的先后排（同一处按规则、AI 腔、建议、审稿）。
- * [report] 是本机检查（检查规则加 AI 腔、黑名单）的结果；[suggestions] 是正文里显示着的写作建议；
- * [review] 是本章最近一次审稿，只取事实关、写法关里没处理的。
+ * 本章所有的问题，按在正文里的先后排（同一处按规则、AI 腔、建议）。
+ * [report] 是本机检查（检查规则加 AI 腔、黑名单）的结果；[suggestions] 是正文里显示着的写作建议。
  */
-internal fun collectProblems(text: String, report: RuleReport?, suggestions: List<WriteIssue>, review: ChapterReview?, repeats: RepeatReport? = null,
+internal fun collectProblems(text: String, report: RuleReport?, suggestions: List<WriteIssue>, repeats: RepeatReport? = null,
                              tones: List<ToneIssue> = emptyList(), holds: List<HoldIssue> = emptyList(),
-                             /** 作者常标不改的几类（[ReviewTallies.muted]）：这几类的 AI 腔审读、写法关不是必改的折成一行，[unfold] 为真时照常列出。 */
+                             /** 作者常标不改的几类（[ReviewTallies.muted]）：这几类的 AI 腔审读折成一行，[unfold] 为真时照常列出。 */
                              muted: Set<String> = emptySet(), unfold: Boolean = false): List<Problem> {
     val out = mutableListOf<Problem>()
     report?.hits.orEmpty().forEach { h ->
@@ -155,11 +139,6 @@ internal fun collectProblems(text: String, report: RuleReport?, suggestions: Lis
     }
     val located = locateIssues(text, suggestions).associate { (r, i) -> i to r.first }
     suggestions.forEach { out += Problem.Suggest(it, located[it]) }
-    review?.gates.orEmpty().filter { it.gate != ReviewGate.RULES }.forEach { g ->
-        g.issues.filter { it.open }.forEach { i ->
-            out += Problem.Review(g.gate, i, i.quote.takeIf { it.isNotBlank() }?.let { q -> text.indexOf(q).takeIf { it >= 0 } })
-        }
-    }
     repeats?.phrases.orEmpty().forEach { out += Problem.Repeat(it) }
     repeats?.monotony.orEmpty().forEach { out += Problem.Mono(it) }
     tones.forEach { t -> out += Problem.Tone(t, text.indexOf(t.quote).takeIf { it >= 0 }) }
@@ -168,12 +147,8 @@ internal fun collectProblems(text: String, report: RuleReport?, suggestions: Lis
         out += Problem.Hold(h, at)
     }
     if (muted.isNotEmpty() && !unfold) {
-        // 只折写法类的（事实关、本机查出来的都不折）。
-        fun folded(p: Problem): Boolean = when (p) {
-            is Problem.Tone -> ReviewTallies.tone(p.issue.kind) in muted
-            is Problem.Review -> p.gate == ReviewGate.CRAFT && p.issue.severity != ReviewSeverity.REQUIRED && ReviewTallies.craft(p.issue.category) in muted
-            else -> false
-        }
+        // 只折 AI 腔审读（本机查出来的都不折）。
+        fun folded(p: Problem): Boolean = p is Problem.Tone && ReviewTallies.tone(p.issue.kind) in muted
         val hidden = out.filter(::folded)
         out.removeAll(hidden)
         hidden.groupingBy { it.filter }.eachCount().forEach { (f, n) -> out += Problem.Folded(f, n) }
@@ -189,13 +164,6 @@ internal fun problemCounts(problems: List<Problem>): Map<ProblemFilter, Int> {
     return ProblemFilter.entries.associateWith { f -> if (f == ProblemFilter.ALL) problems.sumOf(::n) else problems.filter { it.filter == f }.sumOf(::n) }
 }
 
-/** 审稿问题“按这条让 AI 改”交给 AI 的话：问题和改法，只改这一句（审稿页和问题面板共用）。 */
-internal fun reviewFixInstruction(issue: ReviewIssue): String =
-    listOf(issue.problem, issue.fix).filter { it.isNotBlank() }.joinToString("。改法：", prefix = "审稿意见：") + "。只改这一句和必要的上下文。"
-
-/** 审稿那两关的标签：事实关照写作建议“设定”一类的颜色和 ▲，写法关照“规范”一类的颜色和 ■（这两类原来就是查这些的）。 */
-private fun ReviewGate.kind(): SuggestKind = if (this == ReviewGate.FACT) SuggestKind.CANON else SuggestKind.STYLE
-
 /** 问题面板里各类能做的事：都是现有的操作，面板只是汇总的入口。 */
 internal class ProblemActions(
     /** 规则、AI 腔：选中正文里的这一处（规则有几处时依次选下一处）。 */
@@ -206,10 +174,6 @@ internal class ProblemActions(
     val fix: (WriteIssue) -> Unit,
     val ignore: (WriteIssue) -> Unit,
     val mute: (String) -> Unit,
-    /** 审稿：去原文、标已改 / 不改、按这条让 AI 改。 */
-    val jumpReview: (ReviewIssue) -> Unit,
-    val markReview: (ReviewGate, ReviewIssue, String) -> Unit,
-    val fixReview: ((ReviewGate, ReviewIssue) -> Unit)?,
     /** 本书高频、句式单调：选中正文里的这一处、以后不再提（记进改稿学习的“不再提”）。 */
     val jumpRange: (IntRange) -> Unit = {},
     val dismissRepeat: (String) -> Unit = {},
@@ -228,7 +192,7 @@ internal data class ToneState(val running: Boolean = false, val error: String? =
 
 /**
  * 编辑器里的“问题”面板：本章查出来的问题都列在这里——检查规则、AI 腔、写作建议（含去 AI 腔的改法）、
- * 审稿还没处理的。顶上按来源筛选（带条数，没有的类不显示），每条带类别标签、原文和说明，以及这一类原有的操作。
+ * 本书高频、对账查出来的事实问题。顶上按来源筛选（带条数，没有的类不显示），每条带类别标签、原文和说明，以及这一类原有的操作。
  * 正在查写作建议、去 AI 腔，没查成，也写在这里。正文里的标记和光标落上去时的建议条照旧，这里是汇总。
  */
 @Composable
@@ -241,13 +205,11 @@ internal fun ProblemsPanel(
     hasRules: Boolean,
     realtime: RealtimeState,
     realtimeOn: Boolean,
-    review: ChapterReview?,
     actions: ProblemActions,
     onClose: () -> Unit,
     /** 有 AI 腔、黑名单命中、章没定稿时：一键去 AI 腔。 */
     onCliche: (() -> Unit)?,
     onOpenRules: () -> Unit,
-    onOpenReview: () -> Unit,
     /** “AI 查 AI 腔”（有 AI 时）：默认不跑，点了才查；结果进“建议”。 */
     onTone: (() -> Unit)? = null,
     tone: ToneState = ToneState(),
@@ -258,10 +220,10 @@ internal fun ProblemsPanel(
     // 能“AI 查 AI 腔”时“建议”一直在（按钮在这一类下面），哪怕还没有建议。
     val shown = ProblemFilter.entries.filter { it == ProblemFilter.ALL || it == filter || (counts[it] ?: 0) > 0 || (it == ProblemFilter.SUGGEST && onTone != null) }
     val list = if (filter == ProblemFilter.ALL) problems else problems.filter { it.filter == filter }
-    // 底下一排：全部、AI 腔下“去 AI 腔”（复用一键去 AI 腔），规则下“管理规则”，审稿下去审稿页（重新审、看全部）。
+    // 底下一排：全部、AI 腔下“去 AI 腔”（复用一键去 AI 腔），规则下“管理规则”。
     val cliche = onCliche?.takeIf { filter == ProblemFilter.ALL || filter == ProblemFilter.CLICHE }
     val toneAction = onTone?.takeIf { filter == ProblemFilter.ALL || filter == ProblemFilter.SUGGEST }
-    val hasActions = cliche != null || toneAction != null || filter == ProblemFilter.RULE || filter == ProblemFilter.REVIEW
+    val hasActions = cliche != null || toneAction != null || filter == ProblemFilter.RULE
     InlinePanel(
         "问题",
         onClose = onClose,
@@ -271,7 +233,6 @@ internal fun ProblemsPanel(
                 if (cliche != null) PillButton("去 AI 腔", cliche, style = PillStyle.Filled)
                 if (toneAction != null) PillButton("AI 查 AI 腔", toneAction, enabled = !tone.running, style = PillStyle.Tinted)
                 if (filter == ProblemFilter.RULE) PillButton("管理规则", onOpenRules)
-                if (filter == ProblemFilter.REVIEW) PillButton("三道审稿", onOpenReview)
             }
         },
     ) {
@@ -303,7 +264,7 @@ internal fun ProblemsPanel(
                 onSelect = onFilter,
             )
         }
-        // 各筛选下的一行说明：规则下是本章统计，审稿下是哪一次审的。
+        // 各筛选下的一行说明：规则下是本章统计。
         if (filter == ProblemFilter.RULE && report != null) {
             Text(statsLine(report.stats), color = c.secondary, fontSize = TypeScale.Caption, modifier = Modifier.padding(vertical = 2.dp))
         }
@@ -325,19 +286,12 @@ internal fun ProblemsPanel(
                 color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, modifier = Modifier.padding(vertical = 2.dp),
             )
         }
-        if (filter == ProblemFilter.REVIEW) {
-            Text(
-                review?.let { "上次审稿：${whenLabel(it.at)} · 事实关、写法关没处理的" } ?: "还没有审过：三道审稿审完，没处理的问题列在这里",
-                color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, modifier = Modifier.padding(vertical = 2.dp),
-            )
-        }
         AnimatedContent(list.isEmpty(), transitionSpec = { Motion.fadeThrough() using null }, label = "problemsEmpty") { empty ->
             if (empty) {
                 val note = when {
                     filter == ProblemFilter.RULE && !hasRules ->
                         "还没有检查规则。在设定包里写一份“检查规则”，比如篇幅、口头禅每章至多几次、禁用词，灵阅就能逐章检查。"
                     filter == ProblemFilter.RULE && report == null -> null
-                    filter == ProblemFilter.REVIEW && review == null -> null
                     problems.isEmpty() -> "没有问题。"
                     else -> "这一类都处理了。"
                 }
@@ -367,10 +321,6 @@ private fun ProblemRow(p: Problem, text: String, actions: ProblemActions, modifi
                 is Problem.Rule -> Tag("规则", c.warning)
                 is Problem.Cliche -> Tag(if (AiCliche.isBanned(p.hit)) AiCliche.BANNED_DOC else "AI 腔", suggestColor(SuggestKind.CLICHE.name, c))
                 is Problem.Suggest -> SuggestTag(p.issue.kind, c)
-                is Problem.Review -> {
-                    val k = p.gate.kind()
-                    Tag("${suggestShape(k.name)} ${p.gate.label}", suggestColor(k.name, c), Modifier.semantics { contentDescription = "审稿${p.gate.label}" })
-                }
                 is Problem.Repeat -> Tag(ProblemFilter.REPEAT.label, categoryColor(CategoryTone.PURPLE, c))
                 is Problem.Mono -> Tag(p.mono.kind.label, categoryColor(CategoryTone.PURPLE, c))
                 is Problem.Tone -> Tag(p.issue.kind.label, suggestColor(SuggestKind.CLICHE.name, c))
@@ -385,7 +335,6 @@ private fun ProblemRow(p: Problem, text: String, actions: ProblemActions, modifi
                     append("  →  ")
                     withStyle(SpanStyle(color = c.success, fontWeight = FontWeight.Medium)) { append(p.issue.right) }
                 }
-                is Problem.Review -> AnnotatedString(p.issue.problem)
                 is Problem.Repeat -> AnnotatedString("「${p.phrase.phrase}」近 ${RepeatScan.WINDOW} 章 ${p.phrase.total} 次")
                 is Problem.Mono -> AnnotatedString(p.mono.message)
                 is Problem.Tone -> AnnotatedString(p.issue.problem)
@@ -405,10 +354,6 @@ private fun ProblemRow(p: Problem, text: String, actions: ProblemActions, modifi
                 val snippet = i.paragraph.substring((at - 12).coerceAtLeast(0), (at + i.wrong.length + 12).coerceAtMost(i.paragraph.length))
                 listOfNotNull(i.reason.takeIf { it.isNotBlank() }, i.source.takeIf { it.isNotBlank() }?.let { "依据：$it" }, "……$snippet……").joinToString("  ")
             }
-            is Problem.Review -> listOfNotNull(
-                p.issue.quote.takeIf { it.isNotBlank() }?.let { "「$it」" + if (p.at == null) "（正文里没找到，可能改过了）" else "" },
-                p.issue.fix.takeIf { it.isNotBlank() }?.let { "改：$it" },
-            ).joinToString("  ").ifBlank { null }
             is Problem.Repeat -> "分布在：" + p.phrase.spread.joinToString("、") { (t, n) -> "$t $n 次" }
             is Problem.Mono -> null
             is Problem.Tone -> listOfNotNull(
@@ -439,13 +384,6 @@ private fun ProblemRow(p: Problem, text: String, actions: ProblemActions, modifi
                     // 去 AI 腔是作者点了才查的，不在设置里开关，没有“这类不提”。
                     val k = SuggestKind.of(p.issue.kind)
                     if (k.realtime) PillButton("${k.label}类不提", { actions.mute(p.issue.kind) })
-                }
-                is Problem.Review -> {
-                    if (p.issue.quote.isNotBlank()) PillButton("跳到原文", { actions.jumpReview(p.issue) })
-                    PillButton("已改", { actions.markReview(p.gate, p.issue, ReviewIssue.FIXED) })
-                    PillButton("不改", { actions.markReview(p.gate, p.issue, ReviewIssue.IGNORED) })
-                    val ai = actions.fixReview
-                    if (ai != null && p.issue.quote.isNotBlank()) PillButton("按这条让 AI 改", { ai(p.gate, p.issue) }, style = PillStyle.Tinted)
                 }
                 is Problem.Repeat -> {
                     val here = p.phrase.here

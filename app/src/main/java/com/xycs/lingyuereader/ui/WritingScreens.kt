@@ -940,7 +940,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
                 onResume = { vm.writing.resumeDigest(workId, v.id) },
             )
         }
-        if (pulseOpen) PulseDialog(pulseRows, assist?.staleForeshadow ?: StoryPulse.COLD_FORESHADOW, onDismiss = { pulseOpen = false }) { row -> vm.writing.carryToNext(workId, row) }
+        if (pulseOpen) PulseDialog(pulseRows, assist?.staleForeshadow ?: StoryPulse.COLD_FORESHADOW, onDismiss = { pulseOpen = false }) { row -> vm.writing.carryToNext(workId, row) { id, _ -> vm.desk.open(workId, id) } }
         renamingVolume?.let { v ->
             NameDialog("卷名", v.title, "好", onDismiss = { renamingVolume = null }) { name ->
                 renamingVolume = null
@@ -1180,7 +1180,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     var statusDialog by remember { mutableStateOf(false) }
     // 标为定稿以后问一句“要不要顺手整理进设定包”。
     var syncTip by remember { mutableStateOf(false) }
-    // 问题面板：本章的检查规则、AI 腔、写作建议、审稿没处理的都列在这里；从检查规则页点进来时直接打开、看规则。
+    // 问题面板：本章的检查规则、AI 腔、写作建议没处理的都列在这里；从检查规则页点进来时直接打开、看规则。
     var problemsOpen by remember(workId, chapterId) { mutableStateOf(check) }
     var problemFilter by remember(workId, chapterId) { mutableStateOf(if (check) ProblemFilter.RULE else ProblemFilter.ALL) }
     // 检查规则从设定包读（文档改过就重读），正文停笔 0.4 秒重新检查，都在本机算。
@@ -1199,10 +1199,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
         else realtime.copy(issues = realtime.issues.filter { realtimeOn || it.kind == SuggestKind.CLICHE.name })
     }
     LaunchedEffect(workId) { vm.writingAi.loadAssist(workId) }
-    // 本章最近一次审稿：没处理的问题也列进问题面板，标了已改、不改写回同一份（审稿页上一样）。
-    val reviewRuns by vm.writingAi.reviews.collectAsStateWithLifecycle()
-    LaunchedEffect(workId, chapterId) { vm.writingAi.loadReview(workId, chapterId) }
-    val chapterReview = reviewRuns[workId to chapterId]?.review
     // 自动排版：先在键盘上方给预览（按类勾掉的不排），排好作为一步编辑写进正文。
     val formatSettings = assists[workId]?.format ?: FormatSettings()
     var formatOpen by remember(workId, chapterId) { mutableStateOf(false) }
@@ -1286,8 +1282,8 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     }
 
     // 本章所有的问题：状态行的“N 处问题”和问题面板用同一份，数目对得上。
-    // 在后台算：每条建议、每条审稿原句都要在全文里找一遍再整张排序。正文在变（作者在打字）时停笔一会儿再算，
-    // 检查结果、建议、审稿变了马上算。
+    // 在后台算：每条建议都要在全文里找一遍再整张排序。正文在变（作者在打字）时停笔一会儿再算，
+    // 检查结果、建议变了马上算。
     val problemText = current?.text?.toString().orEmpty()
     var problems by remember(workId, chapterId) { mutableStateOf<List<Problem>>(emptyList()) }
     val problemsFor = remember(workId, chapterId) { arrayOfNulls<String>(1) }
@@ -1346,12 +1342,12 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
             emptyList()
         }
     }
-    // 作者常标不改的几类写法意见（AI 腔审读、写法关）：问题面板里折成一行，点“展开”再列。
+    // 作者常标不改的几类 AI 腔审读意见：问题面板里折成一行，点“展开”再列。
     val mutedAll by vm.writingAi.reviewMuted.collectAsStateWithLifecycle()
     val muted = mutedAll[workId].orEmpty()
     LaunchedEffect(workId) { vm.writingAi.loadReviewMuted(workId) }
     var unfold by remember(workId, chapterId) { mutableStateOf(false) }
-    LaunchedEffect(problemText, report, shownRealtime.issues, chapterReview, repeats, tones, holds, muted, unfold) {
+    LaunchedEffect(problemText, report, shownRealtime.issues, repeats, tones, holds, muted, unfold) {
         if (problemsFor[0] != null && problemsFor[0] != problemText) delay(PROBLEMS_DEBOUNCE_MS)
         val issues = shownRealtime.issues
         val found = repeats
@@ -1359,7 +1355,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
         val holdFound = holds
         val mutedNow = muted
         val unfoldNow = unfold
-        problems = withContext(Dispatchers.Default) { collectProblems(problemText, report, issues, chapterReview, found, toneFound, holdFound, mutedNow, unfoldNow) }
+        problems = withContext(Dispatchers.Default) { collectProblems(problemText, report, issues, found, toneFound, holdFound, mutedNow, unfoldNow) }
         problemsFor[0] = problemText
     }
 
@@ -1405,7 +1401,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     }
 
     /** 改稿类：选中的文字或光标所在的段。 */
-    fun runEdit(action: WriteAction, instruction: String = "", reviewFix: com.xycs.lingyuereader.ReviewFix? = null) {
+    fun runEdit(action: WriteAction, instruction: String = "") {
         val st = current ?: return
         if (locked) {
             vm.showMessage("这一章已定稿：要改先解锁并登记原因")
@@ -1413,7 +1409,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
         }
         val target = editTarget(st.text.toString(), st.selection, action, instruction)
         if (target == null) vm.showMessage(if (action == WriteAction.CONTINUE) "先写一点，再让 AI 接着写" else "先选中文字，或把光标放在要改的那段")
-        else runAi(target.copy(reviewFix = reviewFix))
+        else runAi(target)
     }
 
     /** 从光标处让 AI 接着写（写的字先显示在光标处，采纳才进正文）。 */
@@ -1472,7 +1468,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
         }
     }
 
-    /** 预览、审稿、草稿页要使用这一刻的编辑框，而不是等 800ms 自动保存。 */
+    /** 预览、听稿、整理要使用这一刻的编辑框，而不是等 800ms 自动保存。 */
     fun saveNow() { current?.text?.toString()?.let { vm.writing.save(workId, chapterId, it) } }
 
     /** 整理本章进设定包：用编辑框里现在的正文；同一份正文刚整理好（单章或批量里的）、还没写进去的，直接看结果。 */
@@ -1495,7 +1491,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     }
 
     /**
-     * 这章写完了：先把编辑框里的正文存下，存好再进收尾页（收尾页按存盘的正文审稿、整理、写摘要）。
+     * 这章写完了：先把编辑框里的正文存下，存好再进收尾页（收尾页按存盘的正文整理、写摘要）。
      * 定稿的章没有这个入口；AI 写的还没采纳或撤回时先处理它。
      */
     fun openFinish() {
@@ -1733,7 +1729,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
         aiState = currentAi,
         nextBeat = beatCard?.let { card -> Beats.firstUndone(card)?.let { n -> beats(card).firstOrNull { it.index == n } } },
         finished = finished,
-        cardMissing = beatCard?.let { it.facts.isBlank() || beats(it).isEmpty() } ?: false,
         selectionCliche = selectionCliche,
     )
     val lastChapter = index == chapters.lastIndex && index >= 0
@@ -1761,7 +1756,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                     checkOpen = false
                 }
             }
-            EditorEntry.DRAFT -> { saveNow(); vm.open(Screen.ChapterDraft(workId, chapterId)) }
             EditorEntry.REVISE -> writeSub = WriteSub.REVISE
             EditorEntry.PUNCTUATION -> writeSub = WriteSub.PUNCTUATION
             EditorEntry.PROBLEMS -> openProblems()
@@ -1769,7 +1763,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
             EditorEntry.WRAP -> openWrap()
             EditorEntry.BRIEF -> vm.open(Screen.ChapterBrief(workId, chapterId))
             EditorEntry.LEDGER -> vm.open(Screen.WorkLedger(workId, chapterId))
-            EditorEntry.REVIEW -> { saveNow(); vm.open(Screen.ChapterReview(workId, chapterId)) }
             EditorEntry.FINISH -> openFinish()
             EditorEntry.FORMAT -> when {
                 locked -> vm.showMessage("这一章已定稿：要排版先解锁")
@@ -1807,12 +1800,12 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
             EditorRecommendationKind.PENDING_AI -> Unit // 只是状态；采纳等操作在上方结果面板。
             EditorRecommendationKind.UNLOCK -> statusDialog = true
             EditorRecommendationKind.CONFIGURE_AI -> vm.open(Screen.Ai)
-            EditorRecommendationKind.DRAFT_CHAPTER -> { saveNow(); vm.open(Screen.ChapterDraft(workId, chapterId)) }
+            // 空章：写作台按要点写一段（同写作台的“写”），写的先放在待收块里。
+            EditorRecommendationKind.DRAFT_CHAPTER -> deskWrite(rest = false)
             EditorRecommendationKind.REVISE_SELECTION, EditorRecommendationKind.POLISH_PARAGRAPH -> runEdit(WriteAction.POLISH)
             EditorRecommendationKind.EXPAND_SELECTION, EditorRecommendationKind.EXPAND_PARAGRAPH -> runEdit(WriteAction.EXPAND)
             EditorRecommendationKind.CONDENSE_SELECTION -> runEdit(WriteAction.CONDENSE)
             EditorRecommendationKind.DECLICHE_SELECTION -> current?.let { startCliche(it.selection) }
-            EditorRecommendationKind.REVIEW_CHAPTER -> { saveNow(); vm.open(Screen.ChapterReview(workId, chapterId)) }
             EditorRecommendationKind.WRITE_BEAT -> writeNextBeat(scope)
             EditorRecommendationKind.FINISH_CHAPTER -> openFinish()
             // 接着写：不弹面板，从光标处写下一场（范本按开关带）；要别的写法从“AI”里的“AI 写…”进。
@@ -1863,7 +1856,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                         val count = remember(text) { text?.let { WordCount.of(it.toString()) } ?: 0 }
                         val state = chapter?.status?.label.orEmpty()
                         val saving = if (locked) "已锁定" else if (text == null) "载入中" else if (text.toString() == savedText) "已保存" else "编辑中"
-                        // 规则、AI 腔、写作建议、审稿没处理的合成一个数，挂在底栏“查”的角标上，这一行不再写（小屏上会和别的字一起被截掉）；
+                        // 规则、AI 腔、写作建议没处理的合成一个数，挂在底栏“查”的角标上，这一行不再写（小屏上会和别的字一起被截掉）；
                         // 读屏照旧念一整行，带着问题数，点这一行也照旧打开问题面板。写作建议开着留一个短标识。
                         val issues = if (problems.isNotEmpty()) "${problems.size} 处问题" else ""
                         val tail = if (realtimeOn) "写作建议已开" else ""
@@ -1931,7 +1924,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
             Column(Modifier.fillMaxSize()) {
                 SideEffect { EditorTrace.bodyCompositions++ }
                 val focus = remember { FocusRequester() }
-                // 从审稿页点回来：选中那一句。找不到整句（可能改过了）只提示，不按开头几个字猜，免得选中、改到别处。
+                // 从收尾页、问题面板点回来：选中那一句。找不到整句（可能改过了）只提示，不按开头几个字猜，免得选中、改到别处。
                 if (current != null) {
                     LaunchedEffect(current) {
                         vm.writing.jump.collect { j ->
@@ -1946,17 +1939,8 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                                 current.edit { selection = TextRange(at, at + minOf(quote.length, text.length - at)) }
                                 runCatching { focus.requestFocus() }
                                 // “按这条改”：选中的这句交给 AI 按意见改，结果照常先看对比再采纳。
-                                j.instruction?.let { runEdit(WriteAction.CUSTOM, it, j.reviewFix) }
+                                j.instruction?.let { runEdit(WriteAction.CUSTOM, it) }
                             }
-                        }
-                    }
-                    // 审稿页的规则关：规则的命中只在问题面板里列，从那里点过来直接看“规则”。
-                    LaunchedEffect(current) {
-                        vm.writing.showProblems.collect { id ->
-                            if (id == null) return@collect
-                            // 一次性的：到了哪一章的编辑器都清掉。不是这一章的就作废，免得过后打开那一章时面板自己弹出来。
-                            vm.writing.showProblems.value = null
-                            if (id == chapterId) openProblems(ProblemFilter.RULE)
                         }
                     }
                 }
@@ -2413,7 +2397,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                                     return@accept
                                 }
                                 val task = p.state.task as WriteAiTask.Edit
-                                val before = st.text.toString()
                                 when (applyEdit(st, task, result)) {
                                     EditApply.DONE -> {
                                         // 换进去的字停在光标前面：落点从那里往前数。
@@ -2422,18 +2405,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                                         // AI 改的、接着写的字记成 AI 原稿：收尾学习时不当成作者自己的改法。
                                         vm.writingAi.recordAiEdit(workId, chapterId, if (task.action == WriteAction.CONTINUE) "" else task.original, result)
                                         vm.writingAi.accepted(workId, task.action, task.original, result)
-                                        val after = st.text.toString()
-                                        task.reviewFix?.takeIf { before != after }?.let { fix ->
-                                            // 成功替换并真正落盘以后，才处理来源审稿里的同一条问题。
-                                            vm.writing.save(workId, chapterId, after, onSaved = {
-                                                val report = vm.writingAi.reviews.value[workId to chapterId]?.review
-                                                if (report != null && report.at == fix.reviewAt && report.textHash == fix.textHash &&
-                                                    report.gate(fix.gate)?.issues?.any { it == fix.issue } == true
-                                                ) {
-                                                    vm.writingAi.markIssue(workId, chapterId, fix.gate, fix.issue, com.xycs.lingyuereader.data.ReviewIssue.FIXED)
-                                                }
-                                            })
-                                        }
                                     }
                                     EditApply.MISSING -> vm.showMessage(
                                         if (task.action == WriteAction.CONTINUE) "正文已变化，接着写的光标位置可能失效；请重新生成或复制结果手动插入"
@@ -2491,7 +2462,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                             hasRules = ruleSet?.isEmpty == false,
                             realtime = shownRealtime,
                             realtimeOn = realtimeOn && realtime.chapterId == chapterId,
-                            review = chapterReview,
                             actions = ProblemActions(
                                 // 跳到位置：选中那几个字（规则有几处时依次选下一处），面板留着，接着看下一条。
                                 jump = jump@{ hit, range ->
@@ -2511,15 +2481,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                                 fix = { i -> fixIssue(st, i) },
                                 ignore = { vm.writingAi.ignoreIssue(it) },
                                 mute = { k -> vm.writingAi.muteKind(workId, k) },
-                                // 审稿的几样照审稿页的做法：去原文、让 AI 改都走回到编辑器的那条路（选中原句，找不到只提示）。
-                                jumpReview = { issue -> vm.writing.jump.value = com.xycs.lingyuereader.Jump(chapterId, issue.quote) },
-                                markReview = { gate, issue, state -> vm.writingAi.markIssue(workId, chapterId, gate, issue, state) },
-                                fixReview = { gate: com.xycs.lingyuereader.data.ReviewGate, issue: com.xycs.lingyuereader.data.ReviewIssue ->
-                                    vm.writing.jump.value = com.xycs.lingyuereader.Jump(
-                                        chapterId, issue.quote, reviewFixInstruction(issue),
-                                        chapterReview?.let { com.xycs.lingyuereader.ReviewFix(gate, issue, it.at, it.textHash) },
-                                    )
-                                }.takeIf { !locked },
                                 jumpRange = { r ->
                                     st.edit { selection = clampRange(r, length) }
                                     runCatching { focus.requestFocus() }
@@ -2552,7 +2513,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                             },
                             onCliche = { startCliche() }.takeIf { !locked && report?.hits?.any(AiCliche::isVoice) == true },
                             onOpenRules = { vm.open(Screen.WorkRules(workId)) },
-                            onOpenReview = { saveNow(); vm.open(Screen.ChapterReview(workId, chapterId)) },
                             onTone = { startTone() }.takeIf { aiConfig.ready && !aiConfig.onDevice && !locked && textNow.isNotBlank() },
                             tone = tone,
                         )

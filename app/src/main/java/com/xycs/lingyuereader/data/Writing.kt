@@ -57,16 +57,16 @@ data class ChapterCard(
     /** 哪几拍已经写进正文（拍的序号，从 1 数）。节拍条数变了就清空，见 [withBeats]。 */
     val beatsDone: List<Int> = emptyList(),
     /**
-     * 前六项是“AI 写整章草稿”一键写本章时 AI 拟的，作者还没确认：草稿页、细纲卡上挂“AI 拟的”小标签。
+     * 前六项是以前“一键写本章”时 AI 拟的，作者还没确认：细纲卡上挂“AI 拟的”小标签（草稿页删了，旧数据照读）。
      * 作者在细纲卡里改过这几项或点了确认就清掉。和 [auto] 分开：[auto] 是从细纲文档提取的指纹，文档改了要跟着变；
      * AI 拟的是存死的一份，不跟细纲文档变，只等作者看。
      */
     val aiOutline: Boolean = false,
-    /** 节拍是一键写本章时 AI 拆的，作者还没确认（改过节拍或点了确认就清掉，见 [withBeats]）。 */
+    /** 节拍是以前一键写本章时 AI 拆的，作者还没确认（改过节拍或点了确认就清掉，见 [withBeats]）。 */
     val aiBeats: Boolean = false,
     /**
      * 本章改变了什么：一两句话，写这一章过后人物关系、处境、知道的事有什么变化。连写几百章容易出“热闹了一章、什么都没变”的水章，
-     * 写明这一项，写正文时放进任务卡，事实审稿核对它有没有落到正文里。不算进 [auto] 的指纹（细纲文档里没有这一项）。
+     * 写明这一项，写正文时放进任务卡。不算进 [auto] 的指纹（细纲文档里没有这一项）。
      */
     val change: String = "",
     /** 伏笔动作：这一章对哪些伏笔做什么（埋、推进、回收、暂缓），见 [ForeshadowMoves]。同样不算进 [auto] 的指纹。 */
@@ -181,12 +181,12 @@ data class StyleExample(val action: String, val before: String, val after: Strin
  */
 data class AuthorSample(val id: String, val text: String, val from: String? = null)
 
-/** 作者为本章候选稿填写的要求；与候选正文一起随作品备份。 */
+/** 以前作者在草稿页为本章候选稿填的要求；草稿页删了，照读照存、随作品备份。 */
 data class DraftIntent(val instruction: String = "", val targetLength: String = "", val workflowChoice: Boolean? = null)
 
 /**
- * “这章写完了”收尾页上的勾选项（按作品记住）：整理入账（账本和设定包）、写本章摘要、顺带三道审稿。
- * 定稿是收尾本身，总要做，不在这里。前两项默认勾，审稿要花时间和钱，默认不勾。
+ * “这章写完了”收尾页上的勾选项（按作品记住）：整理入账（账本和设定包）、写本章摘要。
+ * 定稿是收尾本身，总要做，不在这里。前两项默认勾。[review] 是以前的“顺带三道审稿”：审读删了，照读照存，不再做。
  * [learn] 是“从这章的改稿里学”（这章有 AI 原稿时才显示）：本机比对不花钱，默认勾。
  * [handoff] 是“整理交接卡”（要 AI）：记下这一章结尾的场面、人物、情绪和悬念，写下一章时开头接住；默认勾。
  */
@@ -231,9 +231,9 @@ data class WorkAssist(
     val sampleSkip: List<String> = emptyList(),
     /** 各类范例点了几次“换一段”（[SampleKind] 的名字 → 次数）。 */
     val sampleShift: Map<String, Int> = emptyMap(),
-    /** 这些章的候选稿必须重新审读后才能采纳；只记要求，不持久化“通过”。 */
+    /** 以前草稿页用的：这些章的候选稿必须重新审读后才能采纳。草稿页删了（写作模式 v2 第 7 步），照读照存、随备份，不再用。 */
     val draftWorkflows: Set<String> = emptySet(),
-    /** 上次写这一章时的作者要求和目标篇幅，重启后仍可继续按同一任务写。 */
+    /** 以前草稿页上每章的作者要求和目标篇幅。草稿页删了，照读照存、随备份，不再用（“带进下一章”改成加要点）。 */
     val draftIntents: Map<String, DraftIntent> = emptyMap(),
     /** 查 AI 腔：编辑器里按内置清单（[AiCliche]）在本机标出套话，生成正文时带上去 AI 腔的写法要求。 */
     val aiCliche: Boolean = true,
@@ -253,10 +253,7 @@ data class WorkAssist(
     val beatVariants: Boolean = false,
     /** “这章写完了”收尾页上次的勾选。 */
     val finish: FinishOptions = FinishOptions(),
-    /**
-     * “AI 写整章草稿”点写本章时，细纲卡缺“本章事实与结果”先让 AI 拟一份、缺节拍先拆，存进细纲卡等作者确认，再逐拍写。
-     * 默认开；关了照原来：有什么写什么。
-     */
+    /** 以前“一键写本章”的准备（缺事实先拟、缺节拍先拆）。草稿页删了，设置项也删了；照读照存，不再用。 */
     val draftPrep: Boolean = true,
     /**
      * 从改稿学到的写法规则（最旧的在前，最多 [KEEP_LEARNED] 条）：收尾时作者勾了才进来，也能在作品 AI 设置里看、删、手动加。
@@ -268,12 +265,9 @@ data class WorkAssist(
      * 默认关：只对有修炼、金手指、货币、关键物品体系的书有用，别的书打开只多噪音。
      */
     val holdings: Boolean = false,
-    /** 拟细纲前先给 3 个走向（[com.xycs.lingyuereader.ai.WritePrompts.planOptions]）：细纲卡页、一键写本章都先停下等作者挑。默认关。 */
+    /** 以前拟细纲前先给 3 个走向的开关。写作台有自己的“给我 3 个走向”，这个设置项删了；照读照存，不再用。 */
     val planOptions: Boolean = false,
-    /**
-     * “AI 写整章草稿”审读后有必改意见时自动修订一轮、再审一次（以前的做法）。默认关：审完停下，作者逐条看过，
-     * 点“按必改意见修订”“按这条修订”才改。只在打开时写进存盘。
-     */
+    /** 以前整章草稿审读后自动修订一轮的开关。草稿页、审读都删了；照读照存（只在打开时写进存盘），不再用。 */
     val autoRevise: Boolean = false,
     /**
      * 伏笔隔多少章没推进算冷了：线索体检标“冷了”、拟细纲挑旧伏笔都按这个数（[STALE_FORESHADOWS] 里挑）。
@@ -1372,9 +1366,50 @@ class WorkStore(
         return File(dir(workId), "$chapterId.draft.revision.json")
     }
 
-    /** AI 写的本章草稿（还没放进正文的；离开页面再回来还在）。 */
+    /** 以前草稿页上 AI 写的本章草稿。草稿页删了：打开作品时存成一个历史版本（[migrateDrafts]），文件照留、随备份。 */
     @Synchronized
     fun draft(workId: String, chapterId: String): String = draftFile(workId, chapterId).takeIf { it.isFile }?.readText().orEmpty()
+
+    /**
+     * 草稿页删了（写作模式 v2 第 7 步）：把各章留着的 AI 草稿存成该章的历史版本，作者在“历史版本”里还能看、能换回。
+     * 先存 `<章>.draft.revision.json` 里的创作初稿、对照版本（有、读得出、和草稿不一样才存），最后存草稿本身，
+     * 历史里最新的一版是草稿。历史版本没有标签，存的时间是现在（[snapshot] 只能往最新的后面加，不能按草稿原来的时间插），
+     * 每章仍最多留 [KEEP_SNAPSHOTS] 版：历史满了时最旧的一版会被挤掉。
+     *
+     * 草稿文件、来源记录、备份键一样不动。转过的记在作品目录的 [DRAFTS_CONVERTED] 里（章 id → 转的那几份文字的指纹），
+     * 同样的草稿下次打开不再转；这个文件不进备份，恢复一份带草稿的旧备份后作品目录是新装的，打开时再转一次。
+     * 历史里已经有一模一样的一版就不再存（恢复不动历史目录），所以转几次都不重复。打开作品时调；返回这次新存了几版。
+     */
+    @Synchronized
+    fun migrateDrafts(workId: String): Int = synchronized(processLock) {
+        val work = get(workId) ?: return@synchronized 0
+        val marker = File(dir(workId), DRAFTS_CONVERTED)
+        val done: Map<String, String> = runCatching {
+            JSONObject(marker.readText()).let { o -> o.keys().asSequence().associateWith { o.getString(it) } }
+        }.getOrDefault(emptyMap())
+        val next = done.toMutableMap()
+        var saved = 0
+        for (chapter in work.chapters) {
+            val body = draft(workId, chapter.id)
+            if (body.isBlank()) continue
+            val revisionFile = draftRevisionFile(workId, chapter.id)
+            // 只读：读不出的创作初稿不留底、不另存（那是以前草稿页的事），只转草稿本身。
+            val revision = revisionFile.takeIf { it.isFile }
+                ?.let { f -> runCatching { DraftRevisionCodec.decode(f.readText(), body) }.getOrNull() }
+            val texts = listOfNotNull(revision?.initialText, revision?.alternateText, body)
+                .filter { it.isNotBlank() }.distinct().let { list -> list.filter { it != body } + body }
+            val stamp = WritingReferences.fingerprint(texts.joinToString("\u0000"))
+            if (done[chapter.id] == stamp) continue
+            val known = history(workId, chapter.id).mapNotNull { snapshotText(workId, chapter.id, it.at) }.toSet()
+            for (text in texts) if (text !in known && snapshot(workId, chapter.id, text)) saved++
+            next[chapter.id] = stamp
+        }
+        if (next != done) {
+            val json = JSONObject().apply { next.forEach { (k, v) -> put(k, v) } }
+            check(DurableFiles.write(marker, json.toString().toByteArray())) { "无法记下草稿已转成历史版本" }
+        }
+        saved
+    }
 
     /** A damaged or mismatched provenance file is an adoption blocker, not an absent reference. */
     @Synchronized
@@ -1462,23 +1497,10 @@ class WorkStore(
         completeSave(workId)
     }
 
+    /** 以前三道审稿存的结果（`<章>.review.json`，不进备份）：审读删了，文件留在盘上不读；删章时跟着删。 */
     private fun reviewFile(workId: String, chapterId: String): File {
         require(ID.matches(chapterId)) { "章节 id 无效" }
         return File(dir(workId), "$chapterId.review.json")
-    }
-
-    /** 这一章最近一次审稿的结果（可以重新审，不进备份）。 */
-    @Synchronized
-    fun review(workId: String, chapterId: String): ChapterReview? {
-        val file = reviewFile(workId, chapterId)
-        if (!file.isFile) return null
-        return runCatching { ChapterReview.fromJson(JSONObject(file.readText())) }.getOrNull()
-    }
-
-    @Synchronized
-    fun saveReview(workId: String, chapterId: String, review: ChapterReview) {
-        require(get(workId)?.chapter(chapterId) != null) { "章节不在了" }
-        check(DurableFiles.write(reviewFile(workId, chapterId), review.toJson().toString().toByteArray())) { "无法保存审稿结果" }
     }
 
     @Synchronized
@@ -1964,7 +1986,7 @@ class WorkStore(
     }
 
     /**
-     * 记一段采纳进 [chapterId] 正文的 AI 原稿（三个入口：草稿页放进正文、编辑器里“AI 写”的采纳、逐拍写的采纳）。
+     * 记一段采纳进 [chapterId] 正文的 AI 原稿（编辑器里“AI 写”的采纳、逐拍写的采纳；以前还有草稿页的放进正文）。
      * [replace] 为真是整章替换，这章以前记的作废。章不在了不记。
      */
     @Synchronized
@@ -3118,6 +3140,8 @@ class WorkStore(
         private val packEpochs = ConcurrentHashMap<String, AtomicLong>()
         const val DEFAULT_VOLUME = "正文"
         const val KEEP_SNAPSHOTS = 40
+        /** 各章草稿已转成历史版本的记录（[migrateDrafts]）：章 id → 转的那几份文字的指纹。只在本机，不进备份。 */
+        const val DRAFTS_CONVERTED = "drafts-history.json"
         private const val WORK = "work.json"
         private const val ASSIST = "assist.json"
         /** 文风范例的挑选缓存。 */

@@ -28,7 +28,7 @@ data class LearnTally(
 }
 
 /**
- * 草稿页“这段不行”的原因。[fix] 是重写这段时发给 AI 的具体改法，[rule] 是同一个原因点够 [EditLearning.REASON_AT] 次以后，
+ * 以前草稿页“这段不行”的原因（草稿页删了，记下的次数照用；AI 腔审读的类按 [com.xycs.lingyuereader.data.ToneKind.reason] 对到这里）。[fix] 是重写这段时发给 AI 的具体改法，[rule] 是同一个原因点够 [EditLearning.REASON_AT] 次以后，
  * 收尾学习时提出来的写法规则（“其他”没有固定说法，不提）。
  */
 enum class FixReason(val label: String, val fix: String, val rule: String?) {
@@ -65,7 +65,7 @@ data class LearnCandidate(
  * - [originals]：各章被采纳进正文的 AI 原稿（章 id → 若干段，旧的在前）；
  * - [tallies]：本机比对出的改法跨章累积的次数；
  * - [dismissed]：作者没勾的候选（[LearnCandidate.key]），以后不再提；
- * - [reasons]：草稿页“这段不行”各原因点了几次（[FixReason] 的名字 → 次数），[reasonExamples] 是各原因最近一次的例子；
+ * - [reasons]：以前草稿页“这段不行”各原因点了几次（[FixReason] 的名字 → 次数），[reasonExamples] 是各原因最近一次的例子；
  * - [reviewTallies]：写法类审读意见各类作者改了几条、不改几条（[ReviewTallies] 的类 → 改、不改），见 [ReviewTallies]。
  */
 data class LearnData(
@@ -594,10 +594,30 @@ object EditLearning {
 }
 
 /**
- * 写法类审读意见按类记作者的取舍（[LearnData.reviewTallies]）：写法关、本稿审读的写法意见按 [ReviewCategory] 分，
- * AI 腔按 [ToneKind] 分。作者在“已改 / 不改”“按这条修订”“这段不行 / 忽略”里每定一条就记一次，改了主意按最后一次算。
+ * 审读意见是哪一类（以前的事实关、本稿审读里写给作者看的小标签）。审读删了以后只剩 [ReviewTallies] 里
+ * “写法·某类”的取舍记数用它认存盘的键（learn.json 里照读照写）。写法上的毛病另有 [ToneKind]；认不出的算 [OTHER]。
+ */
+enum class ReviewCategory(val label: String) {
+    TIMELINE("时间线"), KNOWLEDGE("人物认知"), POWER("能力/境界"), NAMES("命名与数量"), WORLD("世界规则"),
+    POV("视角漂移"), ADDRESS("称谓不一致"), OTHER("其他");
+
+    companion object {
+        /** 模型写的类别名（或旧存档里的枚举名）；空着为 null，认不出的算“其他”。 */
+        fun of(s: String?): ReviewCategory? {
+            val t = s?.trim().orEmpty()
+            if (t.isEmpty() || t == "null") return null
+            return entries.firstOrNull { it.name == t || it.label == t } ?: OTHER
+        }
+
+        val labels: String get() = entries.joinToString("、") { it.label }
+    }
+}
+
+/**
+ * 写法类审读意见按类记作者的取舍（[LearnData.reviewTallies]）：AI 腔按 [ToneKind] 分；以前写法关、本稿审读的写法意见按
+ * [ReviewCategory] 分（审读删了，记下的照读照存）。作者在“这段不行 / 忽略”里每定一条就记一次，改了主意按最后一次算。
  * 某一类定过至少 [MIN_DECISIONS] 条、不改的占 [IGNORE_PERCENT]% 以上，就算作者不要这类意见（[muted]）：
- * 界面上没处理的这类折起来，审读请求里告诉 AI 除非很明显不要提（[hint]）。事实意见不记、不折、不压低，漏一条事实错误代价大。
+ * 界面上没处理的这类折起来，审读请求里告诉 AI 除非很明显不要提（[hint]）。
  */
 object ReviewTallies {
     const val MIN_DECISIONS = 5

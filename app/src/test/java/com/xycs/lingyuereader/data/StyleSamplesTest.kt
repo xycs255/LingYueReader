@@ -167,8 +167,8 @@ class StyleSamplesTest {
         assertTrue(at > one.indexOf("第三人称，冷峻"))
         // 写正文：范例在写法要求里、任务卡前面（任务卡永远在最后）。
         val tail = WritePrompts.proseTail(assist, samples)
-        val prompt = WritePrompts.draft("", ProseTask(1, "渡口", ChapterCard(facts = "林月守渡口。"), ProseScope.CHAPTER), tail)
-        assertTrue(prompt.endsWith(WritePrompts.taskCard(ProseTask(1, "渡口", ChapterCard(facts = "林月守渡口。"), ProseScope.CHAPTER, opening = true))))
+        val prompt = WritePrompts.continueAt("", "", ProseTask(1, "渡口", ChapterCard(facts = "林月守渡口。"), ProseScope.SCENE), tail)
+        assertTrue(prompt.endsWith(WritePrompts.taskCard(ProseTask(1, "渡口", ChapterCard(facts = "林月守渡口。"), ProseScope.SCENE))))
         assertTrue(prompt.indexOf(StyleSamples.HEADER) in 0 until prompt.indexOf(WritePrompts.CARD_HEADER))
         assertFalse(WritePrompts.voiceTail(assist, null).contains(StyleSamples.HEADER))
     }

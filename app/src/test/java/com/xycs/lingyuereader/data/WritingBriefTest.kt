@@ -168,25 +168,10 @@ class WritingBriefTest {
         s.saveText(w.id, two.id, "杜娘端来茶。")
         assertEquals(listOf("杜娘"), s.brief(w.id, two.id)!!.present)
 
-        val review = ChapterReview(42, 7, listOf(GateResult(ReviewGate.FACT, listOf(ReviewIssue("杜娘端来茶", "杜娘这时在城外", "改成伙计")), at = 5), GateResult(ReviewGate.CRAFT, error = "跳过")))
-        s.saveReview(w.id, two.id, review)
-        assertEquals(review, s.review(w.id, two.id))
-        s.deleteChapter(w.id, two.id)
-        assertNull(s.review(w.id, two.id))
     }
 
     @Test
-    fun reviewPromptsAndAnswers() {
-        val fact = WritePrompts.factReview("正文", "第三章", "上一章的结尾")
-        assertTrue("上一章结尾：\n上一章的结尾" in fact)
-        assertTrue("人物知道了这时还不该知道的事" in fact)
-        val craft = WritePrompts.craftReview("正文", "第三章", "【写作规范】\n少用成语")
-        assertTrue("只按上面的写作规范" in craft && "少用成语" in craft)
-        assertEquals(
-            listOf(ReviewIssue("林月早就知道", "林月第五章才知道", "改成觉得眼熟")),
-            WritePrompts.parseReview("好的：\n```json\n{\"issues\":[{\"quote\":\"“林月早就知道”\",\"problem\":\"林月第五章才知道\",\"fix\":\"改成觉得眼熟\"},{\"quote\":\"x\",\"problem\":\"\"}]}\n```", "她想，林月早就知道。"),
-        )
-        assertNull(WritePrompts.parseReview("没有问题", ""))
+    fun aForeshadowTableIsClassifiedAsOne() {
         assertEquals(PackKind.FORESHADOW, PackImport.classify("伏笔表.md").kind)
     }
 
@@ -265,18 +250,11 @@ class WritingBriefTest {
     }
 
     @Test
-    fun answersThatAreNotTheRightShapeAreNotIgnored() {
-        assertNull(WritePrompts.parseReview("这一章写得不错，没什么问题。", ""))
-        assertNull(WritePrompts.parseReview("{\"result\":\"ok\"}", ""))
-        assertEquals(emptyList<ReviewIssue>(), WritePrompts.parseReview("{\"issues\":[]}", ""))
+    fun aDraftIsCleanedAndTheSummaryAsksForItsLength() {
         assertEquals(
             "灯下，林月看着玉佩。\n“你回来了。”",
             WritePrompts.cleanDraft("```\n第三章 玉佩\n\n　　灯下，林月看着玉佩。\n\n“你回来了。”\n（本章完）\n```"),
         )
-        val task = ProseTask(3, "第三章", ChapterCard(facts = "林月进城。"), ProseScope.CHAPTER, length = "3000 到 6000 字", instruction = "多写对白")
-        val draft = WritePrompts.draft("上一章的结尾", task)
-        assertTrue("上一章结尾：\n上一章的结尾" in draft && "篇幅：3000 到 6000 字" in draft && "作者这次的要求：多写对白" in draft)
-        assertTrue("紧接上文最后一句" in WritePrompts.draftMore("已经写了的。", task.copy(scope = ProseScope.TO_END)))
         assertTrue("150 到 300 字" in WritePrompts.summary("正文", "第三章"))
     }
 }

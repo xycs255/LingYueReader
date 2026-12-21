@@ -93,12 +93,22 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
             )
         }
 
-        /** 写好的正文：去掉 ``` 包裹、章名、“本章完”，去掉误写进来的状态编号；空的读不出。 */
+        /**
+         * 写好的正文：去掉 ``` 包裹、章名、“本章完”，去掉误写进来的状态编号；空的读不出。
+         * 发请求那一层在回答后面补的说明（到了输出上限截断、模型中途停了，见 [AiClient]）不是正文，去掉、写进 problems。
+         */
         fun prose(answer: String, src: List<String> = emptyList()): TaskResult<String> {
-            val tagged = TAG.containsMatchIn(answer)
-            val text = WritePrompts.cleanDraft(answer.replace(TAG, ""))
-            if (text.isBlank()) return TaskResult.fail("AI 没有写出正文")
-            val problems = mutableListOf<String>()
+            var body = answer.trimEnd()
+            val notes = mutableListOf<String>()
+            while (true) {
+                val note = CLIENT_NOTES.keys.firstOrNull { body.endsWith(it) } ?: break
+                notes.add(0, CLIENT_NOTES.getValue(note))
+                body = body.removeSuffix(note).trimEnd()
+            }
+            val tagged = TAG.containsMatchIn(body)
+            val text = WritePrompts.cleanDraft(body.replace(TAG, ""))
+            if (text.isBlank()) return TaskResult.fail(notes.lastOrNull() ?: "AI 没有写出正文")
+            val problems = notes.toMutableList()
             if (tagged) problems += "正文里混进了状态编号，已经去掉"
             val used = src.flatMap { it.split('／') }.map { it.trim() }.filter { it.length >= 2 && '…' !in it && it in text }.distinct()
             if (used.isNotEmpty()) problems += "用了禁用套话：" + used.joinToString("") { "「$it」" }
@@ -106,6 +116,13 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
         }
 
         private val TAG = Regex("〔状\\d+〕")
+
+        /** [AiClient] 补在流式回答后面的几句说明（[prose] 去掉）→ 给作者看的一句。 */
+        private val CLIENT_NOTES = mapOf(
+            "（回答太长，后面被截断了。）" to "写到输出上限被截断了，后面没写完",
+            "（模型中途停止了回答。）" to "模型写到一半停了，后面没写完",
+            "模型拒绝回答这个问题。" to "模型拒绝写这一段",
+        )
 
         /** 开书时第一卷默认排几章；一次最多排几章；“接下来几章”默认几章。 */
         const val DEFAULT_CHAPTERS = 10

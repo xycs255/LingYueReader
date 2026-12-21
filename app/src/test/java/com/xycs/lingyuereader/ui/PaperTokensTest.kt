@@ -61,11 +61,7 @@ class PaperTokensTest {
     }
 
     @Test
-    fun reviewSeveritiesMapToThreeShapes() {
+    fun severitiesHaveThreeLabels() {
         assertEquals(listOf("必改", "建议", "可选"), Severity.entries.map { it.label })
-        assertEquals(
-            Severity.entries.toList(),
-            com.xycs.lingyuereader.data.ReviewSeverity.entries.map { it.shape() },
-        )
     }
 }

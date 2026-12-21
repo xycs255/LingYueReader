@@ -212,9 +212,9 @@ class WritingEntriesUiTest {
         waitFor { top() == Screen.WorkPack(workId) }
     }
 
-    /** 编辑器“⋯”：没有三道审稿（在“查”里），有写作范本…、设定包、写作 AI 设置（这部书的）。 */
+    /** 编辑器“⋯”：没有三道审稿，有写作范本…、设定包、写作 AI 设置（这部书的）。 */
     @Test
-    fun editorOverflowAndTheCheckTab() {
+    fun editorOverflow() {
         compose.runOnUiThread { vm.open(Screen.Editor(workId, chapterId)) }
         waitFor { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("更多").performClick()
@@ -225,9 +225,6 @@ class WritingEntriesUiTest {
         waitFor { top() == Screen.WritingReference(workId, chapterId) }
         back()
         waitFor { top() is Screen.Editor }
-        compose.onNodeWithText("查").performClick()
-        compose.onNodeWithText("三道审稿").performClick()
-        waitFor { top() == Screen.ChapterReview(workId, chapterId) }
     }
 
     /** 逐页打磨挪过的入口：每一处都还点得到、进对地方。 */

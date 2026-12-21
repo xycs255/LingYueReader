@@ -57,24 +57,6 @@ object Beats {
         return ((total.toDouble() / count / 50).let(Math::round) * 50).toInt().coerceAtLeast(100)
     }
 
-    /**
-     * AI 拆的节拍，各拍篇幅加起来不能超过全章：超过全章目标的 [ProseBudget.BEATS_OVER] 倍（全章写的是区间时，超过区间上限）
-     * 就按比例压回全章目标。真机上拆成 8 拍、每拍“（1100字）”，加起来 8800 字，逐拍照写就是一章八九千字。
-     * 没写篇幅的拍按平均分算进总数，不改；取不到全章目标时原样返回。只给 AI 刚拆的节拍用，作者写在细纲卡里的不动。
-     */
-    fun fit(beats: List<Beat>, chapterLength: String): List<Beat> {
-        val budget = ProseBudget.parse(chapterLength) ?: return beats
-        if (beats.none { it.length != null }) return beats
-        val share = share(chapterLength, beats.size) ?: return beats
-        val sum = beats.sumOf { it.length ?: share }
-        val limit = if (budget.range) budget.high else (budget.target * ProseBudget.BEATS_OVER).toInt()
-        if (sum <= limit) return beats
-        val known = beats.sumOf { it.length ?: 0 }
-        val room = (budget.target - beats.count { it.length == null } * share).coerceAtLeast(100)
-        val factor = room.toDouble() / known
-        return beats.map { b -> b.length?.let { b.copy(length = (Math.round(it * factor / 50) * 50).toInt().coerceAtLeast(100)) } ?: b }
-    }
-
     /** 写第 [number] 拍（从 1 数）要带的上下文；篇幅没写就按 [chapterLength] 平均分。 */
     fun task(beats: List<Beat>, number: Int, chapterLength: String): BeatTask {
         val beat = beats[number - 1]
@@ -82,7 +64,7 @@ object Beats {
     }
 
     /**
-     * “AI 写整章草稿”从第几拍写起（从 1 数）；为空时照原来整章写。
+     * 以前“AI 写整章草稿”从第几拍写起（草稿页删了，没人调了，留着照读旧候选稿的进度）（从 1 数）；为空时照原来整章写。
      * 本章有 [count] 拍：从头写（[more] 为假，或还没有候选稿）从第 1 拍写起；接着写时看候选稿记的进度 [progress]——
      * 不是逐拍写的稿子、或各拍都写完了，照原来整章接着写；写到一半的，从下一拍接着写。
      * 节拍条数和写的时候不一样了，已写的几拍对不上现在的哪几拍，不猜，请作者从头写。

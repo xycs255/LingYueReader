@@ -51,37 +51,10 @@ class ProseLengthTest {
     }
 
     @Test
-    fun aiBeatsAddingUpPastTheChapterAreScaledBack() {
-        val answer = (1..8).joinToString("\n") { "$it. 林月做了第 $it 件事（1100字）" }
-        val fitted = Beats.parse(WritePrompts.parseBeats(answer, "3500 到 6000 字"))
-        assertEquals(8, fitted.size)
-        val sum = fitted.sumOf { it.length!! }
-        assertTrue("各拍加起来 $sum 字", sum <= 6000)
-        assertEquals(List(8) { 600 }, fitted.map { it.length })
-        // 单个数字的目标：加起来不超过目标的 110%。
-        val single = Beats.parse(WritePrompts.parseBeats(answer, "3000 字")).sumOf { it.length!! }
-        assertTrue("各拍加起来 $single 字", single <= 3300)
-        // 没写篇幅的拍按平均分算进总数，自己不改。
-        val mixed = Beats.parse(WritePrompts.parseBeats("1. 林月到渡口（3000字）\n2. 杜娘开门\n3. 沈默赶来（3000字）", "3000 到 4000 字"))
-        assertNull(mixed[1].length)
-        val total = mixed[0].length!! + mixed[2].length!! + Beats.share("3000 到 4000 字", 3)!!
-        assertTrue("加起来 $total 字", total <= 4000)
-        // 没超的不动；取不到全章目标的不动。
-        assertEquals("林月到渡口（800字）\n杜娘开门（900字）", WritePrompts.parseBeats("1. 林月到渡口（800字）\n2. 杜娘开门（900字）", "3500 到 6000 字"))
-        assertEquals(List(8) { 1100 }, Beats.parse(WritePrompts.parseBeats(answer, "依本章细纲")).map { it.length })
-    }
-
-    @Test
     fun theAuthorsOwnBeatLengthsAreNeverChanged() {
         // 作者写在细纲卡里的节拍：写哪一拍就用作者写的篇幅，哪怕加起来超过全章。
         val beats = Beats.parse((1..8).joinToString("\n") { "林月做了第 $it 件事（1100字）" })
         assertEquals(1100, Beats.task(beats, 3, "3500 到 6000 字").length)
-    }
-
-    @Test
-    fun theSplitPromptAsksForBeatsThatAddUpToTheChapter() {
-        val ask = WritePrompts.beatsSplit("第一章 渡口", ChapterCard(facts = "林月到渡口"), "3500 到 6000 字", "")
-        assertTrue("全章篇幅3500 到 6000 字：按每拍的分量分篇幅，写在行尾，比如“（800字）”，各拍加起来等于全章篇幅，不要超出" in ask)
     }
 
     private fun cut(limit: Int, vararg pieces: String): String? {
@@ -122,11 +95,4 @@ class ProseLengthTest {
         }
     }
 
-    @Test
-    fun theCondensePromptGivesTheTargetAndCeiling() {
-        val p = WritePrompts.condense("林月走过渡口。".repeat(100), "第一章 渡口", ProseBudget.parse("3500 到 6000 字")!!)
-        assertTrue("压到约 4750 字，最多不超过 6000 字" in p)
-        assertTrue("只输出精简后的完整正文" in p)
-        assertFalse("范本" in p)
-    }
 }

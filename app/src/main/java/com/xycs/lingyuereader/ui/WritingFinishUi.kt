@@ -47,8 +47,8 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 internal const val FINISH_FOLD_AT = 6
 
 /**
- * “这章写完了”收尾页：开始前勾选要做的（定稿固定要做；整理入账、写本章摘要、顺带三道审稿按作品记住），本机检查还有问题时提醒一句；
- * 点“开始”后一步步显示进度（可以停，审出问题时先停下问）；最后在同一页确认摘要和整理结果，点“完成收尾”依次写入、定稿。
+ * “这章写完了”收尾页：开始前勾选要做的（定稿固定要做；整理入账、写本章摘要按作品记住），本机检查还有问题时提醒一句；
+ * 点“开始”后一步步显示进度（可以停）；最后在同一页确认摘要和整理结果，点“完成收尾”依次写入、定稿。
  * 进度存在 [com.xycs.lingyuereader.WritingAi.finish] 里：离开再回来还在。
  */
 @Composable
@@ -124,8 +124,8 @@ fun ChapterFinishScreen(vm: AppViewModel, workId: String, chapterId: String) {
                 FinishStage.SETUP -> item(key = "setup") {
                     FinishSetup(vm, run, local, onBack = { backToEditor() })
                 }
-                FinishStage.RUNNING, FinishStage.REVIEW_FOUND, FinishStage.AI_FAILED -> item(key = "progress") {
-                    FinishProgress(vm, run, lookup, onReview = { vm.open(Screen.ChapterReview(workId, chapterId)) })
+                FinishStage.RUNNING, FinishStage.AI_FAILED -> item(key = "progress") {
+                    FinishProgress(vm, run, lookup)
                 }
                 FinishStage.CONFIRM, FinishStage.APPLYING, FinishStage.DONE -> {
                     finishConfirm(vm, run, onJump = ::jump)
@@ -201,15 +201,6 @@ private fun FinishSetup(vm: AppViewModel, run: FinishRun, local: Pair<Int, Int>?
                     dimChecked = false,
                 ) { set(o.copy(summary = it)) }
             }
-            row {
-                CheckboxRow(
-                    "顺带三道审稿",
-                    checked = o.review && aiBlocked == null,
-                    subtitle = aiBlocked ?: "事实关、写法关、规则关；审出问题先停下问你",
-                    enabled = aiBlocked == null,
-                    dimChecked = false,
-                ) { set(o.copy(review = it)) }
-            }
             // 这章有采纳进正文的 AI 原稿才有得比。
             if (run.learnable) row {
                 CheckboxRow(
@@ -264,17 +255,12 @@ private fun StepState.mark(): StepMark = when (this) {
     StepState.SKIPPED -> StepMark.SKIPPED
 }
 
-/** 进行中：各步的状态，可以停；审出问题时问“回去改”还是“继续收尾”；有一步没成时可以重试。 */
+/** 进行中：各步的状态，可以停；有一步没成时可以重试。 */
 @Composable
-private fun FinishProgress(vm: AppViewModel, run: FinishRun, lookup: String?, onReview: () -> Unit) {
-    val c = LocalGroupedColors.current
+private fun FinishProgress(vm: AppViewModel, run: FinishRun, lookup: String?) {
     val together = run.sync == StepState.RUNNING && run.summary == StepState.RUNNING
     Column {
         GroupedSection(header = "进度", footer = if (together) "整理和摘要合成一次请求。" else null) {
-            row {
-                StepRow("三道审稿", run.review.mark(), run.review.label,
-                    run.reviewError ?: run.reviewIssues.takeIf { it > 0 }?.let { "审出 $it 条问题" })
-            }
             row { StepRow("整理进设定包和账本", run.sync.mark(), run.sync.label, run.syncError ?: lookup?.takeIf { run.sync == StepState.RUNNING }) }
             row { StepRow("写本章摘要", run.summary.mark(), run.summary.label, run.summaryError) }
             if (run.options.learn) row { StepRow("从改稿里学", run.learn.mark(), run.learn.label, run.learnError.takeIf { run.learn == StepState.FAILED }) }
@@ -284,17 +270,6 @@ private fun FinishProgress(vm: AppViewModel, run: FinishRun, lookup: String?, on
         }
         when (run.stage) {
             FinishStage.RUNNING -> GroupedSection { row { ActionRow("停下", destructive = true) { vm.writingAi.stopFinish() } } }
-            FinishStage.REVIEW_FOUND -> GroupedSection(footer = "回去改：进审稿页逐条看，改完回这里接着收尾。不管它也可以，审稿结果留在审稿页上。") {
-                row {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("审出 ${run.reviewIssues} 条问题", color = c.warning, fontSize = TypeScale.Body)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PillButton("回去改", onClick = onReview, style = PillStyle.Filled)
-                            PillButton("不管，继续收尾", onClick = { vm.writingAi.continueFinish() })
-                        }
-                    }
-                }
-            }
             else -> Column {
                 PrimaryButton("重试出错的步骤", onClick = { vm.writingAi.retryFinish() }, modifier = Modifier.padding(horizontal = 12.dp))
                 GroupedSection(Modifier.padding(top = 10.dp)) { row { ActionRow("从头再来") { vm.writingAi.stopFinish() } } }
@@ -410,7 +385,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.finishConfirm(
     // 交接卡整理好就存下了，不用再确认：这里只说一句结果（没成的原因照实说，不拦收尾）。
     if (run.options.handoff && (run.handoffError ?: run.handoffNote) != null) item(key = "handoff") {
         val c = LocalGroupedColors.current
-        GroupedSection(header = "交接卡", footer = "写下一章时在草稿页“接上一章”里能看、能改。") {
+        GroupedSection(header = "交接卡", footer = "写下一章时，编辑器里“AI 写”从开头写会接住它。") {
             row {
                 val error = run.handoffError
                 if (error != null) ErrorText(error, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))

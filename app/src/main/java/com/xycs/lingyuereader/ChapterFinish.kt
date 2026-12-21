@@ -7,10 +7,10 @@ import com.xycs.lingyuereader.data.VolumeForeshadowReview
 
 /**
  * “这章写完了”收尾到哪一步了：
- * [SETUP] 勾选要做的；[RUNNING] 在审稿、整理、写摘要；[REVIEW_FOUND] 审出问题停下，等作者选“回去改”还是“继续收尾”；
+ * [SETUP] 勾选要做的；[RUNNING] 在整理、写摘要；
  * [AI_FAILED] 有一步没成，可以重试；[CONFIRM] 在同一页确认摘要和整理结果；[APPLYING] 正在写入、定稿；[DONE] 收完了。
  */
-enum class FinishStage { SETUP, RUNNING, REVIEW_FOUND, AI_FAILED, CONFIRM, APPLYING, DONE }
+enum class FinishStage { SETUP, RUNNING, AI_FAILED, CONFIRM, APPLYING, DONE }
 
 /** 收尾里的一步现在怎样：等着、在做、好了、出错，或者这次不做（没勾）。 */
 enum class StepState(val label: String) { WAITING("等着"), RUNNING("在做"), DONE("好了"), FAILED("出错"), SKIPPED("不做") }
@@ -25,7 +25,7 @@ enum class FinishWrite(val label: String) {
 
 /**
  * 一章的收尾（存在 [WritingAi] 里：中途离开页面再回来还在；进程被杀就从头来）。
- * [options] 是这次实际要做的（AI 没配置时整理、摘要、审稿都不做）；[session] 是整理结果，勾选、改过的照整理页的样子存；
+ * [options] 是这次实际要做的（AI 没配置时整理、摘要都不做；以前的“顺带审稿” [FinishOptions.review] 照读照存，不再做）；[session] 是整理结果，勾选、改过的照整理页的样子存；
  * [draft] 是作者可以改的摘要，[oldSummary] 是进确认时细纲卡里已有的摘要，[keepOld] 为真就留旧的、不写新的。
  */
 data class FinishRun(
@@ -33,12 +33,8 @@ data class FinishRun(
     val chapterId: String,
     val options: FinishOptions = FinishOptions(),
     val stage: FinishStage = FinishStage.SETUP,
-    val review: StepState = StepState.WAITING,
     val sync: StepState = StepState.WAITING,
     val summary: StepState = StepState.WAITING,
-    /** 审出来还没处理的问题条数。 */
-    val reviewIssues: Int = 0,
-    val reviewError: String? = null,
     val syncError: String? = null,
     val summaryError: String? = null,
     val session: SyncSession? = null,
@@ -72,7 +68,7 @@ data class FinishRun(
     val volumeReview: VolumeForeshadowReview? = null,
 ) {
     /**
-     * 这一章的收尾手上有东西：在跑、在写入、审出问题等着选、没成等着重试、等着确认。这时换一章收尾会把它丢掉
+     * 这一章的收尾手上有东西：在跑、在写入、没成等着重试、等着确认。这时换一章收尾会把它丢掉
      * （写入阶段被打断还会写进去一半），所以同一时间只收一章，别的章要等它完成或先停下。
      */
     val busy: Boolean get() = stage != FinishStage.SETUP && stage != FinishStage.DONE

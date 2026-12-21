@@ -30,12 +30,12 @@ class RepeatProblemsUiTest {
     private val mono = Monotony(MonotonyKind.SAME_OPENING, "连着 4 段都用“他”开头；换个开头，或者把其中两段并起来", listOf(12..12, 18..18), "他")
 
     private fun show(dark: Boolean, actions: ProblemActions) {
-        val problems = collectProblems(text, null, emptyList(), null, RepeatReport(listOf(phrase), listOf(mono)))
+        val problems = collectProblems(text, null, emptyList(), RepeatReport(listOf(phrase), listOf(mono)))
         compose.setContent {
             LingYueTheme(Appearance(mode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT)) { ProvideGroupedColors {
                 ProblemsPanel(
                     problems, ProblemFilter.REPEAT, {}, text, null, hasRules = false, realtime = RealtimeState(), realtimeOn = false,
-                    review = null, actions = actions, onClose = {}, onCliche = null, onOpenRules = {}, onOpenReview = {},
+                    actions = actions, onClose = {}, onCliche = null, onOpenRules = {},
                 )
             } }
         }
@@ -47,7 +47,7 @@ class RepeatProblemsUiTest {
         val banned = mutableListOf<String>()
         val dismissed = mutableListOf<String>()
         val jumped = mutableListOf<IntRange>()
-        show(dark = false, ProblemActions({ _, _ -> }, { banned += it }, {}, {}, {}, {}, { _, _, _ -> }, null,
+        show(dark = false, ProblemActions({ _, _ -> }, { banned += it }, {}, {}, {},
             jumpRange = { jumped += it }, dismissRepeat = { dismissed += it }))
         // 分段控件里有“本书高频 2”。
         assertTrue(compose.onAllNodesWithText("本书高频 2").fetchSemanticsNodes().isNotEmpty())
@@ -66,7 +66,7 @@ class RepeatProblemsUiTest {
 
     @Test
     fun itDrawsInTheDarkToo() {
-        show(dark = true, ProblemActions({ _, _ -> }, {}, {}, {}, {}, {}, { _, _, _ -> }, null))
+        show(dark = true, ProblemActions({ _, _ -> }, {}, {}, {}, {}))
         compose.onNodeWithText("「嘴角勾起一抹弧度」近 10 章 9 次").assertExists()
         assertEquals(2, compose.onAllNodesWithText("不再提").fetchSemanticsNodes().size)
     }

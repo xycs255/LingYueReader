@@ -35,9 +35,9 @@ import java.net.URL
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * 交接卡的整条路（假的官方 DeepSeek V4 服务，文本自造、人名虚构）：写下一章前按需请 AI 整理（不带温度、关思考、只要 JSON、
- * 只给最后约 3000 字和钩子），写本章开头的请求带“上一章交接”和任务卡那一句，接着写、写到中间的不带；JSON 不对如实报错、照常写；
- * 正文改过算过期、重新整理；作者改过的不被盖掉，点“重新整理”才重来；收尾时整理一次。
+ * 交接卡的整条路（假的官方 DeepSeek V4 服务，文本自造、人名虚构）：收尾时请 AI 整理一次（不带温度、关思考、只要 JSON、
+ * 只给最后约 3000 字和钩子），没整理成不拦收尾；编辑器里在章首写的请求带“上一章交接”和任务卡那一句，写到中间的不带；
+ * 作者改过的不被盖掉；挪章以后上一章跟着目录走。
  */
 class HandoffFlowTest {
     @get:Rule
@@ -119,88 +119,31 @@ class HandoffFlowTest {
         }
     }
 
-    private fun writeDraft(more: Boolean = false) {
+    /** 编辑器里在第二章开头“AI 写”（会带上一章的交接卡）。 */
+    private fun writeOpening() {
         asked.clear()
-        writing.writeDraft(workId, second, more = more)
-        waitFor("草稿") { writing.drafts.value[workId to second]?.let { !it.loading && it.text.isNotBlank() } == true }
+        writing.writeInline(workId, second, "", 0, InlineMode.SCENE)
+        waitFor("章首写") { writing.inline.value?.let { !it.anyLoading } == true }
+        writing.discardInline()
+    }
+
+    /** 作者改过的交接卡（以前在草稿页“接上一章”里改；现在直接存）。 */
+    private fun authorHandoff(card: ChapterHandoff) {
+        val prior = store.get(workId)!!.chapter(first)!!
+        store.saveHandoff(workId, first, card.copy(origin = HandoffOrigin.AUTHOR, hash = Handoffs.hash(store.text(workId, first)),
+            textAt = prior.updatedAt, at = System.currentTimeMillis()))
     }
 
     private fun handoffRequests() = asked.filter { isHandoff(it.user) }
     private fun proseRequest() = asked.last { WritePrompts.CARD_HEADER in it.user }.user
 
     @Test
-    fun beforeWritingTheNextChapterAiTidiesTheHandoffQuietlyAndTheOpeningRequestUsesIt() {
-        writeDraft()
-        val tidy = handoffRequests().single()
-        // 不带温度，官方 V4 关思考；只给最后一部分和细纲卡的钩子，只要 JSON。
-        assertFalse(tidy.body.has("temperature"))
-        assertEquals("disabled", tidy.thinking)
-        assertTrue(tidy.user.contains("你到底要去哪？"))
-        assertTrue(tidy.user.contains("林月追问去向"))
-        assertTrue(tidy.user.contains("只输出 JSON"))
-        assertTrue(tidy.user.split(early).size - 1 < 400)
-        // 存下了，和正文指纹一起。
-        val saved = store.handoff(workId, first)!!
-        assertEquals(HandoffOrigin.AI, saved.origin)
-        assertEquals(Handoffs.hash(store.text(workId, first)), saved.hash)
-        // 写本章开头的请求：上一章结尾后面接“上一章交接”，任务卡里有那一句。
-        val p = proseRequest()
-        assertTrue(p.indexOf("上一章结尾：") in 0 until p.indexOf(WritePrompts.HANDOFF_HEADER))
-        assertTrue(p.contains("场景：渡口茶馆门口，天快黑了"))
-        assertTrue(p.contains("在场人物：林月：追到门口；又急又气；顾长风：背对着她；不肯说"))
-        assertTrue(p.contains("没了结的：顾长风要去哪"))
-        assertTrue(p.contains(WritePrompts.CONTINUITY))
-        // 交接卡还新：再写一次不再整理。
-        writeDraft()
-        assertTrue(handoffRequests().isEmpty())
-        assertTrue(proseRequest().contains(WritePrompts.HANDOFF_HEADER))
-        // 接着写：不带交接卡，也没有那一句。
-        writeDraft(more = true)
-        val more = proseRequest()
-        assertFalse(more.contains(WritePrompts.HANDOFF_HEADER))
-        assertFalse(more.contains(WritePrompts.CONTINUITY))
-    }
-
-    @Test
-    fun aBadAnswerIsReportedAndTheChapterIsWrittenWithoutAHandoff() {
-        handoffAnswer = "好的，这一章结尾在渡口。"
-        writeDraft()
-        assertEquals(1, handoffRequests().size)
-        assertTrue(messages.any { "上一章的交接没整理成" in it && "不带交接卡" in it })
-        assertFalse(proseRequest().contains(WritePrompts.HANDOFF_HEADER))
-        // 照常写：上一章结尾照样带。
-        assertTrue(proseRequest().contains("你到底要去哪？"))
-        assertNull(store.handoff(workId, first))
-        assertEquals(prose, writing.drafts.value[workId to second]!!.text)
-    }
-
-    @Test
-    fun editingThePreviousChapterMakesTheHandoffStaleAndItIsTidiedAgain() {
-        writeDraft()
-        assertEquals(1, handoffRequests().size)
-        runBlocking { assertFalse(writing.handoffView(workId, second)!!.stale) }
-        store.saveText(workId, first, store.text(workId, first) + "\n杜娘关了门。", count = false)
-        runBlocking {
-            val view = writing.handoffView(workId, second)!!
-            assertTrue(view.stale)
-            // 过期了先给本机抽的。
-            assertEquals(HandoffOrigin.LOCAL, view.card.origin)
-        }
-        writeDraft()
-        assertEquals(1, handoffRequests().size)
-        assertTrue(handoffRequests().single().user.contains("杜娘关了门。"))
-        runBlocking { assertFalse(writing.handoffView(workId, second)!!.stale) }
-    }
-
-    @Test
-    fun theAuthorsEditWinsUntilTheyAskToTidyAgain() {
-        runBlocking {
-            writing.saveHandoff(workId, first, ChapterHandoff(scene = "北岸芦苇荡", mood = "冷"))
-        }
+    fun theAuthorsEditWins() {
+        authorHandoff(ChapterHandoff(scene = "北岸芦苇荡", mood = "冷"))
         assertEquals(HandoffOrigin.AUTHOR, store.handoff(workId, first)!!.origin)
         // 正文又改了：作者改过的照用，不自动重新整理。
         store.saveText(workId, first, store.text(workId, first) + "\n杜娘关了门。", count = false)
-        writeDraft()
+        writeOpening()
         assertTrue(handoffRequests().isEmpty())
         assertTrue(proseRequest().contains("场景：北岸芦苇荡"))
         runBlocking { assertTrue(writing.handoffView(workId, second)!!.outdated) }
@@ -211,13 +154,6 @@ class HandoffFlowTest {
         writing.startFinish()
         waitFor("走到确认") { writing.finish.value?.stage == FinishStage.CONFIRM }
         assertEquals("北岸芦苇荡", store.handoff(workId, first)!!.scene)
-        // 点“重新整理”才重来。
-        asked.clear()
-        val fresh = runBlocking { writing.refreshHandoff(workId, second) }
-        assertNotNull(fresh)
-        assertEquals(1, handoffRequests().size)
-        assertEquals(HandoffOrigin.AI, store.handoff(workId, first)!!.origin)
-        assertEquals("渡口茶馆门口，天快黑了", store.handoff(workId, first)!!.scene)
     }
 
     @Test
@@ -229,10 +165,24 @@ class HandoffFlowTest {
         waitFor("走到确认") { writing.finish.value?.stage == FinishStage.CONFIRM }
         assertEquals(StepState.DONE, writing.finish.value!!.handoff)
         assertEquals(1, handoffRequests().size)
-        assertEquals(HandoffOrigin.AI, store.handoff(workId, first)!!.origin)
-        // 下一章写之前不再整理。
-        writeDraft()
+        val tidy = handoffRequests().single()
+        // 不带温度，官方 V4 关思考；只给最后一部分和细纲卡的钩子，只要 JSON。
+        assertFalse(tidy.body.has("temperature"))
+        assertEquals("disabled", tidy.thinking)
+        assertTrue(tidy.user.contains("你到底要去哪？"))
+        assertTrue(tidy.user.contains("只输出 JSON"))
+        assertTrue(tidy.user.split(early).size - 1 < 400)
+        // 存下了，和正文指纹一起。
+        val saved = store.handoff(workId, first)!!
+        assertEquals(HandoffOrigin.AI, saved.origin)
+        assertEquals(Handoffs.hash(store.text(workId, first)), saved.hash)
+        // 下一章在开头写：带上交接卡，不再整理。
+        writeOpening()
         assertTrue(handoffRequests().isEmpty())
+        val p = proseRequest()
+        assertTrue(p.contains(WritePrompts.HANDOFF_HEADER))
+        assertTrue(p.contains("场景：渡口茶馆门口，天快黑了"))
+        assertTrue(p.contains(WritePrompts.CONTINUITY))
     }
 
     @Test
@@ -249,7 +199,7 @@ class HandoffFlowTest {
 
     @Test
     fun theEditorCarriesTheHandoffOnlyWhenWritingFromTheChapterStart() {
-        runBlocking { writing.saveHandoff(workId, first, ChapterHandoff(scene = "北岸芦苇荡")) }
+        authorHandoff(ChapterHandoff(scene = "北岸芦苇荡"))
         asked.clear()
         writing.writeInline(workId, second, "", 0, InlineMode.SCENE)
         waitFor("章首写") { writing.inline.value?.let { !it.anyLoading } == true }
@@ -269,7 +219,7 @@ class HandoffFlowTest {
 
     @Test
     fun movingChaptersKeepsCardsByIdAndThePreviousChapterFollowsTheCatalog() {
-        runBlocking { writing.saveHandoff(workId, first, ChapterHandoff(scene = "北岸芦苇荡")) }
+        authorHandoff(ChapterHandoff(scene = "北岸芦苇荡"))
         val third = store.addChapter(workId, store.get(workId)!!.volumes.single().id, "第三章 雾散")!!.second.id
         store.saveText(workId, second, "沈默在北岸系好船。", count = false)
         runBlocking { assertEquals(first, writing.handoffView(workId, second)!!.chapterId) }

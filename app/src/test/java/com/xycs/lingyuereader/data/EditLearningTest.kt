@@ -445,7 +445,6 @@ class EditLearningTest {
         assertTrue(ReviewTallies.hint(d, tone = true) in WritePrompts.toneReview("林月推开门。", "第一章", avoid = ReviewTallies.hint(d, tone = true)))
         val craftMuted = ReviewTallies.decide(ReviewTallies.decide(ReviewTallies.decide(ReviewTallies.decide(d, craft, true, false), craft, true, false), craft, true, false), craft, null, false)
         assertEquals("作者多次不采纳「写法·称谓不一致」类意见，除非很明显不要提。", ReviewTallies.hint(craftMuted, tone = false))
-        assertTrue(ReviewTallies.hint(craftMuted, tone = false) in WritePrompts.craftReview("林月推开门。", "第一章", "对白要短。", ReviewTallies.hint(craftMuted, tone = false)))
         // 事实类的不认：记不进去。
         assertEquals(d, ReviewTallies.decide(d, "fact:TIMELINE", null, false))
         assertFalse(ReviewTallies.valid("craft:NOPE"))

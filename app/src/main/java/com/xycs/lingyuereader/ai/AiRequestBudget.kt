@@ -2,7 +2,7 @@ package com.xycs.lingyuereader.ai
 
 import org.json.JSONArray
 
-/** A pre-send estimate for the first request of a chapter draft, not a provider quota. */
+/** 发之前对一次请求的估计（按真发的请求体估），不是服务商的额度。 */
 data class AiRequestBudgetPreview(
     val model: String,
     val provider: String,
@@ -16,24 +16,7 @@ data class AiRequestBudgetPreview(
     val workflow: Boolean,
     val tools: Boolean,
     val maxToolRounds: Int,
-    /**
-     * 写正文发几次请求：没有节拍一次；有节拍逐拍写，一拍一次（每次都重发系统提示和前文）。
-     * 还没拆节拍、写之前要先拆的，按拆出 [AiRequestBudget.SPLIT_MIN] 到 [AiRequestBudget.SPLIT_MAX] 拍算。
-     */
-    val createMin: Int = 1,
-    val createMax: Int = 1,
-    /** 一键写本章写之前的小请求：缺细纲先拟一份、缺节拍先拆一次，各一次。 */
-    val prepRequests: Int = 0,
-    /** 作品开着“审读后自动修订一轮”（[com.xycs.lingyuereader.data.WorkAssist.autoRevise]）：审读后可能再修订、复审各一次。 */
-    val autoRevise: Boolean = false,
-) {
-    /**
-     * 整个流程最少、最多发几次请求（查资料的追加请求另算）：写前准备、写正文（逐拍写一拍一次），
-     * 项目包流程再加审读一次；开着自动修订时最多再加修订和复审两次。
-     */
-    val minimumStages: Int get() = prepRequests + createMin + if (workflow) 1 else 0
-    val maximumStages: Int get() = prepRequests + createMax + if (!workflow) 0 else if (autoRevise) 3 else 1
-}
+)
 
 /** Estimates the exact first-request payload assembled by the caller, including tool schemas. */
 object AiRequestBudget {
@@ -49,12 +32,6 @@ object AiRequestBudget {
         cacheExtra: Int = 0,
         /** 写正文的采样（温度、思考开关），和真发的请求体一样写进去再估。 */
         prose: ProseSampling? = null,
-        /** 细纲卡里有几拍（逐拍写一拍一次请求）；[splitBeats] 为真时写之前才拆，拍数按 3 到 8 估。 */
-        beats: Int = 0,
-        splitBeats: Boolean = false,
-        /** 写之前的拟细纲、拆节拍一共几次。 */
-        prepRequests: Int = 0,
-        autoRevise: Boolean = false,
     ): AiRequestBudgetPreview {
         // Anthropic's wire builder inserts this default when callers omit maxTokens.
         val effectiveMaxTokens = maxTokens ?: if (config.protocol == AiProtocol.ANTHROPIC) AiWire.MAX_TOKENS else null
@@ -92,14 +69,6 @@ object AiRequestBudget {
             firstRequestLow = price?.cost(AiUsage(input = input, requests = 1)),
             firstRequestHigh = high,
             onDevice = config.onDevice, workflow = workflow, tools = tools.isNotEmpty(), maxToolRounds = maxToolRounds,
-            createMin = if (splitBeats) SPLIT_MIN else beats.coerceAtLeast(1),
-            createMax = if (splitBeats) SPLIT_MAX else beats.coerceAtLeast(1),
-            prepRequests = prepRequests,
-            autoRevise = autoRevise,
         )
     }
-
-    /** AI 拆节拍拆出几拍（见 WritePrompts.beatsSplit）。 */
-    const val SPLIT_MIN = 3
-    const val SPLIT_MAX = 8
 }

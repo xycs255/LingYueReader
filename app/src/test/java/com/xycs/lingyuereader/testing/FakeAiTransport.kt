@@ -22,6 +22,8 @@ class FakeAiTransport(
     private val split: (AiRequest, String) -> List<String> = { _, text -> listOf(text) },
     /** 第 i 段（从 0 数）流出去之前调一下：测“写到一半”时在这里等测试放行。 */
     private val beforePiece: (AiRequest, Int) -> Unit = { _, _ -> },
+    /** 最后一块的 finish_reason：默认 stop；"length" 是到了输出上限被截断。 */
+    private val finish: (AiRequest) -> String = { "stop" },
 ) : AiTransport {
     val requests: MutableList<AiRequest> = CopyOnWriteArrayList()
 
@@ -32,7 +34,7 @@ class FakeAiTransport(
             val chunk = JSONObject().put("choices", JSONArray().put(JSONObject().put("delta", JSONObject().put("content", piece))))
             "data: $chunk\n\n"
         }
-        val stop = JSONObject().put("choices", JSONArray().put(JSONObject().put("delta", JSONObject()).put("finish_reason", "stop")))
+        val stop = JSONObject().put("choices", JSONArray().put(JSONObject().put("delta", JSONObject()).put("finish_reason", finish(request))))
         val tail = "data: $stop\n\ndata: [DONE]\n\n"
         return read(object : AiResponse {
             override val code = 200

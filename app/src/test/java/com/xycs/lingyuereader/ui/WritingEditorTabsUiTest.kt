@@ -154,7 +154,8 @@ class WritingEditorTabsUiTest {
         openEditor()
         // 写：AI 写… 弹出“AI 写”对话框；标点换成一排快捷标点，点了插进正文。
         tab(EditorToolGroup.WRITE).performClick()
-        listOf("AI 写…", "灵感", "整章草稿", "改稿", "标点").forEach { waitForText(it) }
+        listOf("AI 写…", "灵感", "改稿", "标点").forEach { waitForText(it) }
+        assertFalse("整章草稿页删了", has("整章草稿"))
         tab(EditorToolGroup.WRITE).assertIsSelected()
         compose.onNodeWithText("AI 写…").performClick()
         waitForText("从光标处往下写")
@@ -171,7 +172,8 @@ class WritingEditorTabsUiTest {
 
         // 查：问题打开问题面板；本章资料进本章资料页。
         tab(EditorToolGroup.CHECK).performClick()
-        listOf("问题", "本章资料", "故事账本", "三道审稿").forEach { waitForText(it) }
+        listOf("问题", "本章资料", "故事账本").forEach { waitForText(it) }
+        assertFalse("三道审稿删了", has("三道审稿"))
         compose.onNodeWithText("问题").performClick()
         waitFor { hasDescription("收起") }
         tab(EditorToolGroup.CHECK).performClick()

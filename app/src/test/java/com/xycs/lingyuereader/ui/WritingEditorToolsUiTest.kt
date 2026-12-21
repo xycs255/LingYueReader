@@ -73,12 +73,13 @@ class WritingEditorToolsUiTest {
         assertEquals(EditorRecommendationKind.DRAFT_CHAPTER, recommend(text = "", selection = TextRange(0)))
     }
 
-    @Test fun revisionChapterGetsReviewAndOtherTextGetsContinuation() {
-        assertEquals(EditorRecommendationKind.REVIEW_CHAPTER, recommend(status = ChapterStatus.REVISION))
+    /** 修订中的章和别的章一样接着写（以前先推荐三道审稿，审读删了）。 */
+    @Test fun revisionChapterAndOtherTextGetContinuation() {
+        assertEquals(EditorRecommendationKind.CONTINUE, recommend(status = ChapterStatus.REVISION))
         assertEquals(EditorRecommendationKind.CONTINUE, recommend())
     }
 
-    /** 细纲卡还有没写的拍：推荐“写第 N 拍”（说明是这一拍写什么）；空章、选了字、修订章照旧，前面那几样优先。 */
+    /** 细纲卡还有没写的拍：推荐“写第 N 拍”（说明是这一拍写什么）；空章、选了字照旧，前面那几样优先。 */
     @Test fun anUnwrittenBeatIsRecommendedOverPlainContinuation() {
         val beat = Beat(2, "杜娘开门")
         val result = editorRecommendation("主角推开门。", TextRange(6), ChapterStatus.DRAFT, true, nextBeat = beat)
@@ -86,15 +87,15 @@ class WritingEditorToolsUiTest {
         assertEquals("写第 2 拍", result.label)
         assertEquals("杜娘开门", result.reason)
         assertEquals(EditorRecommendationKind.DRAFT_CHAPTER, editorRecommendation("", TextRange(0), ChapterStatus.DRAFT, true, nextBeat = beat).kind)
-        assertEquals("AI 写整章草稿", editorRecommendation("", TextRange(0), ChapterStatus.DRAFT, true, nextBeat = beat).label)
+        assertEquals("写", editorRecommendation("", TextRange(0), ChapterStatus.DRAFT, true, nextBeat = beat).label)
         assertEquals(EditorRecommendationKind.REVISE_SELECTION, editorRecommendation("主角推开门。", TextRange(0, 2), ChapterStatus.DRAFT, true, nextBeat = beat).kind)
-        assertEquals(EditorRecommendationKind.REVIEW_CHAPTER, editorRecommendation("主角推开门。", TextRange(6), ChapterStatus.REVISION, true, nextBeat = beat).kind)
+        assertEquals(EditorRecommendationKind.WRITE_BEAT, editorRecommendation("主角推开门。", TextRange(6), ChapterStatus.REVISION, true, nextBeat = beat).kind)
         assertEquals(EditorRecommendationKind.CONTINUE, editorRecommendation("主角推开门。", TextRange(6), ChapterStatus.DRAFT, true).kind)
     }
 
     /**
      * 这章写完了：节拍都写过了，或字数到了目标篇幅的下限，才推荐；排在“写第 N 拍”之后，
-     * 空章、选了字、修订章、定稿章照旧是原来那几样。
+     * 空章、选了字、定稿章照旧是原来那几样。
      */
     @Test fun aFinishedChapterIsRecommendedAfterTheBeats() {
         assertEquals("细纲卡的 3 拍都写完了", finishHint(beatCount = 3, beatsLeft = false, words = 10, minWords = null))
@@ -114,19 +115,18 @@ class WritingEditorToolsUiTest {
             editorRecommendation("主角推开门。", TextRange(6), ChapterStatus.DRAFT, true, nextBeat = Beat(2, "杜娘开门"), finished = done).kind)
         assertEquals(EditorRecommendationKind.DRAFT_CHAPTER, editorRecommendation("", TextRange(0), ChapterStatus.DRAFT, true, finished = done).kind)
         assertEquals(EditorRecommendationKind.REVISE_SELECTION, editorRecommendation("主角推开门。", TextRange(0, 2), ChapterStatus.DRAFT, true, finished = done).kind)
-        assertEquals(EditorRecommendationKind.REVIEW_CHAPTER, editorRecommendation("主角推开门。", TextRange(6), ChapterStatus.REVISION, true, finished = done).kind)
+        assertEquals(EditorRecommendationKind.FINISH_CHAPTER, editorRecommendation("主角推开门。", TextRange(6), ChapterStatus.REVISION, true, finished = done).kind)
         assertEquals(EditorRecommendationKind.UNLOCK, editorRecommendation("主角推开门。", TextRange(6), ChapterStatus.FINAL, true, finished = done).kind)
         assertEquals(EditorRecommendationKind.CONFIGURE_AI, editorRecommendation("主角推开门。", TextRange(6), ChapterStatus.DRAFT, false, finished = done).kind)
     }
 
-    /** 空章、细纲卡缺事实或节拍：照样推荐写整章草稿，说一句 AI 会先补上；有字的章照旧接着写，不硬推拆节拍。 */
-    @Test fun aChapterWithoutPlanOrBeatsIsStillRecommendedTheOneClickDraft() {
-        val missing = editorRecommendation("", TextRange(0), ChapterStatus.DRAFT, true, cardMissing = true)
-        assertEquals(EditorRecommendationKind.DRAFT_CHAPTER, missing.kind)
-        assertEquals("AI 写整章草稿", missing.label)
-        assertEquals("缺细纲、节拍也行：AI 先拟、先拆，再逐拍写", missing.reason)
-        assertEquals("先看细纲，再生成候选稿", editorRecommendation("", TextRange(0), ChapterStatus.DRAFT, true).reason)
-        assertEquals(EditorRecommendationKind.CONTINUE, editorRecommendation("主角推开门。", TextRange(6), ChapterStatus.DRAFT, true, cardMissing = true).kind)
+    /** 空章：推荐写作台的“写”（按要点写一段，先放进待收块）；有字的章照旧接着写。 */
+    @Test fun anEmptyChapterIsRecommendedTheDesk() {
+        val empty = editorRecommendation("", TextRange(0), ChapterStatus.DRAFT, true)
+        assertEquals(EditorRecommendationKind.DRAFT_CHAPTER, empty.kind)
+        assertEquals("写", empty.label)
+        assertEquals("按要点写一段，先放在待收块里", empty.reason)
+        assertEquals(EditorRecommendationKind.CONTINUE, editorRecommendation("主角推开门。", TextRange(6), ChapterStatus.DRAFT, true).kind)
     }
 
     @Test fun selectionIsClampedAfterTextEdits() {
@@ -193,7 +193,7 @@ class WritingEditorToolsUiTest {
         // 不在章末：看着写完了也不推荐收尾。
         assertFalse(spark(two, TextRange(6), finished = "细纲卡的 3 拍都写完了").any { it.kind == EditorRecommendationKind.FINISH_CHAPTER })
         assertEquals(3, spark(two, TextRange(two.length), status = ChapterStatus.REVISION, nextBeat = beat, finished = "x").size)
-        assertEquals(EditorRecommendationKind.REVIEW_CHAPTER, spark(two, TextRange(two.length), status = ChapterStatus.REVISION)[0].kind)
+        assertEquals(EditorRecommendationKind.CONTINUE, spark(two, TextRange(two.length), status = ChapterStatus.REVISION)[0].kind)
     }
 
     @Test fun blankLinesParagraphEndsAndTheMiddleOfAParagraph() {
@@ -206,7 +206,7 @@ class WritingEditorToolsUiTest {
     @Test fun anEmptyChapterIsWrittenAndBusyOrLockedChaptersOnlyShowTheirState() {
         val empty = spark("", TextRange(0))
         assertEquals(listOf(EditorRecommendationKind.DRAFT_CHAPTER), empty.map { it.kind })
-        assertEquals("写本章", empty[0].label)
+        assertEquals("写", empty[0].label)
         assertEquals(listOf(EditorRecommendationKind.UNLOCK), spark(two, TextRange(0, 2), status = ChapterStatus.FINAL).map { it.kind })
         assertEquals(listOf(EditorRecommendationKind.CONFIGURE_AI), sparkActions(two, TextRange(0, 2), ChapterStatus.DRAFT, false).map { it.kind })
         val inline = InlineWrite("work", "chapter", 0, "", InlineMode.SCENE, loading = true)
@@ -224,10 +224,10 @@ class WritingEditorToolsUiTest {
 
     // ---------- 标签归属 ----------
 
-    /** 改前的盘点：右上菜单、AI 条、工具四组、底栏的每一项（见 docs 里的盘点）；删掉的（更生动、挑错、读者点评、细纲卡）不在里面。 */
+    /** 改前的盘点：右上菜单、AI 条、工具四组、底栏的每一项（见 docs 里的盘点）；删掉的（更生动、挑错、读者点评、细纲卡，写作台换下来的整章草稿、三道审稿）不在里面。 */
     private val inventory = listOf(
         // 右上菜单
-        "章节状态", "解锁修改", "这章写完了", "AI 写整章草稿", "三道审稿", "整理本章进设定包", "本章资料", "故事账本",
+        "章节状态", "解锁修改", "这章写完了", "整理本章进设定包", "本章资料", "故事账本",
         "从范本找写法", "问题", "自动排版", "历史版本", "预览本章", "听本章", "改章名", "上一章", "下一章", "写下一章",
         // AI 条、标点条、书灵
         "AI 写…", "润色", "扩写", "缩写", "按要求改…", "去 AI 腔", "快捷标点", "书灵",
@@ -275,12 +275,10 @@ class WritingEditorToolsUiTest {
     }
 
     /**
-     * 右上“⋯”：三道审稿不再重复（底栏“查”里有），加了这部书的“写作 AI 设置”；新叫法照 docs/design.md 的“入口与叫法”表，
+     * 右上“⋯”：加了这部书的“写作 AI 设置”；新叫法照 docs/design.md 的“入口与叫法”表，
      * 旧叫法留在 [EditorEntry.legacy] 里兜底。没设 AI 时 ✦ 叫“设置 AI 服务”（全局那页），和“写作 AI 设置”（这部书）分开。
      */
     @Test fun overflowKeepsTheRareOnesWithTheNewNames() {
-        assertFalse(EditorEntry.REVIEW in EDITOR_OVERFLOW)
-        assertTrue(EditorEntry.REVIEW in editorTabEntries(EditorToolGroup.CHECK, locked = false, lastChapter = false))
         assertEquals(listOf("整理进设定包", "写作范本…", "设定包", "写作 AI 设置"), EDITOR_OVERFLOW.map { it.label })
         listOf("整理本章进设定包", "整理入账").forEach { assertTrue(it, it in EditorEntry.SYNC.legacy) }
         listOf("从范本找写法", "范本写法", "AI 写作范本").forEach { assertTrue(it, it in EditorEntry.REFERENCE.legacy) }

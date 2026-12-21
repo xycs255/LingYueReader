@@ -54,9 +54,7 @@ class VoiceTailTest {
         val prose = WritePrompts.proseTail(assist, samples)
         val prompts = mapOf(
             "接着写" to WritePrompts.continueAt("他站住。", "", task(ProseScope.WORDS), prose),
-            "写本章" to WritePrompts.draft("上一章结尾", task(), prose),
-            "接着写草稿" to WritePrompts.draftMore("已经写的。", task(ProseScope.TO_END), prose),
-            "项目修订" to WritePrompts.projectRevision("顾长风北返。", "意见", task(), prose),
+            "写到本章结尾" to WritePrompts.continueAt("他站住。", "", task(ProseScope.TO_END), prose),
         )
         prompts.forEach { (name, p) ->
             val card = p.indexOf(WritePrompts.CARD_HEADER)
@@ -86,9 +84,8 @@ class VoiceTailTest {
         assertFalse(WritePrompts.VOICE_HEADER in s)
         // 文风要求两处都有：系统提示里那份留着，写法要求里再说一遍。
         assertTrue("第三人称，冷峻" in s)
-        // 审稿、拟细纲、摘要、写作建议不带写法要求。
+        // 摘要、写作建议不带写法要求。
         listOf(
-            WritePrompts.plan("第一章", "", null, null, ""),
             WritePrompts.summary("正文", "第一章"),
             WritePrompts.suggest(listOf("他推门进来。"), setOf(SuggestKind.TYPO)),
         ).forEach { assertFalse(WritePrompts.VOICE_HEADER in it) }

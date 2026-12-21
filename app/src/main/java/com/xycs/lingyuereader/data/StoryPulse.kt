@@ -19,7 +19,7 @@ data class PulseRow(
     val idle: Int = 0,
     val note: String = "",
 ) {
-    /** 带进下一章的作者要求时写的那一句。 */
+    /** “带进下一章”时加进下一章要点的那一句。 */
     fun request(): String = when (kind) {
         PulseKind.THREAD -> "推进「$name」这条线"
         PulseKind.FORESHADOW -> "推进伏笔「$name」"

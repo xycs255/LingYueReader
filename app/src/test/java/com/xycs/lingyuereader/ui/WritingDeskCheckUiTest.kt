@@ -306,6 +306,8 @@ class WritingDeskCheckUiTest {
         compose.runOnUiThread { vm.open(Screen.WorkLedger(workId, tab = "RECORDS")) }
         ui.waitForText("收尾以后又改过这几条所在的章", substring = true)
         compose.runOnUiThread { vm.open(Screen.Editor(workId, chapterId)) }
+        // 从账本页切回来，编辑器要过一会儿才在：先等它出现再读正文（读不到的节点会直接抛错，不是“还没成立”）。
+        ui.waitFor(hasContentDescription("正文"))
         ui.waitFor(what = "正文读出来") { editorText().endsWith("雨停了。") }
         // 再收尾一次：收尾页上说一声，收好就不再标。
         openWrap()

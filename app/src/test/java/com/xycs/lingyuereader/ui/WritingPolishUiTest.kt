@@ -136,28 +136,3 @@ class WritingPolishUiTest {
         waitFor { store().assist(workId).format.quoteStyle == QuoteStyle.CORNER }
     }
 }
-
-/** “先挑一个走向”的 3 张选择卡：一张一张竖着排、整张能点，读屏把序号、走向和看点连起来念。 */
-@RunWith(AndroidJUnit4::class)
-@Config(sdk = [36], qualifiers = "w360dp-h740dp")
-class WritingDirectionCardsUiTest {
-    @get:Rule val compose = createComposeRule()
-
-    @Test
-    fun eachDirectionIsOneTappableCard() {
-        val picked = mutableListOf<String>()
-        val options = listOf(
-            WritePrompts.PlanOption("林月独自撑船过河", hook = "一个人和一条冻住的河", end = "对岸亮起一盏灯"),
-            WritePrompts.PlanOption("老周说出十年前的事", change = "林月知道了父亲的死因"),
-            WritePrompts.PlanOption("沈默追来，杜娘调停"),
-        )
-        compose.setContent { LingYueTheme { ProvideGroupedColors { DirectionOptions(options) { picked += it.what } } } }
-        compose.onNodeWithContentDescription("第 1 个：林月独自撑船过河；看点：一个人和一条冻住的河；章末停在：对岸亮起一盏灯").assertExists()
-        compose.onNodeWithContentDescription("第 2 个：老周说出十年前的事；本章改变：林月知道了父亲的死因").performClick()
-        compose.onNodeWithContentDescription("第 3 个：沈默追来，杜娘调停").performClick()
-        assertEquals(listOf("老周说出十年前的事", "沈默追来，杜娘调停"), picked)
-        // 三张竖着排：后一张在前一张下面，360dp 宽也不挤成一排。
-        val tops = (1..3).map { i -> compose.onNodeWithContentDescription("第 $i 个：", substring = true).fetchSemanticsNode().boundsInRoot }
-        assertTrue(tops[0].bottom <= tops[1].top && tops[1].bottom <= tops[2].top)
-    }
-}

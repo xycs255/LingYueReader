@@ -193,7 +193,7 @@ class WritingUiTest {
         compose.waitUntil(10_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
 
         compose.onNodeWithText("查").performClick()
-        waitForText("三道审稿")
+        waitForText("故事账本")
         compose.onNodeWithText("整理").performClick()
         waitForText("历史版本")
         compose.onNodeWithText("更多").performClick()

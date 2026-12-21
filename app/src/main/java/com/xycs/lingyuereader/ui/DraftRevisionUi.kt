@@ -50,7 +50,7 @@ internal fun DraftRevisionBody(view: DraftVersionView, current: String, counterp
                                removedLabel: String = "对照稿中", addedLabel: String = "当前稿中", currentLabel: String = "当前稿",
                                /** 段首空两格：正文要，设定文档（Markdown 的标题、表格）不要。 */
                                indent: Boolean = true,
-                               /** 本稿审读“定位原句”：当前稿里标出这一句，并滚到它那里；找不到就不标。 */
+                               /** “定位原句”：当前稿里标出这一句，并滚到它那里；找不到就不标（以前本稿审读用，现在没有调用方传它）。 */
                                highlight: String? = null,
                                /** 每点一次“定位原句”加一：同一句再点也再滚一次。 */
                                highlightSeq: Int = 0,

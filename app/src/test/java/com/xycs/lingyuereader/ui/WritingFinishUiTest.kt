@@ -53,7 +53,7 @@ import java.util.Collections
 
 /**
  * “这章写完了”：智能推荐什么时候出现；收尾页全流程（一次请求拿到整理和摘要 → 确认 → 完成收尾，写进账本和设定包、细纲卡有摘要、
- * 章节定稿、不弹整理提示）；勾了审稿、审出问题时停下，选“继续收尾”能走完；AI 没配置时只能定稿；写入中途一步没成，重试不重复写。
+ * 章节定稿、不弹整理提示）；AI 没配置时只能定稿；写入中途一步没成，重试不重复写。
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36], qualifiers = "w411dp-h891dp")
@@ -102,7 +102,7 @@ class WritingFinishUiTest {
                     val body = JSONObject(ex.requestBody.readBytes().decodeToString())
                     val messages = body.getJSONArray("messages")
                     val user = (0 until messages.length()).map { messages.getJSONObject(it) }.last { it.optString("role") == "user" }.optString("content")
-                    // 收尾里的“整理交接卡”另算（见 WritingHandoffUiTest）：这里只数整理、摘要、审稿的请求。
+                    // 收尾里的“整理交接卡”另算（见 WritingHandoffUiTest）：这里只数整理、摘要的请求。
                     val handoff = "交给下一章接着写" in user
                     if (!handoff) asked += user
                     val answer = when {
@@ -201,11 +201,11 @@ class WritingFinishUiTest {
         waitFor { hasDescription("智能推荐：这章写完了，细纲卡的 2 拍都写完了") }
         compose.onNodeWithContentDescription("智能推荐：这章写完了", substring = true).performClick()
         waitForText("收尾要做的")
-        // 默认：定稿固定勾上不能取消，整理、摘要勾上，审稿不勾。
+        // 默认：定稿固定勾上不能取消，整理、摘要勾上；以前的“顺带三道审稿”没有了。
         compose.onNode(hasText("定稿") and isToggleable()).assertIsOn().assertIsNotEnabled()
         compose.onNode(hasText("整理进设定包和账本") and isToggleable()).assertIsOn()
         compose.onNode(hasText("写本章摘要") and isToggleable()).assertIsOn()
-        compose.onNode(hasText("顺带三道审稿") and isToggleable()).assertIsOff()
+        assertFalse(has("顺带三道审稿"))
         assertTrue(asked.isEmpty())
     }
 
@@ -265,32 +265,10 @@ class WritingFinishUiTest {
     }
 
     @Test
-    fun reviewIssuesStopTheFlowAndItCanGoOn() {
-        openFinishFromMenu()
-        compose.onNodeWithText("顺带三道审稿").performClick()
-        waitFor { store.assist(workId).finish.review }
-        press("开始收尾")
-        waitForText("审出 2 条问题")
-        assertEquals(FinishStage.REVIEW_FOUND, stage())
-        // 停在选择处：还没整理。
-        assertTrue(asked.none(::isSync))
-        assertTrue(has("回去改"))
-        press("不管，继续收尾")
-        waitFor { seen("完成收尾") }
-        assertEquals(1, asked.count(::isSync))
-        press("完成收尾")
-        waitFor { store.get(workId)!!.chapter(chapterId)!!.locked }
-        assertEquals(summary, store.card(workId, chapterId).summary)
-        // 审稿结果照常存下，审稿页上看得到。
-        assertTrue(store.review(workId, chapterId)!!.gates.sumOf { it.issues.size } >= 2)
-    }
-
-    @Test
     fun withNoAiOnlyFinalizingIsPossible() {
         openFinishFromMenu()
         compose.onNode(hasText("整理进设定包和账本") and isToggleable()).assertIsOff().assertIsNotEnabled()
         compose.onNode(hasText("写本章摘要") and isToggleable()).assertIsOff().assertIsNotEnabled()
-        compose.onNode(hasText("顺带三道审稿") and isToggleable()).assertIsOff().assertIsNotEnabled()
         assertTrue(has("没设置 AI"))
         press("开始收尾")
         // 只有定稿：直接到确认，“完成收尾”就是定稿。
