@@ -1,7 +1,9 @@
 package com.xycs.lingyuereader.testing
 
 import android.content.Context
+import android.media.AudioManager
 import com.xycs.lingyuereader.tts.AiVoice
+import com.xycs.lingyuereader.tts.AudioFocus
 import com.xycs.lingyuereader.tts.SpeechEngine
 import com.xycs.lingyuereader.tts.SpeechEngines
 import com.xycs.lingyuereader.tts.SpeechItem
@@ -92,4 +94,23 @@ class FakeSpeechEngines(val system: FakeSpeechEngine = FakeSpeechEngine()) : Spe
             it.listener = listener
             voices += it
         }
+}
+
+/** 假的音频焦点：要焦点时回 [result]，记下要了几次、放了几次；[change] 模拟系统通知焦点变了（在主线程上调）。 */
+class FakeAudioFocus(var result: Int = AudioManager.AUDIOFOCUS_REQUEST_GRANTED) : AudioFocus {
+    var requests = 0
+    var abandons = 0
+    private var onChange: ((Int) -> Unit)? = null
+
+    override fun request(context: Context, onChange: (Int) -> Unit): Int {
+        requests++
+        this.onChange = onChange
+        return result
+    }
+
+    override fun abandon(context: Context) {
+        abandons++
+    }
+
+    fun change(focusChange: Int) = checkNotNull(onChange) { "还没要过焦点" }(focusChange)
 }

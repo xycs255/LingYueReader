@@ -1,6 +1,7 @@
 package com.xycs.lingyuereader.tts
 
 import android.content.Context
+import android.media.AudioManager
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -8,6 +9,7 @@ import com.xycs.lingyuereader.data.Block
 import com.xycs.lingyuereader.data.BookContent
 import com.xycs.lingyuereader.data.Chapter
 import com.xycs.lingyuereader.data.Sentences
+import com.xycs.lingyuereader.testing.FakeAudioFocus
 import com.xycs.lingyuereader.testing.FakeSpeechEngine
 import com.xycs.lingyuereader.testing.FakeSpeechEngines
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +18,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -28,7 +31,7 @@ import java.util.concurrent.Executors
 
 /**
  * 听书只认 [SpeechEngine]：用假引擎一步步报“开始、读完、出错”，看分句、跳句、暂停继续、定时、换引擎、出错，
- * 以及分句在后台线程上做。
+ * 以及分句在后台线程上做。音频焦点用假的（[FakeAudioFocus]），定时关闭的钟按需换成假的。
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36])
@@ -43,12 +46,15 @@ class ReadAloudEngineTest {
     )
     private lateinit var engines: FakeSpeechEngines
     private val system: FakeSpeechEngine get() = engines.system
+    private lateinit var focus: FakeAudioFocus
 
     @Before
     fun setUp() {
         ReadAloud.resetForTest()
         engines = FakeSpeechEngines()
         ReadAloud.engines = engines
+        focus = FakeAudioFocus()
+        ReadAloud.focus = focus
         ReadAloud.splitOn = Dispatchers.Unconfined
     }
 
@@ -178,6 +184,106 @@ class ReadAloudEngineTest {
         assertTrue(ReadAloud.state.value != null)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(2))
         assertNull(ReadAloud.state.value)
+    }
+
+    @Test
+    fun theSleepTimerRunsOnTheClockThatCountsDeepSleepAndTheCountdownUsesTheSameDeadline() {
+        var now = 5_000_000L
+        ReadAloud.clock = { now }
+        val looper = shadowOf(Looper.getMainLooper())
+        /** 醒着过了 [ms]：钟和主线程的消息队列一起走。 */
+        fun awake(ms: Long) {
+            now += ms
+            looper.idleFor(Duration.ofMillis(ms))
+        }
+        start()
+        ReadAloud.setTimer(15)
+        val timer = state().timer as SleepTimer.At
+        assertEquals(now + 15 * 60_000L, timer.endsAt)
+        assertEquals(15, ReadAloud.minutesLeft(timer))
+        awake(30_000)
+        assertEquals("还剩 14 分半：向上取整", 15, ReadAloud.minutesLeft(timer))
+        awake(9 * 60_000L + 30_000)
+        assertEquals(5, ReadAloud.minutesLeft(timer))
+        assertNotNull(ReadAloud.state.value)
+        // 锁屏深睡 20 分钟：含深睡的钟走了，主线程的消息队列（按不含深睡的开机时长）没走。
+        now += 20 * 60_000L
+        assertEquals("过了截止时刻，显示也不倒数到负数", 1, ReadAloud.minutesLeft(timer))
+        assertNotNull("深睡时没有检查", ReadAloud.state.value)
+        // 醒来后的下一次检查就停，不再等满原来的 5 分钟。
+        looper.idleFor(Duration.ofMillis(ReadAloud.SLEEP_CHECK_MS))
+        assertNull(ReadAloud.state.value)
+    }
+
+    @Test
+    fun cancellingTheSleepTimerStopsTheChecks() {
+        var now = 0L
+        ReadAloud.clock = { now }
+        start()
+        ReadAloud.setTimer(15)
+        ReadAloud.setTimer(null)
+        now += 60 * 60_000L
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(60))
+        assertEquals(SleepTimer.Off, state().timer)
+        assertTrue(state().playing)
+    }
+
+    @Test
+    fun deniedAudioFocusDoesNotStartReadingAndSaysWhy() {
+        focus.result = AudioManager.AUDIOFOCUS_REQUEST_FAILED
+        start()
+        assertFalse(state().playing)
+        assertEquals(ReadAloud.FOCUS_DENIED, state().error)
+        assertTrue("拿不到焦点不读", system.batches.isEmpty())
+        // 句子照样分好，位置停在起点，等人再点播放。
+        assertEquals(4, state().sentences)
+        assertEquals("林月推开门。", state().current!!.text)
+
+        // 再点播放还是要不到：仍不读，提示还在。
+        ReadAloud.resume()
+        assertFalse(state().playing)
+        assertEquals(ReadAloud.FOCUS_DENIED, state().error)
+        assertTrue(system.batches.isEmpty())
+
+        // 焦点空出来了：再点播放就读，提示清掉。
+        focus.result = AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        ReadAloud.resume()
+        assertTrue(state().playing)
+        assertNull(state().error)
+        assertEquals(listOf("林月推开门。", "沈默抬起头。", "老周笑了。", "杜娘点灯。"), system.lastTexts)
+    }
+
+    @Test
+    fun focusIsAskedOnlyWhenReadingStartsAndGivenBackOnStop() {
+        start(startPaused = true)
+        assertEquals("先停着的不要焦点", 0, focus.requests)
+        assertNull(state().error)
+        ReadAloud.resume()
+        assertEquals(1, focus.requests)
+        assertTrue(state().playing)
+        ReadAloud.stop()
+        assertEquals(1, focus.abandons)
+    }
+
+    @Test
+    fun aTransientFocusLossPausesAndResumesButAPermanentLossWaitsForTheReader() {
+        start()
+        system.started(0)
+        system.done(0)
+        system.started(1)
+        idle()
+        focus.change(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertFalse(state().playing)
+        focus.change(AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue("临时被占的，焦点回来接着读", state().playing)
+        assertEquals("沈默抬起头。", system.lastTexts.first())
+
+        focus.change(AudioManager.AUDIOFOCUS_LOSS)
+        assertFalse(state().playing)
+        val batches = system.batches.size
+        focus.change(AudioManager.AUDIOFOCUS_GAIN)
+        assertFalse("别的应用拿走了焦点：等人点播放，不自己接着读", state().playing)
+        assertEquals(batches, system.batches.size)
     }
 
     @Test

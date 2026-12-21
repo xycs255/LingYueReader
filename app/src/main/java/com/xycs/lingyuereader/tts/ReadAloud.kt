@@ -3,8 +3,11 @@ package com.xycs.lingyuereader.tts
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.xycs.lingyuereader.AppContainer
 import com.xycs.lingyuereader.data.Block
@@ -29,8 +32,44 @@ import kotlinx.coroutines.launch
 /** 定时关闭：到点停，或读完本章停。 */
 sealed interface SleepTimer {
     data object Off : SleepTimer
+
+    /** [endsAt] 是 [ReadAloud.clock] 上的截止时刻（含深睡的开机时长，不是墙上时间）；到点判断、倒计时显示都按它算。 */
     data class At(val endsAt: Long, val minutes: Int) : SleepTimer
     data object EndOfChapter : SleepTimer
+}
+
+/** 听书的音频焦点：真的走 [AudioManager]，测试换成假的。 */
+internal interface AudioFocus {
+    /** 要焦点；之后焦点变了在主线程上回调 [onChange]。返回 AudioManager.AUDIOFOCUS_REQUEST_* 之一。 */
+    fun request(context: Context, onChange: (Int) -> Unit): Int
+
+    fun abandon(context: Context)
+}
+
+/**
+ * 系统的音频焦点。没设“可以晚点给”（setAcceptsDelayedFocusGain），所以要焦点只会是给了或没给，不会是 DELAYED。
+ * 朗读是人声，被“压低音量”时也停下（setWillPauseWhenDucked），不然听不清。
+ */
+internal object SystemAudioFocus : AudioFocus {
+    private var focusRequest: AudioFocusRequest? = null
+    private var onChange: ((Int) -> Unit)? = null
+
+    override fun request(context: Context, onChange: (Int) -> Unit): Int {
+        this.onChange = onChange
+        val am = context.getSystemService(AudioManager::class.java) ?: return AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        val request = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setWillPauseWhenDucked(true)
+            .setOnAudioFocusChangeListener({ change -> this.onChange?.invoke(change) }, Handler(Looper.getMainLooper()))
+            .build()
+            .also { focusRequest = it }
+        return am.requestAudioFocus(request)
+    }
+
+    override fun abandon(context: Context) {
+        val request = focusRequest ?: return
+        context.getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(request)
+    }
 }
 
 /** 听书用哪种声音：系统的文字转语音、手机上的离线语音、服务商的 AI 语音。 */
@@ -161,39 +200,38 @@ object ReadAloud {
      */
     val saved: SharedFlow<Pair<String, ReadingProgress>> = _saved.asSharedFlow()
 
-    /** 音频焦点：别的应用开始放音乐、来电时暂停；只是临时被占（导航播报、来电）的，结束后接着读。 */
-    private var focusRequest: android.media.AudioFocusRequest? = null
+    /**
+     * 音频焦点：别的应用开始放音乐、来电时暂停；只是临时被占（导航播报、来电）的，结束后接着读。
+     * 要不到焦点（正在通话之类）就不开始读，提示条上说一句（见 [FOCUS_DENIED]）。测试换成假的（[resetForTest] 换回来）。
+     */
+    internal var focus: AudioFocus = SystemAudioFocus
     private var pausedByFocus = false
 
-    private fun requestFocus() {
-        val am = appContext?.getSystemService(android.media.AudioManager::class.java) ?: return
-        val request = focusRequest ?: android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            // 朗读是人声，被“压低音量”时也停下，不然听不清。
-            .setWillPauseWhenDucked(true)
-            .setOnAudioFocusChangeListener({ change -> onFocusChange(change) }, main)
-            .build()
-            .also { focusRequest = it }
-        am.requestAudioFocus(request)
+    /** 要不到音频焦点时提示条上的话。 */
+    internal const val FOCUS_DENIED = "别的应用正占着声音（比如正在通话），没法开始读；稍后再点播放"
+
+    /** 要音频焦点：给了返回真。不接受“晚点给”（见 [SystemAudioFocus]），没给就是没给。 */
+    private fun requestFocus(): Boolean {
+        val context = appContext ?: return true
+        return focus.request(context) { change -> onFocusChange(change) } == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
     }
 
     private fun abandonFocus() {
-        val request = focusRequest ?: return
-        appContext?.getSystemService(android.media.AudioManager::class.java)?.abandonAudioFocusRequest(request)
+        appContext?.let { focus.abandon(it) }
         pausedByFocus = false
     }
 
     private fun onFocusChange(change: Int) {
         when (change) {
-            android.media.AudioManager.AUDIOFOCUS_LOSS -> if (_state.value?.playing == true) {
+            AudioManager.AUDIOFOCUS_LOSS -> if (_state.value?.playing == true) {
                 pause()
                 pausedByFocus = false
             }
-            android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> if (_state.value?.playing == true) {
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> if (_state.value?.playing == true) {
                 pause()
                 pausedByFocus = true
             }
-            android.media.AudioManager.AUDIOFOCUS_GAIN -> if (pausedByFocus) {
+            AudioManager.AUDIOFOCUS_GAIN -> if (pausedByFocus) {
                 pausedByFocus = false
                 resume()
             }
@@ -232,17 +270,19 @@ object ReadAloud {
         val previousTimer = previous?.takeIf { it.bookId == bookId }?.timer ?: SleepTimer.Off
         // 定时关闭只对同一本书接着算；换了书，旧的定时也要真的取消，不能只是界面上不显示。
         if (previousTimer !is SleepTimer.At) main.removeCallbacks(sleepRunnable)
+        // 要不到音频焦点就不读：停在起点，提示条上说为什么，等人再点播放。
+        val playing = !startPaused && requestFocus()
         _state.value = ReadAloudState(
-            bookId, bookTitle, chapterIndex, content.chapters[chapterIndex].title, null, !startPaused, rate, previousTimer,
+            bookId, bookTitle, chapterIndex, content.chapters[chapterIndex].title, null, playing, rate, previousTimer,
+            error = if (!startPaused && !playing) FOCUS_DENIED else null,
             voices = voicesFor(next, previous),
             voice = if (next.label != null) next.voice else voice,
             aiLabel = next.label,
             offline = next.offline,
         )
-        if (!startPaused) requestFocus()
         loadChapter(chapterIndex, block, char)
         // 还在后台分句：先把系统语音准备上，分好句就能马上读。
-        if (!startPaused && loading) ensureEngine {}
+        if (playing && loading) ensureEngine {}
         ContextCompat.startForegroundService(context, Intent(context, ReadAloudService::class.java))
     }
 
@@ -326,7 +366,11 @@ object ReadAloud {
     fun resume() {
         val s = _state.value ?: return
         pausedByFocus = false
-        requestFocus()
+        if (!requestFocus()) {
+            pause()
+            _state.update { it?.copy(error = FOCUS_DENIED) }
+            return
+        }
         invalidateUtterances()
         _state.value = s.copy(playing = true, error = null)
         play()
@@ -401,20 +445,40 @@ object ReadAloud {
         if (s.playing) speakFrom(index)
     }
 
+    /**
+     * 定时关闭用的钟（毫秒）：含深睡的开机时长。截止时刻、倒计时都按它算；测试换成假的（[resetForTest] 换回来）。
+     * 不用 Handler 的 postDelayed 直接等到点：它按不含深睡的开机时长走，锁屏深睡后会比显示的晚停。
+     */
+    internal var clock: () -> Long = SystemClock::elapsedRealtime
+
     fun setTimer(minutes: Int?) {
         main.removeCallbacks(sleepRunnable)
         val timer = when (minutes) {
             null -> SleepTimer.Off
             0 -> SleepTimer.EndOfChapter
-            else -> {
-                main.postDelayed(sleepRunnable, minutes * 60_000L)
-                SleepTimer.At(System.currentTimeMillis() + minutes * 60_000L, minutes)
-            }
+            else -> SleepTimer.At(clock() + minutes * 60_000L, minutes)
         }
         _state.update { it?.copy(timer = timer) }
+        checkSleep()
     }
 
-    private val sleepRunnable = Runnable { stop() }
+    /** 定时还剩几分钟（向上取整，至少 1）：界面显示用，和到点判断按同一个钟。 */
+    fun minutesLeft(timer: SleepTimer.At): Long {
+        val left = (timer.endsAt - clock()).coerceAtLeast(0)
+        return (left / 60_000 + if (left % 60_000 > 0) 1 else 0).coerceAtLeast(1)
+    }
+
+    /** 到点就停；没到隔一会儿（最多 [SLEEP_CHECK_MS]）再看：深睡醒来已过截止时刻的，下一次检查就停。 */
+    private fun checkSleep() {
+        val timer = _state.value?.timer as? SleepTimer.At ?: return
+        val left = timer.endsAt - clock()
+        if (left <= 0) stop() else main.postDelayed(sleepRunnable, left.coerceAtMost(SLEEP_CHECK_MS))
+    }
+
+    private val sleepRunnable = Runnable { checkSleep() }
+
+    /** 定时关闭隔多久看一次钟。 */
+    internal const val SLEEP_CHECK_MS = 30_000L
 
     /** 系统语音里能选哪些声音（听书声音页要列）：没准备过就准备一次，好了写进 [systemVoices]。 */
     fun loadSystemVoices(context: Context) {
@@ -531,6 +595,9 @@ object ReadAloud {
         queue = emptyList()
         index = 0
         engines = SpeechEngines.Default
+        focus = SystemAudioFocus
+        pausedByFocus = false
+        clock = SystemClock::elapsedRealtime
         splitOn = null
         splitter = { blocks, block, char -> Sentences.split(blocks, block, char) }
         _state.value = null

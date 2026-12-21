@@ -116,10 +116,7 @@ internal fun progressLabel(state: ReadAloudState): String? =
 private fun timerLabel(timer: SleepTimer): String? = when (timer) {
     SleepTimer.Off -> null
     SleepTimer.EndOfChapter -> "本章读完停止"
-    is SleepTimer.At -> {
-        val left = ((timer.endsAt - System.currentTimeMillis()) / 60_000).coerceAtLeast(0) + 1
-        "约 $left 分钟后停止"
-    }
+    is SleepTimer.At -> "约 ${ReadAloud.minutesLeft(timer)} 分钟后停止"
 }
 
 /**
