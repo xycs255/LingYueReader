@@ -565,7 +565,8 @@ class WritingDesk(
 
     /**
      * 收下一个待收块：编辑器已经把块的字插进编辑框（[before] 是插之前编辑框里的正文），这里排进写盘队列：
-     * 先把 [before] 存下（和自动保存一样），再收下（正文、待收块、来源标记一次写好，见 [WorkStore.acceptBlock]）；
+     * 先把 [before] 存下（和自动保存一样），再收下（正文、待收块、来源标记一次写好，见 [WorkStore.acceptBlock]）：
+     * 按编辑器插进去的这一份 [block] 插、标来源，不按盘上的（盘上的可能还是写到一半时存的）；
      * 挂在同一处、排在它后面的块挪到它后面；这一条要点记成已写。
      */
     fun accept(workId: String, chapterId: String, before: String, block: PendingBlock) {
@@ -588,7 +589,7 @@ class WritingDesk(
             try {
                 val marks = writing.onDisk {
                     val saved = saveText(workId, chapterId, before)
-                    val work = acceptBlock(workId, chapterId, block.id) ?: saved
+                    val work = acceptBlock(workId, chapterId, block.id, shown = block) ?: saved
                     val now = text(workId, chapterId)
                     if (after.isNotEmpty()) {
                         val anchor = PendingBlocks.anchor(now, at + block.text.length)
@@ -678,14 +679,21 @@ class WritingDesk(
     private fun replaceById(k: String, id: String, transform: (PendingBlock) -> PendingBlock) =
         _blocks.update { all -> all + (k to all[k].orEmpty().map { if (it.id == id) transform(it) else it }) }
 
-    /** 把内存里这几块的样子写盘（只改这几块，不动盘上别的块）；块已经不在了（收下、不要了）就不写。 */
+    /**
+     * 把内存里这几块的样子写盘（只改这几块，不动盘上别的块）；块已经不在了（收下、不要了）就不写。
+     * 写什么在写盘队列里轮到这一次时才从内存里取：流式写时前一半到了是在 IO 线程上发起的，要绕回主线程才排进队列，
+     * 可能排在写完以后那一次的后面；发起时就取好的话，晚到的这次会拿写到一半的样子把写完的盖掉。
+     */
     private fun persist(workId: String, chapterId: String, ids: List<String>) {
         val k = key(workId, chapterId)
-        val now = _blocks.value[k].orEmpty().filter { it.id in ids }.associateBy { it.id }
-        if (now.isEmpty()) return
+        if (_blocks.value[k].orEmpty().none { it.id in ids }) return
         scope.launch {
             try {
-                writing.onDisk { updateBlocks(workId, chapterId) { list -> list.map { now[it.id] ?: it } } to null }
+                writing.onDisk {
+                    val now = _blocks.value[k].orEmpty().filter { it.id in ids }.associateBy { it.id }
+                    if (now.isNotEmpty()) updateBlocks(workId, chapterId) { list -> list.map { now[it.id] ?: it } }
+                    Unit to null
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

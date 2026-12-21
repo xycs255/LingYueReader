@@ -121,6 +121,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.xycs.lingyuereader.AppContainer
 import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.Lookup
 import com.xycs.lingyuereader.MainActivity
@@ -141,7 +142,6 @@ import com.xycs.lingyuereader.data.ReadingOrientation
 import com.xycs.lingyuereader.data.ReadingStats
 import com.xycs.lingyuereader.data.TapAction
 import com.xycs.lingyuereader.data.TapZones
-import com.xycs.lingyuereader.data.TextAnchors
 import com.xycs.lingyuereader.data.displayText
 import com.xycs.lingyuereader.data.layoutKey
 import com.xycs.lingyuereader.tts.ReadAloud
@@ -149,7 +149,6 @@ import com.xycs.lingyuereader.tts.ReadAloudEngine
 import com.xycs.lingyuereader.ui.glass.PaperMenu
 import com.xycs.lingyuereader.ui.glass.GlassSheet
 import com.xycs.lingyuereader.ui.glass.readerSurface
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -171,24 +170,17 @@ import kotlin.math.roundToInt
 fun ReaderScreen(vm: AppViewModel, screen: Screen.Reader) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val book by vm.openBook.collectAsStateWithLifecycle()
-    // 护眼：有光线传感器时按环境光定背景（很暗换夜间、昏暗压暗背景），否则按系统深色；日落后偏暖。
+    // 白天黑夜由应用的深浅色说了算（见 readerShownTheme）：应用是深色就换墨夜；自己开了跟随环境光的，很暗时也换、昏暗时压暗背景；日落后偏暖。
     // 墨水屏 / 省电模式：不读光线传感器，不变暖，书页纯黑白，配色不渐变。
     val eInk = settings.eInk
     val ambient = rememberAmbientLight(settings.ambientLight && !eInk)
     val lightLevel = ambient.level
     val warmth = rememberEveningWarmth(settings.eveningWarmth && !eInk)
     val systemDark = isSystemInDarkTheme()
-    // 应用是不是深色：手动选了深色，或跟随系统时系统是深色。老版本升级上来、没动过开关的照旧只认系统深色。
+    // 应用是不是深色：手动选了深色，或跟随系统时系统是深色。
     val appDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
-    val nightOutside = if (settings.autoNightSystemOnly) systemDark else appDark
-    val theme = when {
-        settings.theme == ReaderTheme.NIGHT -> ReaderTheme.NIGHT
-        // 自己选了深色的灰蓝，不再换成墨夜。
-        settings.theme == ReaderTheme.SLATE -> ReaderTheme.SLATE
-        lightLevel == LightLevel.DARK -> ReaderTheme.NIGHT
-        lightLevel == null && settings.autoNight && nightOutside -> ReaderTheme.NIGHT
-        else -> settings.theme
-    }
+    val shown = settings.shownTheme(appDark, systemDark, lightLevel)
+    val theme = shown.theme
     val dim = if (lightLevel == LightLevel.DIM && theme != ReaderTheme.NIGHT) 0.9f else 1f
     // 亲手换的配色（主题、自定义颜色）快速过渡；环境光、变暖慢慢来。
     val chosenPalette = Triple(settings.theme, settings.customBackground, settings.customText)
@@ -227,7 +219,7 @@ fun ReaderScreen(vm: AppViewModel, screen: Screen.Reader) {
                 }
             } else {
                 CompositionLocalProvider(LocalAmbientLight provides ambient) {
-                    Reader(vm, screen, loaded.entry, loaded.content, loaded.sourceContent, settings, palette)
+                    Reader(vm, screen, loaded.entry, loaded.content, loaded.sourceContent, loaded.chinese, settings, palette, shown.cause.takeIf { !eInk })
                 }
             }
             CoverToPaper(screen.bookId, palette.background, enabled = !Effects.noMotion && pageTransition != PageTransition.NONE)
@@ -273,7 +265,10 @@ private data class Position(
 /**
  * 打开阅读页时从哪读起：刚跳过去（目录、书签、换章）时用跳转的目标；已经在那里读过、存过进度
  * （[landed]）之后再重建阅读页（返回、旋转屏幕、换繁简），就用存下的进度，不再回到跳转的地方。
- * 进度里的章序与章名对不上时（文稿刷新后增删了章），按章名找回。
+ *
+ * 存下的进度在打开书时已在后台按章名、锚点重新定位过（[AppViewModel.ensureLoaded]），之后存的都是阅读页报的位置，
+ * 章、段、字都对得上这份正文：这里只认章序，不再读正文找锚点（界面线程上读正文要读盘）。
+ * 段、字只在本章已在内存时收一下范围，不在时交给各阅读模式排版时再收。
  */
 private fun startOf(screen: Screen.Reader, entry: BookEntry, sourceContent: BookContent, landed: Boolean): Position {
     if (!landed || entry.progress == null) screen.chapterIndex?.let { index ->
@@ -281,13 +276,15 @@ private fun startOf(screen: Screen.Reader, entry: BookEntry, sourceContent: Book
         return Position(c, screen.blockIndex?.let { it + HEADER_ITEMS } ?: 0, screen.offset, screen.char)
     }
     val p = entry.progress ?: return Position(0, 0, 0, 0)
-    val byIndex = sourceContent.chapters.getOrNull(p.chapterIndex)?.takeIf { it.title == p.chapterTitle }
-    val index = if (byIndex != null) p.chapterIndex else sourceContent.chapters.indexOfFirst { it.title == p.chapterTitle }
-    if (index < 0) return Position(p.chapterIndex.coerceIn(sourceContent.chapters.indices), 0, 0, 0)
+    val index = p.chapterIndex.coerceIn(sourceContent.chapters.indices)
+    if (index != p.chapterIndex) return Position(index, 0, 0, 0)
     val chapter = sourceContent.chapters[index]
-    val found = TextAnchors.resolve(chapter, p.itemIndex - HEADER_ITEMS, p.charOffset, p.anchor)
-    val block = (found?.block ?: p.itemIndex - HEADER_ITEMS).coerceIn(-1, chapter.blocks.lastIndex)
-    val char = found?.char ?: p.charOffset.coerceIn(0, chapter.blocks.getOrNull(block)?.displayText?.length ?: 0)
+    var block = (p.itemIndex - HEADER_ITEMS).coerceAtLeast(-1)
+    var char = p.charOffset.coerceAtLeast(0)
+    if (chapter.isLoaded) {
+        block = block.coerceAtMost(chapter.blocks.lastIndex)
+        char = char.coerceAtMost(chapter.blocks.getOrNull(block)?.displayText?.length ?: 0)
+    }
     // 新进度用文字恢复；只有旧进度才依赖当时的像素偏移。
     return Position(index, block + HEADER_ITEMS, if (p.anchor.text.isEmpty()) p.itemOffset else 0, char)
 }
@@ -330,8 +327,11 @@ private fun Reader(
     entry: BookEntry,
     content: BookContent,
     sourceContent: BookContent,
+    chinese: Boolean,
     settings: ReaderSettings,
     palette: ReaderPalette,
+    /** 书页没用自己选的配色、换成墨夜的原因（外观面板里写一句）；墨水屏下不写。 */
+    nightCause: NightCause?,
 ) {
     val marks by vm.marks.collectAsStateWithLifecycle()
     val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
@@ -341,7 +341,6 @@ private fun Reader(
     LaunchedEffect(entry.id) { vm.loadCharacters() }
     val summaryState by vm.summaries.collectAsStateWithLifecycle()
     LaunchedEffect(entry.id) { vm.loadSummaries() }
-    val chinese = remember(content) { looksChinese(content.chapters.firstOrNull()?.blocks.orEmpty()) }
     val customFont = remember(settings.font) { vm.fontFamily(settings.font) }
     // 注音要读字表，后台准备好再用。结果记着是为哪个开关读的：刚打开注音、字表还没读完时算“还在准备”；
     // 读不出字表时不注音，照常排版（不然阅读页一直空着）。
@@ -368,8 +367,19 @@ private fun Reader(
     val chapter = content.chapters[chapterIndex]
     // 本章正文：没在内存里时到后台读（读盘、繁简转换），滚动模式读好之前只露出纸。拿着它，免得软引用被回收后又在界面线程上重读。
     var chapterBlocks by remember(chapter) { mutableStateOf(chapter.takeIf { it.isLoaded }?.blocks) }
+    // 后台读写用应用的那一份（AppDispatchers.io）：界面测试的空闲资源看得见，等它读完再往下查。
+    val appContext = LocalContext.current
+    val io = remember(appContext) { AppContainer.of(appContext).dispatchers.io }
     LaunchedEffect(chapter) {
-        if (chapterBlocks == null) chapterBlocks = withContext(Dispatchers.IO) { chapter.blocks }
+        if (chapterBlocks == null) chapterBlocks = withContext(io) { chapter.blocks }
+    }
+    // 竖排画字用的字体：导入的字体要读整个文件，到后台读；内置字体不读文件，直接给。读好之前竖排不排版。
+    var verticalFace by remember(settings.font, settings.serif) {
+        mutableStateOf(if (settings.font.isEmpty()) vm.cardTypeface(settings) else null)
+    }
+    val vertical = settings.pageMode == PageMode.VERTICAL
+    LaunchedEffect(settings.font, settings.serif, vertical) {
+        if (vertical && verticalFace == null) verticalFace = withContext(io) { vm.cardTypeface(settings) }
     }
     var menuVisible by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf<ReaderSheet?>(null) }
@@ -772,9 +782,10 @@ private fun Reader(
                     if (pinyinPending) {
                         Unit
                     } else if (settings.pageMode == PageMode.VERTICAL) {
-                        key(screen, content, settings.layoutKey) {
+                        val typeface = verticalFace
+                        // 导入的字体还在后台读：读好之前不排版（和等注音字表一样），免得先按别的字体分一次页。
+                        if (typeface == null) Unit else key(screen, content, settings.layoutKey) {
                             val start = remember { pos }
-                            val typeface = remember(settings.font, settings.serif) { vm.cardTypeface(settings) }
                             VerticalReader(
                                 content = content,
                                 chapterIndex = chapterIndex,
@@ -1203,6 +1214,11 @@ private fun Reader(
                 tint = appTint,
                 startWithMore = lastSettings.more,
                 onDone = { sheet = null },
+                nightCause = nightCause,
+                onOpenTheme = {
+                    sheet = null
+                    vm.open(Screen.Theme)
+                },
             )
         }
     }
@@ -1439,6 +1455,17 @@ private fun BookProgress(
 ) {
     val count = content.chapters.size
     var dragging by remember { mutableStateOf<Float?>(null) }
+    // 拖到的章多半没读过、不在内存：数它有几段要读盘，到后台数（见 jumpTo）。
+    val scope = rememberCoroutineScope()
+    val appContext = LocalContext.current
+    val io = remember(appContext) { AppContainer.of(appContext).dispatchers.io }
+    fun jumpTo(ch: Int, within: Float) {
+        fun go(blocks: Int) = onJump(ch, if (within < 0.01f || blocks == 0) null else (within * blocks).toInt().coerceIn(0, blocks - 1))
+        val target = content.chapters[ch]
+        if (within < 0.01f) onJump(ch, null)
+        else if (target.isLoaded) go(target.blocks.size)
+        else scope.launch { go(withContext(io) { target.blocks.size }) }
+    }
     val value = dragging ?: (chapter + fraction.coerceIn(0f, 0.999f))
     val target = value.toInt().coerceIn(0, count - 1)
     val starts = remember(content) { content.chapters.runningFold(0L) { acc, c -> acc + c.charCount } }
@@ -1473,9 +1500,7 @@ private fun BookProgress(
             onValueChangeFinished = {
                 dragging?.let { v ->
                     val ch = v.toInt().coerceIn(0, count - 1)
-                    val blocks = content.chapters[ch].blocks.size
-                    val within = v - ch
-                    onJump(ch, if (within < 0.01f || blocks == 0) null else (within * blocks).toInt().coerceIn(0, blocks - 1))
+                    jumpTo(ch, v - ch)
                 }
                 dragging = null
             },

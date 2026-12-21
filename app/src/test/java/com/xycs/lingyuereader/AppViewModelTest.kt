@@ -194,11 +194,16 @@ class AppViewModelTest {
 
         vm.ensureLoaded(good.id)
         waitUntilReady { vm.openBook.value?.entry?.id == good.id }
+        // 进度单独存在这本书的 progress.json：索引里有坏记录也存得下，索引不动。
         vm.saveProgress(0, 1, 0, 1)
-        waitUntilReady { vm.messages.last.value.orEmpty().contains("保存阅读进度失败") }
+        waitUntilReady { library.list().single().progress?.charOffset == 1 }
+        assertEquals(null, vm.messages.last.value)
+        // 改书架索引的写入（这里是分组）被拒绝：提示，不崩溃。
+        vm.setBookGroups(vm.shelf.value.single(), listOf("在读"))
+        waitUntilReady { vm.messages.last.value.orEmpty().contains("保存分组失败") }
         // 同一种失败只提示一次。
         vm.messages.clearLast()
-        vm.saveProgress(0, 1, 0, 2)
+        vm.setBookGroups(vm.shelf.value.single(), listOf("想读"))
         Thread.sleep(200)
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertEquals(null, vm.messages.last.value)
@@ -306,6 +311,46 @@ class AppViewModelTest {
         assertEquals("{broken", marks.readText())
         assertTrue(vm.marks.value.bookmarks.isEmpty())
         assertTrue(vm.messages.last.value.orEmpty().contains("请从备份恢复"))
+    }
+
+    /** 打开书库时旧格式进度转成进度文件；之后存进度写不进去时提示一次，进度留在内存里，腾出位置后写下去。 */
+    @Test
+    fun startupConvertsOldProgressAndFailedProgressWritesAreReportedOnceWithoutLoss() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        File(app.filesDir, "books").deleteRecursively()
+        val library = Library(app)
+        val source = File(app.cacheDir, "progress-file.txt").apply { writeText("第一章 渡口\n　　林月在渡口等了很久。\n") }
+        val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
+        val index = File(app.filesDir, "books/index.json")
+        val array = org.json.JSONArray(index.readText())
+        array.getJSONObject(0).put("openedAt", 9L).put("progress", JSONObject().put("chapter", 0).put("title", "第一章 渡口")
+            .put("item", 1).put("offset", 0).put("char", 3).put("anchorText", "林月在渡口等了很久。").put("anchorOffset", 3))
+        index.writeText(array.toString())
+        val progressFile = library.bookFile(entry.id, "progress.json")
+
+        val vm = AppViewModel(app)
+        waitUntilReady { vm.shelfLoaded.value }
+        assertTrue("启动时转成了进度文件", progressFile.isFile)
+        assertEquals(3, vm.shelf.value.single().progress?.charOffset)
+        vm.ensureLoaded(entry.id)
+        waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
+
+        // 进度文件的位置被目录占着：写不进去。
+        progressFile.delete()
+        progressFile.mkdirs()
+        val page = Screen.Reader(entry.id, 0, 0)
+        vm.open(page)
+        runBlocking { withTimeout(5_000) { requireNotNull(vm.flushProgressFor(entry.id, 0, 1, 0, 5, page.seq)).join() } }
+        waitUntilReady { vm.messages.last.value.orEmpty().contains("保存阅读进度失败") }
+        assertEquals("写不进去也不丢", 5, SharedLibrary.get(app).list().single().progress?.charOffset)
+        vm.messages.clearLast()
+        runBlocking { withTimeout(5_000) { requireNotNull(vm.flushProgressFor(entry.id, 0, 1, 0, 6, page.seq)).join() } }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("同一种失败只提示一次", null, vm.messages.last.value)
+        // 位置腾出来了：下次存的时候写下去。
+        progressFile.delete()
+        runBlocking { withTimeout(5_000) { requireNotNull(vm.flushProgressFor(entry.id, 0, 1, 0, 7, page.seq)).join() } }
+        assertEquals(7, Library(app).list().single().progress?.charOffset)
     }
 
     @Test

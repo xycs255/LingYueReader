@@ -42,6 +42,7 @@ import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.data.Appearance
 import com.xycs.lingyuereader.data.PageTransition
 import com.xycs.lingyuereader.data.PaletteStyle
+import com.xycs.lingyuereader.data.ReaderSettings
 import com.xycs.lingyuereader.data.ThemeMode
 import com.xycs.lingyuereader.ui.glass.PaperScaffold
 import top.yukonga.miuix.kmp.basic.Icon
@@ -52,8 +53,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /**
- * 主题设置，照苹果“显示与亮度”的样子：顶上三部小手机选外观（跟随系统 / 浅色 / 深色），
- * 下面是分组列表——强调色、墨水屏、动画与缩放，解释写在每组下面。
+ * 主题设置，照苹果“显示与亮度”的样子：顶上三部小手机选深浅色（跟随系统 / 浅色 / 深色），下面一个“深色时书页用墨夜”——
+ * 白天黑夜只在这一处定，阅读页跟着走（见 [readerShownTheme]）；再往下是分组列表——强调色、墨水屏、动画与缩放，解释写在每组下面。
  */
 @Composable
 fun ThemeScreen(vm: AppViewModel) {
@@ -86,8 +87,15 @@ fun ThemeScreen(vm: AppViewModel) {
             overscrollEffect = null,
         ) {
             item {
-                GroupedSection(header = "外观") {
+                // 组名叫“深浅色”，不叫“外观”：阅读页底栏的“外观”是书页的面板，两个不是一回事。
+                GroupedSection(header = "深浅色", footer = nightFooter(settings)) {
                     row { AppearancePicker(a) { m -> if (m != a.mode) remode(m) } }
+                    // 动一次就改成跟着这里的深浅色（老用户原来只认系统深色）。
+                    row {
+                        ToggleRow("深色时书页用墨夜", settings.autoNight) { v ->
+                            vm.updateSettings { it.copy(autoNight = v, autoNightSystemOnly = false) }
+                        }
+                    }
                 }
                 GroupedSection(header = "强调色") {
                     row { AccentDots(a.accent) { color -> if (color != a.accent) recolor { it.copy(accent = color) } } }
@@ -132,6 +140,12 @@ fun ThemeScreen(vm: AppViewModel) {
     }
 }
 
+/** “深浅色”组下面的说明：书页什么时候换墨夜；老版本升级上来、还只认系统深色的写明。 */
+internal fun nightFooter(settings: ReaderSettings): String = buildString {
+    append("书页平时用阅读页“外观”里选的配色，应用是深色时换成墨夜；选的本来就是深色（墨夜、灰蓝、深底的自定义）不换。")
+    if (settings.autoNight && settings.autoNightSystemOnly) append("现在按手机系统的深浅色换，动一下这个开关就改成跟着这里。")
+}
+
 /** 三部小手机：跟随系统（一半浅一半深）、浅色、深色，下面是名字和圆形选中标记。 */
 @Composable
 private fun AppearancePicker(a: Appearance, onPick: (ThemeMode) -> Unit) {
@@ -147,7 +161,7 @@ private fun AppearancePicker(a: Appearance, onPick: (ThemeMode) -> Unit) {
                     .padding(6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                MiniPhone(m, a)
+                MiniPhone(m)
                 Text(m.label, color = c.label, fontSize = TypeScale.Body, modifier = Modifier.padding(top = 10.dp))
                 Box(
                     Modifier
@@ -166,7 +180,7 @@ private fun AppearancePicker(a: Appearance, onPick: (ThemeMode) -> Unit) {
 
 /** 一部小手机：当前强调色的书架和底栏；跟随系统时左半浅、右半深。 */
 @Composable
-private fun MiniPhone(mode: ThemeMode, a: Appearance) {
+private fun MiniPhone(mode: ThemeMode) {
     val c = LocalGroupedColors.current
     @Composable
     fun Screen(dark: Boolean, modifier: Modifier) {
@@ -187,12 +201,8 @@ private fun MiniPhone(mode: ThemeMode, a: Appearance) {
                     Box(Modifier.fillMaxWidth(w).height(3.dp).clip(CircleShape).background(ink.copy(alpha = 0.18f)))
                 }
             }
-            val bar = paper.surfaceContainer
-            if (a.floatingBar) {
-                Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp).size(width = 40.dp, height = 10.dp).clip(CircleShape).background(bar))
-            } else {
-                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(11.dp).background(bar))
-            }
+            // 纸本的底栏贴底（不悬浮）：以前按早已不起作用的“悬浮底栏”设置画成一颗胶囊，和真的底栏对不上。
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(11.dp).background(paper.surfaceContainer))
         }
     }
     Box(

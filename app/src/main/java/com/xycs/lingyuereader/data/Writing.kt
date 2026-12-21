@@ -1841,17 +1841,21 @@ class WorkStore(
      * 收下一个待收块：在锚点处（[PendingBlocks.locate]，找不到落在章末）把块的字插进正文（现在的正文先存一个历史版本），
      * 删掉这个块，这段字标成 AI 写的（[SourceMarks.insert]）。正文、待收块、来源标记是同一次保存（写作保存日志），
      * 中断了下次启动要么都成、要么都没发生。[count] 同 [saveText]（AI 写的字计不计今天的码字数，现在按不计）。
+     * [shown] 是编辑器已经插进编辑框的那一份（写作台内存里的）：给了就按它的字和锚点插、按它标来源，
+     * 盘上的只用来确认这个块还在——盘上的可能还是流式写到一半时存的，按它标，标记就和编辑器里的字对不上。
      * 返回改后的作品；块不在了报错。
      */
     @Synchronized
-    fun acceptBlock(workId: String, chapterId: String, blockId: String, today: LocalDate = LocalDate.now(), count: Boolean = false): Work? =
+    fun acceptBlock(workId: String, chapterId: String, blockId: String, today: LocalDate = LocalDate.now(), count: Boolean = false,
+                    shown: PendingBlock? = null): Work? =
         synchronized(processLock) {
+            require(shown == null || shown.id == blockId) { "收下的待收块对不上" }
             recoverPendingSave(workId)
             check(!pendingSave(workId).exists()) { "上次写作保存未能修复，暂不能收下待收块" }
             val work = get(workId) ?: return@synchronized null
             if (work.chapter(chapterId) == null) return@synchronized null
             val all = blocks(workId, chapterId)
-            val block = all.firstOrNull { it.id == blockId } ?: throw IllegalStateException("这个待收块不在了")
+            val block = (all.firstOrNull { it.id == blockId } ?: throw IllegalStateException("这个待收块不在了")).let { shown ?: it }
             val text = text(workId, chapterId)
             val (next, at) = PendingBlocks.insert(text, block)
             val base = currentMarks(workId, chapterId, text) ?: ChapterMarks(SourceMarks.hash(text), emptyList())

@@ -108,18 +108,20 @@ class PrefsTest {
         assertTrue(upgraded.autoNightSystemOnly)
         assertEquals(21f, upgraded.fontSize, 0f)
 
-        // 自己关掉过的照旧是关的。
+        // 自己关掉过的照旧是关的；关着时认哪个都不换墨夜，迁移 2 把只认系统深色改回跟着应用（键还在）。
         sp.edit().clear().putBoolean("autoNight", false).commit()
         val off = Prefs(context).settings()
         assertFalse(off.autoNight)
-        assertTrue(off.autoNightSystemOnly)
+        assertFalse(off.autoNightSystemOnly)
+        assertTrue(sp.contains("autoNightSystemOnly"))
     }
 
     /** 老用户自己动过一次开关就改成新的认法，以后再打开也不会被迁移改回去。 */
     @Test
     fun touchingTheSwitchOnceMovesToTheNewBehaviour() {
         val sp = context.getSharedPreferences("reader", Context.MODE_PRIVATE)
-        sp.edit().putString("theme", ReaderTheme.PAPER.name).commit()
+        // 手动选了深色的老用户（跟随系统的两种认法一样，迁移时就改回来了）。
+        sp.edit().putString("theme", ReaderTheme.PAPER.name).putString("ui.mode", ThemeMode.DARK.name).commit()
         val p = Prefs(context)
         assertTrue(p.settings().autoNightSystemOnly)
         p.saveSettings(p.settings().copy(autoNight = true, autoNightSystemOnly = false))
@@ -131,7 +133,7 @@ class PrefsTest {
     @Test
     fun backupCarriesTheNightSetting() {
         val sp = context.getSharedPreferences("reader", Context.MODE_PRIVATE)
-        sp.edit().putString("theme", ReaderTheme.PAPER.name).commit()
+        sp.edit().putString("theme", ReaderTheme.PAPER.name).putString("ui.mode", ThemeMode.LIGHT.name).commit()
         val p = Prefs(context)
         val exported = p.exportJson()
         assertTrue(exported.getJSONObject("autoNightSystemOnly").getBoolean("b"))
@@ -164,5 +166,133 @@ class PrefsTest {
         assertTrue(exported.has("prefs.version"))
         again.importJson(exported.put("autoNight", JSONObject().put("b", true)))
         assertFalse(again.settings().autoNightSystemOnly)
+    }
+
+    // ---------- 设置版本 2：改了默认值，老用户不动 ----------
+
+    private val sp get() = context.getSharedPreferences("reader", Context.MODE_PRIVATE)
+
+    /** 新安装：远眺提醒、跟随环境光默认关，其余照旧；不往盘上写整套设置。 */
+    @Test
+    fun freshInstallGetsTheNewQuietDefaults() {
+        val fresh = Prefs(context).settings()
+        assertFalse(fresh.breakReminder)
+        assertFalse(fresh.ambientLight)
+        assertEquals(ReaderSettings(), fresh)
+        assertTrue(fresh.eveningWarmth)
+        assertTrue(fresh.autoNight)
+        assertEquals(PageMode.SCROLL, fresh.pageMode)
+        assertEquals(setOf("prefs.version"), sp.all.keys)
+        assertEquals(2, sp.getInt("prefs.version", 0))
+    }
+
+    /** 升级上来、从没动过阅读设置的老用户（只存过界面外观、书架）：改了默认的两项钉成原来的“开”，读出来和以前一样。 */
+    @Test
+    fun upgradedUserWhoNeverTouchedReaderSettingsKeepsTheOldDefaults() {
+        sp.edit().putString("ui.mode", ThemeMode.LIGHT.name).putBoolean("shelf.list", true).commit()
+        val s = Prefs(context).settings()
+        assertTrue(s.breakReminder)
+        assertTrue(s.ambientLight)
+        assertTrue(sp.getBoolean("breakReminder", false))
+        assertTrue(sp.getBoolean("ambientLight", false))
+        // 其余的键还是没存，照常读默认。
+        assertFalse(sp.contains("fontSize"))
+    }
+
+    /** 装过设置版本 1、什么都没改过的（文件里只有版本号）也算老用户。 */
+    @Test
+    fun versionOneInstallWithNothingElseSavedIsAnUpgrade() {
+        sp.edit().putInt("prefs.version", 1).commit()
+        val s = Prefs(context).settings()
+        assertTrue(s.breakReminder)
+        assertTrue(s.ambientLight)
+        // 版本 1 已经做过的那步不再做：没给它记“只认系统深色”。
+        assertFalse(s.autoNightSystemOnly)
+    }
+
+    /** 老用户自己存过的值一律不动，开着的、关了的都一样；所有键原样留着。 */
+    @Test
+    fun savedValuesAreNeverChangedByTheMigration() {
+        val before = ReaderSettings(fontSize = 22f, breakReminder = false, ambientLight = true, eveningWarmth = false, keepScreenOn = false)
+        Prefs(context).saveSettings(before)
+        sp.edit().remove("prefs.version").commit()
+        val all = sp.all.toMap()
+        assertEquals(before, Prefs(context).settings())
+        assertEquals(all - "prefs.version", sp.all.toMap() - "prefs.version")
+    }
+
+    /** 迁移只做一次：新安装之后自己打开远眺提醒、老用户自己关掉，再启动多少次都不被改回去。 */
+    @Test
+    fun migrationIsIdempotent() {
+        val p = Prefs(context)
+        p.saveSettings(p.settings().copy(breakReminder = true))
+        repeat(3) { assertTrue(Prefs(context).settings().breakReminder) }
+        assertFalse(Prefs(context).settings().ambientLight)
+
+        sp.edit().clear().putString("theme", ReaderTheme.PAPER.name).commit()
+        val old = Prefs(context)
+        assertTrue(old.settings().ambientLight)
+        old.saveSettings(old.settings().copy(ambientLight = false))
+        repeat(3) { assertFalse(Prefs(context).settings().ambientLight) }
+    }
+
+    /** 只认系统深色的老用户：跟随系统时两种认法一样，改回跟着应用；手动选了深色、开关开着的照旧。键都还在。 */
+    @Test
+    fun systemOnlyIsRetiredOnlyWhereItMeansTheSame() {
+        fun upgradeWith(mode: ThemeMode?, autoNight: Boolean?): ReaderSettings {
+            sp.edit().clear().putFloat("fontSize", 20f).also { e ->
+                mode?.let { e.putString("ui.mode", it.name) }
+                autoNight?.let { e.putBoolean("autoNight", it) }
+            }.commit()
+            return Prefs(context).settings().also { assertTrue(sp.contains("autoNightSystemOnly")) }
+        }
+        assertFalse(upgradeWith(null, null).autoNightSystemOnly)
+        assertFalse(upgradeWith(ThemeMode.SYSTEM, true).autoNightSystemOnly)
+        assertFalse(upgradeWith(ThemeMode.DARK, false).autoNightSystemOnly)
+        assertTrue(upgradeWith(ThemeMode.DARK, true).autoNightSystemOnly)
+        assertTrue(upgradeWith(ThemeMode.LIGHT, null).autoNightSystemOnly)
+        // 版本 1 时已经迁过、记着只认系统深色、应用跟随系统的：版本 2 也改回来。
+        sp.edit().clear().putInt("prefs.version", 1).putBoolean("autoNightSystemOnly", true).commit()
+        assertFalse(Prefs(context).settings().autoNightSystemOnly)
+    }
+
+    /** 恢复旧备份（版本 2 以前）：备份里没有、本机也没存过的两项按那时的默认补“开”；本机存过的、备份里有的照它们的。 */
+    @Test
+    fun oldBackupBringsTheOldDefaultsWithoutOverridingSavedValues() {
+        val fresh = Prefs(context)
+        fresh.importJson(JSONObject().put("ui.mode", JSONObject().put("s", ThemeMode.SYSTEM.name)))
+        assertTrue(fresh.settings().breakReminder)
+        assertTrue(fresh.settings().ambientLight)
+
+        sp.edit().clear().commit()
+        val saved = Prefs(context)
+        saved.saveSettings(saved.settings().copy(breakReminder = false))
+        saved.importJson(JSONObject().put("ambientLight", JSONObject().put("b", false)))
+        assertFalse(saved.settings().breakReminder)
+        assertFalse(saved.settings().ambientLight)
+
+        // 新版本的备份：缺的就是缺的，不补。
+        sp.edit().clear().commit()
+        val again = Prefs(context)
+        val exported = again.exportJson()
+        sp.edit().clear().commit()
+        Prefs(context).importJson(exported)
+        assertFalse(Prefs(context).settings().breakReminder)
+        assertFalse(Prefs(context).settings().ambientLight)
+    }
+
+    /** 旧备份恢复时也按同样的规矩收拾“只认系统深色”：跟随系统的改回跟着应用。 */
+    @Test
+    fun oldBackupWithSystemOnlyAndFollowSystemIsRetired() {
+        val p = Prefs(context)
+        p.importJson(
+            JSONObject()
+                .put("prefs.version", JSONObject().put("i", 1))
+                .put("autoNight", JSONObject().put("b", true))
+                .put("autoNightSystemOnly", JSONObject().put("b", true))
+                .put("ui.mode", JSONObject().put("s", ThemeMode.SYSTEM.name)),
+        )
+        assertFalse(p.settings().autoNightSystemOnly)
+        assertTrue(p.settings().autoNight)
     }
 }

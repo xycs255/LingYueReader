@@ -61,7 +61,9 @@ private fun seedShortBook() {
         .put("addedAt", 1L).put("openedAt", 0L).put("chapterCount", 1).put("charCount", 5)
         .put("sources", JSONArray().put(JSONObject().put("name", "测试书.txt").put("uri", "").put("file", "s0.txt")))
     File(files, "books/index.json").writeText(JSONArray().put(entry).toString())
-    context.getSharedPreferences("reader", Context.MODE_PRIVATE).edit().clear().commit()
+    // 远眺提醒、跟随环境光新安装默认关（设置版本 2）：这里测的就是它们，先打开。
+    context.getSharedPreferences("reader", Context.MODE_PRIVATE).edit().clear()
+        .putBoolean("breakReminder", true).putBoolean("ambientLight", true).commit()
 }
 
 @RunWith(AndroidJUnit4::class)

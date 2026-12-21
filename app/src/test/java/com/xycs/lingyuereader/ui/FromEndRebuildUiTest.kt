@@ -14,6 +14,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xycs.lingyuereader.MainActivity
 import org.json.JSONArray
 import org.json.JSONObject
+import com.xycs.lingyuereader.data.ReadingProgress
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -72,15 +73,14 @@ abstract class FromEndRebuildUiBase(private val mode: String, private val prevTa
         return page()!!
     }
 
-    private fun savedProgress(): JSONObject = JSONArray(File(context.filesDir, "books/index.json").readText())
-        .getJSONObject(0).getJSONObject("progress")
+    private fun savedProgress() = requireNotNull(com.xycs.lingyuereader.testing.SavedProgress.of(context))
 
     private fun turnBack() {
         compose.onRoot().performTouchInput { click(center.copy(x = width * prevTapX)) }
     }
 
     /** 从第二章开头往回翻进第一章（停在章末），再往回翻两页；返回这时的页码和存下的进度。 */
-    private fun backIntoFirstChapterAndTwoPagesMore(): Pair<Pair<Int, Int>, JSONObject> {
+    private fun backIntoFirstChapterAndTwoPagesMore(): Pair<Pair<Int, Int>, ReadingProgress> {
         waitForText("河堤夜话")
         compose.onAllNodesWithText("河堤夜话")[0].performClick()
         waitForText("第 1/1 页")
@@ -98,7 +98,7 @@ abstract class FromEndRebuildUiBase(private val mode: String, private val prevTa
      * 等存下的进度落定：停下 300 毫秒才存，存盘又在后台排队写，机器忙时前一页的进度可能还没被这一页盖掉。
      * 一秒内没再变过，才算是这一页的。
      */
-    private fun settledProgress(): JSONObject {
+    private fun settledProgress(): ReadingProgress {
         var last = ""
         var since = System.nanoTime()
         compose.waitUntil(20_000) {
@@ -109,12 +109,12 @@ abstract class FromEndRebuildUiBase(private val mode: String, private val prevTa
                 last = key
                 since = System.nanoTime()
             }
-            now.getInt("chapter") == 0 && now.getInt("item") > 1 && System.nanoTime() - since > 1_000_000_000L
+            now.chapterIndex == 0 && now.itemIndex > 1 && System.nanoTime() - since > 1_000_000_000L
         }
         return savedProgress()
     }
 
-    private fun assertStaysAt(at: Pair<Int, Int>, saved: JSONObject) {
+    private fun assertStaysAt(at: Pair<Int, Int>, saved: ReadingProgress) {
         val now = waitForPage { true }
         assertEquals("重建后还在刚才那一页，没有跳到章末", at, now)
         // 等过存进度的 300 毫秒，进度也没被改成末页。
@@ -122,9 +122,9 @@ abstract class FromEndRebuildUiBase(private val mode: String, private val prevTa
         compose.waitForIdle()
         assertEquals(at, page())
         val after = settledProgress()
-        assertEquals(0, after.getInt("chapter"))
-        assertEquals(saved.getInt("item"), after.getInt("item"))
-        assertEquals(saved.getInt("char"), after.getInt("char"))
+        assertEquals(0, after.chapterIndex)
+        assertEquals(saved.itemIndex, after.itemIndex)
+        assertEquals(saved.charOffset, after.charOffset)
     }
 
     @Test

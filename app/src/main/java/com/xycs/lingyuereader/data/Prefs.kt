@@ -70,23 +70,29 @@ data class ReaderSettings(
     val brightness: Float = -1f,
     val fullscreen: Boolean = false,
     /**
-     * 深色模式时自动改用夜间背景：应用是深色（手动选了深色，或跟随系统、系统是深色）就换墨夜，
+     * “深色时书页用墨夜”（在“我的 → 主题设置”，和应用的深浅色放在一起）：应用是深色（手动选了深色，或跟随系统、系统是深色）就换墨夜，
      * 以前只认系统深色，应用里手动选了深色，打开书还是亮的纸白。
      */
     val autoNight: Boolean = true,
     /**
      * 老版本升级上来的设置：[autoNight] 照旧只认系统深色，免得升级后书页忽然变了；自己动一次那个开关就改成新的认法。
-     * 新安装没有这一项（见 [Prefs] 的迁移）。
+     * 新安装没有这一项；两种认法一样的老用户迁移时也改回来了（见 [Prefs] 的迁移）。
      */
     val autoNightSystemOnly: Boolean = false,
     /** 听书语速，1 为正常。 */
     val ttsRate: Float = 1f,
-    /** 按光线传感器测到的环境亮度调整背景：昏暗时压暗背景，很暗时换夜间。 */
-    val ambientLight: Boolean = true,
+    /**
+     * 按光线传感器测到的环境亮度调整背景：昏暗时压暗背景，很暗时换墨夜。新安装默认关（设置版本 2 起）：
+     * 读书时一直挂着传感器，书页会自己变暗、变成墨夜，还会弹“开一盏灯”；想要的自己打开。
+     */
+    val ambientLight: Boolean = false,
     /** 日落后背景和文字逐渐偏暖。 */
     val eveningWarmth: Boolean = true,
-    /** 每连续阅读 20 分钟，提醒看远处 20 秒（20-20-20）。 */
-    val breakReminder: Boolean = true,
+    /**
+     * 每连续阅读 20 分钟，提醒看远处 20 秒（20-20-20）。新安装默认关（设置版本 2 起）：
+     * 提醒是整屏盖住书页、20 秒里点不了，没要过的人读着读着被打断。
+     */
+    val breakReminder: Boolean = false,
     /** 正文段首空两格。 */
     val indent: Boolean = true,
     /** 正文两端对齐。 */
@@ -218,23 +224,44 @@ class Prefs(context: Context) {
     }
 
     /**
-     * 设置的版本迁移，每个版本只做一次（记在 [VERSION_KEY]）。
+     * 设置的版本迁移，每个版本只做一次（记在 [VERSION_KEY]）；每一步本身也是幂等的，旧键都不删。
+     * 读设置时没存过的键才用 [ReaderSettings] 的默认值，存的时候整套一起写：动过任何一项阅读设置的人，键都已经在盘上，
+     * 改默认值碰不到他们；只有还没动过的老用户会吃到新默认，所以改了默认的键要给他们钉成旧值。
+     * “老用户”：迁移前已经有设置版本，或者设置文件里已经有东西；新安装什么都没有（版本号也是这里第一次写）。
      * 1：“深色模式时用夜间背景”改成认应用的深色。已经有设置的老用户（升级上来的）记下 autoNightSystemOnly，
      *    行为和以前一样只认系统深色；新安装（还什么都没存过）直接用新的认法。
+     * 2：远眺提醒、跟随环境光新安装默认关；老用户没存过的钉成原来的“开”。
+     *    只认系统深色的老用户，两种认法一样的（应用跟随系统，或者开关本来就关着）改回跟着应用，行为不变（[retireEquivalentSystemOnly]）。
      */
     private fun migrate() {
         val version = sp.getInt(VERSION_KEY, 0)
         if (version >= SETTINGS_VERSION) return
-        val upgraded = sp.all.isNotEmpty()
+        val upgraded = version >= 1 || sp.all.isNotEmpty()
         sp.edit {
             if (version < 1 && upgraded && !sp.contains("autoNightSystemOnly")) putBoolean("autoNightSystemOnly", true)
+            if (version < 2 && upgraded) OLD_DEFAULTS_V2.forEach { (key, old) -> if (!sp.contains(key)) putBoolean(key, old) }
             putInt(VERSION_KEY, SETTINGS_VERSION)
         }
+        if (version < 2) retireEquivalentSystemOnly()
+    }
+
+    /**
+     * 只认系统深色（autoNightSystemOnly）和跟着应用深色两种认法一样时，换成跟着应用：值改成 false，键留着。
+     * 应用跟随系统时系统深色就是应用深色；开关关着时认哪个都不换墨夜（再打开开关本来就会改成跟着应用）。
+     * 手动选了浅色或深色、开关开着的，两种认法真不一样，照旧（主题设置那条开关下面写着）。
+     */
+    private fun retireEquivalentSystemOnly() {
+        if (!sp.getBoolean("autoNightSystemOnly", false)) return
+        val mode = runCatching { ThemeMode.valueOf(sp.getString("ui.mode", null)!!) }.getOrDefault(Appearance().mode)
+        val nightOn = sp.getBoolean("autoNight", ReaderSettings().autoNight)
+        if (mode == ThemeMode.SYSTEM || !nightOn) sp.edit { putBoolean("autoNightSystemOnly", false) }
     }
 
     private companion object {
         const val VERSION_KEY = "prefs.version"
-        const val SETTINGS_VERSION = 1
+        const val SETTINGS_VERSION = 2
+        /** 设置版本 2 改了默认值的键和它们原来的默认（老用户、旧备份没存过时补成这个）。 */
+        val OLD_DEFAULTS_V2 = mapOf("breakReminder" to true, "ambientLight" to true)
         // 备份可以来自旧版本或另一台设备；只导入当前版本认识且类型正确的键。
         val FLOAT_KEYS = setOf(
             "fontSize", "lineHeight", "paragraphSpacing", "brightness", "ttsRate", "autoScrollLines",
@@ -422,6 +449,8 @@ class Prefs(context: Context) {
         // autoNightSystemOnly，行为不变。备份里没有这个开关的，本机的开关和它的认法照旧，不动。
         val backupVersion = o.optJSONObject(VERSION_KEY)?.optInt("i", 0) ?: 0
         if (backupVersion < 1 && "autoNight" in values && "autoNightSystemOnly" !in values) values["autoNightSystemOnly"] = true
+        // 版本 2 以前的备份：那时远眺提醒、跟随环境光默认开着。备份里没有、本机也没存过的，按那时的默认补上（本机自己存过的不动）。
+        if (backupVersion < 2) OLD_DEFAULTS_V2.forEach { (key, old) -> if (key !in values && !sp.contains(key)) values[key] = old }
         sp.edit {
             values.forEach { (key, value) ->
                 when (value) {
@@ -432,5 +461,6 @@ class Prefs(context: Context) {
                 }
             }
         }
+        if (backupVersion < 2) retireEquivalentSystemOnly()
     }
 }

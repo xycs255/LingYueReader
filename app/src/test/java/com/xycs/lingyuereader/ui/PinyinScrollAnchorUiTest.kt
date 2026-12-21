@@ -70,8 +70,7 @@ class PinyinScrollAnchorUiTest {
 
     @get:Rule val rules: RuleChain = RuleChain.outerRule(seed).around(compose)
 
-    private fun savedProgress(): JSONObject = JSONArray(File(context.filesDir, "books/index.json").readText())
-        .getJSONObject(0).getJSONObject("progress")
+    private fun savedProgress() = requireNotNull(com.xycs.lingyuereader.testing.SavedProgress.of(context))
 
     @Test
     fun reopeningWithPinyinKeepsTheSameLine() {
@@ -82,9 +81,9 @@ class PinyinScrollAnchorUiTest {
         compose.mainClock.advanceTimeBy(2_000)
         compose.waitForIdle()
         val saved = savedProgress()
-        assertEquals(targetBlock + 1, saved.getInt("item"))
+        assertEquals(targetBlock + 1, saved.itemIndex)
         // 顶上那一行的行首：在目标字之前，但不超过一行（这一宽度一行不到 25 个字）。
-        val char = saved.getInt("char")
+        val char = saved.charOffset
         assertTrue("存下的字位 $char，目标 $targetChar", char in (targetChar - 25)..targetChar)
     }
 }
