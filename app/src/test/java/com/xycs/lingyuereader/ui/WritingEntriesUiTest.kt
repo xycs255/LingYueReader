@@ -135,10 +135,10 @@ class WritingEntriesUiTest {
         waitForText("当书预览")
         assertFalse("伏笔并进了故事账本", has("伏笔"))
 
-        // 补摘要：在章纲标题下面（有正文、没收尾、没摘要的章才有）；旧的“N 章待整理”去掉了。
+        // 补摘要：在章纲标题下面（有正文、没摘要的章才有）；旧的“N 章待整理”去掉了。
         assertTrue(compose.onAllNodesWithText("章待整理", substring = true).fetchSemanticsNodes().isEmpty())
         list().performScrollToNode(hasText("补摘要"))
-        assertTrue(has("2 章没收尾、没摘要"))
+        assertTrue(has("2 章没摘要"))
     }
 
     /** 章纲的“总纲”打开总纲那份文档（没有就新建一份）；伏笔记号去账本的“伏笔”标签。 */

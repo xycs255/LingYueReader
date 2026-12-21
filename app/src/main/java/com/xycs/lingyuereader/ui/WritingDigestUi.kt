@@ -45,7 +45,7 @@ internal fun TreeStoryRow(story: StoryDigest?, onClick: () -> Unit) {
             Text("故事至今", color = c.label, fontSize = TypeScale.Body, fontWeight = FontWeight.SemiBold)
             Text(
                 when {
-                    story == null -> "还没有：“这章写完了”收尾时自动整理"
+                    story == null -> "还没有：写作台收好一章以后自动整理"
                     else -> "${story.text.lines().count { it.isNotBlank() }} 句" +
                         (if (story.throughNo > 0) " · 写到第 ${story.throughNo} 章" else "") + if (story.edited) " · 你改过的" else ""
                 },
@@ -76,7 +76,7 @@ internal fun pulseNote(rows: List<PulseRow>): String {
     val cold = rows.count { it.state == PulseState.COLD }
     val stalled = rows.count { it.state == PulseState.STALLED }
     return when {
-        rows.isEmpty() -> "细纲卡写了推进的线、账本里有记录后才有内容"
+        rows.isEmpty() -> "细纲里写了“推进的线”、账本里有记录后才有内容"
         cold == 0 && stalled == 0 -> "${rows.size} 项都在推进"
         else -> listOfNotNull("$cold 条冷了".takeIf { cold > 0 }, "$stalled 条原地踏步".takeIf { stalled > 0 }).joinToString("，")
     }
@@ -129,8 +129,8 @@ internal fun DigestEditDialog(
 internal const val TAG_EDITED = "你改过的"
 
 /** 故事至今对话框的说明。 */
-internal const val STORY_SUMMARY = "不超过 ${StoryDigests.STORY_SENTENCES} 句的全书梗概，“这章写完了”收尾时按新写的章摘要自动更新。" +
-    "写正文、拟细纲时放在前情最前面，只用在它写到的那章之后的章。你改过的不会被自动盖掉。"
+internal const val STORY_SUMMARY = "不超过 ${StoryDigests.STORY_SENTENCES} 句的全书梗概，写作台收好一章以后按已收尾各章的摘要自动更新。" +
+    "写作台写正文时放在前情最前面，只用在它写到的那章之后的章。你改过的不会被自动盖掉。"
 
 /** 卷摘要对话框的说明。 */
 internal const val VOLUME_SUMMARY = "从这一卷各章的摘要汇总，300 到 600 字；一卷有 ${StoryDigests.VOLUME_EVERY} 章摘要、写完一卷时收尾顺带整理。" +
@@ -145,14 +145,14 @@ internal fun PulseDialog(rows: List<PulseRow>?, coldForeshadow: Int = StoryPulse
     GlassDialog(
         show = true,
         title = "线索与节奏体检",
-        summary = "按细纲卡的推进的线、本章改变了什么、伏笔动作和故事账本算，本机算、不花钱。线 ${StoryPulse.COLD_THREAD} 章、" +
+        summary = "按设定包细纲里的“推进的线”、收尾写下的各章摘要、“视角与伏笔”里的伏笔动作和故事账本算，本机算、不花钱。线 ${StoryPulse.COLD_THREAD} 章、" +
             "人物 ${StoryPulse.COLD_PERSON} 章、伏笔 $coldForeshadow 章没推进算冷了；连着 ${StoryPulse.STALL_RUN} 章挂着名却没写到它的变化算原地踏步。",
         onDismissRequest = onDismiss,
     ) {
         Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
             when {
                 rows == null -> LoadingRow("正在体检……")
-                rows.isEmpty() -> EmptyRow("还没有可查的：细纲卡写了“推进的线”、账本里有人物和伏笔后再来看。")
+                rows.isEmpty() -> EmptyRow("还没有可查的：设定包的细纲里写了“推进的线”、账本里有人物和伏笔后再来看。")
                 else -> rows.forEach { r -> PulseLine(r, onCarry) }
             }
         }

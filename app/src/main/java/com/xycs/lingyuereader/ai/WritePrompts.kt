@@ -1,10 +1,7 @@
 package com.xycs.lingyuereader.ai
 
-import com.xycs.lingyuereader.data.ChapterCard
 import com.xycs.lingyuereader.data.DigestJob
-import com.xycs.lingyuereader.data.ForeshadowMoves
 import com.xycs.lingyuereader.data.StoryDigests
-import com.xycs.lingyuereader.data.Handoffs
 import com.xycs.lingyuereader.data.ChapterRefs
 import com.xycs.lingyuereader.data.ChapterTitles
 import com.xycs.lingyuereader.data.LEDGER_ASPECTS
@@ -43,7 +40,7 @@ enum class SuggestKind(val label: String, val ask: String, val realtime: Boolean
 data class BibleProposal(val name: String, val text: String, val existing: Boolean)
 
 /**
- * 写作助手发给模型的话：设定包的 AI（起草、改、精简设定文档，整理人物、检查规则）、整理本章、交接、前情、摘要、从改稿学。
+ * 写作助手发给模型的话：设定包的 AI（起草、改、精简设定文档，整理人物、检查规则）、前情、摘要、从改稿学。
  * 写正文、改正文的请求在 v2 的 [WritingTask] 里（ai/WritingTasks.kt），不在这里。
  */
 object WritePrompts {
@@ -96,29 +93,8 @@ object WritePrompts {
 
     private const val SENTENCE_END = "。！？!?…"
 
-    /** 卡片里的一项写成一行。 */
+    /** 多行写成一行。 */
     private fun line(text: String): String = text.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
-
-    /**
-     * 细纲卡带给 AI：本章的事实边界，加上一章留下的钩子和承接边界。都空着时为空。
-     * 细纲只管“发生了什么”，不管怎么写；写的内容不能和它冲突。
-     */
-    fun card(card: ChapterCard, previousTitle: String?, previous: ChapterCard?): String? = buildString {
-        val lines = listOf(
-            "本章事实与结果" to card.facts, "后文承接边界" to card.boundary, "视角人物" to card.pov,
-            "倒计时" to card.countdown, "章末钩子" to card.hook, "推进的线" to card.threads,
-            "本章改变了什么" to card.change, "伏笔动作" to ForeshadowMoves.format(card.moves).replace("\n", "；"),
-        ).filter { it.second.isNotBlank() }
-        if (lines.isNotEmpty()) {
-            append("本章细纲卡（事实边界：写的内容不能和它冲突；场面怎么写可以自由发挥）：\n")
-            lines.forEach { (k, v) -> append("- ").append(k).append("：").append(v.trim()).append('\n') }
-        }
-        if (previous != null && (previous.hook.isNotBlank() || previous.boundary.isNotBlank())) {
-            append("上一章").append(previousTitle?.let { "「$it」" }.orEmpty()).append("留下的：\n")
-            if (previous.hook.isNotBlank()) append("- 钩子：").append(previous.hook.trim()).append('\n')
-            if (previous.boundary.isNotBlank()) append("- 承接边界：").append(previous.boundary.trim()).append('\n')
-        }
-    }.trim().ifEmpty { null }
 
     /**
      * 从改稿里学：[pairs] 是几对“AI 原段 → 作者改后”（改后是 [com.xycs.lingyuereader.data.EditLearning.DELETED] 的是整段删了），
@@ -173,13 +149,13 @@ object WritePrompts {
 
     /**
      * 起草一份设定文档。[request] 是作者的一句要求，[sameKind] 是同类的已有文档（系统提示里放不下、整份给的），
-     * [plan] 是规划树和已写章节的摘要，[current] 是这份文档现在的内容（空或只有模板）。
+     * [plan] 是章纲和已写章节的摘要，[current] 是这份文档现在的内容（空或只有模板）。
      */
     fun packDraft(kind: PackKind, docTitle: String, request: String, format: String, sameKind: String, plan: String, current: String = ""): String = buildString {
         append("请起草设定包里的一份文档：《").append(docTitle).append("》。\n")
         append(format).append("\n\n")
         if (sameKind.isNotBlank()) append("同类的已有文档（新写的不要和它们重复、矛盾）：\n").append(sameKind.trim()).append("\n\n")
-        if (plan.isNotBlank()) append("规划树和已写章节的摘要（只作依据）：\n").append(plan.trim()).append("\n\n")
+        if (plan.isNotBlank()) append("章纲和已写章节的摘要（只作依据）：\n").append(plan.trim()).append("\n\n")
         if (current.isNotBlank()) append("这份文档现在的内容（可以照它的结构往里填）：\n").append(current.trim()).append("\n\n")
         append("作者的要求：").append(request.trim().ifEmpty { "按文档类型写一份完整的初稿" }).append('\n')
         append("依据上面的设定和摘要来写，能对上的人名、地名、数字照原样用。只输出这份文档的全文。")

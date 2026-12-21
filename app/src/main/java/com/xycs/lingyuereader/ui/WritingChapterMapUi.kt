@@ -41,6 +41,7 @@ import com.xycs.lingyuereader.data.ChapterStatus
 import com.xycs.lingyuereader.data.Volume
 import com.xycs.lingyuereader.data.Work
 import com.xycs.lingyuereader.data.WorkChapter
+import com.xycs.lingyuereader.data.wrapped
 import top.yukonga.miuix.kmp.basic.Text
 import kotlin.math.roundToInt
 
@@ -83,19 +84,24 @@ internal data class TileGrid(val columns: Int, val tile: Float, val gap: Float) 
     }
 }
 
-/** 一卷色块的读屏说明：“第一卷 30 章：已收尾 12、修订 3、草稿 15，2 章没收尾”。 */
+/**
+ * 一卷色块的读屏说明：“第一卷 30 章：已收尾 12、修订 3、草稿 15，2 章没收尾，1 章收尾后改过”。
+ * [unsyncedIds] 是标小红点的章（没收尾，或收好以后又改过）。
+ */
 internal fun volumeMapSummary(volume: Volume, unsyncedIds: Set<String>): String {
     val chapters = volume.chapters
     if (chapters.isEmpty()) return "${volume.title}：还没有章"
     val counts = listOf(ChapterStatus.FINAL, ChapterStatus.REVISION, ChapterStatus.DRAFT, ChapterStatus.OUTLINE)
         .mapNotNull { s -> chapters.count { it.status == s }.takeIf { it > 0 }?.let { "${s.label} $it" } }
-    val unsynced = chapters.count { it.id in unsyncedIds }
-    return "${volume.title} ${chapters.size} 章：" + counts.joinToString("、") + if (unsynced > 0) "，$unsynced 章没收尾" else ""
+    val open = chapters.count { it.id in unsyncedIds && !it.wrapped }
+    val edited = chapters.count { it.id in unsyncedIds && it.wrapped }
+    return "${volume.title} ${chapters.size} 章：" + counts.joinToString("、") + (if (open > 0) "，$open 章没收尾" else "") +
+        if (edited > 0) "，$edited 章收尾后改过" else ""
 }
 
-/** 一章色块的读屏说明（逐章的自定义操作名）：“打开第3章 夜渡，草稿，没收尾”。 */
+/** 一章色块的读屏说明（逐章的自定义操作名）：“打开第3章 夜渡，草稿，没收尾”“打开雪夜，已收尾，收尾后改过”。 */
 internal fun chapterTileLabel(chapter: WorkChapter, unsynced: Boolean): String =
-    "打开${chapter.title}，${statusWord(chapter.status)}" + if (unsynced) "，没收尾" else ""
+    "打开${chapter.title}，${statusWord(chapter.status)}" + if (!unsynced) "" else if (chapter.wrapped) "，收尾后改过" else "，没收尾"
 
 private fun statusWord(status: ChapterStatus): String = status.label
 
@@ -125,7 +131,7 @@ internal fun DrawScope.drawStatusTile(status: ChapterStatus, color: Color, hole:
     }
 }
 
-/** 有正文、没收尾（或收尾以后又改过）的章：色块右上角一个删除色小圆点，外面一圈卡片色，和色块分开。 */
+/** 有正文、没收尾（或收好以后又改过）的章：色块右上角一个删除色小圆点，外面一圈卡片色，和色块分开。 */
 private fun DrawScope.drawUnsyncedDot(color: Color, ring: Color, topLeft: Offset, side: Float) {
     val radius = maxOf(2.5f, side * 0.2f)
     val center = topLeft + Offset(side - radius * 0.4f, radius * 0.4f)
@@ -135,7 +141,7 @@ private fun DrawScope.drawUnsyncedDot(color: Color, ring: Color, topLeft: Offset
 
 /**
  * 作品页的章节色块带：每卷一行卷名和“已收尾 N / M”，下面每章一格，按卷分组、自动换行；颜色和形状表示状态，
- * 没收尾的右上角一个小红点。点一格打开那章，长按弹出和章纲长按一样的菜单（[menu] 画在那一格上）。
+ * 没收尾、收尾后改过的右上角一个小红点。点一格打开那章，长按弹出和章纲长按一样的菜单（[menu] 画在那一格上）。
  * 读屏：每卷一段说明（[volumeMapSummary]），逐章用自定义操作打开。
  */
 @Composable
@@ -154,7 +160,7 @@ internal fun ChapterMap(
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         work.volumes.forEach { volume ->
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val finals = volume.chapters.count { it.status == ChapterStatus.FINAL }
+                val finals = volume.chapters.count { it.wrapped }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(volume.title, color = c.label, fontSize = TypeScale.Caption, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
                     Spacer(Modifier.width(6.dp))
@@ -225,7 +231,7 @@ private fun VolumeTiles(
     }
 }
 
-/** 色块的图例：四种状态各一格（同样的形状），再加“没收尾”的小红点；放不下就换行。 */
+/** 色块的图例：四种状态各一格（同样的形状），再加“没收尾或收尾后改过”的小红点；放不下就换行。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ChapterMapLegend(modifier: Modifier = Modifier) {
@@ -238,7 +244,7 @@ internal fun ChapterMapLegend(modifier: Modifier = Modifier) {
         ChapterStatus.entries.forEach { s ->
             LegendItem(statusWord(s)) { drawStatusTile(s, statusColor(s, c), c.cell, Offset.Zero, size.minDimension) }
         }
-        LegendItem("没收尾") {
+        LegendItem("没收尾或收尾后改过") {
             drawStatusTile(ChapterStatus.DRAFT, c.tertiary, c.cell, Offset.Zero, size.minDimension)
             drawUnsyncedDot(c.destructive, c.cell, Offset.Zero, size.minDimension)
         }

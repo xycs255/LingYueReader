@@ -122,11 +122,11 @@ fun WorkStyleSamplesScreen(vm: AppViewModel, workId: String) {
                     pick.samples.isEmpty() -> EmptyState(
                         LingYueIcons.Notes,
                         "还没有可用的段落",
-                        if (assist.sampleFallback) "把写好的章标为“定稿”，或者先多写几章：每段要有 200 字以上的叙述、对白或动作场面才挑得出来。"
-                        else "把写好的章标为“定稿”就会从里面挑；也可以打开“没有定稿章时用字数最多的章”。",
+                        if (assist.sampleFallback) "写好的章在写作台“整理 → 收尾”里收好，或者先多写几章：每段要有 200 字以上的叙述、对白或动作场面才挑得出来。"
+                        else "写好的章在写作台“整理 → 收尾”里收好（已收尾，以前叫定稿），就会从里面挑；也可以打开“没有定稿章时用字数最多的章”。",
                     )
                     else -> Column {
-                        val source = if (pick.fallback) "还没有定稿章，先从字数最多的 ${pick.sources} 章里挑。" else "从 ${pick.sources} 章定稿里挑。"
+                        val source = if (pick.fallback) "还没有已收尾的章，先从字数最多的 ${pick.sources} 章里挑。" else "从 ${pick.sources} 章已收尾的里挑。"
                         GroupedSection(
                             // 说明压到两行以内：写前面的章时只从那章之前挑这一层放在页面最上面的注释里，不再写进说明。
                             footer = source + "共 ${pick.chars} 字、上限 ${assist.sampleLimit} 字；“不用这段”会记住，以后不再挑它。",

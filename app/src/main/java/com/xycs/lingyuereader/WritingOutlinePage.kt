@@ -6,8 +6,9 @@ import com.xycs.lingyuereader.ai.WritingTask
 import com.xycs.lingyuereader.ai.WritingTaskRunner
 import com.xycs.lingyuereader.data.ChapterCard
 import com.xycs.lingyuereader.data.ChapterHandoff
-import com.xycs.lingyuereader.data.HandoffOrigin
-import com.xycs.lingyuereader.data.Handoffs
+import com.xycs.lingyuereader.data.HandoffEdit
+import com.xycs.lingyuereader.data.handoffEdit
+import com.xycs.lingyuereader.data.saveHandoffEdit
 import com.xycs.lingyuereader.data.ChapterPoint
 import com.xycs.lingyuereader.data.ChapterPoints
 import com.xycs.lingyuereader.data.ChapterSyncs
@@ -24,7 +25,7 @@ import com.xycs.lingyuereader.data.Work
 import com.xycs.lingyuereader.data.WorkStore
 import com.xycs.lingyuereader.data.chapterNo
 import com.xycs.lingyuereader.data.plannedCard
-import com.xycs.lingyuereader.data.syncNames
+import com.xycs.lingyuereader.data.wrapped
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -38,14 +39,17 @@ import java.util.UUID
 
 // ---------- 写作模式 v2：章纲页（docs/writing-v2.md 第五节：目录即章纲） ----------
 //
-// 每章一行：要点（第一条，点开整张改）、状态点（未写 / 在写 / 已收尾，按正文和收尾时记的正文指纹算）、挂的伏笔（账本里计划在这一章埋、收的，
+// 每章一行：要点（第一条，点开整张改）、状态点（未写 / 在写 / 已收尾，已收尾按全书同一个判断 [wrapped]）、挂的伏笔（账本里计划在这一章埋、收的，
 // 细纲卡上的伏笔动作）、“可能过时”（这一章的要点存下以后，设定改过、前面收过尾的章又改过）。点一章去写作台。
 // “接下来 10 章”：AI 按总纲、状态和已有的章纲给一版，作者逐条勾、改；勾了的建章（或填进还没要点的章），已有要点的章不勾“替换”不动。
 // 都是算出来的，不另存什么：要点存在细纲卡上（和写作台同一份），“可能过时”按卡、设定包文档、作品里的时间算。
 // 第 7 步起章纲就画在作品页上、占了原来规划树的位置（ui/WritingOutlinePageUi.kt），目录管理（改名、删、移卷、拖动排序、建卷、
 // 单建一章、卷摘要、撤回收尾）都在章纲的行上；一章的交接卡也在这里看、改（[handoffEdit]）。
 
-/** 一章写到哪儿：没正文是未写，有正文是在写，收尾时记的正文指纹对得上是已收尾。 */
+/**
+ * 一章写到哪儿：没正文是未写，已收尾（[wrapped]，和作品页进度环、色块同一个判断）是已收尾，其余有正文的是在写。
+ * 收好以后又改过正文的仍是已收尾，行上另写“收尾后改过”（[OutlineRow.editedAfterWrap]）。
+ */
 enum class OutlineStatus(val label: String) { UNWRITTEN("未写"), WRITING("在写"), WRAPPED("已收尾") }
 
 /** 一章挂的一条伏笔：[label] 是“埋”“收”“推进”这样的动作，[text] 是哪一条，[done] 是已经收了。 */
@@ -54,6 +58,7 @@ data class OutlinePromise(val label: String, val text: String, val done: Boolean
 /**
  * 章纲页的一行。[points] 是这一章现在的要点，[saved] 为假是按旧细纲推导、没存过的。[stale] 不为空是要点可能过时，写着为什么；
  * [stateStale] 为真是这一章收尾以后又改过（状态里这一章记的可能过时）。[number] 是目录里第几章（从 1 数）。
+ * [marked] 为真是收尾时记的正文指纹对得上（这一章的摘要由收尾写，补摘要不碰）。
  */
 data class OutlineRow(
     val chapterId: String,
@@ -68,7 +73,11 @@ data class OutlineRow(
     val stateStale: Boolean = false,
     /** 细纲卡上有这一章的摘要（收尾、补摘要写的）。 */
     val summarized: Boolean = false,
+    val marked: Boolean = false,
 ) {
+    /** 已收尾，收好以后又改过正文（行上写“收尾后改过”，作品页色块上是小红点）。 */
+    val editedAfterWrap: Boolean get() = status == OutlineStatus.WRAPPED && stateStale
+
     /** 有字的要点。 */
     val written: List<ChapterPoint> get() = points.filter { it.text.isNotBlank() }
 }
@@ -121,9 +130,9 @@ object OutlinePlan {
     ): List<OutlineRow> {
         val chapters = work.chapters
         val settings = docs.filter { it.group == PackGroup.SETTING }
-        // 收尾以后又改过的章（按目录先后），和它最后一次改的时间。
+        // 收尾时记的正文指纹还对得上没有（没记过为空）：对不上是收尾以后又改过。只读记过指纹的章的正文。
         val changed = HashMap<String, Boolean>()
-        fun wrapped(id: String): Boolean? {
+        fun markOk(id: String): Boolean? {
             val mark = synced[id] ?: return null
             return changed.getOrPut(id) { ChapterSyncs.isSynced(mark, texts(id)) }
         }
@@ -133,10 +142,10 @@ object OutlinePlan {
         chapters.forEachIndexed { i, c ->
             val card = cards[c.id] ?: ChapterCard()
             val points = ChapterPoints.derive(card, planned[c.id])
-            val ok = wrapped(c.id)
+            val ok = markOk(c.id)
             val status = when {
                 c.words == 0 -> OutlineStatus.UNWRITTEN
-                ok == true -> OutlineStatus.WRAPPED
+                c.wrapped -> OutlineStatus.WRAPPED
                 else -> OutlineStatus.WRITING
             }
             val number = numbers.getValue(c.id)
@@ -155,17 +164,20 @@ object OutlinePlan {
             val stale = if (card.points == null || points.none { it.text.isNotBlank() } || status == OutlineStatus.WRAPPED) null else {
                 val at = card.updatedAt
                 settings.filter { it.updatedAt > at }.maxByOrNull { it.updatedAt }?.let { "设定《${it.title}》在要点存下以后改过" }
-                    ?: chapters.take(i).lastOrNull { e -> e.updatedAt > at && wrapped(e.id) == false }?.let { "「${it.title}」收尾以后又改过" }
+                    ?: chapters.take(i).lastOrNull { e -> e.updatedAt > at && markOk(e.id) == false }?.let { "「${it.title}」收尾以后又改过" }
             }
             out += OutlineRow(c.id, c.title, work.volumeOf(c.id)?.title.orEmpty(), i + 1, points, card.points != null, status,
-                attached, stale, stateStale = ok == false, summarized = card.summary.isNotBlank())
+                attached, stale, stateStale = ok == false, summarized = card.summary.isNotBlank(), marked = ok == true)
         }
         return out
     }
 
-    /** 要补摘要的章：有正文、没收过尾、还没有摘要（导入的长书一下子几十章，见 [WritingAi.summarizeAll]）。 */
+    /**
+     * 要补摘要的章：有正文、还没有摘要，又不是收尾时记下的那份正文（那样的摘要由收尾写）。导入的长书一下子几十章，
+     * 标着“已定”导进来的也算（它们没收过尾）。和 [WritingAi.summarizeAll] 挑的是同一批。
+     */
     fun needSummary(rows: List<OutlineRow>): List<OutlineRow> =
-        rows.filter { it.status == OutlineStatus.WRITING && !it.summarized }
+        rows.filter { it.status != OutlineStatus.UNWRITTEN && !it.summarized && !it.marked }
 
     /**
      * “接下来几章”从哪一章起：目录里第一章没正文、也没要点的（从 0 数）；都有就是目录末尾（全是新建的）。
@@ -228,49 +240,6 @@ fun WorkStore.outlineRows(workId: String): List<OutlineRow> {
 }
 
 /**
- * 章纲上一章的交接卡（这一章结尾的场面、在场人物、情绪、没了结的、章末钩子，给下一章开头接住）：[card] 是现在的那份——
- * 存着的（作者改过的，或正文没改过的），不然本机从结尾抽一份（不存）。[stored] 为真是存过；[outdated] 为真是作者改过的那份照用，
- * 但这一章正文之后又改过。没正文、也没存过的为空。
- */
-data class HandoffEdit(val chapterId: String, val title: String, val card: ChapterHandoff, val stored: Boolean, val outdated: Boolean = false)
-
-/** 读一章的交接卡（在写盘队列里调）。 */
-fun WorkStore.handoffEdit(workId: String, chapterId: String): HandoffEdit? {
-    val work = get(workId) ?: return null
-    val c = work.chapter(chapterId) ?: return null
-    val stored = handoff(workId, chapterId)
-    var body: String? = null
-    fun text() = body ?: text(workId, chapterId).also { body = it }
-    val fresh = stored != null && Handoffs.fresh(stored, c.updatedAt, ::text)
-    if (stored != null && (fresh || stored.edited)) return HandoffEdit(c.id, c.title, stored, stored = true, outdated = !fresh)
-    if (text().isBlank()) return null
-    // 账本里记过的地点（人物状态里“位置”那一方面、短的）：本机抽“场景”用。
-    val places = runCatching { ledger(workId) }.getOrDefault(emptyList())
-        .filter { it.kind == LedgerKind.STATE && it.aspect == "位置" && it.text.trim().length in 2..12 }.map { it.text.trim().trimEnd('。') }
-    val hook = runCatching { plannedCard(workId, chapterId).card.hook }.getOrDefault("")
-    return HandoffEdit(c.id, c.title, Handoffs.local(text(), syncNames(workId), places, hook), stored = false)
-}
-
-/**
- * 存作者改过的交接卡：记成“你改过的”（[HandoffOrigin.AUTHOR]，不会被自动重新整理盖掉），连同现在正文的指纹和章的修改时间。
- * [card] 为空是不要存着的那份了（以后本机从结尾抽）。
- */
-fun WorkStore.saveHandoffEdit(workId: String, chapterId: String, card: ChapterHandoff?, now: Long = System.currentTimeMillis()) {
-    val c = get(workId)?.chapter(chapterId) ?: throw IllegalStateException("章节不在了")
-    if (card == null) {
-        saveHandoff(workId, chapterId, null)
-        return
-    }
-    val clean = card.copy(
-        scene = card.scene.trim(), mood = card.mood.trim(), hook = card.hook.trim(),
-        people = card.people.filter { it.name.isNotBlank() },
-        open = card.open.map { it.trim() }.filter { it.isNotEmpty() }.take(Handoffs.MAX_OPEN),
-        origin = HandoffOrigin.AUTHOR, hash = Handoffs.hash(text(workId, chapterId)), textAt = c.updatedAt, at = now,
-    )
-    saveHandoff(workId, chapterId, clean)
-}
-
-/**
  * 章纲页：各作品的章纲行、正开着的“接下来几章”。改要点走写作台（[desk]，和写作台同一份、停一下再存），
  * 请求走 [runner]，“AI 收到了什么”记进写作台的记录。
  */
@@ -284,7 +253,7 @@ class WritingOutlinePage(
 ) {
     private val scope = CoroutineScope(scope.coroutineContext + CoroutineExceptionHandler { _, e ->
         CrashLog.caught(e)
-        message("章纲页出错了：" + (e.message ?: e.javaClass.simpleName))
+        message("章纲出错了：" + (e.message ?: e.javaClass.simpleName))
     })
 
     private val _rows = MutableStateFlow<Map<String, List<OutlineRow>>>(emptyMap())

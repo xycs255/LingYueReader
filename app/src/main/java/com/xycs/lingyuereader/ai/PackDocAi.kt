@@ -100,17 +100,19 @@ object PackDocAi {
         keyTerms(original, known).filter { it !in condensed }
 
     /**
-     * “精简到约 N 字”的默认值：这份文档在“AI 每次带多少”里放不下或被截短时，取预算里能放下的字数；
-     * 能放下或算不出时取原长的一半。不低于 [TARGET_MIN]（原长不到它的两倍时取一半）。
+     * “精简到约 N 字”的默认值，按“AI 每次带多少”那次组装（[PackBudget]）算：这份文档省掉了几节时，取带上了的那几节的字数
+     * （原长减去省掉的）；一节都没带上、作者设了资料上限时，取上限还剩的字数，一点不剩就取上限本身（别的都省掉也只能放这么多）；
+     * 能放下、算不出时取原长的一半。不低于 [TARGET_MIN]（原长不到它的两倍时取一半）。
      */
     fun condenseTarget(title: String, words: Int, budget: PackBudget?): Int {
         val half = words / 2
-        val misses = budget?.misses.orEmpty().filter { it.title.substringBefore(" › ") == title }
+        val miss = budget?.misses.orEmpty().firstOrNull { it.title == title }
+        val limit = budget?.materialLimit
         val fit = when {
-            misses.isEmpty() || budget == null -> null
-            misses.any { it.whole } -> (budget.knowledgeLimit - budget.knowledgeChars).takeIf { it > 0 }
-            // 截短的那份：[com.xycs.lingyuereader.data.BudgetMiss.chars] 记的就是带上了的前半截有多少字。
-            else -> misses.minOf { it.chars }.takeIf { it > 0 }
+            miss == null -> null
+            !miss.whole -> (words - miss.chars).takeIf { it > 0 }
+            limit != null -> (limit - budget.materialChars).takeIf { it > 0 } ?: limit
+            else -> null
         }
         val target = fit?.takeIf { it < words } ?: half
         // 短文档（不到两倍下限）就压一半，不然默认值比原文还长。

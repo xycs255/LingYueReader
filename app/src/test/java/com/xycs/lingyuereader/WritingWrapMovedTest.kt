@@ -293,9 +293,10 @@ class WritingWrapMovedTest {
         val vm = AppViewModel(app)
         val rows = ids.mapIndexed { i, id ->
             OutlineRow(id, "第${i + 1}章", "第一卷", i + 1, emptyList(), saved = false,
-                status = if (id == ids[2]) OutlineStatus.WRAPPED else OutlineStatus.WRITING, summarized = store.card(workId, id).summary.isNotBlank())
+                status = if (id == ids[2]) OutlineStatus.WRAPPED else OutlineStatus.WRITING, summarized = store.card(workId, id).summary.isNotBlank(),
+                marked = id == ids[2])
         }
-        // 章纲上“补摘要”算的是同一批：有正文、没收尾、没摘要。
+        // 章纲上“补摘要”算的是同一批：有正文、没摘要，正文也不是收尾时记下的那份。
         assertEquals(ids - ids[2], OutlinePlan.needSummary(rows).map { it.chapterId })
 
         // 第一章写好、第二章还在等 AI 时停下：写好的存着，没写成的不写。

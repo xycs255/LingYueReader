@@ -318,7 +318,7 @@ internal fun LazyListScope.ledgerPromiseGraph(
         rows("open", openRows, "伏笔表里还没导入账本的；点一条可以标为已回收，从右上菜单“从设定包导入”后才能拖动计划收章。")
         item(key = "graph:promise:foot") {
             GroupedListFooter("这里调整按章推进的账本；设定包里的原始伏笔计划不会被静默改写，可从右上菜单显式导出。" +
-                "“最近推进”只算细纲卡伏笔动作里的推进、整理时 AI 附了原句的推进，正文里只提一句不算。")
+                "“最近推进”只算收尾时状态清单里收下的推进（AI 附了原句的），正文里只提一句不算。")
         }
     }
     if (doneCards.isNotEmpty() || doneRows.isNotEmpty()) {
@@ -437,7 +437,7 @@ private fun LedgerPromiseCard(
                     when (s) {
                         PromiseState.PLANTED -> "埋下了，还没推进过"
                         PromiseState.ADVANCING -> "有过实质推进；还没收"
-                        PromiseState.PAUSED -> "先放着：线索体检不催，拟细纲也不挑它"
+                        PromiseState.PAUSED -> "先放着：线索体检不催"
                         PromiseState.CLOSED -> "已经收了"
                         PromiseState.DROPPED -> "不打算收了：和已收一样不再算开着，列在已回收下面"
                     }

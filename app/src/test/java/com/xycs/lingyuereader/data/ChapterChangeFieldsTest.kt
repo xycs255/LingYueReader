@@ -1,6 +1,5 @@
 package com.xycs.lingyuereader.data
 
-import com.xycs.lingyuereader.ai.WritePrompts
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -13,7 +12,8 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /**
- * 细纲卡新加的两栏“本章改变了什么”“伏笔动作”：读写、旧数据、备份、对上账本伏笔、带给 AI 的细纲卡文字。
+ * 细纲卡新加的两栏“本章改变了什么”“伏笔动作”：读写、旧数据、备份、对上账本伏笔。
+ * 写作台带给 AI 的伏笔动作、事实边界见 [com.xycs.lingyuereader.ai.WritingContextTest]。
  * 人名、文字都是造的（《渡灯》）。
  */
 class ChapterChangeFieldsTest {
@@ -105,12 +105,5 @@ class ChapterChangeFieldsTest {
             } catch (_: Exception) {
             }
         }
-    }
-
-    @Test
-    fun theCardTextCarriesTheChangeAndTheMoves() {
-        // 细纲卡带给 AI 的文字（整理用）有这两项。写正文的任务卡跟着旧写正文删了（写作模式 v2 第 7 步），v2 的见 WritingContext。
-        assertTrue(WritePrompts.card(card, null, null)!!.contains("本章改变了什么：林月和沈默"))
-        assertTrue(WritePrompts.card(card, null, null)!!.contains("伏笔动作：埋：铜灯底座的记号；推进"))
     }
 }

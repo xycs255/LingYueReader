@@ -209,8 +209,8 @@ class WritingWorkOverviewUiTest {
         assertEquals("打开第3章 渡口3，草稿，没收尾", third.label)
         third.action()
         assertEquals(listOf("c3"), opened)
-        // 图例：四种状态和“没收尾”。
-        listOf("细纲", "草稿", "修订", "已收尾", "没收尾").forEach { compose.onNodeWithText(it).assertExists() }
+        // 图例：四种状态和“没收尾或收尾后改过”的小红点。
+        listOf("细纲", "草稿", "修订", "已收尾", "没收尾或收尾后改过").forEach { compose.onNodeWithText(it).assertExists() }
     }
 
     /** 少于 10 章：只有环和数字，不画色块、不排图例；10 章起才有。 */
@@ -233,7 +233,7 @@ class WritingWorkOverviewUiTest {
         compose.onNodeWithText("已收尾 0 / 共 9 章").assertExists()
         compose.onNodeWithContentDescription("正文 9 章", substring = true).assertDoesNotExist()
         compose.onNodeWithText("已收尾").assertDoesNotExist()
-        compose.onNodeWithText("没收尾").assertDoesNotExist()
+        compose.onNodeWithText("没收尾或收尾后改过").assertDoesNotExist()
         work = Work("w", "长夜", volumes = listOf(Volume("v", "正文", (1..10).map { WorkChapter("c$it", "第${it}章", words = 10, status = ChapterStatus.DRAFT) })))
         compose.onNodeWithContentDescription("正文 10 章", substring = true).assertExists()
         compose.onNodeWithText("已收尾").assertExists()

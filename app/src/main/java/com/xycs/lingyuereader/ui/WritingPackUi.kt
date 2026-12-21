@@ -129,7 +129,7 @@ fun WorkPackScreen(vm: AppViewModel, workId: String, initialPreview: List<PackIm
     var othersOpen by rememberSaveable(workId) { mutableStateOf(false) }
     var newKind by remember { mutableStateOf<PackKind?>(null) }
     val stats = remember(docs) { PackBudgets.stats(docs.orEmpty()) }
-    // AI 每次带多少：在后台算（几十万字的设定包挑一次资料要几百毫秒），设定包一变就重算；算的时候先留着上一次的。
+    // AI 每次带多少：在后台组装一次（几十万字的设定包切块、挑小节要几百毫秒），设定包一变就重算；算的时候先留着上一次的。
     var budget by remember(workId) { mutableStateOf<PackBudget?>(null) }
     var budgetError by remember(workId) { mutableStateOf<String?>(null) }
     var budgetOpen by remember { mutableStateOf(false) }
@@ -236,10 +236,10 @@ fun WorkPackScreen(vm: AppViewModel, workId: String, initialPreview: List<PackIm
                         )
                     }
                     if (!docs.isNullOrEmpty()) {
-                        // AI 每次带多少：写正文实际带上的资料，按类分段；放不下的标红。点开看明细。
+                        // AI 每次带多少：按写作台写下一个要点组装一次（不发），写法、设定、状态、前情各多少；放不下的标红。点开看明细。
                         GroupedSection(
                             header = "AI 每次带多少",
-                            footer = "按你最近写的那一章算，和写正文时真正发出去的是同一份。设定包改了会重算。",
+                            footer = "按你最近写的那一章、写下一个要点算，和写作台发的是同一套挑法和省法；设定包改了会重算。",
                         ) {
                             row { PackBudgetRow(budget, budgetError) { budgetOpen = true } }
                         }
@@ -719,7 +719,7 @@ fun PackDocScreen(vm: AppViewModel, workId: String, docId: String, draft: String
         }
     }
 
-    /** 精简的对话框：默认字数按“AI 每次带多少”算（放不下的取预算里能放下的，否则原长一半）。 */
+    /** 精简的对话框：默认字数按“AI 每次带多少”算（省掉了几节的取带上了的字数，否则原长一半）。 */
     fun askCondense() {
         val d = doc ?: return
         scope.launch {

@@ -79,22 +79,32 @@ class PackDocAiTest {
         assertFalse(PackDocAi.isBlank("## 林月\n想要：找到父亲", PackKind.CHARACTER))
     }
 
-    private fun budget(misses: List<BudgetMiss>, knowledgeChars: Int = 50_000, knowledgeLimit: Int = 60_000) =
-        PackBudget("第一章", emptyList(), 0, 3_000, 6_000, knowledgeChars, knowledgeLimit, misses)
+    /** “AI 每次带多少”那次组装：[setting] 是设定层发出去的字数，[cut] 是省掉的小节（标题、字数），[kept] 是还带上了一节的文档。 */
+    private fun budget(setting: Int, cut: List<Pair<String, Int>>, kept: List<String> = emptyList(), material: Int? = null) = PackBudget("第3章 空船", ContextRecord(
+        task = "写下一个要点", workId = "w", chapterId = "c", chapterTitle = "第3章 空船",
+        system = "【设定】\n" + kept.joinToString("\n") { "《$it》\n〔一节〕……" }, user = "",
+        sections = listOf(SentSection(ContextPart.SETTING, "设".repeat(setting), 1), SentSection(ContextPart.POINTS, "本章要点", 3)),
+        hidden = emptyList(), skipped = emptyList(), trimmed = cut.map { (what, chars) -> Trimmed(ContextPart.SETTING, what, chars) }, refs = emptyList(),
+        budget = ContextBudget(8_000, material), inputTokens = 100, prefix = 0, chapterText = "", ask = "",
+    ))
 
     @Test
     fun condenseTargetFollowsTheBudget() {
-        // 放不下：取知识库里还剩的地方。
-        assertEquals(10_000, PackDocAi.condenseTarget("人物档案", 30_000, budget(listOf(BudgetMiss("人物档案", PackKind.CHARACTER, 30_000, "", whole = true)))))
-        // 截短：取带上的那半截。
-        assertEquals(2_400, PackDocAi.condenseTarget("世界设定", 9_000, budget(listOf(BudgetMiss("世界设定 › 地理", PackKind.CANON, 2_400, "", whole = false)))))
-        // 放得下、算不出：原长一半。
-        assertEquals(1_500, PackDocAi.condenseTarget("总纲", 3_000, budget(emptyList())))
+        // 省掉了几节：取带上了的那几节的字数（原长减去省掉的）。
+        val partly = budget(3_000, listOf("《世界设定》·城北" to 800, "《世界设定》·城南" to 800, "《世界设定》·渡口" to 800), kept = listOf("世界设定"))
+        assertEquals(listOf(BudgetMiss("世界设定", chars = 2_400, sections = 3, whole = false)), partly.misses)
+        assertEquals(6_600, PackDocAi.condenseTarget("世界设定", 9_000, partly))
+        // 一节都没带上、设了资料上限：取上限还剩的字数；一点不剩就取上限本身。
+        assertEquals(4_000, PackDocAi.condenseTarget("人物档案", 30_000, budget(26_000, listOf("《人物档案》" to 30_000), material = 30_000)))
+        assertEquals(5_000, PackDocAi.condenseTarget("人物档案", 30_000, budget(6_000, listOf("《人物档案》" to 30_000), material = 5_000)))
+        // 一节都没带上、资料上限是自动（按模型）、放得下、算不出：原长一半。
+        assertEquals(15_000, PackDocAi.condenseTarget("人物档案", 30_000, budget(6_000, listOf("《人物档案》" to 30_000))))
+        assertEquals(1_500, PackDocAi.condenseTarget("总纲", 3_000, budget(3_000, emptyList())))
         assertEquals(1_500, PackDocAi.condenseTarget("总纲", 3_000, null))
-        // 知识库已经满了：也是一半；再短也不低于下限。
-        assertEquals(4_000, PackDocAi.condenseTarget("人物档案", 8_000, budget(listOf(BudgetMiss("人物档案", PackKind.CHARACTER, 8_000, "", whole = true)), knowledgeChars = 60_000)))
-        assertEquals(PackDocAi.TARGET_MIN, PackDocAi.condenseTarget("人物档案", 9_000, budget(listOf(BudgetMiss("人物档案", PackKind.CHARACTER, 9_000, "", whole = true)), knowledgeChars = 59_990)))
-        // 短文档压一半，默认值不会比原文还长。
+        // 别的文档省掉的不算这一份。
+        assertEquals(1_500, PackDocAi.condenseTarget("总纲", 3_000, partly))
+        // 带上的太少：不低于下限。
+        assertEquals(PackDocAi.TARGET_MIN, PackDocAi.condenseTarget("人物档案", 9_000, budget(3_000, listOf("《人物档案》·全部" to 8_990), kept = listOf("人物档案"))))
         assertEquals(60, PackDocAi.condenseTarget("短", 120, null))
     }
 

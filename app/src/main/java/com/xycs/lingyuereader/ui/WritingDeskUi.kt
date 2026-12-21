@@ -496,8 +496,8 @@ internal fun DeskRevisePanel(
 }
 
 /**
- * “AI 收到了什么”：这次请求发出去的各块（字数、估的 token）、没发的（对 AI 隐藏的、和这次不沾边的）和为什么、
- * 放不下省掉的。写着的时候也能看（组装好就有）。
+ * “AI 收到了什么”：这次请求发出去的各块（字数、估的 token，点一块展开看原文：前情里上一章的交接卡、本章要点里的事实边界都在这里），
+ * 没发的（对 AI 隐藏的、和这次不沾边的）和为什么、放不下省掉的。写着的时候也能看（组装好就有）。
  */
 @Composable
 internal fun DeskContextSheet(record: ContextRecord?, onDismiss: () -> Unit) {
@@ -509,12 +509,17 @@ internal fun DeskContextSheet(record: ContextRecord?, onDismiss: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text("${r.task} · 约 ${r.inputTokens} token（这次最多 ${r.budget.input}）", color = c.secondary, fontSize = TypeScale.Caption)
-            SectionHeader("发出去的", Modifier.padding(top = 8.dp))
-            r.sections.forEach { s ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+            SectionHeader("发出去的（点一块看原文）", Modifier.padding(top = 8.dp))
+            var shown by remember(r) { mutableStateOf<Int?>(null) }
+            r.sections.forEachIndexed { i, s ->
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 32.dp).clickable(role = Role.Button) { shown = if (shown == i) null else i },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(s.part.title, color = c.label, fontSize = TypeScale.Body, modifier = Modifier.weight(1f))
                     Text("${s.chars} 字 · 约 ${s.tokens} token", color = c.secondary, fontSize = TypeScale.Footnote)
                 }
+                if (shown == i) Text(s.text, color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
             }
             LeftOutList("没发：对 AI 隐藏的", r.hidden.map { it.what to it.why })
             LeftOutList("没带：和这次不沾边的", r.skipped.map { it.what to it.why })

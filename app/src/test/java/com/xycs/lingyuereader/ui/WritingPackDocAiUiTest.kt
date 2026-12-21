@@ -249,7 +249,7 @@ class WritingPackDocAiUiTest {
 
     @Test
     fun overBudgetDocsOfferCondenseOnThePackHome() {
-        // 知识库上限压得很小：常用的“势力”放不下，首页标红，旁边给“精简”。
+        // 资料上限压得很小：常用的“势力”放不下，首页标红，旁边给“精简”。
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         compose.runOnUiThread { vm.writingAi.updateAssist(workId) { it.copy(knowledgeLimit = 40) } }
         waitFor { WorkStore(writingDir).assist(workId).knowledgeLimit == 40 }
@@ -260,7 +260,7 @@ class WritingPackDocAiUiTest {
         waitFor { vm.stack.value.last() is Screen.PackDoc }
         assertEquals(Screen.PackDoc(workId, factionId, condense = true), vm.stack.value.last())
         waitForText("精简到约多少字")
-        // 知识库上限 40 字、别的常用文档都放不下：默认压到 40 字（原文比它长）。
+        // 资料上限 40 字、这份整份没带：默认压到上限的 40 字（原文比它长）。
         waitFor { compose.onAllNodesWithText("40").fetchSemanticsNodes().isNotEmpty() }
     }
 }

@@ -40,7 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.xycs.lingyuereader.HandoffEdit
+import com.xycs.lingyuereader.data.HandoffEdit
 import com.xycs.lingyuereader.NextLine
 import com.xycs.lingyuereader.NextProposal
 import com.xycs.lingyuereader.OutlineRow
@@ -69,7 +69,7 @@ internal fun outlineColor(status: OutlineStatus, c: GroupedColors): Color = when
 }
 
 /**
- * 作品页章纲上面那一组：“接下来 10 章”（AI 给一版，你来勾），还有没收尾、没摘要的章时多一行“补摘要”（导入的长书一下子几十章，
+ * 作品页章纲上面那一组：“接下来 10 章”（AI 给一版，你来勾），还有有正文、没摘要的章时多一行“补摘要”（导入的长书一下子几十章，
  * 复用 [com.xycs.lingyuereader.WritingAi.summarizeAll]：一章一次请求，写一章存一章，能停，再点接着补）。
  */
 @Composable
@@ -85,7 +85,7 @@ internal fun OutlineHead(
     val missing = rows?.let { OutlinePlan.needSummary(it).size } ?: 0
     GroupedSection(
         footer = "要点存下以后设定改过、前面收过尾的章又改过，标“可能过时”。" +
-            if (missing > 0) "补摘要只补没收过尾、还没有摘要的章，写后面的章时当前情；中途能停，再点一次接着补。" else "",
+            if (missing > 0) "补摘要只补有正文、还没有摘要的章（收尾时写过的不碰），写后面的章时当前情；中途能停，再点一次接着补。" else "",
     ) {
         row {
             NavRow(
@@ -98,7 +98,7 @@ internal fun OutlineHead(
             ) { onNext() }
         }
         if (missing > 0 && !summarizing) {
-            row { NavRow("补摘要", value = "$missing 章没收尾、没摘要", icon = LingYueIcons.ListView) { onSummaries() } }
+            row { NavRow("补摘要", value = "$missing 章没摘要", icon = LingYueIcons.ListView) { onSummaries() } }
         }
     }
 }
@@ -260,8 +260,8 @@ internal fun HandoffSheet(edit: HandoffEdit?, onSave: (ChapterHandoff) -> Unit, 
             Text(
                 when {
                     e.outdated -> "这是你改过的那份；这一章正文之后又改过，看一眼还对不对。"
-                    e.stored -> "${card.origin.label}那份。写下一章时开头先接住这里。"
-                    else -> "还没存过：这是本机从这一章结尾抽的，改了存下就是你的。"
+                    e.stored -> "${card.origin.label}那份。写作台写下一章时把它带给 AI，开头先接住这里。"
+                    else -> "还没存过：这是本机从这一章结尾抽的，写下一章时带给 AI 的就是它；改了存下就是你的。"
                 },
                 color = if (e.outdated) c.warning else c.secondary, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine,
             )

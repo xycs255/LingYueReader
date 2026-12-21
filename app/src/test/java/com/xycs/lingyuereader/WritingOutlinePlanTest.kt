@@ -4,6 +4,7 @@ import com.xycs.lingyuereader.ai.DuDengBook
 import com.xycs.lingyuereader.ai.SettingPart
 import com.xycs.lingyuereader.ai.WritingTask
 import com.xycs.lingyuereader.data.ChapterCard
+import com.xycs.lingyuereader.data.ChapterStatus
 import com.xycs.lingyuereader.data.ChapterSyncs
 import com.xycs.lingyuereader.data.LedgerIds
 import com.xycs.lingyuereader.data.PackKind
@@ -35,7 +36,8 @@ class WritingOutlinePlanTest {
     @Before
     fun setUp() {
         book = DuDengBook(tmp.newFolder("writing"))
-        // 第 1 章收过尾（记了正文指纹）。
+        // 第 1 章收过尾（标成已收尾，记了正文指纹）。
+        store.setStatus(workId, book.ch[0], ChapterStatus.FINAL, "收尾")
         store.updateAssist(workId) { it.copy(synced = it.synced + (book.ch[0] to SyncMark(ChapterSyncs.hash(store.text(workId, book.ch[0])), 1L))) }
     }
 
@@ -99,10 +101,13 @@ class WritingOutlinePlanTest {
         val after = rows(edited, cards, docs)
         assertEquals("「第1章」收尾以后又改过", after[2].stale)
         assertTrue(after[0].stateStale)
-        assertEquals(OutlineStatus.WRITING, after[0].status)
+        // 收尾以后改过正文仍是已收尾，只是多一个“收尾后改过”。
+        assertEquals(OutlineStatus.WRAPPED, after[0].status)
+        assertTrue(after[0].editedAfterWrap)
         // 收尾过的章自己的要点不标（已经写完了）。
         store.updateAssist(workId) { it.copy(synced = it.synced + (book.ch[2] to SyncMark(ChapterSyncs.hash(store.text(workId, book.ch[2])), 1L))) }
-        assertNull(rows(edited, cards, docs)[2].stale)
+        val wrappedThird = edited.copy(volumes = edited.volumes.map { v -> v.copy(chapters = v.chapters.map { c -> if (c.id == book.ch[2]) c.copy(status = ChapterStatus.FINAL) else c }) })
+        assertNull(rows(wrappedThird, cards, docs)[2].stale)
     }
 
     @Test
