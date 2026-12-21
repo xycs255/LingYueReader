@@ -61,8 +61,7 @@ class ListenSearchJumpUiTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
     }
 
-    private fun savedChapter(): Int? = JSONArray(File(context.filesDir, "books/index.json").readText())
-        .getJSONObject(0).optJSONObject("progress")?.getInt("chapter")
+    private fun savedChapter(): Int? = com.xycs.lingyuereader.testing.SavedProgress.of(context)?.chapterIndex
 
     @Test
     fun pausedListeningDoesNotPullASearchJumpBack() {

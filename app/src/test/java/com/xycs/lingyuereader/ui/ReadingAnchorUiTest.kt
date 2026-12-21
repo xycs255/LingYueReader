@@ -30,6 +30,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import com.xycs.lingyuereader.testing.Timeouts
 import com.xycs.lingyuereader.testing.ComposeUi
+import com.xycs.lingyuereader.testing.SavedProgress
 
 /** 真实阅读页的重排、重启和书签定位回归；正文中每段都有唯一文字。 */
 @RunWith(AndroidJUnit4::class)
@@ -124,23 +125,22 @@ class ReadingAnchorUiTest {
         ui.waitForText("目录 2")
     }
 
-    private fun savedProgress(): JSONObject = JSONArray(File(context.filesDir, "books/index.json").readText())
-        .getJSONObject(0).getJSONObject("progress")
+    private fun savedProgress() = requireNotNull(SavedProgress.of(context))
 
     @Test
     fun reflowAndReopenStayOnTheSameLongTxtParagraph() {
         openBook()
-        assertEquals(targetBlock + 1, savedProgress().getInt("item"))
+        assertEquals(targetBlock + 1, savedProgress().itemIndex)
         chooseRelaxedLayout() // 同时改变字号和行距，触发重新分页。
         ui.waitForText(marker)
-        ui.waitFor(Timeouts.SHORT) { savedProgress().getInt("item") == targetBlock + 1 }
+        ui.waitFor(Timeouts.SHORT) { savedProgress().itemIndex == targetBlock + 1 }
         // 打开面板时菜单已收起，再点一下叫出来。
         ui.clickDescription("返回书架", onMissing = ::tapCenter)
         ui.waitForText("长篇测试书")
         ui.click("长篇测试书", index = 0)
         ui.waitForText(marker)
-        assertEquals(targetBlock + 1, savedProgress().getInt("item"))
-        assertTrue(savedProgress().getString("anchorText").isNotEmpty())
+        assertEquals(targetBlock + 1, savedProgress().itemIndex)
+        assertTrue(savedProgress().anchor.text.isNotEmpty())
     }
 
     @Test

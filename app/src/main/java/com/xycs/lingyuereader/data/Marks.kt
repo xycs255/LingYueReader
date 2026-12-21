@@ -163,19 +163,18 @@ object TextAnchors {
         return best
     }
 
-    /** 等长显示转换的旧进度可在转换视图中命中，再换回来源文本；未命中则不猜测新位置。 */
+    /**
+     * 进度换到 [source] 里（找法见 [ReadingPositions.locate]）。等长显示转换的旧进度可在转换视图中命中，
+     * 再换回来源文本；都未命中返回空，不猜测新位置（退路见 [ReadingPositions.fallback]）。
+     */
     fun rebaseProgress(source: BookContent, progress: ReadingProgress, alternateContents: List<BookContent> = emptyList()): ReadingProgress? {
         for (view in listOf(source) + alternateContents) {
-            val byIndex = view.chapters.getOrNull(progress.chapterIndex)?.takeIf { it.title == progress.chapterTitle }
-            val chapterIndex = if (byIndex != null) progress.chapterIndex
-                else view.chapters.indexOfFirst { it.title == progress.chapterTitle }
-            val chapter = view.chapters.getOrNull(chapterIndex) ?: continue
-            val oldBlock = progress.itemIndex - 1
-            val found = if (progress.anchor.text.isEmpty()) TextLocation(oldBlock, progress.charOffset)
-                else resolve(chapter, oldBlock, progress.charOffset, progress.anchor) ?: continue
+            val located = ReadingPositions.locate(view, progress) ?: continue
+            val chapterIndex = located.chapter
+            val found = TextLocation(located.block, located.char)
             val sourceChapter = source.chapters.getOrNull(chapterIndex) ?: continue
             val sourceText = sourceChapter.blocks.getOrNull(found.block)?.displayText
-            val viewText = chapter.blocks.getOrNull(found.block)?.displayText
+            val viewText = view.chapters[chapterIndex].blocks.getOrNull(found.block)?.displayText
             if (view !== source && sourceText?.length != viewText?.length) continue
             if (progress.anchor.text.isNotEmpty() && sourceText == null) continue
             val char = found.char.coerceIn(0, sourceText?.length ?: 0)

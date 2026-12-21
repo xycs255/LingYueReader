@@ -5,6 +5,12 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.core.net.toUri
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -34,6 +40,31 @@ object SharedLibrary {
 class Library(private val context: Context) {
     /** 加书、打开书的时间从这里取：严格递增（[AppClock.stamp]），同一毫秒里先后打开的两本书也排得出先后。 */
     private val clock = com.xycs.lingyuereader.AppContainer.of(context).clock
+
+    /** 应用级协程：进度的合并写排在这上面（页面关了也写完）。 */
+    private val appScope = com.xycs.lingyuereader.AppContainer.of(context).appScope
+
+    /** 过多少毫秒在后台跑一件事；测试里可以换成手动的。 */
+    internal var scheduleProgress: (Long, () -> Unit) -> Unit = { delayMillis, task ->
+        appScope.launch {
+            if (delayMillis > 0) delay(delayMillis)
+            task()
+        }
+    }
+
+    private val _progressWrites = MutableSharedFlow<Throwable?>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** 后台合并写进度的结果：成功为空，失败是错误（界面据此提示一次“保存阅读进度失败”）。 */
+    val progressWrites: SharedFlow<Throwable?> = _progressWrites.asSharedFlow()
+
+    /** 阅读进度的写盘队列（每本书一个 progress.json，见 [ProgressFile]）。 */
+    private val progressQueue = ProgressQueue(
+        write = ::writeProgress,
+        schedule = { delayMillis, task -> scheduleProgress(delayMillis, task) },
+        now = { System.nanoTime() / 1_000_000 },
+        interval = PROGRESS_COALESCE_MILLIS,
+        report = { _progressWrites.tryEmit(it) },
+    )
 
     private val root = File(context.filesDir, "books").apply { mkdirs() }
     internal val rootPath: String get() = root.path
@@ -79,6 +110,9 @@ class Library(private val context: Context) {
 
     private companion object {
         const val CACHE = "cache.bin"
+        const val PROGRESS = ProgressFile.NAME
+        /** 翻页时进度最多攒这么久写一次盘：进程被杀最多丢这一段。 */
+        const val PROGRESS_COALESCE_MILLIS = 2_000L
         const val RULES = "rules.json"
         const val RULES_INDEX_BEFORE = "index-before.json"
         const val RULES_COMMITTED = "committed"
@@ -112,7 +146,7 @@ class Library(private val context: Context) {
         val BACKUP_SOURCE_FILE = Regex("""s\d{1,4}\.[A-Za-z0-9]{1,10}""")
         /** 书以外的应用数据（生词本、阅读统计、写作的作品），按文件名放在 data/ 下。 */
         val BACKUP_DATA_FILE = Regex("""data/(vocabulary|stats|writing)\.json""")
-        val BACKUP_BOOK_FILE = Regex("""books/[A-Za-z0-9-]{1,64}/(s\d{1,4}\.[A-Za-z0-9]{1,10}|marks\.json|rules\.json|ai-[a-z0-9-]{1,40}\.(json|md|bin))""")
+        val BACKUP_BOOK_FILE = Regex("""books/[A-Za-z0-9-]{1,64}/(s\d{1,4}\.[A-Za-z0-9]{1,10}|marks\.json|rules\.json|progress\.json|ai-[a-z0-9-]{1,40}\.(json|md|bin))""")
 
         /** 每本书的 AI 数据（读书笔记、整章翻译、讲书稿、人物表等）：备份时打包，恢复时保留本机已有的。 */
         val AI_BOOK_FILE = Regex("""ai-[a-z0-9-]{1,40}\.(json|md|bin)""")
@@ -121,9 +155,12 @@ class Library(private val context: Context) {
 
     class Picked(val uri: Uri, val name: String)
 
-    /** 书架上读得出的书。整份索引损坏时抛错；个别条目读不出时跳过它们（见 [damagedEntries]）。 */
+    /**
+     * 书架上读得出的书。整份索引损坏时抛错；个别条目读不出时跳过它们（见 [damagedEntries]）。
+     * 进度取自各书的 progress.json（还没写下去的那一份优先），读不出或没有时退回索引里的旧字段（见 [ProgressFile.choose]）。
+     */
     @Synchronized
-    fun list(): List<BookEntry> = readIndex().first
+    fun list(): List<BookEntry> = readIndex().first.map(::withSavedProgress)
 
     /** 索引里读不出的条目数。大于 0 时 [update] 拒绝改写索引，免得把这些书从书架上抹掉。 */
     @Synchronized
@@ -994,6 +1031,8 @@ class Library(private val context: Context) {
     }
 
     fun backup(out: java.io.OutputStream, settings: JSONObject, data: Map<String, ByteArray> = emptyMap()): Int {
+        // 排着没写的进度先写下去再打包；写不进去时照样备份盘上那一份。
+        runCatching { flushProgress() }
         val indexBytes = if (indexFile.isFile) indexFile.readBytes() else {
             check(root.listFiles().orEmpty().none { it.isDirectory && BACKUP_ID.matches(it.name) }) {
                 "书架索引缺失；原书籍文件已保留，请先恢复索引"
@@ -1021,7 +1060,7 @@ class Library(private val context: Context) {
         }
         val bookFiles = entries.map { e ->
             val dir = File(root, e.id)
-            val extras = (listOf("marks.json", RULES) + dir.list { _, n -> AI_BOOK_FILE.matches(n) }.orEmpty().sorted())
+            val extras = (listOf("marks.json", RULES, PROGRESS) + dir.list { _, n -> AI_BOOK_FILE.matches(n) }.orEmpty().sorted())
                 .filter { File(dir, it).isFile }
             val names = e.sources.map { it.file } + extras
             names.forEach { name ->
@@ -1194,6 +1233,13 @@ class Library(private val context: Context) {
                             val target = File(next, f.name)
                             if (!target.exists()) f.copyTo(target)
                         }
+                        // 备份里的进度文件读不出时不用它，退回备份索引里的旧字段。
+                        val backedUpProgress = File(next, PROGRESS)
+                        if (backedUpProgress.exists() &&
+                            runCatching { require(backedUpProgress.isFile); ProgressFile.decode(backedUpProgress.readText()) }.isFailure
+                        ) {
+                            check(backedUpProgress.deleteRecursively()) { "无法清理备份里读不出的进度" }
+                        }
                         val parsed = buildCache(next, e.sources)
                         require(parsed.chapters.isNotEmpty()) { "没有读出正文" }
                         parsed
@@ -1202,7 +1248,14 @@ class Library(private val context: Context) {
                         next.deleteRecursively()
                         continue
                     }
-                    restored += e.copy(chapterCount = content.chapters.size, charCount = content.charCount,
+                    // 备份里这本书没有任何进度（备份时还没读过）：本机读过的进度留着，不跟着清空。
+                    val kept = if (e.progress == null && !File(next, PROGRESS).exists()) progressQueue.pending(e.id) ?: savedOnDisk(e.id) else null
+                    val withProgress = when {
+                        kept == null -> e
+                        ProgressFile.storable(kept.progress) && DurableFiles.write(File(next, PROGRESS), ProgressFile.encode(kept)) -> e
+                        else -> e.copy(progress = kept.progress, openedAt = maxOf(e.openedAt, kept.at))
+                    }
+                    restored += withProgress.copy(chapterCount = content.chapters.size, charCount = content.charCount,
                         cover = content.cover, description = content.description)
                 }
                 require(restored.isNotEmpty()) { "备份中的书籍均无法读取（正文或书签损坏），未修改现有数据" }
@@ -1222,6 +1275,9 @@ class Library(private val context: Context) {
                         val ids = restored.map { it.id }.toSet()
                         update { current -> current.filterNot { it.id in ids } + restored }
                         commitSwap(transaction)
+                        // 恢复前排着的进度是换掉之前那本的，不再写；旧备份里的旧字段进度转成新格式。
+                        progressQueue.drop(ids)
+                        runCatching { migrateProgress(ids) }
                     } catch (error: Throwable) {
                         if (File(transaction, SWAP_PREPARED).isFile && !File(transaction, SWAP_COMMITTED).isFile) {
                             try {
@@ -1261,12 +1317,88 @@ class Library(private val context: Context) {
         }
     }
 
-    fun saveProgress(id: String, progress: ReadingProgress) = update { list ->
-        list.map { if (it.id == id) it.copy(progress = progress, openedAt = clock.stamp()) else it }
+    // ---------- 阅读进度（每本书一个 progress.json） ----------
+
+    /** 存进度并马上写盘（听书、预览挪章用）。写不进去时抛出，进度留在队列里稍后重试，读书架时照样读得到。 */
+    fun saveProgress(id: String, progress: ReadingProgress) = progressQueue.put(id, SavedProgress(progress, clock.stamp()))
+
+    /** 翻页时存进度：不碰磁盘、马上返回，合并着在后台写（见 [ProgressQueue]）。 */
+    fun queueProgress(id: String, progress: ReadingProgress) = progressQueue.offer(id, SavedProgress(progress, clock.stamp()))
+
+    /** 马上写下排着的进度（[id] 为空时全部）；写不进去时抛出。 */
+    fun flushProgress(id: String? = null) = progressQueue.flush(id)
+
+    /** 在这本书现在的进度上改（为空时不改）并马上写；和别处存进度排成一队，不会互相盖掉。 */
+    fun updateProgress(id: String, transform: (ReadingProgress) -> ReadingProgress?) =
+        progressQueue.update(id, current = { synchronized(this) { savedOnDisk(id) } }) { saved ->
+            transform(saved.progress)?.let { SavedProgress(it, clock.stamp()) }
+        }
+
+    private fun readProgressFile(id: String): SavedProgress? {
+        val file = File(File(root, id), PROGRESS)
+        if (!file.exists()) return null
+        return try {
+            require(file.isFile) { "进度路径不是文件" }
+            ProgressFile.decode(file.readText())
+        } catch (_: Exception) {
+            // 读坏了先另存一份，退回索引里的旧字段；下次存进度时覆盖掉坏文件。
+            DurableFiles.keepDamaged(file)
+            null
+        }
+    }
+
+    private fun withSavedProgress(entry: BookEntry): BookEntry =
+        ProgressFile.choose(entry, progressQueue.pending(entry.id) ?: readProgressFile(entry.id))
+
+    /** 盘上这本书的进度（新文件和旧字段按 [ProgressFile.choose] 选），不含还排着没写的。持有本实例的锁时调用。 */
+    private fun savedOnDisk(id: String): SavedProgress? {
+        val entry = readIndex().first.firstOrNull { it.id == id } ?: return null
+        val chosen = ProgressFile.choose(entry, readProgressFile(id))
+        return chosen.progress?.let { SavedProgress(it, chosen.openedAt) }
+    }
+
+    /** 由 [progressQueue] 调用：拿着书架的锁写，不会和换书目录（刷新、改规则、恢复、删书）撞上。 */
+    private fun writeProgress(id: String, saved: SavedProgress) {
+        synchronized(this) {
+            // 排着的期间书被删了、被备份恢复换掉了：不再写。
+            if (!progressQueue.isCurrent(id, saved)) return
+            // 没撤销完的事务回滚时会换掉书目录，这时写进去的进度会跟着被换走。
+            requireNoUnfinishedTransactions()
+            val dir = File(root, id).takeIf { it.isDirectory } ?: return
+            if (ProgressFile.storable(saved.progress)) {
+                check(DurableFiles.write(File(dir, PROGRESS), ProgressFile.encode(saved))) { "无法保存阅读进度" }
+            } else {
+                // 只有像素偏移的旧进度新格式记不下（见 ProgressFile.storable），照旧写进索引的旧字段。
+                update { list -> list.map { if (it.id == id) it.copy(progress = saved.progress, openedAt = saved.at) else it } }
+            }
+        }
+    }
+
+    /**
+     * 打开书库时把旧格式进度（索引条目里的 progress）转成每本书一个 progress.json；旧字段留着不删。
+     * 幂等：新文件读得出、又不比旧字段旧的跳过；读不出的先另存一份坏文件再按旧字段重写。
+     * 只有像素偏移的旧进度不转（见 [ProgressFile.storable]）。[ids] 为空时转整个书架。返回转了几本。
+     * 有没撤销完的事务（书架只读）时抛出，不转。
+     */
+    @Synchronized
+    fun migrateProgress(ids: Set<String>? = null): Int {
+        requireNoUnfinishedTransactions()
+        var converted = 0
+        for (entry in readIndex().first) {
+            if (ids != null && entry.id !in ids) continue
+            val legacy = entry.progress ?: continue
+            if (!ProgressFile.storable(legacy) || progressQueue.pending(entry.id) != null) continue
+            val dir = File(root, entry.id).takeIf { it.isDirectory } ?: continue
+            val current = readProgressFile(entry.id)
+            if (current != null && current.at >= entry.openedAt) continue
+            if (DurableFiles.write(File(dir, PROGRESS), ProgressFile.encode(SavedProgress(legacy, entry.openedAt)))) converted++
+        }
+        return converted
     }
 
     @Synchronized
     fun remove(id: String) {
+        progressQueue.drop(listOf(id))
         val entry = list().firstOrNull { it.id == id } ?: return
         update { list -> list.filterNot { it.id == id } }
         entry.sources.mapNotNull { it.uri }.forEach { uri ->
