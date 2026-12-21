@@ -434,7 +434,7 @@ object StoryLedger {
     }
 
     /**
-     * 写、审某一章（[chapterId]）时能当“已经写定”的条目（[WorkStore.brief]、[reviewEvidence] 用）。从设定包导入的、作者手加的都算；
+     * 写、审某一章（[chapterId]）时能当“已经写定”的条目（[WorkStore.brief] 用）。从设定包导入的、作者手加的都算；
      * 整理正文来的不算这一章自己的（重写这一章时，那是旧稿里的事），[confirmedOnly] 时还要来源那一章已定稿——没定稿的章整理进来的
      * 只是草稿里的事。收伏笔会把条目记成收的那一章：收在不算数的章里，伏笔本身照旧，当作还开着。
      * 待复核的（[LedgerEntry.recheck]，原句在定稿里找不到了）不当定论，去掉；它若是这一章之前某人某方面的状态、数值与持有，
@@ -530,10 +530,10 @@ data class LedgerSnapshot(
         if (isEmpty) return null
         val out = StringBuilder("【故事账本：到第 $chapter 章为止的故事状态（以它为准；和设定包冲突时以账本为准，因为它记的是最新进展）】\n")
         var left = limit - out.length
-        // 审读用（[refs]）：每条后面接原句和来源编号，审读意见引账本时能在本机核对（[ReviewEvidence.ledger]）。写正文不带。
+        // 审读用（[refs]）：每条后面接原句和来源编号，引账本时能认出是哪一条（[SourceIds.ledger]）。写正文不带。
         fun cite(e: LedgerEntry): String = if (!refs || e.secret) "" else buildString {
             if (e.quote.isNotBlank()) append(" 原句「").append(e.quote.trim().let { if (it.length > 60) it.take(60) + "……" else it }).append("」")
-            append(" [来源 ").append(ReviewEvidence.ledgerRef(e)).append("]")
+            append(" [来源 ").append(SourceIds.ledger(e)).append("]")
         }
         fun section(title: String, lines: List<String>, of: List<LedgerEntry> = emptyList()) {
             if (lines.isEmpty() || left < 80) return

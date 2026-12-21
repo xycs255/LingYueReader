@@ -153,9 +153,9 @@ class WritingEditorKeyboardUiTest {
     @Test
     fun theCompactLayoutHasHysteresis() {
         openEditor()
-        compose.onNodeWithContentDescription("AI 写作").performClick()
-        waitFor { has("灵感") }
-        fun compact() = hasDescription("收起“AI”")
+        compose.onNodeWithContentDescription("更多工具").performClick()
+        waitFor { has("预览本章") }
+        fun compact() = hasDescription("收起“更多”")
         val seen = listOf(470f, 450f, 490f, 470f, 510f).map { left ->
             leave(left)
             ShadowLooper.idleMainLooper()
@@ -179,28 +179,28 @@ class WritingEditorKeyboardUiTest {
         waitFor { !has("菜单挪到底部了") }
     }
 
-    /** 系统字号调大（1.15 倍），360dp 宽的矮屏：展开的“AI”那排五格仍在一行，不折成两行。 */
+    /** 系统字号调大（1.15 倍），360dp 宽的矮屏：展开的“更多”那排五格（最后一章）仍在一行，不折成两行。 */
     @Test
     @Config(qualifiers = "w360dp-h320dp")
     fun compactRowStaysOnOneLineWithLargeFont() {
         openEditor()
-        compose.onNodeWithContentDescription("AI 写作").performClick()
-        waitFor { hasDescription("收起“AI”") }
-        val tops = editorTabEntries(EditorToolGroup.WRITE, locked = false, lastChapter = true).map { e ->
+        compose.onNodeWithContentDescription("更多工具").performClick()
+        waitFor { hasDescription("收起“更多”") }
+        val tops = editorTabEntries(EditorToolGroup.MORE, locked = false, lastChapter = true).map { e ->
             waitFor { hasDescription(e.label) }
             compose.onNodeWithContentDescription(e.label).getUnclippedBoundsInRoot().top
         }
         assertEquals("五格应在同一行：$tops", 1, tops.distinct().size)
     }
 
-    /** 字号 1.3 倍、360dp 宽，选中文字（✦ 右边有“+2”）：四个标签不把 ✦ 挤没，✦ 至少还有 88dp 宽，看得见推荐的是什么。 */
+    /** 字号 1.3 倍、360dp 宽，选中文字（✦ 推荐“选中改”）：四个标签不把 ✦ 挤没，✦ 至少还有 88dp 宽，看得见推荐的是什么。 */
     @Test
     @Config(qualifiers = "w360dp-h640dp")
     fun sparkKeepsRoomWithHugeFont() {
         openEditor()
         compose.onNodeWithContentDescription("正文").performTextInputSelection(TextRange(0, 4))
-        waitFor { compose.onAllNodesWithContentDescription("项推荐", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        val spark = compose.onNodeWithContentDescription("智能推荐：", substring = true).getUnclippedBoundsInRoot()
+        waitFor { compose.onAllNodesWithContentDescription("智能推荐：选中改", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        val spark = compose.onNodeWithContentDescription("智能推荐：选中改", substring = true).getUnclippedBoundsInRoot()
         assertTrue("✦ 只剩 ${spark.right - spark.left} 宽", spark.right - spark.left >= 88.dp)
     }
 }

@@ -1,14 +1,10 @@
 package com.xycs.lingyuereader.ai
 
-import com.xycs.lingyuereader.data.BeatTask
-import com.xycs.lingyuereader.data.Beats
 import com.xycs.lingyuereader.data.ChapterCard
-import com.xycs.lingyuereader.data.ChapterHandoff
 import com.xycs.lingyuereader.data.DigestJob
 import com.xycs.lingyuereader.data.ForeshadowMoves
 import com.xycs.lingyuereader.data.StoryDigests
 import com.xycs.lingyuereader.data.Handoffs
-import com.xycs.lingyuereader.data.ChapterWritingTask
 import com.xycs.lingyuereader.data.ChapterRefs
 import com.xycs.lingyuereader.data.ChapterTitles
 import com.xycs.lingyuereader.data.LEDGER_ASPECTS
@@ -17,56 +13,18 @@ import com.xycs.lingyuereader.data.LedgerEntry
 import com.xycs.lingyuereader.data.LedgerKind
 import com.xycs.lingyuereader.data.LedgerOrigin
 import com.xycs.lingyuereader.data.PackKind
-import com.xycs.lingyuereader.data.ProseBudget
-import com.xycs.lingyuereader.data.ProseLengths
-import com.xycs.lingyuereader.data.QuoteMatch
-import com.xycs.lingyuereader.data.StyleExample
 import com.xycs.lingyuereader.data.SyncGroup
 import com.xycs.lingyuereader.data.SyncItem
 import com.xycs.lingyuereader.data.SyncPlace
-import com.xycs.lingyuereader.data.ToneIssue
-import com.xycs.lingyuereader.data.ToneKind
 import com.xycs.lingyuereader.data.WorkAssist
 import com.xycs.lingyuereader.data.WordCount
-import com.xycs.lingyuereader.data.beats
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** 改一段文字的几种做法。[instruction] 是发给模型的要求。 */
-enum class WriteAction(val label: String, val instruction: String) {
-    POLISH("润色", "润色这段文字：让句子更通顺、用词更准确、节奏更好，改掉啰嗦和重复。不改变意思、情节和人称，保留作者的口吻和风格，能不改的地方就不改。"),
-    EXPAND("扩写", "扩写这段：补充动作、神态、环境和心理细节，篇幅扩到原来的一倍半到两倍。不添加新的情节转折，不改变人物性格。"),
-    CONDENSE("缩写", "精简这段：删去重复、拖沓和可有可无的话，篇幅减到原来的一半到三分之二，保留关键情节和对话。"),
-    CONTINUE("续写", "接着上文往下写大约 300 字。顺着已有的情节和人物性格，不要跳到大结局，不要另起炉灶，也不要重复上文。只写续写的部分。"),
-    CUSTOM("按要求改", ""),
-}
-
-/** 灵感面板里的几种问法。 */
-enum class IdeaKind(val label: String) {
-    NEXT("接下来怎么写"),
-    DETAIL("细节和描写"),
-    NAMES("起名"),
-    STUCK("卡文了"),
-    ASK("随便问"),
-}
-
-/** 写作建议找出的一处问题：在哪段（段落原文）、哪几个字、改成什么、为什么。 */
-data class WriteIssue(
-    val paragraph: String,
-    val wrong: String,
-    val right: String,
-    val reason: String,
-    /** 哪类建议（[SuggestKind] 的名字）。 */
-    val kind: String = SuggestKind.TYPO.name,
-    /** 依据：出自设定包哪份文档、哪一节（AI 写的，可能为空）。 */
-    val source: String = "",
-)
-
 /**
- * 写作建议的几类：[realtime] 的几类作者可以分别开关，停笔时自动查；
- * [CLICHE] 是作者点“去 AI 腔”才查的，结果和写作建议一样一条条改或忽略，不在设置里开关。
- * [CANON]（查设定）以前交给三道审稿的事实关（审读已删），不再能选、也不再要 AI 查；留着这一类，是为了以前的建议、
- * 旧设置里存着它时照常显示（颜色、划线）而不报错。
+ * 写作建议的几类。写作建议、去 AI 腔都删了（写作模式 v2 第 7 步）：这几类留着，是写作台体检的线形、颜色按它分
+ * （[com.xycs.lingyuereader.ui.suggestColor]），旧设置里存着的（[com.xycs.lingyuereader.data.WorkAssist.suggestKinds]）也照读照存。
+ * [CANON]（查设定）以前交给三道审稿的事实关（审读已删）。
  */
 enum class SuggestKind(val label: String, val ask: String, val realtime: Boolean = true) {
     TYPO("错字", "错别字、用错的词、漏字多字、标点误用、明显的病句"),
@@ -81,75 +39,12 @@ enum class SuggestKind(val label: String, val ask: String, val realtime: Boolean
     }
 }
 
-/** 在编辑器里让 AI 在光标处写（“AI 写”面板）：写多少。 */
-enum class InlineMode(val label: String) {
-    SCENE("写下一场"),
-    TO_END("写到本章结尾"),
-    WORDS("写 500 字左右"),
-    CUSTOM("按要求写…"),
-    /** 写细纲卡里的某一拍：“AI 写”面板上面列的节拍，或智能推荐的“写第 N 拍”。 */
-    BEAT("写这一拍…"),
-}
-
-/**
- * 一拍出几个版本时的方向：同样的资料、节拍、细纲和写法要求，各按一个方向写一版，作者挑。
- * [rule] 写进提示词，放在节拍、模式要求之后、写法要求之前。
- */
-enum class WriteDirection(val label: String, val rule: String) {
-    CONFLICT("冲突升级", "让这一段里的矛盾更尖锐：人物更主动地顶上去，把话说重、把事做绝一点，冲突在这一段里往上走一级。"),
-    RESTRAIN("按下不发", "写得克制：情绪和信息压着不说破，用动作、细节和留白让读者自己读出来，不替人物把心里话说出来。"),
-    SURPRISE("意外插入", "插入一个合理的小意外（一个人、一件东西或一个消息），改变这一段的走向；意外要在细纲卡的事实边界之内，不提前写后面的事。"),
-}
-
-/** 写一次正文写多少：任务卡按它写“写到哪里停”。 */
-enum class ProseScope {
-    /** 细纲卡里的某一拍（逐拍写、编辑器里写这一拍）。 */
-    BEAT,
-    /** 整章（没有节拍时写整章草稿）。 */
-    CHAPTER,
-    /** 写到本章结尾（编辑器里写到本章结尾、草稿接着写完）。 */
-    TO_END,
-    SCENE,
-    WORDS,
-    CUSTOM,
-    /** 项目包流程里按审读意见修订整章。 */
-    REVISE,
-}
-
-/**
- * 写一次正文的任务，[WritePrompts.taskCard] 照它出任务卡。[beat]：[ProseScope.BEAT] 时是这次写第几拍，
- * [ProseScope.TO_END] 时是从第几拍写起（前面的算已写，空是看细纲卡里勾的）。[length] 是这一次唯一的篇幅（算好的，
- * 比如“约 800 字”），空的不写。[opening] 为真时从本章开头写，[previous] 为真时前面给了上一章结尾，
- * [after] 为真时光标后面还有已写的；[previousHook] 是上一章的章末钩子；[handoff] 为真时前面给了上一章的交接卡。
- */
-data class ProseTask(
-    val chapter: Int?,
-    val title: String,
-    val card: ChapterCard,
-    val scope: ProseScope,
-    /** 写哪一拍（[ProseScope.BEAT]）或从哪一拍接（[ProseScope.TO_END]）；写到本章结尾时拍数加一表示各拍都写了。 */
-    val beat: Int? = null,
-    val length: String = "",
-    val opening: Boolean = false,
-    val previous: Boolean = false,
-    val after: Boolean = false,
-    val previousHook: String = "",
-    val instruction: String = "",
-    val direction: WriteDirection? = null,
-    /** 这一章可以埋的伏笔（[com.xycs.lingyuereader.data.ChapterBrief.seeds]）：只点到为止。 */
-    val seeds: List<String> = emptyList(),
-    val handoff: Boolean = false,
-    /** 不可违背的（[com.xycs.lingyuereader.data.ChapterBrief.hardFacts]：故事账本到上一章为止的位置、身体、身份、持有、还不知道的事），列在任务卡最后。 */
-    val hard: List<String> = emptyList(),
-)
-
 /** 设定集里 AI 从正文整理出的一条：[existing] 为真时是更新已有的条目。 */
 data class BibleProposal(val name: String, val text: String, val existing: Boolean)
 
 /**
- * 写作助手发给模型的话。原则：保留作者的文风，不擅自改情节；改稿类只输出结果。
- * 写正文（编辑器里写、逐拍写）的请求以任务卡收尾（[taskCard]），前面紧挨着写法要求（[proseTail]）；
- * 改稿类的请求最后接上写法要求（[voiceTail]：文风、范例、采纳过的改法、去 AI 腔、黑名单）。
+ * 写作助手发给模型的话：设定包的 AI（起草、改、精简设定文档，整理人物、检查规则）、整理本章、交接、前情、摘要、从改稿学。
+ * 写正文、改正文的请求在 v2 的 [WritingTask] 里（ai/WritingTasks.kt），不在这里。
  */
 object WritePrompts {
     /** 改稿时带上前文多少字、后文多少字。 */
@@ -164,142 +59,21 @@ object WritePrompts {
 
     /**
      * [pack] 是拼好的设定包（见 [com.xycs.lingyuereader.data.PackContext]），为空时不带设定。
-     * 文风范例、作者采纳过和没采纳的改法不在这里：生成正文时放在请求的最后（[voiceTail]），离“请写”近才管用。
      */
-    fun system(title: String, assist: WorkAssist, pack: String? = null, writer: Boolean = false): String = buildString {
-        if (writer) {
-            // 写正文：是一起写书的人，不是审稿的。“编辑助手”会把模型往说明、核对的口气上推。
-            append("你是和作者一起写这部小说")
-            if (title.isNotBlank()) append("《").append(title).append("》")
-            append("的合写搭档，负责先写出好看的初稿，作者再改。\n")
-            append("- 用简体中文。照作者定下的人物、设定、人称和用词习惯写，不擅自改情节和人物设定。\n")
-            append("- 只输出正文本身：不要解释，不要加标题、引号、序号或“好的”之类的话，不用 Markdown。\n")
-        } else {
-            append("你是写作软件“灵阅”里的编辑助手，在帮作者写长篇小说")
-            if (title.isNotBlank()) append("《").append(title).append("》")
-            append("。\n")
-            append("- 用简体中文。尊重作者：保留作者的文风、人称、时态和用词习惯，不擅自改变情节和人物设定，不说教。\n")
-            append("- 要你改写或续写时，只输出正文本身：不要解释，不要加标题、引号、序号或“修改后：”之类的话，不用 Markdown。\n")
-        }
+    fun system(title: String, assist: WorkAssist, pack: String? = null): String = buildString {
+        append("你是写作软件“灵阅”里的编辑助手，在帮作者写长篇小说")
+        if (title.isNotBlank()) append("《").append(title).append("》")
+        append("。\n")
+        append("- 用简体中文。尊重作者：保留作者的文风、人称、时态和用词习惯，不擅自改变情节和人物设定，不说教。\n")
+        append("- 要你改写或续写时，只输出正文本身：不要解释，不要加标题、引号、序号或“修改后：”之类的话，不用 Markdown。\n")
         append("- 一行就是一段，段与段之间换行，不要空行，段首不要空格。\n")
-        // 写正文时文风要求在请求最后（[proseTail]），这里不重复。
-        if (assist.style.isNotBlank() && !writer) append("\n作者对文风的要求（最优先，和下面的设定资料冲突时以这里为准）：").append(assist.style.trim()).append('\n')
+        if (assist.style.isNotBlank()) append("\n作者对文风的要求（最优先，和下面的设定资料冲突时以这里为准）：").append(assist.style.trim()).append('\n')
         if (!pack.isNullOrBlank()) append("\n").append(pack).append("\n写的内容不要和这些设定矛盾。\n")
     }
-
-    /**
-     * 审读用的系统提示（AI 腔审读的开头；以前事实关、写法关、本稿审读也用）：独立审读员，不站在“帮作者写”的一边——
-     * 自认是合写的人审自己人的稿子容易手软；也不讲“保留作者的文风”（那是改稿的规矩）。没有问题返回空数组是正常结果。
-     * [pack] 同 [system]。
-     */
-    fun reviewerSystem(title: String, assist: WorkAssist, pack: String? = null): String = buildString {
-        append("你是独立审读员，审一份长篇小说")
-        if (title.isNotBlank()) append("《").append(title).append("》")
-        append("的章节稿，不关心稿件出自谁手。\n")
-        append("- 用简体中文。只依据给出的资料和作者定的规范挑问题，不用你自己的口味，不替作者重写，不说教。\n")
-        append("- 只列核得上的问题：原句照正文一字不差地摘，资料不足、拿不准的不当成错误。没有问题返回空数组是正常结果，不用凑。\n")
-        if (assist.style.isNotBlank()) append("\n作者定的文风要求（审写法时当作规范之一）：").append(assist.style.trim()).append('\n')
-        if (!pack.isNullOrBlank()) append("\n").append(pack).append("\n核对时以这些资料为准。\n")
-    }
-
-    /**
-     * 改稿（润色、扩写这类）和去 AI 腔时带的写法要求（作品开了“查 AI 腔”时带）。写正文用的是 [VOICE_RULES]：
-     * 这几条压情绪，改一段时求稳还行，写正文会把人物写成木头。
-     */
-    val EDIT_RULES = listOf(
-        "人物的反应用动作、对白和具体细节写出来，不写“嘴角勾起”“眼中闪过一丝”“瞳孔骤缩”这类神态套话。",
-        "不替读者解释人物心理和言外之意；段尾不总结、不点题、不升华，不写“他知道，……”“或许这就是……”。",
-        "少用“仿佛、宛如、一丝、一抹、不禁、莫名”；比喻一章不超过两三处，要贴合人物的身份和眼界。",
-        "对白要像人说话：短句、口语，可以答半句、打岔，不用书面语和成语堆砌。",
-        "不用排比收尾，不写“这一刻……”式的抒情句，不写“空气仿佛凝固”“死一般的寂静”这类氛围套话。",
-        "句子长短交错，不要每段都是“动作＋神态＋心理”三件套。",
-        "能删的形容词、副词就删：写一个准确的细节，不写三个泛泛的。",
-    )
-
-    /** 写法要求的标题：测试、发送内容里认它。 */
-    const val VOICE_HEADER = "【写法要求】（落笔时照这些写，和上面的事实、细纲不冲突）"
-
-    /**
-     * 改稿的写法要求：接在改稿请求的最末尾，什么都没有时是空串。依次是：
-     * 1. 作者对文风的要求 [WorkAssist.style]（系统提示里那份也留着，这里再说一遍）；
-     * 2. 文风范例 [samples]（[com.xycs.lingyuereader.data.StyleSamples.render] 的结果，可空）；
-     * 3. [examples] 为真时，作者以前采纳过的修改、没采纳的改法（续写这类没有原文可比的传假）；
-     * 4. [WorkAssist.aiCliche] 开着时，去 AI 腔的写法要求（[EDIT_RULES]）；
-     * 5. 我的黑名单 [WorkAssist.banned]：一个都不要用。
-     *
-     * 用在润色扩写这类改稿和去 AI 腔；写正文（编辑器里写、逐拍写）用 [proseTail]，
-     * 审稿、拟细纲、摘要、整理、写作建议、挑错都不用。
-     */
-    fun voiceTail(assist: WorkAssist, samples: String?, examples: Boolean = true): String = buildString {
-        if (assist.style.isNotBlank()) append("作者对文风的要求：").append(assist.style.trim()).append("\n\n")
-        if (!samples.isNullOrBlank()) append(samples.trim()).append("\n\n")
-        if (examples) append(examples(assist))
-        if (assist.aiCliche) {
-            append("去掉 AI 腔：\n")
-            EDIT_RULES.forEach { append("- ").append(it).append('\n') }
-            append('\n')
-        }
-        if (assist.banned.isNotEmpty()) append("下面这些说法一个都不要用：").append(assist.banned.joinToString("、") { "「$it」" }).append('\n')
-        append(learned(assist))
-    }.trim().let { if (it.isEmpty()) it else "$VOICE_HEADER\n$it" }
-
-    /** 学到的规则那一节的标题：测试、发送内容里认它。 */
-    const val LEARNED_HEADER = "作者改稿里学到的（作者反复这样改过，照着写）："
-
-    /**
-     * 从改稿学到的写法规则（[WorkAssist.learned] 最近 [WorkAssist.PROMPT_LEARNED] 条）：接在写法要求后面；没有为空。
-     * 写正文（[proseTail]）和改稿（[voiceTail]）带，审稿、拟细纲、整理不带。
-     */
-    private fun learned(assist: WorkAssist): String = assist.learned.takeLast(WorkAssist.PROMPT_LEARNED).let { list ->
-        if (list.isEmpty()) "" else buildString {
-            append('\n').append(LEARNED_HEADER).append('\n')
-            list.forEach { append("- ").append(it.trim()).append('\n') }
-        }
-    }
-
-    /** 作者以前采纳过的修改、没采纳的改法（最近几条，太长的不要），各一段；都没有为空。 */
-    private fun examples(assist: WorkAssist): String = buildString {
-        val picked = assist.accepted.filter { it.before.length <= 200 && it.after.length <= 260 }.takeLast(3)
-        if (picked.isNotEmpty()) {
-            append("作者以前采纳过的修改（照这个分寸来改）：\n")
-            picked.forEach { e -> append("原文：").append(e.before).append("\n改为：").append(e.after).append('\n') }
-            append('\n')
-        }
-        val declined = assist.declined.filter { it.before.length <= 200 && it.after.length <= 260 }.takeLast(2)
-        if (declined.isNotEmpty()) {
-            append("作者没有采纳的改法（不要这样改）：\n")
-            declined.forEach { e -> append("原文：").append(e.before).append("\n没采纳的改法：").append(e.after).append('\n') }
-            append('\n')
-        }
-    }
-
-    /** 请求最后接上写法要求 [voice]（空的不接）。 */
-    fun withVoice(prompt: String, voice: String): String = if (voice.isBlank()) prompt else prompt.trimEnd() + "\n\n" + voice.trim()
-
-    // ---------- 写正文（编辑器里写、逐拍写） ----------
-    //
-    // 一次写正文的请求：系统提示是“合写搭档”的身份、作者的说明和写作规范、本章用得上的资料（[proseSystem]）；
-    // 请求里依次是前文（上一章结尾、已写的部分或光标前后）、范本的要求、写法要求（[proseTail]：口味、文风范例、
-    // 写法要求和黑名单），最后一段永远是任务卡（[taskCard]）：这次写什么、写到哪里停、写多少，只在这里说一次。
-
-    /** 任务卡的标题：测试、找位置用。 */
-    const val CARD_HEADER = "【这次要写的】"
-
-    /** 写正文时写法要求的标题（改稿用 [VOICE_HEADER]）。 */
-    const val PROSE_HEADER = "【写法要求】"
-
-    /** 口味那一行的开头。 */
-    const val FLAVOR_HEADER = "这部书的口味："
 
     /** 上一章结尾最多、最少带多少字。 */
     const val ENDING_MAX = 1_500
     const val ENDING_MIN = 800
-
-    /** 写本章开头的请求里，上一章交接卡那一节的标题（接在上一章结尾后面）。 */
-    const val HANDOFF_HEADER = "上一章交接："
-
-    /** 任务卡里接上一章的那一句：从本章开头写、前面给了上一章结尾或交接卡时才有。 */
-    const val CONTINUITY = "开头先接住上一章的场面和情绪，再往下走；悬念可以先放着，但不能当没发生过。"
 
     /**
      * 上一章结尾：只留最后 [max] 字，从完整的一段（找不到就从完整的一句）起，至少留 [min] 字。
@@ -323,178 +97,8 @@ object WritePrompts {
 
     private const val SENTENCE_END = "。！？!?…"
 
-    /** 章名里的“第3章”去掉，只留名字（任务卡里章号另写）。只有章号时原样。 */
-    private fun chapterName(title: String): String =
-        title.replace(Regex("^\\s*第[0-9０-９零〇一二两三四五六七八九十百千]+章[\\s:：、.．]*"), "").trim().ifEmpty { title.trim() }
-
     /** 卡片里的一项写成一行。 */
     private fun line(text: String): String = text.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
-
-    /** 这一拍的篇幅（细纲卡里写了就照它，没写按全章平均分）：区间加上限，见 [ProseBudget.card]；分不出为空。 */
-    fun beatLength(beat: BeatTask): String = beatBudget(beat)?.card("这一拍的事").orEmpty()
-
-    /** 这一拍的篇幅；分不出为空。 */
-    fun beatBudget(beat: BeatTask): ProseBudget? = beat.length?.let { ProseBudget.of(it) }
-
-    /**
-     * 全章篇幅：读得出字数的写成区间加上限（区间就用作者的区间），读不出但写了数字的照写，没有数字（“依本章细纲……”）为空。
-     */
-    fun chapterLength(length: String): String =
-        ProseBudget.parse(length)?.card("这一章的事") ?: length.trim().takeIf { t -> t.any { it.isDigit() } }.orEmpty()
-
-    /** 写到本章结尾时还剩多少字：全章篇幅（范围取中间）减去已写的，上限也减去已写的；算不出来、所剩无几为空。 */
-    fun remaining(chapterLength: String, written: String): String =
-        remainingBudget(chapterLength, written)?.card("剩下的事").orEmpty()
-
-    fun remainingBudget(chapterLength: String, written: String): ProseBudget? =
-        ProseBudget.parse(chapterLength)?.let { ProseBudget.remaining(it, WordCount.of(written)) }
-
-    /** 编辑器里“写 500 字左右”的篇幅。 */
-    val WORDS_BUDGET = ProseBudget.of(500)
-
-    /**
-     * 编辑器里“写下一场”：卡上不写数字（一场多长由场面定），只在本机按这个上限把关，写成大半章时在句末收住。
-     */
-    val SCENE_BUDGET = ProseBudget.of(1_500)
-
-    /**
-     * 本次写作任务卡：所有写正文的请求都以它收尾。用大白话写这一章是第几章、视角、全章节拍（标出已写、这次写哪一拍、
-     * 哪几拍后面再写、在哪个钩子上收）、从哪里接、写到哪里停、篇幅（整个请求里唯一的篇幅数字）、本章必须成立的事。
-     * 没有节拍时用细纲卡的事实、视角、钩子拼出同样的卡。
-     */
-    fun taskCard(t: ProseTask): String = buildString {
-        val list = beats(t.card)
-        val hook = line(t.card.hook)
-        val n = t.beat?.takeIf { it in 1..list.size }
-        val beatScope = t.scope == ProseScope.BEAT && n != null
-        // 写到本章结尾、估计各拍都写了（[ProseTask.beat] 是拍数加一）：各拍全标已写，只把这一章收住，不重写最后一拍。
-        val allWritten = t.scope == ProseScope.TO_END && list.isNotEmpty() && t.beat == list.size + 1
-        append(CARD_HEADER).append('\n')
-        append(t.chapter?.let { "第 $it 章" } ?: "这一章")
-        chapterName(t.title).takeIf { it.isNotEmpty() }?.let { append("《").append(it).append("》") }
-        if (t.card.pov.isNotBlank()) append("，视角：").append(line(t.card.pov))
-        append('\n')
-        if (t.opening && t.previousHook.isNotBlank()) append("上一章停在：").append(line(t.previousHook)).append('\n')
-        val done: Set<Int> = when {
-            allWritten -> (1..list.size).toSet()
-            beatScope || (t.scope == ProseScope.TO_END && n != null) -> (1 until n!!).toSet()
-            t.scope == ProseScope.REVISE -> emptySet()
-            else -> t.card.beatsDone.toSet()
-        }
-        val end = if (hook.isNotEmpty()) "本章结尾，停在钩子上：$hook" else "本章结尾"
-        if (list.isNotEmpty()) {
-            // 写到本章结尾、又不知道写到哪一拍了：让模型从上文停下的地方接，别从第一拍重写。
-            append(when {
-                allWritten -> "全章节拍（各拍都写了）：\n"
-                t.scope == ProseScope.TO_END && done.isEmpty() && !t.opening -> "全章节拍（从上文停下的地方接着写，没写到的拍都要写到）：\n"
-                else -> "全章节拍：\n"
-            })
-            list.forEach { b ->
-                append("  ").append(b.index).append(". ").append(line(b.text))
-                val last = b.index == list.size
-                when {
-                    beatScope && b.index == n -> append("  ← 这次写这一拍").append(if (last) "（$end）" else "")
-                    b.index in done -> append("（已写）")
-                    beatScope && b.index > n!! -> append(if (last) "（后面再写；$end）" else "（后面再写，这次别写到）")
-                    last -> append("（").append(end).append("）")
-                }
-                append('\n')
-            }
-        } else if (hook.isNotEmpty() && t.scope in setOf(ProseScope.CHAPTER, ProseScope.TO_END, ProseScope.REVISE)) {
-            append("章末停在：").append(hook).append('\n')
-        }
-        append("从哪里接：").append(
-            when {
-                t.scope == ProseScope.REVISE -> "在上面这一版稿子上改"
-                t.opening && t.previous -> "本章开头，紧接上一章结尾（见前面）"
-                t.opening -> "本章开头"
-                t.after -> "紧接光标前最后一句；光标后面已经写了的（见前面）要能接上"
-                else -> "紧接上文最后一句（上文见前面）"
-            },
-        ).append('\n')
-        if (t.opening && (t.previous || t.handoff) && t.scope != ProseScope.REVISE) append(CONTINUITY).append('\n')
-        val atHook = if (hook.isNotEmpty()) "，停在章末钩子上" else ""
-        append("写到哪里停：").append(
-            when (t.scope) {
-                ProseScope.BEAT -> when {
-                    !beatScope -> "写完这一段就停"
-                    n!! < list.size -> "这次只写第 $n 拍，写完它的事就停，别开始第 ${n + 1} 拍"
-                    hook.isNotEmpty() -> "这次只写第 $n 拍，它是本章最后一拍，写完停在章末钩子上"
-                    else -> "这次只写第 $n 拍，它是本章最后一拍，写完本章就结束"
-                }
-                ProseScope.CHAPTER -> "写完整章$atHook"
-                ProseScope.TO_END -> when {
-                    allWritten -> "各拍都写了，别再重写哪一拍；把这一章收住$atHook"
-                    list.isNotEmpty() -> "把剩下的各拍都写完$atHook"
-                    else -> "把这一章写完$atHook"
-                }
-                ProseScope.SCENE -> "写完眼下这一场就停，停在场面自然收住的地方"
-                ProseScope.WORDS -> "写够篇幅，在一句话说完的地方停"
-                ProseScope.CUSTOM -> "照作者这次的要求写，写完就停"
-                ProseScope.REVISE -> "改完整章，交出修订后的完整正文"
-            },
-        ).append('\n')
-        if (t.length.isNotBlank()) append("篇幅：").append(t.length.trim()).append('\n')
-        if (t.instruction.isNotBlank()) append("作者这次的要求：").append(line(t.instruction)).append('\n')
-        t.direction?.let { append(directionRule(it)).append('\n') }
-        val facts = line(ProseLengths.strip(t.card.facts))
-        if (facts.isNotEmpty()) {
-            append("本章必须成立的事：").append(facts)
-            if (beatScope && list.size > 1) append("（分在各拍里写，这次只写第 $n 拍的部分）")
-            append('\n')
-        }
-        // 本章改变了什么：写正文时要用场面写出来的变化（细纲卡新加的一栏，空着不写）。
-        if (t.card.change.isNotBlank()) append(CHANGE_HEAD).append(line(t.card.change)).append('\n')
-        if (t.card.moves.isNotEmpty() && t.scope != ProseScope.REVISE) {
-            append(MOVES_HEAD).append('\n')
-            t.card.moves.forEach { append("- ").append(line(it.line())).append('\n') }
-        }
-        if (t.card.boundary.isNotBlank()) append("这一章不写到：").append(line(t.card.boundary)).append('\n')
-        if (t.card.countdown.isNotBlank()) append("时间：").append(line(t.card.countdown)).append('\n')
-        // 后面的剧情只用来铺垫：能埋就埋一笔，但不能写到它发生。
-        if (t.seeds.isNotEmpty() && t.scope != ProseScope.REVISE) {
-            append(SEEDS_HEAD).append('\n')
-            t.seeds.forEach { append("- ").append(line(it)).append("（只点到为止）\n") }
-        }
-        if (facts.isNotEmpty()) append("这些事要写出来，但写成场面和对话，不要列清单式交代。")
-        // 账本里写定了的硬事实放在最后，紧挨着要写的这一次：写岔了就是前后矛盾。
-        if (t.hard.isNotEmpty()) {
-            append('\n').append(HARD_HEAD).append('\n')
-            t.hard.forEach { append("- ").append(line(it)).append('\n') }
-        }
-    }.trim()
-
-    /** 任务卡最后“不可违背”一节的开头。 */
-    const val HARD_HEAD = "不可违背（故事账本，到上一章为止）："
-
-    /** 任务卡里“本章改变了什么”那一行的开头。 */
-    const val CHANGE_HEAD = "这一章过后要变的（人物关系、处境、知道的事，用场面写出来，别靠旁白交代）："
-
-    /** 任务卡里“伏笔动作”一节的开头：埋只留细节，推进要有新东西，回收要说破，暂缓的只能轻轻带过。 */
-    const val MOVES_HEAD = "这一章对伏笔做的事（埋：留个细节就行；推进：给出新线索或新变化；回收：写出答案；暂缓：只轻轻带过，别推进）："
-
-    /** 任务卡里“可以埋的伏笔”一节的开头，顺带一句铺垫的规矩。 */
-    const val SEEDS_HEAD = "这一章可以埋的伏笔（后面的事只用来铺垫：留个细节或疑点就行，别收、别说破、别让人物提前知道）："
-
-    /** 写正文时后文的用法：工具能查到后面的细纲、结局，只能拿来铺垫。 */
-    const val FORESHADOW_RULE = "后面的剧情只用来埋伏笔、做铺垫：可以留细节、留疑点，点到为止；不能让人物提前知道，不能说破，不能写出后面才发生的事。"
-
-
-    /** 一拍出几个版本时这一版的方向（写进任务卡）：方向只管这一版怎么写，写什么、写到哪里照卡上的。 */
-    fun directionRule(direction: WriteDirection): String = "【这一版的方向：${direction.label}】${direction.rule}"
-
-    /** 拼一次写正文的请求：前文、范本的要求、写法要求、任务卡（最后），空的不拼。 */
-    private fun prose(head: String, reference: String, voice: String, card: String): String =
-        listOf(head, reference, voice, card).map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n")
-
-    /**
-     * 上一章交接卡写成请求里的一节：[previousHook] 是任务卡里已经写了的上一章钩子，交接卡的钩子和它一样时不再重复。
-     * 卡是空的为空。
-     */
-    fun handoffSection(card: ChapterHandoff?, previousHook: String = ""): String {
-        val lines = card?.lines(withHook = card.hook.isNotBlank() && card.hook.trim() != previousHook.trim()).orEmpty()
-        return if (lines.isEmpty()) "" else HANDOFF_HEADER + "\n" + lines.joinToString("\n") { "- $it" }
-    }
 
     /**
      * 请 AI 整理上一章的交接卡：只给最后约 [Handoffs.AI_CHARS] 字（[ending] 截的）和细纲卡的章末钩子 [hook]，[names] 是认得的人名
@@ -514,95 +118,6 @@ object WritePrompts {
         append("只写正文里看得出来的；看不出来的留空字符串或空数组，不要编。\n")
         append("只输出 JSON：{\"scene\":\"\",\"people\":[{\"name\":\"\",\"doing\":\"\",\"state\":\"\"}],\"mood\":\"\",\"open\":[],\"hook\":\"\"}")
     }
-
-    /**
-     * 编辑器里从光标处接着写：[before] 是光标前的正文（不够长时前面接上一章结尾），[after] 是光标后面已经写了的。
-     * [handoff] 是上一章交接卡那一节（[handoffSection]）：只在从本章开头写（[ProseTask.opening]）时带。
-     */
-    fun continueAt(before: String, after: String, task: ProseTask, voice: String = "", reference: String = "", handoff: String = ""): String {
-        val withHandoff = task.opening && handoff.isNotBlank()
-        val head = buildString {
-            append("这一章写到光标处的正文：\n").append(before).append("\n【光标在这里】")
-            if (withHandoff) append("\n\n").append(handoff.trim())
-            if (after.isNotBlank()) append("\n\n光标后面已经写了（只作语境，不要重复它）：\n").append(after)
-        }
-        return prose(head, reference, voice, taskCard(task.copy(after = after.isNotBlank(), handoff = withHandoff)))
-    }
-
-    /**
-     * 写正文的系统提示：合写搭档的身份，作者写给 AI 的说明（[author]，去掉了整章字数），作者的写作规范和检查规则
-     * （[norms]，只放这一份），本章用得上的资料（[material]）。前面三样同一部作品每次一样，服务商能按相同开头缓存；
-     * [material] 为空时就是那段稳定的开头。
-     */
-    fun proseSystem(title: String, assist: WorkAssist, author: String, norms: String, material: String): String = buildString {
-        append(system(title, assist, writer = true).trim())
-        if (author.isNotBlank()) append("\n\n【作者写给 AI 的说明】\n").append(author.trim())
-        if (norms.isNotBlank()) append("\n\n【作者的写作规范】（照这个写；和后面的写法要求说得不一样时，以这里为准）\n").append(norms.trim())
-        if (material.isNotBlank()) append("\n\n").append(material.trim())
-    }
-
-    /** 写正文时的查阅说明：一两句，需要核对时再查，查完直接写。 */
-    fun proseToolGuide(catalog: List<String>): String = buildString {
-        append("细节拿不准（人物、地名、前面写过的事）时再查：read_doc 读资料，search 搜关键词，read_chapter 读前面某一章的正文。")
-        if (catalog.isNotEmpty()) append("能查的资料：").append(catalog.joinToString("") { "《$it》" }).append("。")
-        append("查到的资料里可能有后面章节的细纲和结局：").append(FORESHADOW_RULE)
-        append("查完直接写正文。")
-    }
-
-    /**
-     * 写正文的一条写法要求：[text] 是要求；作者的规范里写了同类规矩时（[topic] 在作者规范里找得到）换成 [yielded]，
-     * 空的就不发。作者自己写的规范优先：同一件事不给模型两个说法。
-     */
-    class VoiceRule(val text: String, val topic: Regex? = null, val yielded: String = "", val cue: Regex? = null, val cued: String = "")
-
-    /** 写正文的写法要求：说“要什么”，短、具体、能照着做。和作者规范冲突时见 [VoiceRule]。 */
-    val VOICE_RULES = listOf(
-        VoiceRule(
-            "人物有情绪、有心思：会急、会怕、会得意、会犹豫、会嘴硬。用心里想的、嘴上说的、手上做的一起写出来，可以直接写他在想什么。",
-            Regex("心理|心里|内心|想法"),
-            "人物有情绪、有心思：会急、会怕、会得意、会犹豫、会嘴硬。用嘴上说的、手上做的写出来，心里想的写多少照作者的规范。",
-        ),
-        VoiceRule("对话要像活人说话：有来有回，带着情绪和没说出口的意思；可以抢话、顶嘴、打岔、开玩笑。每个人的口气都不一样。"),
-        VoiceRule("每一场都往前走：主角想要什么、碰上什么阻碍、做了什么、结果怎样，读者要看得明白。关键的信息一出现，就让读者明白它为什么要紧。"),
-        // 穿越、重生的书才提“历史知识”：别的书提了，模型会以为要往这上面靠。
-        VoiceRule(
-            "主角要主动：会盘算，会拿自己知道的东西想办法，不光是看着事情发生。",
-            cue = Regex("穿越|重生|穿书"),
-            cued = "主角要主动：会盘算，会拿自己知道的东西想办法（穿越过来的就用上历史知识），不光是看着事情发生。",
-        ),
-        VoiceRule("节奏有快有慢：紧的地方短句快推，松的地方可以有闲笔和吐槽。", Regex("句子|长句|短句|句长"), "节奏有快有慢：紧的地方快推，松的地方可以有闲笔和吐槽。"),
-        VoiceRule("叙述可以有态度：叙述者偶尔吐槽、玩个梗都行，但别打断正在进行的场面。", Regex("吐槽|玩梗|调侃")),
-        VoiceRule("写具体的东西：具体的动作、物件、声音、气味，少用空泛的形容词。"),
-    )
-
-    /**
-     * 按作者的规范 [norms] 挑出这次要发的写法要求：作者写了同类规矩的那条换成让步的说法，或者不发；
-     * [context]（口味）或作者规范里有 [VoiceRule.cue] 的换成 [VoiceRule.cued]。
-     */
-    fun voiceRules(norms: String, context: String = ""): List<String> = VOICE_RULES.mapNotNull { r ->
-        when {
-            r.topic != null && r.topic.containsMatchIn(norms) -> r.yielded.ifEmpty { null }
-            r.cue != null && r.cue.containsMatchIn(norms + "\n" + context) -> r.cued
-            else -> r.text
-        }
-    }
-
-    /**
-     * 写正文的请求里接在任务卡前面的一段，依次是：这部书的口味（[WorkAssist.flavor]）、作者对文风的要求、文风范例 [samples]、
-     * 作者采纳过和没采纳的改法、写法要求（[voiceRules]，按作者的规范 [norms] 让步）、去套话的一句（开着“查 AI 腔”时）和黑名单。
-     */
-    fun proseTail(assist: WorkAssist, samples: String?, norms: String = ""): String = buildString {
-        if (assist.flavor.isNotBlank()) append(FLAVOR_HEADER).append(line(assist.flavor)).append("\n\n")
-        if (assist.style.isNotBlank()) append("作者对文风的要求：").append(assist.style.trim()).append("\n\n")
-        if (!samples.isNullOrBlank()) append(samples.trim()).append("\n\n")
-        append(examples(assist))
-        append(PROSE_HEADER).append('\n')
-        voiceRules(norms + "\n" + assist.style, assist.flavor).forEach { append("- ").append(it).append('\n') }
-        if (assist.aiCliche) append("- 避开“嘴角勾起”“眼中闪过”这类套话。\n")
-        if (assist.banned.isNotEmpty()) append("- 下面这些说法一个都不要用：").append(assist.banned.joinToString("、") { "「$it」" }).append('\n')
-        append(learned(assist))
-    }.trim()
-
 
     /**
      * 细纲卡带给 AI：本章的事实边界，加上一章留下的钩子和承接边界。都空着时为空。
@@ -626,26 +141,6 @@ object WritePrompts {
     }.trim().ifEmpty { null }
 
     /**
-     * 改一段：[target] 是要改的文字（续写时是光标前的上文），[before]、[after] 是它前后的原文。
-     * [voice] 是写法要求（[voiceTail]），接在最后（改稿都要写出新句子：润色、扩写、缩写、按要求改、续写都带）。
-     */
-    fun edit(action: WriteAction, target: String, before: String, after: String, chapterTitle: String, instruction: String = "", voice: String = ""): String = withVoice(buildString {
-        if (chapterTitle.isNotBlank()) append("章节：").append(chapterTitle).append('\n')
-        if (action == WriteAction.CONTINUE) {
-            append("上文：\n").append((before + target).takeLast(BEFORE_CHARS * 2)).append("\n\n")
-            if (after.isNotBlank()) append("（光标后面还有：").append(after.take(AFTER_CHARS)).append("）\n\n")
-            append(action.instruction)
-            if (instruction.isNotBlank()) append("\n作者的要求：").append(instruction.trim())
-            return@buildString
-        }
-        if (before.isNotBlank()) append("前文（只作语境，不要改）：\n").append(before.takeLast(BEFORE_CHARS)).append("\n\n")
-        append("要改的文字：\n").append(target).append("\n\n")
-        if (after.isNotBlank()) append("后文（只作语境，不要改）：\n").append(after.take(AFTER_CHARS)).append("\n\n")
-        append(if (action == WriteAction.CUSTOM) "按作者的要求改这段文字：" + instruction.trim() else action.instruction)
-        append("\n只输出改好的“要改的文字”这一部分。")
-    }, voice)
-
-    /**
      * 从改稿里学：[pairs] 是几对“AI 原段 → 作者改后”（改后是 [com.xycs.lingyuereader.data.EditLearning.DELETED] 的是整段删了），
      * 让 AI 归纳作者反复的改法，最多 5 条；[known] 是已经记下的（黑名单和学到的规则），不要重复。只要 JSON，
      * 按 [com.xycs.lingyuereader.data.EditLearning.parseAi] 读。求稳：不带温度、能关思考的模型关掉思考。
@@ -661,45 +156,6 @@ object WritePrompts {
         append("每条二选一：kind 是 ban 时，text 是作者一再删掉的一个说法（原段里一字不差的两到二十个字）；")
         append("kind 是 rule 时，text 是一句写法要求（三十字以内，说怎么写，不要照抄正文）。p 是最能说明这条的那一对的编号。\n")
         append("只输出 JSON：{\"rules\":[{\"kind\":\"rule\",\"text\":\"\",\"p\":1}]}，看不出来就输出 {\"rules\":[]}。")
-    }
-
-    /** 灵感：[recent] 是写到这里的原文（本章已写的部分，前面接上一章的结尾）。 */
-    fun idea(kind: IdeaKind, recent: String, chapterTitle: String, extra: String = ""): String = buildString {
-        if (chapterTitle.isNotBlank()) append("正在写的章节：").append(chapterTitle).append('\n')
-        append("写到这里的原文：\n").append(recent.ifBlank { "（这一章还没开始写）" }).append("\n\n")
-        when (kind) {
-            IdeaKind.NEXT -> append("给出接下来剧情的 3 个不同走向，每个两三句话，写清楚冲突在哪、能带来什么看点；再用一句话说你更推荐哪个、为什么。")
-            IdeaKind.DETAIL -> append("针对最后一段场景，给出 5 条可以加进去的具体细节（动作、神态、环境、声音气味、心理），每条一句话，作者可以直接拿去用。")
-            IdeaKind.NAMES -> append("帮作者起名：").append(extra.ifBlank { "给接下来可能出场的人物" }).append("。给 8 个候选，贴合作品的时代和风格，每个后面用几个字说寓意或感觉。")
-            IdeaKind.STUCK -> append("作者卡文了。不要替他写，而是像编辑一样问 3 到 5 个能帮他理清思路的问题（比如这一章要完成什么、人物此刻想要什么、什么在阻碍他），每个问题后面给一个可能的方向。")
-            IdeaKind.ASK -> append("作者的问题：").append(extra.trim())
-        }
-        append("\n用纯文本分条回答，简洁，不要客套话。")
-    }
-
-    /** 没有设定包时的写作建议：几段刚写的文字，让模型挑出明显的错字、用词和标点错误，回 JSON。 */
-    /**
-     * 写作建议：作者刚写的几段，按开着的几类挑问题。设定、规范、口吻都要有依据（设定包里写明的），
-     * 拿不准的不提；只挑问题，不改文风。
-     */
-    fun suggest(paragraphs: List<String>, kinds: Set<SuggestKind>): String = buildString {
-        append("下面是作者刚写的几段小说正文，每段前面是编号：\n\n")
-        paragraphs.forEachIndexed { i, p -> append(i + 1).append(". ").append(p).append('\n') }
-        append("\n只找下面这几类问题，别的不要管（不要改文风、不要提“可以写得更好”的建议、不要改人物故意的说法）：\n")
-        kinds.forEach { append("- ").append(it.label).append("：").append(it.ask).append('\n') }
-        // 写作建议发得勤，不给工具（一次请求就答）：只按上面整份给出的设定判断。
-        if (kinds.any { it == SuggestKind.STYLE || it == SuggestKind.VOICE }) append("规范、口吻这两类必须在上面给出的设定里有明确依据，拿不准就不提。\n")
-        append("wrong 必须是原文里一字不差的一小段（尽量短，三五个字到一句话），right 是改好的这一小段，reason 用一句话说原因，")
-        append("kind 是 ").append(kinds.joinToString("、") { it.name + "（" + it.label + "）" }).append(" 之一，source 写依据出自哪份文档哪一节（错字不用写）。\n")
-        append("每段最多 3 处；没有问题的段不要列。只输出 JSON：{\"issues\":[{\"p\":1,\"wrong\":\"\",\"right\":\"\",\"reason\":\"\",\"kind\":\"\",\"source\":\"\"}]}，全都没问题就输出 {\"issues\":[]}。")
-    }
-
-    fun proofread(paragraphs: List<String>): String = buildString {
-        append("下面是作者刚写的几段小说正文，每段前面是编号：\n\n")
-        paragraphs.forEachIndexed { i, p -> append(i + 1).append(". ").append(p).append('\n') }
-        append("\n只找明显的错误：错别字、用错的词、漏字多字、标点误用、明显的病句。不要管文风、不要提修改建议、不要改对话里人物故意的说法。\n")
-        append("wrong 必须是原文里一字不差的一小段（尽量短，三五个字到一句话），right 是改好的这一小段，reason 用几个字说原因。\n")
-        append("每段最多 3 处；没有问题的段不要列。只输出 JSON：{\"issues\":[{\"p\":1,\"wrong\":\"\",\"right\":\"\",\"reason\":\"\"}]}，全都没问题就输出 {\"issues\":[]}。")
     }
 
     /** 从正文整理人物到设定集。 */
@@ -828,51 +284,6 @@ object WritePrompts {
     fun summary(text: String, title: String): String = buildString {
         append("下面是小说的一章「").append(title).append("」：\n\n").append(text).append("\n\n")
         append("请").append(SUMMARY_RULE).append("只输出摘要本身。")
-    }
-
-    /** AI 腔审读最多几条：全是审美建议，多了作者看不过来（和以前写法关、本稿审读的建议同一个上限）。 */
-    const val TONE_MAX = 8
-
-    /**
-     * AI 腔审读（问题面板“建议”里点“AI 查 AI 腔”才发）：用一组固定的问题（[ToneKind]）查语义层面的 AI 腔，
-     * 都算建议，不算必改。[norms] 是作者的写作规范：规范里明确允许的写法（直写心理、吐槽、旁白点评）不算问题。
-     * 求稳：不带温度、能关思考的模型关掉思考，只要 JSON，按 [parseTone] 读。
-     * [local] 是本机已经标出来的套话、高频说法（问题面板里已经有了），告诉 AI 不必再列；[avoid] 是作者常标不改的几类。
-     */
-    fun toneReview(text: String, title: String, norms: String = "", local: List<String> = emptyList(), avoid: String = ""): String = buildString {
-        if (norms.isNotBlank()) append("作者的写作规范（规范里明确要的、允许的写法不算问题，规范优先）：\n\n").append(norms.trim()).append("\n\n")
-        append("下面是这一章「").append(title).append("」的正文：\n\n").append(text.take(CHAPTER_CHARS)).append("\n\n")
-        val marked = local.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(LOCAL_MAX)
-        if (marked.isNotEmpty()) append("本机已标出的套话（不必重复列出）：").append(marked.joinToString("、") { "「$it」" }).append("\n\n")
-        append("请逐段读，只按下面这几问找“像 AI 写的”地方：\n")
-        ToneKind.entries.forEachIndexed { i, k -> append(i + 1).append(". ").append(k.label).append("：").append(k.ask).append("。\n") }
-        append("只挑最明显的，至多 ").append(TONE_MAX).append(" 条，没有就给空列表；不提错字、事实和情节安排，不要求换掉作者的风格。")
-        if (avoid.isNotBlank()) append(avoid.trim())
-        append("kind 写上面的类别名；quote 摘正文里的原句，一字不差，不超过 40 字；problem 写哪里像 AI 写的；fix 写怎么改，一句话。\n")
-        append("只输出 JSON：{\"issues\":[{\"kind\":\"").append(ToneKind.LABEL.label).append("\",\"quote\":\"\",\"problem\":\"\",\"fix\":\"\"}]}")
-    }
-
-    /** AI 腔审读里列出本机已标出的套话最多几个（多了请求变长，也没必要）。 */
-    const val LOCAL_MAX = 30
-
-    /**
-     * AI 腔审读的回答：原句在正文 [text] 里找不到的丢掉（防编造，按 [QuoteMatch] 比），没写问题的丢掉，最多 [TONE_MAX] 条。
-     * 原句和本机已标出的地方（[local]，正文里的位置）重叠的也丢掉：问题面板里已经有那一条了。
-     * 回答里找不到 {"issues":[…]} 时返回 null（不能当成“没有 AI 腔”）。
-     */
-    fun parseTone(answer: String, text: String, local: List<IntRange> = emptyList()): List<ToneIssue>? {
-        val issues = runCatching { json(answer).optJSONArray("issues") }.getOrNull() ?: return null
-        return (0 until issues.length()).mapNotNull { i ->
-            val o = issues.optJSONObject(i) ?: return@mapNotNull null
-            val problem = o.optString("problem").trim()
-            val quote = o.optString("quote").trim().trim('“', '”', '「', '」', '"')
-            // 原句按 [QuoteMatch] 找（空白、全半角标点不同也认），存正文里的那一段，问题面板才定位得到。
-            val found = if (problem.isEmpty() || quote.length < 2) null else QuoteMatch.locate(text, quote)
-            if (found == null) return@mapNotNull null
-            val at = text.indexOf(found)
-            if (at >= 0 && local.any { it.first <= at + found.length - 1 && at <= it.last }) return@mapNotNull null
-            ToneIssue(found, ToneKind.of(o.optString("kind")), problem, o.optString("fix").trim())
-        }.distinctBy { it.key }.take(TONE_MAX)
     }
 
     /** 从写作规范里挑出能逐章数出来的硬规则，改写成灵阅的检查规则格式（见 [com.xycs.lingyuereader.data.CheckRules]）。 */
@@ -1300,28 +711,6 @@ object WritePrompts {
         return runCatching { JSONObject(answer.substring(start, end + 1)) }.getOrElse { throw AiException("模型没有按格式回答") }
     }
 
-    /** 写作建议的回答：只留原文里真找得到、确实有改动的。 */
-    fun parseIssues(answer: String, paragraphs: List<String>): List<WriteIssue> {
-        val a = json(answer).optJSONArray("issues") ?: throw AiException("写作建议回答缺少 issues 数组，尚未完成检查")
-        return (0 until a.length()).mapNotNull { i ->
-            val o = a.optJSONObject(i) ?: throw AiException("写作建议回答的 issues 条目格式有误，尚未完成检查")
-            val index = when (val value = o.opt("p")) {
-                is Int -> value
-                is Long -> value.takeIf { it in 1L..paragraphs.size.toLong() }?.toInt()
-                else -> null
-            }?.takeIf { it in 1..paragraphs.size }
-                ?: throw AiException("写作建议回答的段落编号格式有误，尚未完成检查")
-            val wrong = (o.opt("wrong") as? String)?.trim()?.takeIf { it.isNotEmpty() }
-                ?: throw AiException("写作建议回答缺少要修改的原文，尚未完成检查")
-            // Empty replacement is a valid deletion; the field itself must still be a string.
-            val right = (o.opt("right") as? String)?.trim()
-                ?: throw AiException("写作建议回答缺少修改内容，尚未完成检查")
-            val p = paragraphs[index - 1]
-            if (wrong == right || wrong !in p) return@mapNotNull null
-            WriteIssue(p, wrong, right, o.optString("reason").trim(), SuggestKind.of(o.optString("kind").trim().uppercase()).name, o.optString("source").trim())
-        }.distinctBy { it.paragraph to it.wrong }
-    }
-
     fun parseProposals(answer: String, existing: List<String>): List<BibleProposal> {
         val a = json(answer).optJSONArray("entries") ?: JSONArray()
         val names = existing.map { it.trim() }.toSet()
@@ -1333,47 +722,6 @@ object WritePrompts {
         }.distinctBy { it.name }.take(20)
     }
 
-    /** 模型有时还是会加“修改后：”或把整段包进引号：去掉。 */
-    fun clean(answer: String, original: String): String {
-        var t = answer.trim()
-        t = t.removePrefix("```").removeSuffix("```").trim()
-        t = Regex("""^(修改后|改写后|润色后|改后|续写|结果)[：:]\s*""").replace(t, "")
-        val quoted = (t.startsWith("「") && t.endsWith("」")) || (t.startsWith("“") && t.endsWith("”")) || (t.startsWith("\"") && t.endsWith("\""))
-        val originallyQuoted = original.trim().let { it.isNotEmpty() && it.first() == t.first() && it.last() == t.last() }
-        if (quoted && !originallyQuoted && t.length > 2) t = t.substring(1, t.length - 1).trim()
-        // 一行一段：去掉空行和段首空格。
-        return t.lines().map { it.trim().trim('　').trim() }.filter { it.isNotEmpty() }.joinToString("\n")
-    }
-
-    /** 记一条采纳的修改：只留最近 [WorkAssist.KEEP_EXAMPLES] 条，太长的截断。 */
-    fun remember(assist: WorkAssist, action: WriteAction, before: String, after: String, at: Long): WorkAssist =
-        if (action == WriteAction.CONTINUE) assist else remember(assist, action.label, before, after, at)
-
-    /** 记一条采纳的修改，[label] 是哪种改法（“润色”“去 AI 腔”）。 */
-    fun remember(assist: WorkAssist, label: String, before: String, after: String, at: Long): WorkAssist {
-        if (before.isBlank()) return assist
-        val e = StyleExample(label, before.take(300), after.take(400), at)
-        return assist.copy(accepted = (assist.accepted + e).takeLast(WorkAssist.KEEP_EXAMPLES))
-    }
-
-    /**
-     * 去 AI 腔：[paragraphs] 是含标出说法的段落（段落原文、标出的那几处）。只改标出的说法和它所在的那一句，
-     * 最小改动；回答和写作建议一样的 JSON，按 [parseIssues] 读。[voice] 是写法要求（[voiceTail]）：放在格式要求前面，
-     * “只输出 JSON”永远是最后一句——写法要求开头是“落笔时照这些写”，接在最后模型容易回一段改好的正文。
-     */
-    fun decliche(paragraphs: List<Pair<String, List<String>>>, voice: String = ""): String = buildString {
-        append("下面是作者小说里的几段正文，每段前面是编号，后面方括号里是本机标出的 AI 腔说法：\n\n")
-        paragraphs.forEachIndexed { i, (p, marks) ->
-            append(i + 1).append(". ").append(p).append('\n')
-            append("   [标出：").append(marks.joinToString("、") { "「$it」" }).append("]\n")
-        }
-        append("\n请去掉这些 AI 腔：只改标出的说法和它所在的那一句，能少改就少改。")
-        append("换成具体的动作、细节或直接删掉；不改情节，不改对白的内容，不动没标出的句子，不加新的比喻和形容词。\n")
-        append("wrong 必须是原文里一字不差的一小段（包含标出的说法，最长一句），right 是改好的这一小段（删掉就写空串），reason 用几个字说怎么改的。\n")
-        append("每处标出的说法最多一条；改不好、改了反而别扭的就不列。")
-        if (voice.isNotBlank()) append("\n\n").append(voice.trim()).append("\n\n")
-        append("只输出 JSON：{\"issues\":[{\"p\":1,\"wrong\":\"\",\"right\":\"\",\"reason\":\"\"}]}，都不用改就输出 {\"issues\":[]}。")
-    }
 }
 
 /** 文字对比：按字比，标出删掉的和加上的，给“采纳前看看改了哪里”用。 */

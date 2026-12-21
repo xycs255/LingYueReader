@@ -1,19 +1,12 @@
 package com.xycs.lingyuereader.ai
 
-import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.text.TextRange
-import com.xycs.lingyuereader.WriteAiTask
 import com.xycs.lingyuereader.data.BibleEntry
 import com.xycs.lingyuereader.data.BibleKind
 import com.xycs.lingyuereader.data.StyleExample
 import com.xycs.lingyuereader.data.WorkAssist
 import com.xycs.lingyuereader.data.WorkStore
-import com.xycs.lingyuereader.data.ChapterCard
-import com.xycs.lingyuereader.ui.EditApply
-import com.xycs.lingyuereader.ui.applyEdit
-import com.xycs.lingyuereader.ui.applyIssue
 import com.xycs.lingyuereader.ui.clampRange
-import com.xycs.lingyuereader.ui.editTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -55,121 +48,6 @@ class WritePromptsTest {
         }
         // 改得太多就不比了。
         assertNull(TextDiff.diff("甲".repeat(50), "乙".repeat(50), maxEdits = 20))
-    }
-
-    @Test
-    fun editTargetUsesTheSelectionOrTheParagraphAtTheCursor() {
-        val text = "第一段。\n第二段在这里。\n\n第四段。"
-        val sel = editTarget(text, TextRange(5, 8), WriteAction.POLISH)!!
-        assertEquals("第二段", sel.original)
-        assertEquals(5 to 8, sel.start to sel.end)
-        // 光标在第二段中间：改整段。
-        val para = editTarget(text, TextRange(7), WriteAction.POLISH)!!
-        assertEquals("第二段在这里。", para.original)
-        assertEquals(text.indexOf("第二段"), para.start)
-        // 光标在开头。
-        assertEquals("第一段。", editTarget(text, TextRange(0), WriteAction.CONDENSE)!!.original)
-        // 光标在段末（换行前）也算这一段。
-        assertEquals("第一段。", editTarget(text, TextRange(4), WriteAction.CONDENSE)!!.original)
-        // 空行上没什么可改。
-        assertNull(editTarget(text, TextRange(text.indexOf("\n\n") + 1), WriteAction.POLISH))
-        // 续写在光标处，前面得有字。
-        val cont = editTarget(text, TextRange(text.length), WriteAction.CONTINUE)!!
-        assertEquals("" to (text.length to text.length), cont.original to (cont.start to cont.end))
-        assertEquals(text, cont.continuationBase)
-        assertNull(editTarget("  ", TextRange(1), WriteAction.CONTINUE))
-    }
-
-    @Test
-    fun acceptingReplacesByPositionOrFindsTheOriginalAgain() {
-        val state = TextFieldState("他推门进来。\n风很大。")
-        val task = WriteAiTask.Edit(WriteAction.POLISH, "风很大。", 7, 11)
-        assertEquals(EditApply.DONE, applyEdit(state, task, "风刮得很猛。"))
-        assertEquals("他推门进来。\n风刮得很猛。", state.text.toString())
-
-        // 采纳前作者又在前面加了字：位置对不上，在原位置附近按原文找。
-        val moved = TextFieldState("开头加了一句。\n他推门进来。\n风很大。")
-        assertEquals(EditApply.DONE, applyEdit(moved, task, "风刮得很猛。"))
-        assertEquals("开头加了一句。\n他推门进来。\n风刮得很猛。", moved.text.toString())
-
-        // 原文已经被改掉：不换。
-        val gone = TextFieldState("全改了。")
-        assertEquals(EditApply.MISSING, applyEdit(gone, task, "x"))
-        assertEquals("全改了。", gone.text.toString())
-
-        // 续写接在段末，另起一段。
-        val cont = TextFieldState("他推门进来。")
-        val contTask = editTarget(cont.text.toString(), TextRange(cont.text.length), WriteAction.CONTINUE)!!
-        assertEquals(EditApply.DONE, applyEdit(cont, contTask, "屋里没人。"))
-        assertEquals("他推门进来。\n屋里没人。", cont.text.toString())
-        assertEquals(TextRange(cont.text.length), cont.selection)
-    }
-
-    @Test
-    fun continuationAcceptanceRejectsInsertionOrDeletionBeforeCursor() {
-        val original = "他推门进来。\n屋里很暗。"
-        val at = original.indexOf("屋里")
-        val task = editTarget(original, TextRange(at), WriteAction.CONTINUE)!!
-
-        // The same request still inserts at the intended paragraph boundary when unchanged.
-        val unchanged = TextFieldState(original)
-        assertEquals(EditApply.DONE, applyEdit(unchanged, task, "有人点了灯。"))
-        assertEquals("他推门进来。\n有人点了灯。\n屋里很暗。", unchanged.text.toString())
-
-        for (changed in listOf("忽然，他推门进来。\n屋里很暗。", "他进来。\n屋里很暗。")) {
-            val state = TextFieldState(changed)
-            assertEquals(EditApply.MISSING, applyEdit(state, task, "有人点了灯。"))
-            assertEquals(changed, state.text.toString())
-        }
-    }
-
-    @Test
-    fun continuationAcceptanceDoesNotGuessBetweenRepeatedContext() {
-        val original = "他点了点头。\n他点了点头。\n天黑了。"
-        val task = editTarget(original, TextRange(original.indexOf("他点了点头。") + "他点了点头。".length), WriteAction.CONTINUE)!!
-        val changed = "序章。\n$original"
-        val state = TextFieldState(changed)
-        assertEquals(EditApply.MISSING, applyEdit(state, task, "他说可以。"))
-        assertEquals(changed, state.text.toString())
-
-        // Even a change after the cursor invalidates the request's source context.
-        val changedAfter = "他点了点头。\n他点了点头。\n夜更深了。"
-        val after = TextFieldState(changedAfter)
-        assertEquals(EditApply.MISSING, applyEdit(after, task, "他说可以。"))
-        assertEquals(changedAfter, after.text.toString())
-    }
-
-    @Test
-    fun continuationWithoutSourceSnapshotCannotBeAccepted() {
-        val original = "他推门进来。"
-        val state = TextFieldState(original)
-        val task = WriteAiTask.Edit(WriteAction.CONTINUE, "", original.length, original.length)
-        assertEquals(EditApply.MISSING, applyEdit(state, task, "屋里没人。"))
-        assertEquals(original, state.text.toString())
-    }
-
-    @Test
-    fun acceptingOnlyLooksNearTheOriginalPlace() {
-        // 选中第 30 段的“他点了点头。”去润色；等结果时作者在前面加了几个字。
-        val filler = (1..60).joinToString("\n") { "第${it}段，顾长风在雪里走了很久很久。" }
-        val text = filler.replace("第30段，", "他点了点头。\n第30段，")
-        val at = text.indexOf("他点了点头。")
-        val task = WriteAiTask.Edit(WriteAction.POLISH, "他点了点头。", at, at + 6)
-        // 原处那句已经改掉了，几页之后还有一句一模一样的：不能换到那里去。
-        val farText = text.replace("他点了点头。", "他摇了摇头。") + "\n" + "沈默没说话。".repeat(400) + "\n他点了点头。"
-        val far = TextFieldState(farText)
-        assertEquals(EditApply.MISSING, applyEdit(far, task, "他轻轻点头。"))
-        assertEquals(farText, far.text.toString())
-
-        // 前面只加了几个字：就在附近，换掉。
-        val near = TextFieldState("加了几个字" + text)
-        assertEquals(EditApply.DONE, applyEdit(near, task, "他轻轻点头。"))
-        assertEquals("加了几个字" + text.replace("他点了点头。", "他轻轻点头。"), near.text.toString())
-
-        // 附近有两处一样的：不知道是哪一处，不换。
-        val twice = TextFieldState("加了几个字" + text.replace("第31段，", "他点了点头。\n第31段，"))
-        assertEquals(EditApply.AMBIGUOUS, applyEdit(twice, task, "他轻轻点头。"))
-        assertEquals(2, Regex("他点了点头。").findAll(twice.text).count())
     }
 
     @Test
@@ -229,56 +107,6 @@ class WritePromptsTest {
     }
 
     @Test
-    fun fixingAnIssueChangesOnlyThatParagraph() {
-        val state = TextFieldState("他在门口。\n他再门口等着。")
-        assertTrue(applyIssue(state, WriteIssue("他再门口等着。", "再门口", "在门口", "错别字")))
-        assertEquals("他在门口。\n他在门口等着。", state.text.toString())
-        assertFalse(applyIssue(state, WriteIssue("不存在的段落", "不", "没", "")))
-    }
-
-    @Test
-    fun parsesIssuesAndDropsOnesNotInTheText() {
-        val paragraphs = listOf("他再门口等着。", "天色以晚，大家都回去了。")
-        val answer = """好的：```json
-            {"issues":[
-              {"p":1,"wrong":"再门口","right":"在门口","reason":"错别字"},
-              {"p":2,"wrong":"以晚","right":"已晚","reason":"错别字"},
-              {"p":2,"wrong":"编出来的","right":"x","reason":""},
-              {"p":1,"wrong":"等着","right":"等着","reason":"没改"}
-            ]}```"""
-        val issues = WritePrompts.parseIssues(answer, paragraphs)
-        assertEquals(listOf("再门口" to "在门口", "以晚" to "已晚"), issues.map { it.wrong to it.right })
-        assertEquals(paragraphs[1], issues[1].paragraph)
-        assertEquals(emptyList<WriteIssue>(), WritePrompts.parseIssues("""{"issues":[]}""", paragraphs))
-        for (broken in listOf("{}", """{"issues":null}""", """{"issues":{}}""", """{"issues":[null]}""")) {
-            assertTrue(runCatching { WritePrompts.parseIssues(broken, paragraphs) }.exceptionOrNull() is AiException)
-        }
-        assertTrue(runCatching { WritePrompts.parseIssues("没有找到", paragraphs) }.exceptionOrNull() is AiException)
-    }
-
-    @Test
-    fun malformedIssueFieldsCannotLookLikeAnEmptySuccessfulCheck() {
-        val paragraphs = listOf("他再门口等着。")
-        val bad = listOf(
-            """{"p":"1","wrong":"再门口","right":"在门口"}""",
-            """{"p":1.0,"wrong":"再门口","right":"在门口"}""",
-            """{"p":0,"wrong":"再门口","right":"在门口"}""",
-            """{"p":2,"wrong":"再门口","right":"在门口"}""",
-            """{"wrong":"再门口","right":"在门口"}""",
-            """{"p":1,"wrong":12,"right":"在门口"}""",
-            """{"p":1,"wrong":"   ","right":"在门口"}""",
-            """{"p":1,"wrong":"再门口","right":12}""",
-            """{"p":1,"wrong":"再门口"}""",
-        )
-        for (item in bad) {
-            val answer = """{"issues":[$item]}"""
-            assertTrue(answer, runCatching { WritePrompts.parseIssues(answer, paragraphs) }.exceptionOrNull() is AiException)
-        }
-        val deletion = WritePrompts.parseIssues("""{"issues":[{"p":1,"wrong":"再","right":""}]}""", paragraphs)
-        assertEquals(listOf("再" to ""), deletion.map { it.wrong to it.right })
-    }
-
-    @Test
     fun proposalsMarkExistingCharacters() {
         val list = WritePrompts.parseProposals("""{"entries":[{"name":"林月","text":"药铺掌柜的女儿"},{"name":"沈默","text":"捕快"},{"name":"","text":"x"}]}""", listOf("林月"))
         assertEquals(listOf("林月" to true, "沈默" to false), list.map { it.name to it.existing })
@@ -303,47 +131,15 @@ class WritePromptsTest {
     }
 
     @Test
-    fun cleanStripsLabelsQuotesAndBlankLines() {
-        assertEquals("风刮得很猛。\n他缩了缩脖子。", WritePrompts.clean("修改后：\n\n  风刮得很猛。\n\n　　他缩了缩脖子。\n", "风很大。"))
-        assertEquals("风刮得很猛。", WritePrompts.clean("「风刮得很猛。」", "风很大。"))
-        // 原文本来就是一句对话：引号留着。
-        assertEquals("“你来了。”", WritePrompts.clean("“你来了。”", "“你来啦。”"))
-    }
-
-    @Test
-    fun systemPromptCarriesStylePackAndAcceptedExamplesGoLast() {
+    fun systemPromptCarriesStyleAndPackButNotAcceptedExamples() {
         val assist = WorkAssist(style = "第一人称，口语化", accepted = listOf(StyleExample("润色", "风很大。", "风刮得很猛。", 1)))
         val s = WritePrompts.system("长夜", assist, pack = "【人物档案·人物（优先级 3）】\n林月：药铺掌柜的女儿")
         assertTrue("《长夜》" in s)
         assertTrue("作者对文风的要求（最优先" in s && "第一人称，口语化" in s)
         assertTrue("林月：药铺掌柜的女儿" in s)
-        // 采纳过的修改不在系统提示里，在请求最后的写法要求里。
+        // 采纳过的修改（旧改稿例子，照读照存）不发给 AI。
         assertFalse("改为" in s)
-        assertTrue("原文：风很大。\n改为：风刮得很猛。" in WritePrompts.voiceTail(assist, null))
-        assertFalse("改为" in WritePrompts.voiceTail(assist, null, examples = false))
         assertFalse("林月" in WritePrompts.system("长夜", assist))
-    }
-
-    @Test
-    fun editPromptSeparatesContextFromTheTarget() {
-        val p = WritePrompts.edit(WriteAction.POLISH, "风很大。", "他推门进来。", "他缩了缩脖子。", "第一章")
-        assertTrue("前文（只作语境，不要改）：\n他推门进来。" in p)
-        assertTrue("要改的文字：\n风很大。" in p)
-        assertTrue("后文（只作语境，不要改）：\n他缩了缩脖子。" in p)
-        val custom = WritePrompts.edit(WriteAction.CUSTOM, "风很大。", "", "", "", "改成第一人称")
-        assertTrue("按作者的要求改这段文字：改成第一人称" in custom)
-        val cont = WritePrompts.edit(WriteAction.CONTINUE, "", "他推门进来。", "", "第一章")
-        assertTrue("上文：\n他推门进来。" in cont && "接着上文往下写" in cont)
-    }
-
-    @Test
-    fun rememberKeepsTheNewestAcceptedEdits() {
-        var a = WorkAssist()
-        repeat(WorkAssist.KEEP_EXAMPLES + 5) { i -> a = WritePrompts.remember(a, WriteAction.POLISH, "原$i", "改$i", i.toLong()) }
-        assertEquals(WorkAssist.KEEP_EXAMPLES, a.accepted.size)
-        assertEquals("原${WorkAssist.KEEP_EXAMPLES + 4}", a.accepted.last().before)
-        // 续写没有“原文”，不算改法。
-        assertEquals(a, WritePrompts.remember(a, WriteAction.CONTINUE, "", "续", 0))
     }
 
     @Test

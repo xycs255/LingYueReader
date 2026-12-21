@@ -1,7 +1,5 @@
 package com.xycs.lingyuereader.data
 
-import com.xycs.lingyuereader.ai.ProseScope
-import com.xycs.lingyuereader.ai.ProseTask
 import com.xycs.lingyuereader.ai.WritePrompts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

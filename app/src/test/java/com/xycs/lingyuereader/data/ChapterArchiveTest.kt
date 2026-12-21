@@ -45,7 +45,7 @@ class ChapterArchiveTest {
         val first = hits.substringBefore("\n\n")
         // 写到铜钥匙的那一段排第一，标明第几章和来源编号；老周到处都有，不占便宜。
         assertTrue(first, first.startsWith("正文 第7章：…") && "铜钥匙" in first)
-        assertTrue(first, first.endsWith("[来源 ${ReviewEvidence.ref("C", "c7", list[6].second())}]"))
+        assertTrue(first, first.endsWith("[来源 ${SourceIds.of("C", "c7", list[6].second())}]"))
         assertTrue(hits.split("\n\n").size <= PackTools.MAX_HITS)
         // 叠着的窗口不重复给。
         assertEquals(1, Regex("铜钥匙").findAll(hits).count())
@@ -107,17 +107,12 @@ class ChapterArchiveTest {
         val recall = assertNotNullAnd(s.factRecall(w.id, ids[39], manuscript, confirmedOnly = true))
         assertTrue(recall, recall.startsWith(FactRecall.HEADER))
         // 账本里最早的一条和定稿正文里最早写到她的一段，都带审读认得的来源编号。
-        assertTrue(recall, "杜娘·身体：左手缺了一根小指" in recall && "[来源 ${ReviewEvidence.ledgerRef(s.ledger(w.id).first { it.from == 3 })}]" in recall)
+        assertTrue(recall, "杜娘·身体：左手缺了一根小指" in recall && "[来源 ${SourceIds.ledger(s.ledger(w.id).first { it.from == 3 })}]" in recall)
         val three = s.get(w.id)!!.chapters[2]
-        assertTrue(recall, "杜娘 最早写到：第3章「" in recall && "[来源 ${ReviewEvidence.chapter(three, s.text(w.id, three.id)).ref}]" in recall)
+        assertTrue(recall, "杜娘 最早写到：第3章「" in recall && "[来源 ${SourceIds.of("C", three.id, s.text(w.id, three.id))}]" in recall)
         assertFalse(recall, "右腿受了伤" in recall)
         assertTrue(recall.lines().count { it.startsWith("- ") } <= FactRecall.MAX)
-        // 来源编号审读能核对：账本那条、第 3 章原文都认。
-        val task = ChapterWritingTask("第40章", 40, 1, "", "", "", "", ChapterCard(), emptyList(), emptyList(), emptyList(), true, "fp")
-        val evidence = s.reviewEvidence(w.id, ids[39], task)
-        assertTrue(evidence.locates(ReviewEvidence.ledgerRef(s.ledger(w.id).first { it.from == 3 }), "那只手缺了一根小指"))
-        assertTrue(evidence.locates(ReviewEvidence.chapter(three, s.text(w.id, three.id)).ref, "那只手缺了一根小指"))
-        // 第 3 章还没定稿时（项目包只认定稿）：它的正文、它整理进来的那条都不算写定的。
+        // 第 3 章还没定稿时（只认定稿）：它的正文、它整理进来的那条都不算写定的。
         s.setStatus(w.id, ids[2], ChapterStatus.DRAFT, reason = "改第 3 章")
         val unsettled = s.factRecall(w.id, ids[39], manuscript, confirmedOnly = true).orEmpty()
         assertFalse(unsettled, "缺了一根小指" in unsettled)
@@ -158,7 +153,7 @@ class ChapterArchiveTest {
         val manuscript = "沈默提着青铜灯走进京城，林月跟在后面，老周守着船，一句话也没说。"
         val recall = assertNotNullAnd(s.factRecall(w.id, at(40), manuscript, confirmedOnly = true))
         val mistaken = s.ledger(w.id).first { it.kind == LedgerKind.KNOW }
-        assertTrue(recall, "- 林月以为老周是内鬼（其实不是）（第 2 章起） [来源 ${ReviewEvidence.ledgerRef(mistaken)}]" in recall)
+        assertTrue(recall, "- 林月以为老周是内鬼（其实不是）（第 2 章起） [来源 ${SourceIds.ledger(mistaken)}]" in recall)
         assertFalse(recall, "林月：老周是内鬼" in recall)
         assertTrue(recall, "老周·身份：渡口的老船工" in recall)
         assertFalse(recall, "在药铺" in recall)
@@ -167,7 +162,7 @@ class ChapterArchiveTest {
         // 旧账本把“（误会）”写在内容前面的，照样认得是误会。
         val old = LedgerEntry(kind = LedgerKind.KNOW, subject = "林月", text = "（误会）老周是内鬼", from = 2)
         val archive = ChapterArchive.build(emptyList())
-        assertEquals("$FACT_LINE${ReviewEvidence.ledgerRef(old)}]", FactRecall.recall(listOf("林月"), listOf(old), archive)!!.lines().last())
+        assertEquals("$FACT_LINE${SourceIds.ledger(old)}]", FactRecall.recall(listOf("林月"), listOf(old), archive)!!.lines().last())
     }
 
     private val FACT_LINE = "- 林月以为老周是内鬼（其实不是）（第 2 章起） [来源 "

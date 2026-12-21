@@ -15,6 +15,7 @@ import com.xycs.lingyuereader.data.PendingBlocks
 import com.xycs.lingyuereader.data.PromiseState
 import com.xycs.lingyuereader.data.QuoteMatch
 import com.xycs.lingyuereader.data.WordCount
+import com.xycs.lingyuereader.data.WorkAssist
 import com.xycs.lingyuereader.data.WorkStore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -64,8 +65,8 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
     }
 
     companion object {
-        /** “写下一个要点”默认写多少字（以后写法里可调）。 */
-        val POINT_LENGTH = 400..800
+        /** “写下一个要点”默认写多少字：作品没设“每次写多少”时用它（[WorkAssist.pointRange]）。 */
+        val POINT_LENGTH = WorkAssist().pointRange
 
         /** 光标前、光标后最多带多少字（放不下时再截）。 */
         const val BEFORE_CHARS = 3_000
@@ -200,27 +201,33 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
 
     /**
      * 写下一个要点：把 [point] 写成约 [length] 字的正文，从光标 [at]（空着是本章末尾）接着写，流进一个待收块。
+     * [length] 空着时按作品设的“每次写多少”（[WorkAssist.pointRange]，组装请求时从作品设置里读）。
      * 输出：只有正文，一行一段（[TaskResult.value] 是清理好的正文）。用了禁用套话、混进状态编号时照样给正文，问题写在 problems。
      */
-    class WritePoint(val point: ChapterPoint, val ask: String = "", val at: Int? = null, val length: IntRange = POINT_LENGTH) :
+    class WritePoint(val point: ChapterPoint, val ask: String = "", val at: Int? = null, val length: IntRange? = null) :
         WritingTask<String>("写下一个要点", AiFeature.INLINE) {
-        override val output: Int get() = length.last * 2 + 500
+        /** 这次写多少字：[length] 给了用它，没给在 [frame] 里按作品设置定。 */
+        private var span: IntRange = length ?: POINT_LENGTH
+        override val output: Int get() = span.last * 2 + 500
         override val prose: Boolean get() = true
 
-        override fun frame(src: ContextSource): TaskFrame = TaskFrame(
-            label = label,
-            instruction = "【${ContextPart.TASK.title}】写下一个要点：把下面“这次要写的”那一条写成小说正文，约 ${length.first}–${length.last} 字。\n" +
-                "- 只写这一条里的事，写到它落地就停；本章后面的要点留给后面，不要抢先写。\n" +
-                "- 接着光标前的正文往下写：场面、人物在哪、情绪都接得上；光标后面已有的文字不要重复。\n" + proseRules(src),
-            text = around(src.text, at ?: src.text.length),
-            point = points(src, point),
-            ask = ask,
-            reserve = 2_500,
-        )
+        override fun frame(src: ContextSource): TaskFrame {
+            span = length ?: src.assist.pointRange
+            return TaskFrame(
+                label = label,
+                instruction = "【${ContextPart.TASK.title}】写下一个要点：把下面“这次要写的”那一条写成小说正文，约 ${span.first}–${span.last} 字。\n" +
+                    "- 只写这一条里的事，写到它落地就停；本章后面的要点留给后面，不要抢先写。\n" +
+                    "- 接着光标前的正文往下写：场面、人物在哪、情绪都接得上；光标后面已有的文字不要重复。\n" + proseRules(src),
+                text = around(src.text, at ?: src.text.length),
+                point = points(src, point),
+                ask = ask,
+                reserve = 2_500,
+            )
+        }
 
         override fun parse(answer: String, sent: ContextRecord): TaskResult<String> = prose(answer, sent.banned).let { r ->
             val words = r.value?.let(WordCount::of) ?: 0
-            if (words > length.last * 2) r.copy(problems = r.problems + "写长了（$words 字）") else r
+            if (words > span.last * 2) r.copy(problems = r.problems + "写长了（$words 字）") else r
         }
     }
 
@@ -232,20 +239,23 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
      * 输出：每块开头单独一行“【要点 k】”（k 是本章要点里的编号），下面是这一条的正文。
      * 只剩一条又没写标记的，整段算这一条；缺了几条、编号不对的写进 problems。
      * [skip] 是这次不写的几条（写作台上已经有待收块的、空着的），按没写的要点算时跳过。
+     * [length] 是每块写多少，空着时按作品设的“每次写多少”（[WorkAssist.pointRange]）。
      */
-    class WriteRest(val ask: String = "", val length: IntRange = POINT_LENGTH, val skip: Set<String> = emptySet()) :
+    class WriteRest(val ask: String = "", val length: IntRange? = null, val skip: Set<String> = emptySet()) :
         WritingTask<List<PointBlock>>("写完本章剩下的要点", AiFeature.INLINE) {
         private var left = 1
-        override val output: Int get() = left * (length.last * 2 + 300)
+        private var span: IntRange = length ?: POINT_LENGTH
+        override val output: Int get() = left * (span.last * 2 + 300)
         override val prose: Boolean get() = true
 
         override fun frame(src: ContextSource): TaskFrame {
             val rest = src.points.withIndex().filter { !it.value.done && it.value.id !in skip }
             if (rest.isEmpty()) throw AiException(if (src.points.isEmpty()) "先写两三条本章要点，再让 AI 写" else "本章要点都写完了")
             left = rest.size
+            span = length ?: src.assist.pointRange
             return TaskFrame(
                 label = label,
-                instruction = "【${ContextPart.TASK.title}】写完本章剩下的要点：把下面列出的几条依次写成小说正文，一条一块，每块约 ${length.first}–${length.last} 字。\n" +
+                instruction = "【${ContextPart.TASK.title}】写完本章剩下的要点：把下面列出的几条依次写成小说正文，一条一块，每块约 ${span.first}–${span.last} 字。\n" +
                     "- 每块开头单独一行写【要点 k】（k 用下面列的编号），下一行起是这一条的正文；除了这一行不加别的标题。\n" +
                     "- 一块只写那一条的事，块与块接得上；最后一块写到本章结尾。\n" + proseRules(src),
                 text = listOf(TextBlock("本章已经写到这里：", src.text.takeLast(BEFORE_CHARS).ifBlank { "（本章还没开始写）" }, TextBlock.Cut.FRONT, 600)),

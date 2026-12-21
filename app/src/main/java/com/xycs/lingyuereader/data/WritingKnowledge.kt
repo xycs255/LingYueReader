@@ -60,19 +60,19 @@ object PackKnowledge {
         if (instructions.isNotEmpty()) {
             out.append("\n=== 作者的工作说明 ===\n")
             instructions.forEach { (d, t) -> out.append("\n【").append(d.title).append("】\n")
-                .append("[来源 ").append(ReviewEvidence.ref("P", d.id, t)).append("]\n").append(t.trim()).append('\n') }
+                .append("[来源 ").append(SourceIds.of("P", d.id, t)).append("]\n").append(t.trim()).append('\n') }
         }
         if (always.isNotEmpty()) {
             out.append("\n=== 知识库（整份） ===\n")
             always.forEach { (d, t) -> out.append("\n【").append(d.title).append("】（").append(d.kind.label).append("）\n")
-                .append("[来源 ").append(ReviewEvidence.ref("P", d.id, t)).append("]\n").append(t.trim()).append('\n') }
+                .append("[来源 ").append(SourceIds.of("P", d.id, t)).append("]\n").append(t.trim()).append('\n') }
         }
         if (onDemand.isNotEmpty()) {
             out.append("\n=== 按需查阅的文档（没整份给出，要用时用 read_doc 读；可以只读某一节） ===\n")
             onDemand.forEach { (d, t) ->
                 out.append("\n《").append(d.title).append("》（").append(d.kind.label).append("，").append(t.length).append(" 字")
                 if (d.always) out.append("，是知识库文档，模型上下文放不下改为按需查")
-                out.append("，来源 ").append(ReviewEvidence.ref("P", d.id, t)).append("）")
+                out.append("，来源 ").append(SourceIds.of("P", d.id, t)).append("）")
                 val heads = PackOutline.sections(t, d.title).map { it.path.joinToString(" › ") }.distinct().take(MAX_SECTIONS)
                 if (heads.isNotEmpty()) out.append("小节：").append(heads.joinToString("；"))
                 out.append('\n')
@@ -144,8 +144,6 @@ object PackOutline {
 class PackTools(
     private val docs: List<Pair<PackDoc, String>>,
     private val chapters: List<Pair<WorkChapter, () -> String>>,
-    /** Original chapter numbers before FINAL-only filtering; null preserves the legacy ordinal lookup. */
-    private val chapterNumbers: Map<String, Int>? = null,
     /** 一次请求最多读几次正文（read_chapter）。 */
     private val maxReads: Int = MAX_READS,
     /** 一次请求最多搜几次（search）。 */
@@ -164,7 +162,7 @@ class PackTools(
     /** 已写各章切好的窗口（搜正文用）：一次请求里搜几次只建一次，同样的正文跨请求也只切一次（[ChapterArchive.build]）。 */
     private val archive by lazy {
         ChapterArchive.build(chapters.mapIndexed { i, (c, text) ->
-            Triple(c, chapterNumbers?.get(c.id) ?: ChapterRefs.number(c.title) ?: (i + 1), text())
+            Triple(c, ChapterRefs.number(c.title) ?: (i + 1), text())
         })
     }
 
@@ -205,11 +203,11 @@ class PackTools(
         if (section.isNotBlank()) {
             val s = PackOutline.read(t, section, d.title)
             lookups += "读《${d.title}》 › $section" + if (s == null) "（没找到这一节）" else ""
-            return s?.let { page(it, offset, PAGE) + "\n[来源 ${ReviewEvidence.ref("P", d.id, t)}]" }
+            return s?.let { page(it, offset, PAGE) + "\n[来源 ${SourceIds.of("P", d.id, t)}]" }
                 ?: "《${d.title}》里没有叫“$section”的小节。小节有：" + PackOutline.sections(t, d.title).joinToString("；") { it.path.joinToString(" › ") }.take(2_000)
         }
         lookups += "读《${d.title}》" + if (offset > 0) "（从第 $offset 字起）" else ""
-        return page(t, offset, PAGE) + "\n[来源 ${ReviewEvidence.ref("P", d.id, t)}]"
+        return page(t, offset, PAGE) + "\n[来源 ${SourceIds.of("P", d.id, t)}]"
     }
 
     private fun search(query: String): String {
@@ -220,7 +218,7 @@ class PackTools(
         val hits = mutableListOf<Hit>()
         docs.forEach { (d, t) ->
             val sections = PackOutline.sections(t, d.title)
-            val sourceRef = ReviewEvidence.ref("P", d.id, t)
+            val sourceRef = SourceIds.of("P", d.id, t)
             paragraphs(t).forEach { (line, p) ->
                 val n = words.count { it in p }
                 if (n == 0) return@forEach
@@ -280,13 +278,13 @@ class PackTools(
         val n = key.toIntOrNull() ?: CheckRules.cn(key) ?: ChapterRefs.number(key) ?: ChapterRefs.number("第${key}章")
         val hit = chapters.firstOrNull { (c, _) -> c.title == key }
             ?: n?.let { num -> chapters.firstOrNull { (c, _) -> ChapterRefs.number(c.title) == num }
-                ?: if (chapterNumbers == null) chapters.getOrNull(num - 1) else chapters.firstOrNull { (c, _) -> chapterNumbers[c.id] == num } }
+                ?: chapters.getOrNull(num - 1) }
             ?: chapters.firstOrNull { (c, _) -> key.isNotEmpty() && key in c.title }
             ?: return "没有这一章：$which。已写的章：" + chapters.joinToString("、") { it.first.title }.take(2_000)
         val text = hit.second()
         lookups += "读正文 ${hit.first.title}" + if (offset > 0) "（从第 $offset 字起）" else ""
         if (text.isBlank()) return "${hit.first.title} 还没有正文。"
-        return page(text, offset, PAGE) + "\n[来源 ${ReviewEvidence.ref("C", hit.first.id, text)}]"
+        return page(text, offset, PAGE) + "\n[来源 ${SourceIds.of("C", hit.first.id, text)}]"
     }
 
     companion object {
@@ -408,19 +406,13 @@ fun WorkStore.aiPack(workId: String, budget: Int, phase: WritingPhase? = null): 
     PackKnowledge.build(packSources(workId).raw, budget, phase)
 
 /** AI 查设定包和正文用的工具。[upTo] 不为空时只能读到这一章为止（防剧透：后面的章不给看）。 */
-fun WorkStore.packTools(workId: String, upTo: String? = null, phase: WritingPhase? = null, confirmedOnly: Boolean = false): PackTools {
-    val allChapters = get(workId)?.chapters.orEmpty()
-    val chapters = allChapters.let { all ->
+fun WorkStore.packTools(workId: String, upTo: String? = null, phase: WritingPhase? = null): PackTools {
+    val chapters = get(workId)?.chapters.orEmpty().let { all ->
         val i = upTo?.let { id -> all.indexOfFirst { it.id == id } } ?: -1
-        when {
-            i >= 0 -> all.take(i + 1)
-            upTo != null && confirmedOnly -> emptyList()
-            else -> all
-        }
-    }.filter { !confirmedOnly || it.status == ChapterStatus.FINAL }
+        if (i >= 0) all.take(i + 1) else all
+    }
     val docs = packSources(workId).let { sources -> phase?.let { sources.forPhase(it) } ?: sources.raw }
-    val numbers = if (confirmedOnly) allChapters.mapIndexed { i, c -> c.id to (ChapterRefs.number(c.title) ?: i + 1) }.toMap() else null
-    return PackTools(docs, chapters.map { c -> c to { text(workId, c.id) } }, numbers)
+    return PackTools(docs, chapters.map { c -> c to { text(workId, c.id) } })
 }
 
 /**

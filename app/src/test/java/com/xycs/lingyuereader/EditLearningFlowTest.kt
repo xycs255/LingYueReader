@@ -4,9 +4,6 @@ import com.sun.net.httpserver.HttpServer
 import com.xycs.lingyuereader.ai.AiAssistant
 import com.xycs.lingyuereader.ai.AiClient
 import com.xycs.lingyuereader.ai.AiConfig
-import com.xycs.lingyuereader.ai.InlineMode
-import com.xycs.lingyuereader.ai.WriteAction
-import com.xycs.lingyuereader.ai.WritePrompts
 import com.xycs.lingyuereader.data.ChapterCard
 import com.xycs.lingyuereader.data.ChapterStatus
 import com.xycs.lingyuereader.data.EditLearning
@@ -25,7 +22,6 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -38,8 +34,10 @@ import java.net.URL
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * 从改稿里学的整条路（假的官方 DeepSeek V4 服务，文本自造、人名虚构）：编辑器里两个入口采纳 AI 的字都会记原稿；
- * 收尾时 AI 归纳的请求不带温度、关思考，回 JSON 能读成候选，格式不对如实报错；学到的规则写正文、改稿带上，摘要不带。
+ * 从改稿里学的整条路（假的官方 DeepSeek V4 服务，文本自造、人名虚构）：
+ * 收尾时 AI 归纳的请求不带温度、关思考，回 JSON 能读成候选，格式不对如实报错；学到的规则摘要不带。
+ * 编辑器里旧的 AI 写、逐拍写删了（写作模式 v2 第 7 步）；写作台收下待收块记原稿、写正文带上学到的规则见
+ * [com.xycs.lingyuereader.ai.LearnEditsTest]。
  */
 class EditLearningFlowTest {
     @get:Rule
@@ -130,29 +128,6 @@ class EditLearningFlowTest {
             check(System.currentTimeMillis() < until) { "等不到：$what" }
             Thread.sleep(20)
         }
-    }
-
-    private fun originals() = store.learning(workId).originals[chapterId].orEmpty().map { it.text }
-
-    @Test
-    fun bothWaysOfAcceptingAiProseRecordTheOriginal() {
-        // 编辑器里“AI 写”的采纳。
-        prose = "杜娘把门闩插上。"
-        writing.writeInline(workId, chapterId, text, text.length, InlineMode.SCENE)
-        waitFor("AI 写") { writing.inline.value?.let { !it.anyLoading } == true }
-        val inline = writing.inline.value!!.text
-        assertNotNull(writing.acceptInline(text))
-        waitFor("记下原稿") { originals().isNotEmpty() }
-        assertEquals(listOf(inline.trim()), originals())
-
-        // 逐拍写的采纳。
-        store.saveCard(workId, chapterId, ChapterCard(facts = "顾长风回到渡口", beats = "顾长风进门\n林月不理他"))
-        val now = store.text(workId, chapterId)
-        prose = "林月背过身去，只当没看见他。"
-        writing.writeInline(workId, chapterId, now, now.length, InlineMode.BEAT, beat = 2)
-        waitFor("写这一拍") { writing.inline.value?.let { !it.anyLoading } == true }
-        assertNotNull(writing.acceptInline(now))
-        waitFor("记下这一拍") { originals().size == 2 }
     }
 
     /** 记一章：AI 原稿是 [ai]，作者改成 [final]。 */
@@ -262,24 +237,14 @@ class EditLearningFlowTest {
         assertTrue(store.assist(workId).learned.isEmpty())
     }
 
+    /** 学到的规则不进摘要。写作台写正文带上学到的规则见 [com.xycs.lingyuereader.ai.LearnEditsTest]。 */
     @Test
-    fun learnedRulesReachProseAndEditsButNotSummaries() {
+    fun learnedRulesStayOutOfSummaries() {
         store.updateAssist(workId) { it.copy(learned = listOf("对白说完就收住。")) }
-        // 摘要：不带。
         asked.clear()
         runBlocking { writing.summarize(workId, chapterId) }
         assertTrue(asked.isNotEmpty())
-        assertTrue(asked.none { WritePrompts.LEARNED_HEADER in it.user || "对白说完就收住" in it.user })
-        // 写正文、改稿：带。
-        asked.clear()
-        writing.writeInline(workId, chapterId, text, text.length, InlineMode.SCENE)
-        waitFor("AI 写") { writing.inline.value?.let { !it.anyLoading } == true }
-        assertTrue(asked.any { WritePrompts.LEARNED_HEADER in it.user && "对白说完就收住" in it.user })
-        writing.discardInline()
-        asked.clear()
-        writing.run(workId, chapterId, text, WriteAiTask.Edit(WriteAction.POLISH, "杜娘抬头看他。", 10, 17))
-        waitFor("润色") { writing.state.value?.loading == false && asked.isNotEmpty() }
-        assertTrue("对白说完就收住" in asked.single().user)
+        assertTrue(asked.none { "对白说完就收住" in it.user })
         assertTrue(EditLearning.REASON_AT == 3)
     }
 }

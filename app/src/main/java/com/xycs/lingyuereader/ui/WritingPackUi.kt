@@ -69,6 +69,7 @@ import com.xycs.lingyuereader.data.PackDoc
 import com.xycs.lingyuereader.data.PackImport
 import com.xycs.lingyuereader.data.PackImportItem
 import com.xycs.lingyuereader.data.PackKind
+import com.xycs.lingyuereader.data.Work
 import com.xycs.lingyuereader.data.WordCount
 import com.xycs.lingyuereader.ui.glass.GlassDialog
 import com.xycs.lingyuereader.ui.glass.PaperMenu
@@ -302,7 +303,8 @@ fun WorkPackScreen(vm: AppViewModel, workId: String, initialPreview: List<PackIm
                                     val tag = tags[d.title]
                                     NavRow(
                                         d.title,
-                                        subtitle = "优先级 ${d.priority} · ${if (d.always) "常用" else "按需"} · ${size(d.words)} · ${whenLabel(d.updatedAt)}更新",
+                                        subtitle = "优先级 ${d.priority} · ${if (d.always) "常用" else "按需"} · ${size(d.words)} · ${whenLabel(d.updatedAt)}更新" +
+                                            hideUntilTag(d, work),
                                         // 放不下、被截短的：红标旁边给一个“精简”，点了直接进文档弹精简（默认压到预算里放得下的字数）。
                                         trailing = tag?.let { t ->
                                             {
@@ -347,7 +349,7 @@ fun WorkPackScreen(vm: AppViewModel, workId: String, initialPreview: List<PackIm
         if (budgetOpen && shownBudget != null) {
             PackBudgetDialog(shownBudget, onDismiss = { budgetOpen = false }) {
                 budgetOpen = false
-                vm.open(Screen.WorkAiAdvanced(workId))
+                vm.open(Screen.WorkAi(workId))
             }
         }
         val items = preview
@@ -550,19 +552,61 @@ private fun NewDocDialog(initial: PackKind = PackKind.CHARACTER, onDismiss: () -
     }
 }
 
-/** 文档属性：标题、类型、优先级、常用与否。 */
+/**
+ * “对 AI 隐藏到”可选的几项：不隐藏，或目录里的每一章（写到那一章之前的章时不发这份文档，到了那一章起照发）。
+ * 设的那一章删掉了（[PackDoc.hideLost]）时也列上这一项，好让作者看见、重设。
+ */
+internal fun hideUntilOptions(work: Work?, current: String?): List<Pair<String?, String>> {
+    val chapters = work?.chapters.orEmpty()
+    val list = listOf<Pair<String?, String>>(null to "不隐藏") + chapters.mapIndexed { i, c -> c.id to "第 ${i + 1} 章起才发：${c.title.ifBlank { "无题" }}" }
+    return if (current != null && chapters.none { it.id == current }) list + (current to "设的那一章已经删了") else list
+}
+
+/** 设定包列表里一份文档的隐藏标记：没设为空；设的那一章删了要提醒重设。 */
+internal fun hideUntilTag(doc: PackDoc, work: Work?): String {
+    val until = doc.hideUntil ?: return ""
+    val at = work?.chapters?.indexOfFirst { it.id == until } ?: -1
+    return if (at < 0) " · 对 AI 隐藏的那一章删了，请重设" else " · 第 ${at + 1} 章起才发给 AI"
+}
+
+/** 文档属性里“对 AI 隐藏到”下面的说明。 */
+internal fun hideUntilNote(doc: PackDoc, work: Work?): String = when {
+    doc.hideUntil == null -> "写每一章时都发给 AI。"
+    work == null || doc.hideLost(work) -> "设的那一章已经删了：照旧对 AI 隐藏，请重设。"
+    else -> "写到这一章之前的章时不发给 AI，到了这一章起照发：后面才揭开的设定，免得 AI 提前写出来。"
+}
+
+/** 文档属性：标题、类型、优先级、常用与否、对 AI 隐藏到第几章（[work] 是这部作品，列章用）。 */
 @Composable
-private fun DocPropsDialog(doc: PackDoc, onDismiss: () -> Unit, onSave: (PackDoc) -> Unit) {
+private fun DocPropsDialog(doc: PackDoc, work: Work?, onDismiss: () -> Unit, onSave: (PackDoc) -> Unit) {
     var title by remember { mutableStateOf(doc.title) }
     var kind by remember { mutableStateOf(doc.kind) }
     var priority by remember { mutableStateOf(doc.priority) }
     var always by remember { mutableStateOf(doc.always) }
+    var hideUntil by remember { mutableStateOf(doc.hideUntil) }
+    var pickingHide by remember { mutableStateOf(false) }
+    val hideOptions = hideUntilOptions(work, hideUntil)
     GlassDialog(show = true, title = "文档属性", onDismissRequest = onDismiss) {
+        val c = LocalGroupedColors.current
         Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             GroupedTextField(value = title, onValueChange = { title = it }, label = "标题", singleLine = true, modifier = Modifier.fillMaxWidth())
             PackDocFields(kind, priority, always, onKind = { kind = it }, onPriority = { priority = it }, onAlways = { always = it })
+            Text("对 AI 隐藏", fontSize = TypeScale.Caption, color = c.secondary, modifier = Modifier.padding(top = 6.dp))
+            PillButton(hideOptions.firstOrNull { it.first == hideUntil }?.second ?: "不隐藏", { pickingHide = true })
+            Text(hideUntilNote(doc.copy(hideUntil = hideUntil), work), fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, color = c.secondary)
         }
-        DialogButtons(onDismiss = onDismiss, onConfirm = { onSave(doc.copy(title = title, kind = kind, priority = priority, always = always)) }, confirmText = "保存")
+        DialogButtons(
+            onDismiss = onDismiss,
+            onConfirm = { onSave(doc.copy(title = title, kind = kind, priority = priority, always = always, hideUntil = hideUntil)) },
+            confirmText = "保存",
+        )
+    }
+    if (pickingHide) {
+        GlassDialog(show = true, title = "对 AI 隐藏到", summary = "写到选的那一章之前，这份文档不发给 AI。", onDismissRequest = { pickingHide = false }) {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                DialogOptionList(hideOptions, selected = hideUntil, onPick = { hideUntil = it; pickingHide = false })
+            }
+        }
     }
 }
 
@@ -577,6 +621,7 @@ fun PackDocScreen(vm: AppViewModel, workId: String, docId: String, draft: String
     val packs by vm.writing.packs.collectAsStateWithLifecycle()
     LaunchedEffect(workId) { if (packs[workId] == null) vm.writing.loadPack(workId) }
     val doc = packs[workId]?.firstOrNull { it.id == docId }
+    val work = vm.writing.works.collectAsStateWithLifecycle().value.firstOrNull { it.id == workId }
     val snackbar = rememberAppMessages(vm)
     val scope = rememberCoroutineScope()
     var state by remember(docId) { mutableStateOf<TextFieldState?>(null) }
@@ -807,7 +852,7 @@ fun PackDocScreen(vm: AppViewModel, workId: String, docId: String, draft: String
                 }
             }
             if (props && doc != null) {
-                DocPropsDialog(doc, onDismiss = { props = false }) { changed ->
+                DocPropsDialog(doc, work, onDismiss = { props = false }) { changed ->
                     props = false
                     vm.writing.updateDoc(workId, docId) { changed }
                 }

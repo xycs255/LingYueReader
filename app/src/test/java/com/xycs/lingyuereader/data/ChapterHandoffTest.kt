@@ -1,7 +1,5 @@
 package com.xycs.lingyuereader.data
 
-import com.xycs.lingyuereader.ai.ProseScope
-import com.xycs.lingyuereader.ai.ProseTask
 import com.xycs.lingyuereader.ai.WritePrompts
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -17,7 +15,7 @@ import java.io.File
 
 /**
  * 交接卡的本机部分：本机从结尾抽（拿不准的留空）、读 AI 回的 JSON、过期判断、存盘（原子写入、删章清掉、备份恢复带上、旧数据能读），
- * 项目包里未定稿的上一章结尾：带进本章任务、标明未定稿，审读时不能当 FACT 依据。请求里“上一章交接”只在章首写时带。
+ * 交接卡请求只发结尾。项目包模式和旧写正文的任务卡删了（写作模式 v2 第 7 步），那几条跟着删了。
  * 人名虚构、文本自造。
  */
 class ChapterHandoffTest {
@@ -124,65 +122,6 @@ class ChapterHandoffTest {
         assertTrue(finish.handoff)
         s.updateAssist(w.id) { it.copy(finish = it.finish.copy(handoff = false)) }
         assertFalse(WorkStore(root).assist(w.id).finish.handoff)
-    }
-
-    @Test fun unfinalizedPreviousChapterEndingRidesAlongButIsNeverFactEvidence() {
-        val s = WorkStore(tmp.newFolder())
-        val w = s.create("渡口")
-        val c1 = w.chapters.single().id
-        s.renameChapter(w.id, c1, "第一章 渡口")
-        s.saveText(w.id, c1, "早先的事。\n" + ending)
-        val c2 = s.addChapter(w.id, w.volumes.single().id, "第二章 夜渡")!!.second.id
-        s.addPackDoc(w.id, PackKind.VOLUME, "第一卷细纲", "# 第一卷\n### 第一章 渡口\n事实：顾长风要走。\n### 第二章 夜渡\n事实：沈默把船撑到北岸，林月没追上。\n视角：沈默\n")
-        val task = s.writingTask(w.id, c2)!!
-        assertTrue(task.project)
-        // 定稿前文照旧是空的；未定稿的结尾另放，标明只接场面和语气。
-        assertEquals("", task.previous)
-        assertTrue(task.previousDraft.endsWith("你到底要去哪？”"))
-        assertTrue(task.previousLabel.startsWith("以细纲结果承接"))
-        assertTrue(task.render().contains(ChapterWritingTask.PREVIOUS_DRAFT + "：\n"))
-        // 审读：任务来源不含它；单独那份来源能看见，但 FACT、CRAFT 都定位不到。
-        val evidence = s.reviewEvidence(w.id, c2, task)
-        val taskSource = evidence.sources.first { it.ref == evidence.taskRef }
-        assertFalse(taskSource.text.contains("你到底要去哪"))
-        assertFalse(evidence.locates(evidence.taskRef!!, "林月追出来，喊"))
-        val draft = evidence.sources.single { it.ref.startsWith("D_") }
-        assertFalse(evidence.locates(draft.ref, "林月追出来，喊"))
-        assertFalse(evidence.locates(draft.ref, "林月追出来，喊", "CRAFT"))
-        // 改了上一章草稿：任务指纹跟着变（审读要重做）。
-        val before = task.fingerprint
-        s.saveText(w.id, c1, "早先的事。\n林月没有追出来。")
-        assertTrue(before != s.writingTask(w.id, c2)!!.fingerprint)
-        // 上一章是空章：照旧不带。
-        s.saveText(w.id, c1, "")
-        assertEquals("", s.writingTask(w.id, c2)!!.previousDraft)
-        // 定稿了就是已定前文，不再算未定稿。
-        s.saveText(w.id, c1, ending)
-        s.setStatus(w.id, c1, ChapterStatus.FINAL)
-        val finalTask = s.writingTask(w.id, c2)!!
-        assertTrue(finalTask.previous.contains("你到底要去哪"))
-        assertEquals("", finalTask.previousDraft)
-    }
-
-    private fun prose(scope: ProseScope = ProseScope.CHAPTER) =
-        ProseTask(2, "第二章 夜渡", ChapterCard(facts = "沈默把船撑到北岸。", hook = "北岸有人等他"), scope, previousHook = "林月追问去向")
-
-    @Test fun onlyRequestsFromTheChapterStartCarryTheHandoffAndTheContinuityLine() {
-        val card = ChapterHandoff(scene = "渡口茶馆，天快黑了", people = listOf(HandoffPerson("林月", "追到门口", "又急又气")),
-            mood = "憋着火", open = listOf("顾长风去哪"), hook = "林月追问去向")
-        val section = WritePrompts.handoffSection(card, previousHook = "林月追问去向")
-        assertTrue(section.startsWith(WritePrompts.HANDOFF_HEADER))
-        // 和任务卡里“上一章停在”一样的钩子不重复写。
-        assertFalse(section.contains("章末钩子"))
-        // 写到中间：不带。
-        val middle = WritePrompts.continueAt("沈默撑开船。", "", prose(ProseScope.SCENE), handoff = section)
-        assertFalse(middle.contains(WritePrompts.HANDOFF_HEADER) || middle.contains(WritePrompts.CONTINUITY))
-        val start = WritePrompts.continueAt("（上一章结尾）\n林月追出来。\n（本章）\n", "", prose(ProseScope.SCENE).copy(opening = true, previous = true), handoff = section)
-        assertTrue(start.contains(WritePrompts.HANDOFF_HEADER) && start.contains(WritePrompts.CONTINUITY))
-        assertTrue(start.indexOf(WritePrompts.HANDOFF_HEADER) < start.indexOf(WritePrompts.CARD_HEADER))
-        assertTrue(start.contains("在场人物：林月：追到门口；又急又气"))
-        // 修订整章不是从开头写：不带那一句。
-        assertFalse(WritePrompts.taskCard(prose(ProseScope.REVISE).copy(opening = true, previous = true)).contains(WritePrompts.CONTINUITY))
     }
 
     @Test fun handoffRequestOnlySendsTheLastPartAndAsksForJson() {

@@ -399,22 +399,6 @@ class EditLearningTest {
         assertTrue("只输出 JSON" in WritePrompts.learnRules(pairs, emptyList()))
     }
 
-    @Test
-    fun learnedRulesGoIntoProseAndEditTailsButOnlyTheRecentOnes() {
-        val rules = List(15) { "第${it}条：对白说完就收住" }
-        val assist = WorkAssist(learned = rules)
-        val prose = WritePrompts.proseTail(assist, null)
-        assertTrue(WritePrompts.LEARNED_HEADER in prose)
-        assertTrue(prose.indexOf(WritePrompts.PROSE_HEADER) < prose.indexOf(WritePrompts.LEARNED_HEADER))
-        assertTrue("第14条" in prose && "第3条" in prose)
-        assertFalse("第2条：" in prose)
-        val edit = WritePrompts.voiceTail(assist, null)
-        assertTrue(WritePrompts.LEARNED_HEADER in edit && "第14条" in edit)
-        // 没学到的：不多出这一节。
-        assertFalse(WritePrompts.LEARNED_HEADER in WritePrompts.proseTail(WorkAssist(), null))
-        assertFalse(WritePrompts.LEARNED_HEADER in WritePrompts.voiceTail(WorkAssist(), null))
-    }
-
     /**
      * 写法类审读意见按类记取舍：来回改主意按最后一次算；定过 5 条以上、不改的占七成以上才算“常标不改”，
      * 审读请求里加一句；事实类的类名不认。只在有数时写进 learn.json，旧文件没有这一项照常读，备份恢复带上。
@@ -442,7 +426,6 @@ class EditLearningTest {
         assertEquals(setOf(label), ReviewTallies.muted(d))
         assertEquals("作者多次不采纳「情绪贴标签」类意见，除非很明显不要提。", ReviewTallies.hint(d, tone = true))
         assertEquals("", ReviewTallies.hint(d, tone = false))
-        assertTrue(ReviewTallies.hint(d, tone = true) in WritePrompts.toneReview("林月推开门。", "第一章", avoid = ReviewTallies.hint(d, tone = true)))
         val craftMuted = ReviewTallies.decide(ReviewTallies.decide(ReviewTallies.decide(ReviewTallies.decide(d, craft, true, false), craft, true, false), craft, true, false), craft, null, false)
         assertEquals("作者多次不采纳「写法·称谓不一致」类意见，除非很明显不要提。", ReviewTallies.hint(craftMuted, tone = false))
         // 事实类的不认：记不进去。

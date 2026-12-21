@@ -1,16 +1,8 @@
 package com.xycs.lingyuereader.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -30,9 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,13 +34,9 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -63,161 +48,20 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.Screen
-import com.xycs.lingyuereader.WriteAiState
-import com.xycs.lingyuereader.WriteAiTask
 import com.xycs.lingyuereader.ai.BibleProposal
 import com.xycs.lingyuereader.ai.TextDiff
-import com.xycs.lingyuereader.ai.WriteAction
-import com.xycs.lingyuereader.ai.WriteIssue
-import com.xycs.lingyuereader.data.WordCount
-import com.xycs.lingyuereader.InlineWrite
-import com.xycs.lingyuereader.ai.InlineMode
 import com.xycs.lingyuereader.ai.SuggestKind
-import com.xycs.lingyuereader.data.BibleEntry
-import com.xycs.lingyuereader.data.Beats
-import com.xycs.lingyuereader.data.ChapterCard
-import com.xycs.lingyuereader.data.beats
-import com.xycs.lingyuereader.data.BibleKind
 import com.xycs.lingyuereader.data.WorkAssist
-import com.xycs.lingyuereader.data.WorkStore
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.xycs.lingyuereader.ui.glass.GlassDialog
-import com.xycs.lingyuereader.ui.glass.PaperScaffold
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
-import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
-// ---------- 编辑器里的 AI ----------
-
-/** 编辑器 AI 操作条上的一项。 */
-internal sealed interface AiBarItem {
-    val label: String
-
-    data class Edit(val action: WriteAction) : AiBarItem {
-        override val label get() = action.label
-    }
-
-    data object Custom : AiBarItem {
-        override val label = "按要求改…"
-    }
-
-    /** 打开“AI 写”面板：在光标处写（先显示、采纳才进正文）。 */
-    data object Write : AiBarItem {
-        override val label = "AI 写…"
-    }
-
-    /** 本章有 AI 腔、黑名单命中时才出现：把标出的段落发给 AI，只改那几处。 */
-    data object Cliche : AiBarItem {
-        override val label = "去 AI 腔"
-    }
-}
-
-internal val AI_BAR = listOf(
-    AiBarItem.Write,
-    AiBarItem.Edit(WriteAction.POLISH),
-    AiBarItem.Edit(WriteAction.EXPAND),
-    AiBarItem.Edit(WriteAction.CONDENSE),
-    AiBarItem.Custom,
-)
-
-/**
- * 改哪段：选中了文字就改选中的；没选中就改光标所在的那一段（续写是在光标处接着写）。
- * 返回空表示没什么可改（光标在空行上）。
- */
-internal fun editTarget(text: String, selection: TextRange, action: WriteAction, instruction: String = ""): WriteAiTask.Edit? {
-    val start = selection.min.coerceIn(0, text.length)
-    val end = selection.max.coerceIn(0, text.length)
-    if (action == WriteAction.CONTINUE) {
-        if (text.substring(0, start).isBlank()) return null
-        // A continuation has no original span to relocate after an edit. Keep the whole
-        // source snapshot so acceptance cannot silently insert at a stale absolute offset.
-        return WriteAiTask.Edit(action, "", start, start, instruction, continuationBase = text)
-    }
-    if (end > start) {
-        val picked = text.substring(start, end)
-        if (picked.isBlank()) return null
-        return WriteAiTask.Edit(action, picked, start, end, instruction)
-    }
-    val lineStart = text.lastIndexOf('\n', (start - 1).coerceAtLeast(0)).let { if (start == 0) 0 else if (it < 0) 0 else it + 1 }
-    val lineEnd = text.indexOf('\n', start).let { if (it < 0) text.length else it }
-    val line = text.substring(lineStart, lineEnd)
-    if (line.isBlank()) return null
-    return WriteAiTask.Edit(action, line, lineStart, lineEnd, instruction)
-}
-
-/** 采纳改稿的结果：换好了、原文找不到了、原位置附近有不止一处一样的文字（不猜，不换）。 */
-internal enum class EditApply { DONE, MISSING, AMBIGUOUS }
-
-/** 原文不在原来的位置上时，只在原位置前后这么多字里找。 */
-private const val EDIT_NEAR = 1_000
-
-/**
- * 采纳：把 [result] 换进正文。位置上的文字还是原文就按位置换；正文改过了（等结果时作者在前面加了字），
- * 只在原位置附近找原文：找到一处才换，几处一样的不换（可能在几页之前，换错了不容易发现）。
- * 续写只在正文仍与生成时一致时插在光标处；任何变化都需重新生成，以免误插到旧坐标。
- * 光标在一段中间或段末时另起一段。
- */
-internal fun applyEdit(state: TextFieldState, task: WriteAiTask.Edit, result: String): EditApply {
-    val text = state.text.toString()
-    if (task.action == WriteAction.CONTINUE) {
-        if (task.continuationBase != text || task.start !in 0..text.length || task.end != task.start) {
-            return EditApply.MISSING
-        }
-        val at = task.start
-        val needBreak = at > 0 && text[at - 1] != '\n'
-        val needAfter = at < text.length && text[at] != '\n'
-        val insert = (if (needBreak) "\n" else "") + result + (if (needAfter) "\n" else "")
-        state.edit {
-            replace(at, at, insert)
-            selection = TextRange(at + insert.length - if (needAfter) 1 else 0)
-        }
-        return EditApply.DONE
-    }
-    val start = if (task.end <= text.length && text.substring(task.start, task.end) == task.original) {
-        task.start
-    } else {
-        val from = (task.start - EDIT_NEAR).coerceAtLeast(0)
-        val to = (task.end + EDIT_NEAR).coerceAtMost(text.length)
-        val hits = generateSequence(text.indexOf(task.original, from)) { text.indexOf(task.original, it + 1) }
-            .takeWhile { it >= 0 && it + task.original.length <= to }.take(2).toList()
-        when (hits.size) {
-            0 -> return EditApply.MISSING
-            1 -> hits[0]
-            else -> return EditApply.AMBIGUOUS
-        }
-    }
-    state.edit {
-        replace(start, start + task.original.length, result)
-        selection = TextRange(start + result.length)
-    }
-    return EditApply.DONE
-}
-
-/** 一条写作建议要换的字在正文 [text] 里从哪开始；那段或那几个字已经不在了返回空。 */
-internal fun issueAt(text: String, issue: WriteIssue): Int? {
-    val p = text.indexOf(issue.paragraph)
-    if (p < 0) return null
-    val w = issue.paragraph.indexOf(issue.wrong)
-    if (w < 0) return null
-    return p + w
-}
-
-/** 采纳一条写作建议：在那段里把错的换成对的。段落已经改掉时返回假。 */
-internal fun applyIssue(state: TextFieldState, issue: WriteIssue): Boolean {
-    val at = issueAt(state.text.toString(), issue) ?: return false
-    state.edit { replace(at, at + issue.wrong.length, issue.right) }
-    return true
-}
+// ---------- 编辑器、设置共用的几样 ----------
 
 /** 对比：删掉的红色划线，加上的绿底。 */
 internal fun diffText(pieces: List<TextDiff.Piece>, removed: Color, added: Color): AnnotatedString = buildAnnotatedString {
@@ -230,11 +74,6 @@ internal fun diffText(pieces: List<TextDiff.Piece>, removed: Color, added: Color
     }
 }
 
-private fun copy(context: Context, text: String) {
-    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    cm.setPrimaryClip(ClipData.newPlainText("灵阅", text))
-}
-
 /** 面板里的一行“正在……”：行内呼吸的小墨点加次要色的字（减少动效时墨点不动）。 */
 @Composable
 internal fun PanelBusy(text: String, modifier: Modifier = Modifier) {
@@ -243,101 +82,6 @@ internal fun PanelBusy(text: String, modifier: Modifier = Modifier) {
         Spinner()
         Text(text, color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
     }
-}
-
-/**
- * 写作助手的结果面板：改稿类先显示对比（删的划掉、加的标绿），可以切到“改后”看全文；
- * 采纳才改稿。灵感、点评只给人看，灵感可以插到光标处。
- * 流式输出时跟着滚到底；“正在想”和结果、对比和改后之间原地淡过去（高矮由面板平滑跟上）。
- */
-@Composable
-internal fun WriteAiPanel(
-    state: WriteAiState,
-    model: String,
-    onAccept: (String) -> Unit,
-    /** AI 正在查设定包的什么（查完为空）。 */
-    lookup: String? = null,
-    onInsert: (String) -> Unit,
-    onRetry: () -> Unit,
-    onClose: () -> Unit,
-) {
-    val c = LocalGroupedColors.current
-    val context = LocalContext.current
-    val task = state.task
-    var showDiff by remember(task) { mutableStateOf(true) }
-    val edit = task as? WriteAiTask.Edit
-    val canDiff = edit != null && edit.original.isNotEmpty() && !state.loading && state.error == null
-    // 对比在后台算，同样的原文和结果只算一次（长段落比一次要一会儿，不能卡住界面）；算好之前先显示改后的全文。
-    val original = edit?.original.orEmpty()
-    val removed = c.destructive
-    val added = c.success
-    val compared by produceState<AnnotatedString?>(null, canDiff, original, state.text, removed, added) {
-        value = null
-        if (!canDiff) return@produceState
-        val pieces = withContext(Dispatchers.Default) { TextDiff.diff(original, state.text) }
-        value = pieces?.let { diffText(it, removed, added) }
-    }
-    val done = !state.loading && state.error == null && state.text.isNotBlank()
-    InlinePanel(
-        title = task.title,
-        onClose = onClose,
-        icon = LingYueIcons.Sparkle,
-        status = if (state.loading) lookup?.let { "正在查：$it" } ?: "生成中……" else "$model 生成，可能有误",
-        closeLabel = "关闭 AI 面板",
-        actions = {
-            if (edit != null) {
-                PillButton(if (edit.action == WriteAction.CONTINUE) "接在后面" else "采纳", { onAccept(state.text) }, style = PillStyle.Filled, enabled = done)
-            } else if (task is WriteAiTask.Idea) {
-                PillButton("插到光标处", { onInsert(state.text) }, style = PillStyle.Filled, enabled = done)
-            }
-            PillButton("复制", { copy(context, state.text) }, enabled = done)
-            PillButton("再来一次", onRetry, enabled = !state.loading)
-            PillButton(if (edit != null) "不用了" else "关闭", onClose)
-        },
-    ) {
-        AnimatedVisibility(canDiff, enter = Effects.enter(fadeIn(Motion.standard(Motion.SHORT))), exit = Effects.exit(fadeOut(Motion.exit()))) {
-            Row(Modifier.padding(vertical = 4.dp)) {
-                SegmentedControl(listOf(true to "对比", false to "改后"), showDiff) { showDiff = it }
-            }
-        }
-        val scroll = rememberScrollState()
-        // 结果长出来时跟着滚到底；作者往上翻着看时不打扰。减少动效时直接跳到底。
-        LaunchedEffect(state.text.length) {
-            if (state.loading && scroll.maxValue - scroll.value < 600) {
-                if (Effects.noMotion) scroll.scrollTo(scroll.maxValue) else scroll.animateScrollTo(scroll.maxValue)
-            }
-        }
-        val waiting = state.loading && state.text.isEmpty()
-        // 高矮交给面板去平滑，这里只淡入淡出（两层都量高矮会一前一后地拖）。
-        AnimatedContent(waiting, transitionSpec = { Motion.fadeThrough() using null }, label = "aiWaiting") { w ->
-            if (w) {
-                PanelBusy("正在想……", Modifier.padding(vertical = 10.dp))
-            } else {
-                Column(Modifier.heightIn(max = 300.dp).verticalScroll(scroll).padding(vertical = 6.dp)) {
-                    if (state.text.isNotEmpty()) {
-                        val diffShown = canDiff && showDiff && compared != null
-                        AnimatedContent(diffShown, transitionSpec = { Motion.fadeThrough() using null }, label = "aiDiff") { d ->
-                            val body = compared?.takeIf { d } ?: AnnotatedString(state.text)
-                            Text(body, color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine)
-                        }
-                    }
-                    state.error?.let { ErrorText(it, Modifier.padding(top = 6.dp)) }
-                    if (canDiff && state.text.trim() == edit!!.original.trim()) {
-                        Text("AI 觉得这段不用改。", color = c.secondary, fontSize = TypeScale.Caption, modifier = Modifier.padding(top = 6.dp))
-                    }
-                    UsageNote(state.usage, state.cost, Modifier.padding(top = 6.dp))
-                }
-            }
-        }
-    }
-}
-
-/** 建议在正文里的位置：找到那一段，再在段里找那几个字。找不到的（段已经改了）不标。 */
-internal fun locateIssues(text: String, issues: List<WriteIssue>): List<Pair<IntRange, WriteIssue>> = issues.mapNotNull { i ->
-    val p = text.indexOf(i.paragraph).takeIf { it >= 0 } ?: return@mapNotNull null
-    val w = i.paragraph.indexOf(i.wrong).takeIf { it >= 0 } ?: return@mapNotNull null
-    val start = p + w
-    (start until start + i.wrong.length) to i
 }
 
 /** 口吻类建议的基准色：紫，离红（删除）、橙（提醒）都远；和强调色撞了再转开。 */
@@ -351,7 +95,7 @@ private val ClicheDark = Color(0xFF5CC8BA)
 /**
  * 各类建议的颜色，从语义色和强调色来，四类分得开：错字用删除色、设定用提醒色、规范用强调色、口吻用紫。
  * 删除色、提醒色在配色里已经和强调色转开了（[distinctFrom]），口吻再和这三种转开，两两色差都 ≥ [SEMANTIC_MIN_DELTA]。
- * 都调到卡片底和页面底上读得清（≥ 4.5:1），深色、Monet、自选强调色下也一样。颜色之外还有 [suggestShape] 和文字标签。
+ * 都调到卡片底和页面底上读得清（≥ 4.5:1），深色、Monet、自选强调色下也一样。颜色之外还有 [suggestShape]、[suggestLine] 和文字标签。
  */
 internal fun suggestColor(kind: String, c: GroupedColors): Color = suggestPalette(c).getValue(SuggestKind.of(kind))
 
@@ -460,240 +204,8 @@ internal fun DrawScope.drawSuggestLine(line: SuggestLine, color: Color, fromX: F
     }
 }
 
-/** 一类建议的标签：形状 + 名字，用这类的颜色；读屏只念“某类建议”，不念形状。 */
-@Composable
-internal fun SuggestTag(kind: String, c: GroupedColors, modifier: Modifier = Modifier) {
-    val k = SuggestKind.of(kind)
-    Tag("${suggestShape(kind)} ${k.label}", suggestColor(kind, c), modifier.clearAndSetSemantics { contentDescription = "${k.label}类建议" })
-}
-
-/**
- * AI 在编辑器里写：键盘上方一条——在写（或在查设定）时能停，写完能采纳、重写、撤回。
- * 写的字显示在正文的光标处（浅色），采纳前不算正文。在写、写好、出错之间原地淡过去；写的时候带一个小转圈。
- * 出几个方向的版本时，上面一排分段控件切换各版（每段带“写着、写好、出错”）；采纳、重写对选中的那一版，
- * 别的版还在写时也能“停止”，撤回几版都不要；花费是几版合计。
- */
-@Composable
-internal fun InlineBar(
-    inline: InlineWrite,
-    lookup: String?,
-    onStop: () -> Unit,
-    onAccept: () -> Unit,
-    onRetry: () -> Unit,
-    onDiscard: () -> Unit,
-    /** AI 写的字里有几处 AI 腔、黑名单命中（本机算的）；只提醒，不拦采纳。出几个版本时按选中的那一版算。 */
-    cliche: Int = 0,
-    onSelect: (Int) -> Unit = {},
-) {
-    val c = LocalGroupedColors.current
-    val phase = when {
-        inline.error != null -> 2
-        inline.loading -> 0
-        else -> 1
-    }
-    InlinePanel(
-        title = "AI 续写",
-        onClose = null,
-        icon = LingYueIcons.Sparkle,
-        actions = {
-            if (inline.loading) {
-                PillButton("停止", onStop)
-            } else {
-                PillButton("采纳", onAccept, style = PillStyle.Filled,
-                    enabled = inline.text.isNotBlank() && inline.error == null &&
-                        (inline.referenceAnalysisId == null || inline.referenceValidated))
-                PillButton("重写", onRetry)
-                // 出几个版本时这一版写好了、别的版还在写：也能停下它们。
-                if (inline.anyLoading) PillButton("停止", onStop)
-            }
-            PillButton("撤回", onDiscard)
-        },
-    ) {
-        if (inline.variants.isNotEmpty()) {
-            SegmentedControl(
-                inline.variants.mapIndexed { i, v -> i to "${v.label}·${variantStatus(v)}" },
-                inline.selected,
-                modifier = Modifier.padding(bottom = 4.dp),
-                onSelect = onSelect,
-            )
-        }
-        AnimatedContent(phase, transitionSpec = { Motion.fadeThrough() using null }, label = "inlinePhase") { p ->
-            val words = WordCount.of(inline.text)
-            val line = Modifier.fillMaxWidth().padding(bottom = 4.dp)
-            when (p) {
-                // 出错也照常显示花了多少（比如上限全用在思考上、一个字没写，钱照样花了）。
-                2 -> Column(line) {
-                    ErrorText(inline.error.orEmpty())
-                    UsageNote(inline.usage, inline.cost, Modifier.padding(top = 2.dp))
-                }
-                0 -> PanelBusy(
-                    when {
-                        lookup != null -> "正在查：$lookup"
-                        words == 0 -> "AI 正在想……"
-                        else -> "AI 正在写 · $words 字"
-                    },
-                    line,
-                )
-                else -> Column(line) {
-                    Text(
-                        "AI 写了 $words 字（浅色部分），采纳才放进正文" + (inline.note?.let { "；$it" } ?: "") +
-                            (if (inline.referenceAnalysisId != null && !inline.referenceValidated) "；范本核验未完成，请重写" else ""),
-                        color = c.label,
-                        fontSize = TypeScale.Body,
-                        lineHeight = TypeScale.BodyLine,
-                    )
-                    if (cliche > 0) {
-                        Text("这段有 $cliche 处 AI 腔", color = c.warning, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, modifier = Modifier.padding(top = 2.dp))
-                    }
-                    UsageNote(inline.usage, inline.cost, Modifier.padding(top = 2.dp))
-                }
-            }
-        }
-    }
-}
-
-/**
- * 写完以后的一行小字：“约 ¥0.003 · 缓存命中 92%”（没有单价时写 token 数）。次要色、12sp，不打扰；
- * 没有用量（还在写、本机模型）时什么也不显示。
- */
-@Composable
-internal fun UsageNote(usage: com.xycs.lingyuereader.ai.AiUsage?, cost: com.xycs.lingyuereader.ai.AiCost?, modifier: Modifier = Modifier) {
-    val text = usage?.let { com.xycs.lingyuereader.ai.AiPricing.brief(it, cost ?: com.xycs.lingyuereader.ai.AiCost()) } ?: return
-    Text(text, color = LocalGroupedColors.current.secondary, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
-}
-
-/** 出几个版本时一版的状态，跟在分段控件的方向名后面。 */
-private fun variantStatus(v: com.xycs.lingyuereader.InlineVariant): String = when {
-    v.error != null -> "出错"
-    v.loading -> "写着"
-    else -> "写好"
-}
-
 /** 作品 AI 设置“写正文时先思考”的说明。 */
 internal const val THINKING_NOTE = "关着：更快、更省，‘写正文的温度’才起作用。开着：AI 先想再写，贵、慢，适合复杂场面。目前只对官方 DeepSeek V4 起作用。"
-
-/** 出 3 个方向的版本：选项后面的说明。 */
-internal const val VARIANTS_NOTE = "冲突升级、按下不发、意外插入各写一版，你挑一版采纳；花费约 3 倍"
-
-/** “AI 写”面板选好的写法：写第几拍（[InlineMode.BEAT]）或写多少、出不出 3 个方向、照不照范本写。 */
-internal data class AiWriteChoice(val mode: InlineMode, val beat: Int? = null, val variants: Boolean = false, val reference: Boolean = false)
-
-/** 出 3 个方向的版本只对“写这一拍”“写下一场”有效：写到本章结尾、按字数、按要求写篇幅不定，三版对不齐。 */
-internal fun InlineMode.allowsVariants(): Boolean = this == InlineMode.BEAT || this == InlineMode.SCENE
-
-/** “写多少”一节的几项（“写这一拍”另列在上面的节拍里）。 */
-private val AI_WRITE_MODES = listOf(InlineMode.SCENE, InlineMode.TO_END, InlineMode.WORDS, InlineMode.CUSTOM)
-
-/**
- * “AI 写”面板：让 AI 在光标处写正文只有这一个入口。从上到下：本章细纲卡有节拍时先列“写这一拍”（已写的打勾、淡一点，
- * 默认选第一拍没写的），再是“写多少”，然后“出 3 个方向的版本”（按作品记住，只对写这一拍、写下一场有效），
- * 书灵里选了范本时最后一行“照范本写法”（默认开）。节拍和写法是一组单选，选好点下面的按钮才写。
- */
-@Composable
-internal fun AiWriteDialog(
-    /** 本章细纲卡；没有或没有节拍时不显示“写这一拍”。 */
-    card: ChapterCard?,
-    /** 上次勾没勾“出 3 个方向的版本”（按作品记住），[onVariants] 在勾、取消时记下来。 */
-    variants: Boolean,
-    onVariants: (Boolean) -> Unit,
-    /** 书灵里选的范本名；空时不显示范本那一行。 */
-    reference: String?,
-    useReference: Boolean,
-    onUseReference: (Boolean) -> Unit,
-    onDismiss: () -> Unit,
-    onPick: (AiWriteChoice) -> Unit,
-) {
-    val list = card?.let(::beats).orEmpty()
-    val done = card?.beatsDone.orEmpty().toSet()
-    // 选中的是哪一拍（模式为 BEAT）或哪种写法；有没写的拍先选它。
-    var chosen by remember(card) {
-        mutableStateOf(card?.takeIf { list.isNotEmpty() }?.let { Beats.firstUndone(it) }?.let { InlineMode.BEAT to it } ?: (InlineMode.SCENE to null))
-    }
-    var several by remember { mutableStateOf(variants) }
-    val (mode, beat) = chosen
-    GlassDialog(show = true, title = "AI 写", summary = "从光标处往下写，带着设定包、细纲卡和写作规范；写的字先显示，采纳才放进正文", onDismissRequest = onDismiss) {
-        Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
-            if (list.isNotEmpty()) {
-                DialogSectionLabel("写这一拍")
-                list.forEach { b ->
-                    MarkedOptionRow(
-                        "${b.index}. ${b.text}" + (b.length?.let { "（约 $it 字）" } ?: ""),
-                        selected = mode == InlineMode.BEAT && beat == b.index,
-                        done = b.index in done,
-                        doneLabel = "已写",
-                    ) { chosen = InlineMode.BEAT to b.index }
-                }
-            }
-            DialogSectionLabel("写多少")
-            AI_WRITE_MODES.forEach { m ->
-                MarkedOptionRow(m.label, selected = mode == m, done = false, doneLabel = "") { chosen = m to null }
-            }
-            // 关键的一段：按三个方向各写一版，作者挑。默认不勾，勾了按作品记住。
-            CheckboxRow(
-                "出 3 个方向的版本（花费约 3 倍）", several,
-                subtitle = if (mode.allowsVariants()) VARIANTS_NOTE.substringBefore("；") else "只对“写这一拍”“写下一场”有效",
-                enabled = mode.allowsVariants(), dimChecked = false,
-            ) { on ->
-                several = on
-                onVariants(on)
-            }
-            if (reference != null) {
-                ToggleRow("照范本写法：$reference", useReference, subtitle = "只借叙事和对白的手法，写完核验没有照抄原文") { onUseReference(it) }
-            }
-        }
-        DialogButtons(
-            onDismiss = onDismiss,
-            onConfirm = {
-                onPick(AiWriteChoice(mode, beat, several && mode.allowsVariants(), reference != null && useReference))
-            },
-            // 写法选项的名字已经在上面，按钮不再重复一遍（读屏、找按钮都不混）。
-            confirmText = if (mode == InlineMode.BEAT) "写第 $beat 拍" else "开始写",
-        )
-    }
-}
-
-/**
- * 光标落在一条建议上：键盘上方显示这条——哪类、原因、依据、改成什么；可以采纳、不改、这类以后不提。
- * 光标挪到另一条建议上时面板不动，里面的字原地淡过去。
- */
-@Composable
-internal fun SuggestionBar(issue: WriteIssue, onFix: () -> Unit, onIgnore: () -> Unit, onMute: (() -> Unit)?) {
-    val c = LocalGroupedColors.current
-    val kind = SuggestKind.of(issue.kind)
-    InlinePanel(
-        title = "写作建议",
-        onClose = null,
-        icon = LingYueIcons.Sparkle,
-        actions = {
-            PillButton("采纳", onFix, style = PillStyle.Filled)
-            PillButton("不改", onIgnore)
-            // 去 AI 腔是作者点了才查的，不在设置里开关，没有“这类不提”。
-            if (onMute != null && kind.realtime) PillButton("${kind.label}类不提", onMute)
-        },
-    ) {
-        AnimatedContent(issue, transitionSpec = { Motion.fadeThrough() using null }, label = "suggestion") { shown ->
-            Column(Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SuggestTag(shown.kind, c)
-                    Text(
-                        buildAnnotatedString {
-                            withStyle(SpanStyle(color = c.destructive, textDecoration = TextDecoration.LineThrough)) { append(shown.wrong) }
-                            append("  →  ")
-                            withStyle(SpanStyle(color = c.success, fontWeight = FontWeight.Medium)) { append(shown.right) }
-                        },
-                        color = c.label,
-                        fontSize = TypeScale.Body,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(start = 8.dp),
-                    )
-                }
-                val why = listOf(shown.reason, shown.source.takeIf { it.isNotBlank() }?.let { "依据：$it" }).filterNotNull().filter { it.isNotBlank() }.joinToString("  ")
-                if (why.isNotBlank()) Text(why, color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-            }
-        }
-    }
-}
 
 /**
  * 光标落在一处不合检查规则的地方：说是哪条规则（本机检查，不花钱）。[tag] 是来源：作者的“规则”，
@@ -713,7 +225,7 @@ internal fun RuleNote(text: String, tag: String = "规则", onBan: (() -> Unit)?
     }
 }
 
-/** 输入一句话的对话框（按要求改、起名、随便问）。 */
+/** 输入一句话的对话框（设定包里给文档起名、让 AI 起草这类）。 */
 @Composable
 internal fun AskDialog(title: String, hint: String, confirm: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
     var text by remember { mutableStateOf("") }
@@ -725,22 +237,24 @@ internal fun AskDialog(title: String, hint: String, confirm: String, onDismiss: 
 
 // ---------- 作品的 AI 设置 ----------
 
-/** 高级设置里“数值与持有”的说明。 */
-internal const val HOLDINGS_NOTE = "有修炼、金手指、货币、关键物品的书才用得上：整理入账时 AI 提议境界、钱财、法宝在谁手里（期初 → 变化 → 期末），" +
-    "你确认了才记；本机对账，上一章的期末和这一章的期初对不上、一件东西同时在两个人手里，放进问题面板的“事实”。写正文时带上出场人物的当前值。"
-
-/** “定稿时问要不要整理”的说明。 */
-internal const val SYNC_TIP_NOTE = "标为定稿时，这一章还没整理进设定包和账本就问一句"
-
 /** “这部书的口味”的占位提示。 */
 internal const val FLAVOR_EXAMPLE = "轻松带吐槽的穿越历史爽文，主角爱用历史知识算计人，叙述者偶尔玩梗。"
+
+/** “每次写多少”给人看的说法：上限的一半到上限（[WorkAssist.pointRange]）。 */
+internal fun pointLengthLabel(max: Int): String = WorkAssist(pointLength = max).pointRange.let { "${it.first}–${it.last} 字" }
+
+/** “资料上限”给人看的说法：0 是按模型的上下文自动算。 */
+internal fun knowledgeLimitLabel(limit: Int): String = if (limit == 0) "自动（按模型）" else "${limit / 10_000} 万字"
+
+/** “学我的改法”的说明。 */
+internal const val LEARN_EDITS_NOTE = "开着：记下 AI 写的段和你改后的样子，收尾时能从改稿里学，学到的写正文时带上。关了就不记、不学、不带（已经学到的留着）。"
 
 /**
  * 作品 AI 设置里边打边存的一段文字：停一下再写盘；粘贴后立即返回、切后台、离开这页时不等防抖，立即补存。
  * 只存这一项（[read] 读、[write] 写），不覆盖同时改的其他选项。
  */
 @Composable
-private fun rememberAssistText(vm: AppViewModel, workId: String, read: (WorkAssist) -> String, write: (WorkAssist, String) -> WorkAssist): MutableState<String> {
+internal fun rememberAssistText(vm: AppViewModel, workId: String, read: (WorkAssist) -> String, write: (WorkAssist, String) -> WorkAssist): MutableState<String> {
     val assists by vm.writingAi.assists.collectAsStateWithLifecycle()
     val loaded = assists[workId]
     val field = remember(workId, loaded != null) { mutableStateOf(loaded?.let(read).orEmpty()) }
@@ -764,8 +278,9 @@ private fun rememberAssistText(vm: AppViewModel, workId: String, read: (WorkAssi
 }
 
 /**
- * 一部作品的 AI 设置：首屏只放最常用的几项（服务商、写正文的温度和先思考、这部书的口味、我的黑名单、从改稿学到的、
- * 对文风的要求），其余一项不少地收进“高级设置”（[WorkAiAdvancedScreen]）。
+ * 一部作品的“写作 AI”设置：服务商与模型、写正文时先思考、温度、每次写多少、资料上限、学我的改法，
+ * 下面是“写法”（口味、作者样章、黑名单、学到的、文风范例，[WorkCraftScreen]）、AI 记录和 AI 用量的入口。
+ * 以前的其余设置（写作建议、文风要求、本章资料上限、定稿时问要不要整理……）删了，存着的值照读照存、随备份走。
  */
 @Composable
 fun WorkAiScreen(vm: AppViewModel, workId: String) {
@@ -773,143 +288,12 @@ fun WorkAiScreen(vm: AppViewModel, workId: String) {
     val ai by vm.aiConfig.collectAsStateWithLifecycle()
     LaunchedEffect(workId) { vm.writingAi.loadAssist(workId) }
     val assist = assists[workId] ?: WorkAssist()
-    val styleField = remember(workId, assists[workId] != null) { mutableStateOf(assist.style) }
-    var style by styleField
     var temperatureOpen by remember { mutableStateOf(false) }
-    // 文风要求边打边存（停一下再写盘）。
-    LaunchedEffect(style) {
-        if (assists[workId] == null || style == assist.style) return@LaunchedEffect
-        delay(600)
-        vm.writingAi.updateAssist(workId) { it.copy(style = style) }
-    }
-    // 粘贴后立即返回、切后台时，不能等防抖计时。只补存这页的文风，不覆盖同时改的其他选项。
-    val latestStyleField by rememberUpdatedState(styleField)
-    fun saveStyleNow() {
-        val saved = vm.writingAi.assists.value[workId] ?: return
-        val text = latestStyleField.value
-        if (text != saved.style) vm.writingAi.updateAssist(workId) { it.copy(style = text) }
-    }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { saveStyleNow() }
-    DisposableEffect(workId) {
-        onDispose { saveStyleNow() }
-    }
-    var flavor by rememberAssistText(vm, workId, { it.flavor }) { a, text -> a.copy(flavor = text) }
 
     SubPageScaffold(
         title = "写作 AI",
         onBack = { vm.back() },
     ) { padding ->
-        val c = LocalGroupedColors.current
-        // 同“高级设置”：读到设置前不显示，免得按默认值切开关。
-        if (assists[workId] == null) return@SubPageScaffold
-        // 正文照原来的缩进留着（包一层，免得整段重排）。
-        run {
-            LazyColumn(
-                Modifier.fillMaxSize().overScrollVertical(),
-                contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 32.dp),
-                overscrollEffect = null,
-            ) {
-                item {
-                    // 首屏只放最常调的：能不能写（服务商）、怎么写（温度、先思考、口味、文风）、别写什么（黑名单、学到的）。
-                    GroupedSection(
-                        footer = "在编辑器底栏“写”里让 AI 写、改稿，问主意在“灵感”里；结果先给你看，点“采纳”才改稿。",
-                    ) {
-                        row {
-                            if (ai.ready) ValueRow("服务商", "${ai.providerLabel} · ${ai.model}", icon = LingYueIcons.Sparkle, iconBackground = RowIconColors.Ai)
-                            else NavRow("设置 AI 服务", value = if (!ai.enabled) "未开启" else "未填密钥", icon = LingYueIcons.Sparkle, iconBackground = RowIconColors.Ai) { vm.open(Screen.Ai) }
-                        }
-                    }
-                    GroupedSection(
-                        header = "写正文",
-                        footer = "温度越高越不套路，也越容易跑偏；只影响写正文和改稿，审稿、整理不受影响。",
-                    ) {
-                        row { NavRow("写正文的温度", value = temperatureLabel(assist.temperature)) { temperatureOpen = true } }
-                        row {
-                            ToggleRow("写正文时先思考", assist.thinking, subtitle = THINKING_NOTE) { on ->
-                                vm.writingAi.updateAssist(workId) { it.copy(thinking = on) }
-                            }
-                        }
-                    }
-                    GroupedSection(header = "这部书的口味", footer = "一两句话说清这部书读起来是什么味道。AI 写正文时照这个口味写。") {
-                        row {
-                            GroupedTextField(
-                                value = flavor,
-                                onValueChange = { flavor = it },
-                                // 示例写成“比如：……”，不像是作者已经填过的一句。
-                                label = "比如：$FLAVOR_EXAMPLE",
-                                useLabelAsPlaceholder = true,
-                                modifier = Modifier.fillMaxWidth().padding(12.dp).heightIn(min = 64.dp, max = 160.dp),
-                            )
-                        }
-                    }
-                    GroupedSection(
-                        header = "AI 腔",
-                        footer = "黑名单里的说法正文里出现就标出、AI 不用；“从改稿学到的”是收尾时学到的写法，AI 照着写。",
-                    ) {
-                        row {
-                            NavRow("我的黑名单", value = if (assist.banned.isEmpty()) "空" else "${assist.banned.size} 条") {
-                                vm.open(Screen.WorkBanned(workId))
-                            }
-                        }
-                        row {
-                            NavRow("从改稿学到的", value = if (assist.learned.isEmpty()) "空" else "${assist.learned.size} 条") {
-                                vm.open(Screen.WorkLearned(workId))
-                            }
-                        }
-                    }
-                    GroupedSection(header = "文风", footer = "AI 改稿、写正文时都按这里写的来，比如“第一人称，口语化，少用成语”“对话多、短句为主”。") {
-                        row {
-                            GroupedTextField(
-                                value = style,
-                                onValueChange = { style = it },
-                                label = "对文风的要求",
-                                modifier = Modifier.fillMaxWidth().padding(12.dp).heightIn(min = 80.dp, max = 200.dp),
-                            )
-                        }
-                    }
-                    // 其余的收进二级页：值和存储都不变，只是换个地方放。
-                    GroupedSection(footer = "文风范例、查 AI 腔、写作建议、AI 用量在“高级设置”里，和知识库、本章资料的上限放在一起。") {
-                        row { NavRow("高级设置") { vm.open(Screen.WorkAiAdvanced(workId)) } }
-                    }
-                    // AI 记录常回来看（AI 收到了什么、回了什么），放在首屏最底下，不再藏进高级设置。
-                    GroupedSection(footer = "写作台写的、体检、收尾这些 AI 请求都记在这里（最近 ${com.xycs.lingyuereader.data.WriteRecord.KEEP} 条），可以回头看、复制。") {
-                        row { NavRow("AI 记录") { vm.open(Screen.WorkAiLog(workId)) } }
-                    }
-                }
-            }
-            if (temperatureOpen) {
-                GlassDialog(show = true, title = "写正文的温度", summary = "越高越不套路，也越容易跑偏；只用在写正文、改稿上。拿不准就用标准 1.0", onDismissRequest = { temperatureOpen = false }) {
-                    DialogOptionList(
-                        WorkAssist.TEMPERATURES.map { it to temperatureLabel(it) },
-                        selected = assist.temperature,
-                        description = { t -> if (t == 1.1f) "最高到这里：再高 AI 会写成读不通的乱码" else null },
-                        onPick = { t ->
-                            temperatureOpen = false
-                            vm.writingAi.updateAssist(workId) { it.copy(temperature = t) }
-                        },
-                    )
-                    TextButton(text = "取消", onClick = { temperatureOpen = false }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-                }
-            }
-        }
-    }
-}
-
-/**
- * 作品 AI 设置的“高级设置”：不常调的从首屏收进来——知识库、本章资料的上限，
- * 文风范例（开关、带多少、挑了哪几段），查 AI 腔，写作建议（开关、查哪几类、频率），学你的改法（计数、清除），
- * AI 用量、最近一次发给 AI 的内容。设定包、写作范本是内容，不放在设置页（作品页、编辑器里进）；AI 记录在首屏最底下。
- */
-@Composable
-fun WorkAiAdvancedScreen(vm: AppViewModel, workId: String) {
-    val assists by vm.writingAi.assists.collectAsStateWithLifecycle()
-    LaunchedEffect(workId) { vm.writingAi.loadAssist(workId) }
-    val assist = assists[workId] ?: WorkAssist()
-    val work = vm.writing.works.collectAsStateWithLifecycle().value.firstOrNull { it.id == workId }
-    val sent by vm.writingAi.lastRequest.collectAsStateWithLifecycle()
-    var clearing by remember { mutableStateOf(false) }
-    var showSent by remember { mutableStateOf(false) }
-    SubPageScaffold("高级设置", onBack = { vm.back() }) { padding ->
         // 读到这部书的设置前不显示开关：否则点到的是默认值，切出来的和作者以为的相反。
         if (assists[workId] == null) return@SubPageScaffold
         LazyColumn(
@@ -918,102 +302,52 @@ fun WorkAiAdvancedScreen(vm: AppViewModel, workId: String) {
             overscrollEffect = null,
         ) {
             item {
+                GroupedSection(footer = "写作台“写”和“选中改”、体检、收尾都用这里的服务商；结果先放进待收块，你点“收下”才进正文。") {
+                    row {
+                        if (ai.ready) ValueRow("服务商", "${ai.providerLabel} · ${ai.model}", icon = LingYueIcons.Sparkle, iconBackground = RowIconColors.Ai)
+                        else NavRow("设置 AI 服务", value = if (!ai.enabled) "未开启" else "未填密钥", icon = LingYueIcons.Sparkle, iconBackground = RowIconColors.Ai) { vm.open(Screen.Ai) }
+                    }
+                }
                 GroupedSection(
-                    header = "带多少资料",
-                    footer = "设定包里“常用”的文档整份带给 AI，这里定最多带多少字；放不下的从最大的一份起改成按需查。设定包页顶上看得到每次带多少。",
+                    header = "写正文",
+                    footer = "温度越高越不套路，也越容易跑偏；只影响写正文和改正文，体检、收尾不受影响。每次写多少是写作台“写”一次写的字数。",
+                ) {
+                    row {
+                        ToggleRow("写正文时先思考", assist.thinking, subtitle = THINKING_NOTE) { on ->
+                            vm.writingAi.updateAssist(workId) { it.copy(thinking = on) }
+                        }
+                    }
+                    row { NavRow("写正文的温度", value = temperatureLabel(assist.temperature)) { temperatureOpen = true } }
+                    row {
+                        PickerRow(
+                            "每次写多少",
+                            (WorkAssist.POINT_LENGTHS + assist.pointRange.last).distinct().sorted().map { it to pointLengthLabel(it) },
+                            assist.pointRange.last,
+                        ) { v -> vm.writingAi.updateAssist(workId) { it.copy(pointLength = v) } }
+                    }
+                }
+                GroupedSection(
+                    header = "资料",
+                    footer = "每次带给 AI 的写法、设定、状态、前情最多多少字；自动是按模型的上下文算，放不下的按轻重截短。",
                 ) {
                     row {
                         PickerRow(
-                            "知识库上限",
-                            WorkAssist.KNOWLEDGE_LIMITS.map { it to if (it == 0) "按模型" else "${it / 10_000} 万字" },
+                            "资料上限",
+                            (WorkAssist.KNOWLEDGE_LIMITS + assist.knowledgeLimit).distinct().sorted().map { it to knowledgeLimitLabel(it) },
                             assist.knowledgeLimit,
                         ) { v -> vm.writingAi.updateAssist(workId) { it.copy(knowledgeLimit = v) } }
                     }
                     row {
-                        PickerRow("本章资料上限", WorkAssist.BRIEF_LIMITS.map { it to "${it / 1000} 千字" }, assist.briefLimit) { v ->
-                            vm.writingAi.updateAssist(workId) { it.copy(briefLimit = v) }
+                        ToggleRow("学我的改法", assist.learnEdits, subtitle = LEARN_EDITS_NOTE) { on ->
+                            vm.writingAi.updateAssist(workId) { it.copy(learnEdits = on) }
                         }
                     }
                 }
-                StyleSamplesSection(vm, workId, assist)
-                StyleSamplesMoreSection(vm, workId, assist, header = null)
-                GroupedSection(header = "故事账本", footer = HOLDINGS_NOTE) {
-                    row {
-                        // 定稿提示里勾了“不再提示”的，在这里打开。
-                        ToggleRow("定稿时问要不要整理", assist.syncTip, subtitle = SYNC_TIP_NOTE) { on ->
-                            vm.writingAi.updateAssist(workId) { it.copy(syncTip = on) }
-                        }
-                    }
-                    row {
-                        ToggleRow("记数值与持有", assist.holdings) { on ->
-                            vm.writingAi.updateAssist(workId) { it.copy(holdings = on) }
-                        }
-                    }
-                    row {
-                        // 线索体检标“冷了”、拟细纲挑旧伏笔都按这个数。
-                        PickerRow(
-                            "伏笔多少章没动算冷了",
-                            (WorkAssist.STALE_FORESHADOWS + assist.staleForeshadow).distinct().sorted().map { it to "$it 章" },
-                            assist.staleForeshadow,
-                        ) { v -> vm.writingAi.updateAssist(workId) { it.copy(staleForeshadow = v) } }
-                    }
+                GroupedSection(footer = "口味、作者样章、黑名单、学到的写法都在“写法”里：AI 照这些写。") {
+                    row { NavRow("写法") { vm.open(Screen.WorkCraft(workId)) } }
                 }
-                GroupedSection(
-                    header = "AI 腔",
-                    footer = "本机按内置清单标出套话，不花钱；AI 写正文、改稿时也叮嘱它别这样写。",
-                ) {
-                    row {
-                        ToggleRow("查 AI 腔", assist.aiCliche) { on ->
-                            vm.writingAi.updateAssist(workId) { it.copy(aiCliche = on) }
-                        }
-                    }
-                }
-                GroupedSection(
-                    header = "写作建议",
-                    footer = "停笔几秒后，把新写、改过的段落（每次最多 ${com.xycs.lingyuereader.WritingAi.REALTIME_BATCH} 段）发给 AI 挑问题、划线标出，采纳才改。只对《${work?.title.orEmpty()}》生效，关着不发送。",
-                ) {
-                    row {
-                        // 开了以后下面带出几行“查某类”，都不带图标，这一行也不带。
-                        ToggleRow("写作时给建议", assist.realtime) { on ->
-                            vm.writingAi.updateAssist(workId) { it.copy(realtime = on) }
-                        }
-                    }
-                    if (assist.realtime) {
-                        SuggestKind.entries.filter { it.realtime }.forEach { k ->
-                            row {
-                                ToggleRow("查${k.label}", k.name in assist.suggestKinds) { on ->
-                                    vm.writingAi.updateAssist(workId) { a -> a.copy(suggestKinds = if (on) (a.suggestKinds + k.name).distinct() else a.suggestKinds - k.name) }
-                                }
-                            }
-                        }
-                    }
-                    row {
-                        PickerRow("两次至少隔", WorkAssist.SUGGEST_GAPS.map { it to "$it 秒" }, assist.suggestGap) { v ->
-                            vm.writingAi.updateAssist(workId) { it.copy(suggestGap = v) }
-                        }
-                    }
-                    row {
-                        PickerRow("一天最多", WorkAssist.SUGGEST_CAPS.map { it to if (it == 0) "不限" else "$it 次" }, assist.suggestCap) { v ->
-                            vm.writingAi.updateAssist(workId) { it.copy(suggestCap = v) }
-                        }
-                    }
-                }
-                GroupedSection(
-                    header = "学你的改法",
-                    footer = "采纳过的改法记下最近 ${WorkAssist.KEEP_EXAMPLES} 条，润色时给 AI 当例子；没采纳的记 ${WorkAssist.KEEP_REJECTED} 条，告诉 AI 别这样改。",
-                ) {
-                    row { ValueRow("记住的采纳", "${assist.accepted.size} 条") }
-                    row { ValueRow("记住的没采纳", "${assist.declined.size} 条") }
-                    row { ValueRow("没用上的建议", "${assist.rejected} 次") }
-                    if (assist.accepted.isNotEmpty() || assist.rejected > 0 || assist.declined.isNotEmpty()) {
-                        row { ActionRow("清除记录", destructive = true) { clearing = true } }
-                    }
-                }
-                GroupedSection(
-                    header = "记录",
-                    footer = "“AI 用量”按天、按功能记这部作品花了多少；“发给 AI 的内容”是最近一次请求的原文和用了多少。",
-                ) {
-                    // 同一张卡片里的行要么都带图标、要么都不带：这几行都不带。
+                GroupedSection(footer = "写作台写的、体检、收尾这些 AI 请求都记在“AI 记录”里（最近 ${com.xycs.lingyuereader.data.WriteRecord.KEEP} 条），可以回头看、复制。") {
+                    row { NavRow("AI 记录") { vm.open(Screen.WorkAiLog(workId)) } }
                     row {
                         val usage by vm.aiUsage.collectAsStateWithLifecycle()
                         val today = com.xycs.lingyuereader.ai.UsageBook.total(usage.days[java.time.LocalDate.now()].orEmpty().filter { it.work == workId })
@@ -1022,26 +356,23 @@ fun WorkAiAdvancedScreen(vm: AppViewModel, workId: String) {
                             value = if (today.usage.isEmpty) "今天还没用" else "今天 " + (com.xycs.lingyuereader.ai.AiPricing.money(today.cost)?.let { "约 $it" } ?: "${today.usage.requests} 次"),
                         ) { vm.open(Screen.AiUsage(workId)) }
                     }
-                    row {
-                        NavRow("最近一次发给 AI 的内容", value = sent?.let { "${it.label} · ${it.size} 字" } ?: "还没有", enabled = sent != null) { showSent = true }
-                    }
                 }
             }
         }
-        if (clearing) {
-            GlassDialog(show = true, title = "清除记录", summary = "记住的采纳和统计都会清掉，不影响稿子和设定包。", onDismissRequest = { clearing = false }) {
-                DialogButtons(
-                    onDismiss = { clearing = false },
-                    onConfirm = {
-                        clearing = false
-                        vm.writingAi.updateAssist(workId) { it.copy(accepted = emptyList(), declined = emptyList(), rejected = 0) }
+        if (temperatureOpen) {
+            GlassDialog(show = true, title = "写正文的温度", summary = "越高越不套路，也越容易跑偏；只用在写正文、改正文上。拿不准就用标准 1.0", onDismissRequest = { temperatureOpen = false }) {
+                DialogOptionList(
+                    WorkAssist.TEMPERATURES.map { it to temperatureLabel(it) },
+                    selected = assist.temperature,
+                    description = { t -> if (t == 1.1f) "最高到这里：再高 AI 会写成读不通的乱码" else null },
+                    onPick = { t ->
+                        temperatureOpen = false
+                        vm.writingAi.updateAssist(workId) { it.copy(temperature = t) }
                     },
-                    confirmText = "清除",
-                    destructive = true,
                 )
+                TextButton(text = "取消", onClick = { temperatureOpen = false }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             }
         }
-        if (showSent) sent?.let { SentDialog(it) { showSent = false } }
     }
 }
 

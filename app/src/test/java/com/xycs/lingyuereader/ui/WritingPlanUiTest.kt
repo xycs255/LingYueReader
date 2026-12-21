@@ -94,11 +94,9 @@ class WritingPlanUiTest {
         Thread.sleep(1_200)
         ShadowLooper.idleMainLooper()
         assertEquals("他推开门。", store.text(workId, chapterId))
-        // AI 改稿也不行。
-        compose.onNodeWithContentDescription("AI 写作").performClick()
-        compose.onNodeWithText("改稿").performClick()
-        compose.onNodeWithText("润色").performClick()
-        waitForText("先解锁并登记原因")
+        // AI 也不行：✦ 只剩“解锁修改”（写作台的写、选中改都要先解锁）。
+        waitForText("解锁修改")
+        assertTrue(compose.onAllNodesWithText("选中改").fetchSemanticsNodes().isEmpty())
 
         // 解锁：原因必填，选“涉及设定”。
         compose.onNodeWithText("解锁修改").performClick()

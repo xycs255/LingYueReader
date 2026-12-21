@@ -15,6 +15,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -85,6 +86,26 @@ class WritingTaskProseTest {
         val rest = runner.run(WritingTask.WriteRest(), book.workId, book.ch[2])
         assertEquals(listOf("老周把灯挂上船头。", "沈默站在渡口"), rest.result.value!!.map { it.text })
         assertTrue(rest.result.problems.toString(), rest.result.problems.any { "截断" in it })
+    }
+
+    /**
+     * 只思考、一个字正文没写就到了输出上限：报错，不当成写了 0 字的正文（以前在旧的 AI 写界面上测，见 WritingThinkingUiTest）。
+     */
+    @Test
+    fun anAnswerThatOnlyThoughtIsAnErrorNotEmptyProse() = runBlocking {
+        val book = DuDengBook(tmp.newFolder("writing"))
+        val points = listOf(point("p1", "老周把灯挂上船头"))
+        book.store.updateCard(book.workId, book.ch[2]) { it.copy(points = points) }
+        val fake = FakeAiTransport(answer = { "" }, finish = { "length" })
+        val runner = WritingTaskRunner(book.store, assistant(book, fake)) { 1_000L }
+        val error = try {
+            val out = runner.run(WritingTask.WritePoint(points[0]), book.workId, book.ch[2])
+            assertNull(out.result.value)
+            out.result.error
+        } catch (e: AiException) {
+            e.message
+        }
+        assertFalse("要说清没写成", error.isNullOrBlank())
     }
 
     @Test

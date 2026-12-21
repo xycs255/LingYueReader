@@ -46,7 +46,6 @@ class WritingWorkOverviewUiTest {
                         work = work,
                         packCount = 2,
                         ledgerCount = 3,
-                        aiAdviceEnabled = false,
                         pendingChanges = 1,
                         unsyncedChapters = 1,
                         ruleCount = 2,
@@ -117,7 +116,6 @@ class WritingWorkOverviewUiTest {
                             work = work,
                             packCount = 7,
                             ledgerCount = 12,
-                            aiAdviceEnabled = true,
                             pendingChanges = 0,
                             unsyncedChapters = 2,
                             ruleCount = 0,
@@ -154,7 +152,7 @@ class WritingWorkOverviewUiTest {
         compose.onNode(hasText("继续写") and hasText("第60章 渡口60")).assertExists()
         compose.onNode(hasText("设定包") and hasText("7 份文档")).assertExists()
         compose.onNode(hasText("故事账本") and hasText("4 条伏笔没收")).assertExists()
-        compose.onNode(hasText("写作 AI") and hasText("DeepSeek · 写作建议已开")).assertExists()
+        compose.onNode(hasText("写作 AI") and hasText("DeepSeek")).assertExists()
         // 进度环：定稿 24 / 60，旁边写着；有每天的目标时再写今天写了多少。
         compose.onNodeWithText("定稿 24 / 共 60 章").assertExists()
         compose.onNodeWithContentDescription("定稿 24 / 共 60 章", substring = true).assertExists()
@@ -169,7 +167,7 @@ class WritingWorkOverviewUiTest {
                 ProvideGroupedColors {
                     WritingWorkOverview(
                         work = Work("w", "长夜", volumes = listOf(Volume("v", "正文", listOf(chapter)))),
-                        packCount = 0, ledgerCount = 0, aiAdviceEnabled = false, pendingChanges = 0, unsyncedChapters = 0,
+                        packCount = 0, ledgerCount = 0, pendingChanges = 0, unsyncedChapters = 0,
                         ruleCount = null, busy = false,
                         actions = WritingWorkOverviewActions({}, {}, {}, {}, {}, {}, {}, {}, {}),
                     )
@@ -229,7 +227,7 @@ class WritingWorkOverviewUiTest {
                 ProvideGroupedColors {
                     androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
                         WritingWorkOverview(
-                            work = work, packCount = 0, ledgerCount = 0, aiAdviceEnabled = false, pendingChanges = 0, unsyncedChapters = 0,
+                            work = work, packCount = 0, ledgerCount = 0, pendingChanges = 0, unsyncedChapters = 0,
                             ruleCount = null, busy = false, actions = WritingWorkOverviewActions({}, {}, {}, {}, {}, {}, {}, {}, {}),
                         )
                     }
@@ -257,7 +255,7 @@ class WritingWorkOverviewUiTest {
                     androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
                         WritingWorkOverview(
                             work = Work("w", "长夜", author = "沈默", volumes = listOf(Volume("v", "正文", listOf(chapter)))),
-                            packCount = 1, ledgerCount = 1, aiAdviceEnabled = false, pendingChanges = 0, unsyncedChapters = 0,
+                            packCount = 1, ledgerCount = 1, pendingChanges = 0, unsyncedChapters = 0,
                             ruleCount = 0, busy = false,
                             story = com.xycs.lingyuereader.data.StoryDigest("林月过了河。\n老周没回来。", "c", 1, edited = true),
                             pulse = "2 条冷了",

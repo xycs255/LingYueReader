@@ -60,7 +60,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 写作细节页的实测截图：编辑器四组工具、底栏、故事账本四个标签与对话框、规划树调整顺序、
- * 设定包、生词本，以及“AI 写”面板、灵感、作品 AI 设置与高级设置、排版设置、“这章写完了”收尾页、
+ * 设定包、生词本，以及作品 AI 设置与“写法”、排版设置、“这章写完了”收尾页、
  * 编辑器的“问题”面板（状态行的“N 处问题”、全部和各个筛选）。只截图供设计复核，不做像素断言；
  * 每张截图前都断言关键文字，确认真的点到了那个状态。
  */
@@ -122,8 +122,7 @@ class WritingDetailSnapshotTest {
                         val answer = if (FINISH_SYNC in asked) {
                             finishGate.await(20, TimeUnit.SECONDS)
                             FINISH_ANSWER
-                        } else if ("只找明显的错误" in asked || "只找下面这几类问题" in asked) PROBLEMS_SUGGEST
-                        else "1. 让门外有脚步声。"
+                        } else "1. 让门外有脚步声。"
                         val bytes = JSONObject().put("choices", JSONArray().put(JSONObject()
                             .put("message", JSONObject().put("content", answer)).put("finish_reason", "stop")))
                             .toString().toByteArray()
@@ -295,13 +294,13 @@ class WritingDetailSnapshotTest {
         }
         compose.onNode(row).performClick()
         waitForText("半块玉佩攥在手心")
-        waitForDescription("AI 写作")
+        waitForDescription("快捷标点")
     }
 
-    /** 点底栏“AI”：上面展开一排大图标。 */
+    /** 点底栏第一个标签“标点”：上面展开一排快捷标点。 */
     private fun openTools() {
-        compose.onNodeWithContentDescription("AI 写作").performClick()
-        waitForDescription("灵感")
+        compose.onNodeWithContentDescription("快捷标点").performClick()
+        waitForDescription("插入「」")
     }
 
     /** 点底栏的一个标签，等这个标签的第一个入口出现。 */
@@ -318,9 +317,7 @@ class WritingDetailSnapshotTest {
         capture("detail-editor-bottom")
 
         openTools()
-        waitForDescription("改稿")
-        waitForDescription("标点")
-        capture("detail-editor-tools-write")
+        capture("detail-editor-tools-punctuation")
         pickGroup("查", "体检")
         waitForDescription("问题")
         capture("detail-editor-tools-check")
@@ -343,8 +340,8 @@ class WritingDetailSnapshotTest {
     @Test
     fun editorWithAiBottom() {
         openChapterThree()
-        // 配好写作 AI、正文不空、没有选字：推荐“AI 接着写”。
-        waitForText("AI 接着写")
+        // 配好写作 AI、正文不空、没有选字：推荐写作台的“写”。
+        waitForDescription("智能推荐：写，")
         waitForGone("设置 AI 服务")
         capture("detail-editor-bottom-ai")
     }
@@ -468,58 +465,21 @@ class WritingDetailSnapshotTest {
         capture("detail-vocabulary-cards")
     }
 
-    /** 第 3 章细纲卡加三拍、第 1 拍写过：“AI 写”面板列节拍，推荐“写第 2 拍”。 */
-    private fun seedBeats() {
-        val store = WorkStore(File(context.filesDir, "writing"))
-        store.saveCard(workId, chapterThree, store.card(workId, chapterThree).copy(
-            beats = "林月求老周夜里渡河\n沈默出现，替她付了船钱\n船行到河心，沈默问起玉佩", beatsDone = listOf(1)))
-    }
-
-    /** 写作流程精简：“AI 写”面板（节拍、写多少、3 个方向）、推荐“写第 N 拍”、更多菜单、灵感（问主意、选范本）。 */
-    private fun aiWriteAndCompanion(prefix: String) {
-        seedBeats()
-        openChapterThree()
-        waitForDescription("智能推荐：写第 2 拍")
-        capture("$prefix-editor-bottom-beat")
-        compose.onNodeWithContentDescription("AI 写作").performClick()
-        compose.onNodeWithText("AI 写…").performClick()
-        waitForText("从光标处往下写")
-        waitForText("写第 2 拍")
-        capture("$prefix-ai-write-panel")
-        compose.onNodeWithText("出 3 个方向的版本（花费约 3 倍）").performScrollTo()
-        capture("$prefix-ai-write-panel-bottom")
-        compose.onNodeWithText("取消").performClick()
-        waitForGone("从光标处往下写")
-        compose.onNodeWithText("整理").performClick()
-        waitForText("自动排版")
-        capture("$prefix-editor-more-menu")
-        compose.onNodeWithContentDescription("AI 写作").performClick()
-        compose.onNodeWithText("灵感").performClick()
-        waitForText("问主意")
-        waitForText("没选范本")
-        capture("$prefix-companion")
-    }
-
-    @Test
-    fun simplifyAiWritePanelAndCompanion() = aiWriteAndCompanion("simplify")
-
-    @Test
-    fun inkSimplifyAiWritePanelAndCompanion() = aiWriteAndCompanion("ink-simplify")
-
-    /** 作品 AI 设置分两层、高级设置、排版设置默认只露两样和展开后。 */
+    /** 作品 AI 设置一页、“写法”、排版设置默认只露两样和展开后。 */
     @Test
     fun simplifyAiSettingsAndFormat() {
         openWork()
         compose.runOnUiThread { vm.open(Screen.WorkAi(workId)) }
-        waitForText("这部书的口味")
+        waitForText("学我的改法")
         capture("simplify-work-ai-top")
-        compose.onNodeWithText("高级设置").performScrollTo()
+        compose.onNodeWithText("AI 用量").performScrollTo()
         capture("simplify-work-ai-bottom")
-        compose.onNodeWithText("高级设置").performClick()
-        waitForText("知识库上限")
-        capture("simplify-work-ai-advanced")
-        compose.onNodeWithText("最近一次发给 AI 的内容").performScrollTo()
-        capture("simplify-work-ai-advanced-bottom")
+        compose.onNodeWithText("写法").performScrollTo().performClick()
+        waitForText("这部书的口味")
+        waitForText("还没有样章")
+        capture("simplify-work-craft")
+        compose.onNodeWithText("用定稿章当文风范例").performScrollTo()
+        capture("simplify-work-craft-bottom")
         compose.runOnUiThread { vm.open(Screen.WorkFormatSettings(workId)) }
         waitForText("输入时自动排版")
         waitForText("更多排版规则")
@@ -562,22 +522,21 @@ class WritingDetailSnapshotTest {
     fun einkFinishChapterAiPages() = finishChapter("eink-finish")
 
     /**
-     * 编辑器的“问题”面板：第 3 章有一条检查规则的命中、一处 AI 腔、两条写作建议（打完最后一句才查）。
-     * 拍状态行的“N 处问题”，再拍面板的全部和三个筛选。
+     * 编辑器的“问题”面板：第 3 章有一条检查规则的命中、一处 AI 腔（写作建议删了，写作模式 v2 第 7 步）。
+     * 拍状态行的“N 处问题”，再拍面板的全部和两个筛选。
      */
     private fun problemsPanel(prefix: String) {
         val store = WorkStore(File(context.filesDir, "writing"))
         store.addPackDoc(workId, PackKind.RULES, "检查规则", "禁用：没抬头\n")
         store.saveText(workId, chapterThree, "林月把半块玉佩攥在手心，嘴角勾起。\n\n“今晚还有船吗？”她问。\n\n老周没抬头：“封航了，明天也末必有")
-        store.updateAssist(workId) { it.copy(realtime = true) }
         openChapterThree()
         val body = compose.onNodeWithContentDescription("正文")
         body.performTextInputSelection(androidx.compose.ui.text.TextRange(body.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].length))
         body.performTextInput("。”")
-        waitForText("4 处问题")
+        waitForText("2 处问题")
         capture("$prefix-problems-status")
-        compose.onNodeWithText("4 处问题", substring = true).performClick()
-        waitForText("全部 4")
+        compose.onNodeWithText("2 处问题", substring = true).performClick()
+        waitForText("全部 2")
         waitForText("「嘴角勾起」")
         capture("$prefix-problems-all")
         compose.onNodeWithText("规则 1").performClick()
@@ -586,17 +545,7 @@ class WritingDetailSnapshotTest {
         compose.onNodeWithText("AI 腔 1").performClick()
         waitForText("以后都不要")
         capture("$prefix-problems-cliche")
-        compose.onNodeWithText("建议 2").performClick()
-        waitForText("老周说话短")
-        capture("$prefix-problems-suggest")
-        // AI 条：没有“矛盾检查”，按要求改是最后一项。
-        compose.onNodeWithContentDescription("收起").performClick()
-        waitForGone("老周说话短")
-        compose.onNodeWithContentDescription("AI 写作").performClick()
-        compose.onNodeWithText("改稿").performClick()
-        compose.onNodeWithText("按要求改…").performScrollTo()
-        check(count("矛盾检查") == 0)
-        capture("$prefix-problems-ai-bar")
+        check(count("建议 2") == 0)
     }
 
     @Test
@@ -609,12 +558,6 @@ class WritingDetailSnapshotTest {
     fun inkProblemsPanelAi() = problemsPanel("ink-after")
 
     private companion object {
-        /** 问题面板截图里写作建议的回答：一处错字、一处口吻（都在打完的最后一段里）。 */
-        val PROBLEMS_SUGGEST: String = JSONObject().put("issues", JSONArray()
-            .put(JSONObject().put("p", 1).put("wrong", "末必").put("right", "未必").put("reason", "错别字").put("kind", "TYPO"))
-            .put(JSONObject().put("p", 1).put("wrong", "封航了，明天也末必有").put("right", "封航了。").put("reason", "老周说话短，不解释")
-                .put("kind", "VOICE").put("source", "《人物档案》老周"))).toString()
-
         /** 认出整理请求的一句（见 WritePrompts.sync）。 */
         const val FINISH_SYNC = "作者写完了这一章，请整理它"
 

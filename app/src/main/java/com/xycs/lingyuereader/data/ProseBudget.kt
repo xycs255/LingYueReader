@@ -7,7 +7,7 @@ import kotlin.math.roundToInt
 /**
  * 一次写正文的篇幅：约 [target] 字，区间 [low]–[high]，[high] 就是上限。
  * 只说“约 800 字”时模型常常写成一千五，所以任务卡里把区间和上限都写明（[card]）；
- * 流式写的时候本机也按上限把关（[cutoff]），超得太多就在句末收住。
+ * [cutoff] 是旧写正文流式写时本机收住的阈值；旧写正文删了（写作模式 v2 第 7 步），现在只有节拍篇幅（[Beats]）用这个类。
  * [range] 为真是作者自己写的区间（“3500 到 6000 字”）：上限就是区间上限，不再按目标放宽。
  */
 data class ProseBudget(val target: Int, val low: Int, val high: Int, val han: Boolean = false, val range: Boolean = false) {

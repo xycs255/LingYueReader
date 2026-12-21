@@ -1,7 +1,5 @@
 package com.xycs.lingyuereader.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -25,16 +23,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.AppViewModel
-import com.xycs.lingyuereader.SentRequest
 import com.xycs.lingyuereader.data.WriteRecord
 import com.xycs.lingyuereader.ui.glass.GlassDialog
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -53,46 +47,6 @@ internal fun DialogOkButton(text: String, primary: Boolean = true, onClick: () -
         modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
         colors = ButtonDefaults.textButtonColors(color = fill, textColor = content),
     )
-}
-
-/** 发给 AI 的原文：系统提示（规矩、带上的设定资料）和这次的请求，可以选中复制。 */
-@Composable
-internal fun SentDialog(sent: SentRequest, onDismiss: () -> Unit) {
-    val clipboard = LocalClipboardManager.current
-    GlassDialog(show = true, title = "发给 AI 的内容", summary = "${sent.label} · ${whenLabel(sent.at)} · 共 ${sent.size} 字" +
-            (sent.usage?.let { com.xycs.lingyuereader.ai.AiPricing.brief(it, sent.cost ?: com.xycs.lingyuereader.ai.AiCost()) }?.let { " · $it" }.orEmpty()), onDismissRequest = onDismiss) {
-        val c = LocalGroupedColors.current
-        Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("系统提示（${sent.system.length} 字）", color = c.secondary, fontSize = TypeScale.Caption, fontWeight = FontWeight.Medium)
-            SelectionContainer { Text(sent.system, color = c.label, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine) }
-            Text("请求（${sent.prompt.length} 字）", color = c.secondary, fontSize = TypeScale.Caption, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp))
-            SelectionContainer { Text(sent.prompt, color = c.label, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine) }
-            if (sent.lookups.isNotEmpty()) {
-                Text("AI 查了（${sent.lookups.size} 次）", color = c.secondary, fontSize = TypeScale.Caption, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp))
-                sent.lookups.forEach { Text("· $it", color = c.label, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine) }
-            }
-            Text("用量", color = c.secondary, fontSize = TypeScale.Caption, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp))
-            Text(
-                sent.usage?.let { com.xycs.lingyuereader.ai.AiPricing.detail(it, sent.cost ?: com.xycs.lingyuereader.ai.AiCost()) } ?: "还在等服务商回答，或这次没有用量（本机模型不计）",
-                color = c.label,
-                fontSize = TypeScale.Caption,
-                lineHeight = TypeScale.CaptionLine,
-            )
-        }
-        // 左边“复制”（复制了不关），右边“好”。
-        DialogButtons(
-            onDismiss = {
-                clipboard.setText(
-                    AnnotatedString(
-                        "【系统提示】\n${sent.system}\n\n【请求】\n${sent.prompt}" + if (sent.lookups.isEmpty()) "" else "\n\n【AI 查了】\n" + sent.lookups.joinToString("\n"),
-                    ),
-                )
-            },
-            dismissText = "复制",
-            onConfirm = onDismiss,
-            confirmText = "好",
-        )
-    }
 }
 
 /**

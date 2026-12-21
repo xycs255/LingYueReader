@@ -43,7 +43,7 @@ import java.io.File
 
 /**
  * Issue #17 收尾两页的实测截图：设定包的分类格和“AI 每次带多少”（浅色、深色、墨水屏、放不下标红），
- * 写作 AI 设置的首屏和“高级设置”，以及 360dp 小屏上的这两页。
+ * 写作 AI 设置（一页，以前的“高级设置”删了）和“写法”，以及 360dp 小屏上的这两页。
  * 只出图供设计复核（app/build/outputs/ui-check/pack-*.png），不做像素断言；每张前都断言关键文字，确认真的到了那个状态。
  */
 @RunWith(AndroidJUnit4::class)
@@ -182,16 +182,17 @@ class WritingPackGridSnapshotTest {
 
     private fun aiSettings(prefix: String) {
         compose.runOnUiThread { vm.open(Screen.WorkAi(workId)) }
-        waitForText("这部书的口味")
-        waitForText("对文风的要求")
+        waitForText("每次写多少")
+        waitForText("资料上限")
         capture("$prefix-ai")
-        compose.onNodeWithText("高级设置").performScrollTo()
+        compose.onNodeWithText("AI 用量").performScrollTo()
         capture("$prefix-ai-bottom")
-        compose.onNodeWithText("高级设置").performClick()
-        waitForText("知识库上限")
-        capture("$prefix-ai-advanced")
-        compose.onNodeWithText("最近一次发给 AI 的内容").performScrollTo()
-        capture("$prefix-ai-advanced-bottom")
+        compose.onNodeWithText("写法").performScrollTo().performClick()
+        waitForText("这部书的口味")
+        waitForText("作者样章")
+        capture("$prefix-ai-craft")
+        compose.onNodeWithText("从改稿学到的").performScrollTo()
+        capture("$prefix-ai-craft-bottom")
     }
 
     @Test fun lightAiSettings() = aiSettings("light")

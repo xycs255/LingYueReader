@@ -12,7 +12,6 @@ import com.xycs.lingyuereader.data.ChineseConverter
 import com.xycs.lingyuereader.data.DurableFiles
 import com.xycs.lingyuereader.data.BookEntry
 import com.xycs.lingyuereader.data.BookParser
-import com.xycs.lingyuereader.data.Block
 import com.xycs.lingyuereader.data.Bookmark
 import com.xycs.lingyuereader.data.MarkColor
 import com.xycs.lingyuereader.data.Marks
@@ -171,10 +170,10 @@ sealed interface Screen {
     /** 一章的历史版本。 */
     /** 一章（或设定包里一份文档，[docId] 不为空时）的历史版本。 */
     data class WorkHistory(val workId: String, val chapterId: String, val docId: String? = null) : Screen
-    /** 一部作品的 AI 设置：首屏只放最常用的几项（服务商、温度、口味、黑名单、文风……）。 */
+    /** 一部作品的“写作 AI”设置：服务商、先思考、温度、每次写多少、资料上限、学我的改法，和写法、AI 记录、AI 用量的入口。 */
     data class WorkAi(val workId: String) : Screen
-    /** 作品 AI 设置的“高级设置”：上限、文风范例、查 AI 腔、写作建议、学你的改法、AI 用量、最近一次发给 AI 的内容。 */
-    data class WorkAiAdvanced(val workId: String) : Screen
+    /** 一部作品的“写法”：口味、作者样章、黑名单、查 AI 腔、学到的、自动挑的文风范例。 */
+    data class WorkCraft(val workId: String) : Screen
     /** 一部作品的设定包：总纲、细纲、人物档案、规范等分类文档。 */
     data class WorkPack(val workId: String) : Screen
     /**
@@ -200,8 +199,6 @@ sealed interface Screen {
 
     data class WorkRules(val workId: String) : Screen
 
-    data class ChapterBrief(val workId: String, val chapterId: String) : Screen
-
     data class WorkAiLog(val workId: String) : Screen
 
     /** AI 用量：今天、本月、按功能、按作品；[workId] 不为空时先只看这部作品。 */
@@ -209,9 +206,6 @@ sealed interface Screen {
 
     /** 作品的文风范例：看看挑了哪几段，换一段、不用这段。 */
     data class WorkStyleSamples(val workId: String) : Screen
-
-    /** 作者导入的外部范本：按真实章节与片段分析写法，并对照当前写作章。 */
-    data class WritingReference(val workId: String, val chapterId: String? = null) : Screen
 
     /** 整理进设定包的结果：新设定、冲突、察觉，勾选后写进设定包。 */
     data class ChapterSync(val workId: String) : Screen
@@ -1469,19 +1463,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val assistant = AiAssistant(viewModelScope, AiStore(app), AiClient(container.aiTransport), bookFile = { id, name -> library.bookFile(id, name) })
 
-    /** 写作的 AI：改稿、灵感、点评、写作建议、设定集。 */
-    val writingAi = WritingAi(workStore, assistant, viewModelScope, app.getSharedPreferences("writing_ai", android.content.Context.MODE_PRIVATE)) { showMessage(it) }
+    /** 写作的旧 AI：作品 AI 设置、设定包的 AI、整理、旧收尾（写作台不走这里）。 */
+    val writingAi = WritingAi(workStore, assistant, viewModelScope) { showMessage(it) }
         .also { it.ledgerChanged = writing::loadLedger }
-        .also { w ->
-            // 闪退记录里说一句当时 AI 在不在写正文（只说在写什么，不带正文）。
-            CrashLog.busy = {
-                listOfNotNull(
-                    "编辑器里 AI 在写".takeIf { w.inline.value?.anyLoading == true },
-                ).joinToString("、")
-            }
-        }
     /** 写作台（写作模式 v2）：要点、待收块、选中改；请求都走 [com.xycs.lingyuereader.ai.WritingTaskRunner]。 */
     val desk = WritingDesk(writing, com.xycs.lingyuereader.ai.WritingTaskRunner(workStore, assistant, container.clock::now), assistant, viewModelScope, container.clock::now) { showMessage(it) }
+        .also { d ->
+            // 闪退记录里说一句当时写作台在不在写正文（只说在写，不带正文）。
+            CrashLog.busy = { if (d.writingIds.value.isNotEmpty()) "写作台在写" else "" }
+        }
 
     /** 写作台的体检、收尾（写作模式 v2）：“AI 收到了什么”记在 [desk] 的记录里；收好以后重读账本、作品 AI 设置、下一章的要点。 */
     val deskWrap = WritingDeskWrap(
@@ -1503,21 +1493,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val outlinePage = WritingOutlinePage(
         writing, com.xycs.lingyuereader.ai.WritingTaskRunner(workStore, assistant, container.clock::now), assistant, desk, viewModelScope,
     ) { showMessage(it) }
-    val referenceAi = WritingReferenceAi(workStore, assistant, viewModelScope) { showMessage(it) }
-    private val companionChoices = app.getSharedPreferences("writing_companion", android.content.Context.MODE_PRIVATE)
-
-    /** Keep a chapter's explicit reference choice even after leaving the editor. */
-    fun companionReference(workId: String, chapterId: String): String? =
-        companionChoices.getString("$workId/$chapterId", null)
-
-    fun chooseCompanionReference(workId: String, chapterId: String, analysisId: String) {
-        companionChoices.edit { putString("$workId/$chapterId", analysisId) }
-    }
-
-    fun clearCompanionReference(workId: String, chapterId: String) {
-        companionChoices.edit { remove("$workId/$chapterId") }
-    }
-
     /** 编辑器的一次性提示（不分作品，整个应用记一次）。 */
     private val editorTips = app.getSharedPreferences("writing_editor", android.content.Context.MODE_PRIVATE)
 

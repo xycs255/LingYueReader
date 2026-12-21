@@ -4,12 +4,9 @@ import android.content.Context
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInputSelection
-import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -18,6 +15,8 @@ import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.MainActivity
 import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.ai.AiFeature
+import com.xycs.lingyuereader.data.ChapterCard
+import com.xycs.lingyuereader.data.ChapterPoint
 import com.xycs.lingyuereader.data.ChapterStatus
 import com.xycs.lingyuereader.data.StyleSamplesTest
 import com.xycs.lingyuereader.data.WorkStore
@@ -37,8 +36,8 @@ import java.net.InetSocketAddress
 import java.time.LocalDate
 
 /**
- * 花费透明和文风范例的界面：假 AI 返回 usage，AI 续写面板写完显示“约 ¥… · 缓存命中 …%”，
- * “最近一次发给 AI 的内容”写着输入、命中、输出和钱，用量页按功能、按作品列出；文风范例设置和“看看挑了哪几段”。
+ * 花费透明和文风范例的界面：假 AI 返回 usage，写作台写一段记进 AI 记录（输入、命中、输出和钱）和用量，
+ * 写作 AI 设置的“AI 用量”一行写着今天约多少，用量页按功能、按作品列出；“写法”里的文风范例和“看看挑了哪几段”。
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36], qualifiers = "w411dp-h891dp")
@@ -85,6 +84,7 @@ class AiUsageUiTest {
             store.setStatus(w.id, first, ChapterStatus.FINAL)
             val (_, second) = store.addChapter(w.id, w.volumes[0].id, "第二章 茶馆")!!
             store.saveText(w.id, second.id, text, count = false)
+            store.saveCard(w.id, second.id, ChapterCard(points = listOf(ChapterPoint("p1", "沈默在门口站了一会儿"))))
             workId = w.id
             chapterId = second.id
         }
@@ -110,31 +110,22 @@ class AiUsageUiTest {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         compose.runOnUiThread { vm.open(Screen.Editor(workId, chapterId)) }
         waitForText("沈默推开茶馆的门")
-        compose.onNodeWithContentDescription("正文").performTextInputSelection(TextRange(text.length))
-        compose.onNodeWithContentDescription("AI 写作").performClick()
-        compose.onNodeWithText("AI 写…").performClick()
-        compose.onNodeWithText("写下一场").performClick()
-        compose.onNodeWithText("开始写").performClick()
-        waitForText("AI 写了")
-        // 续写面板写完：一行小字，花了约多少、缓存命中多少。
-        waitForText("缓存命中 92%")
-        compose.onAllNodesWithText("约 ¥", substring = true).onFirst()
-        val inline = vm.writingAi.inline.value!!
-        assertEquals(12_000L, inline.usage!!.input)
-        assertEquals((1_000 * 2.0 + 11_000 * 0.2 + 300 * 8.0) / 1_000_000, inline.cost!!.cny, 1e-12)
-        // 记进了账本：今天、这部作品、“AI 接着写”。
+        // 写作台写下一个要点：写进待收块。
+        compose.runOnUiThread { vm.desk.writeNext(workId, chapterId, text, text.length) }
+        val store = WorkStore(writingDir)
+        waitFor { store.aiLog(workId).any { it.usage != null } }
+        // AI 记录里记着这次的用量和约多少钱。
+        val record = store.aiLog(workId).first { it.usage != null }
+        assertEquals(12_000L, record.usage!!.input)
+        assertEquals((1_000 * 2.0 + 11_000 * 0.2 + 300 * 8.0) / 1_000_000, record.cost!!.cny, 1e-12)
+        // 记进了用量账本：今天、这部作品、“AI 接着写”。
         waitFor { vm.aiUsage.value.days[LocalDate.now()].orEmpty().any { it.work == workId && it.feature == AiFeature.INLINE.name } }
-        compose.onNodeWithText("撤回").performClick()
 
-        // 写作 AI 设置 → 高级设置：最近一次发给 AI 的内容里有用量；设置页“AI 用量”一行写着今天约多少。
+        // 写作 AI 设置：“AI 用量”一行写着今天约多少，点进用量页。
         compose.runOnUiThread { vm.open(Screen.WorkAi(workId)) }
-        waitForText("这部书的口味")
-        compose.onNodeWithText("高级设置").performScrollTo().performClick()
-        waitForText("最近一次发给 AI 的内容")
-        compose.onNodeWithText("最近一次发给 AI 的内容").performScrollTo().performClick()
-        waitForText("输入 1.2 万 token（缓存命中 1.1 万）")
-        compose.onNodeWithText("好").performClick()
-        // “AI 用量”和它在同一页（高级设置的“记录”里）。
+        waitForText("学我的改法")
+        compose.onNodeWithText("AI 用量").performScrollTo()
+        waitForText("今天 约 ¥")
         compose.onNodeWithText("AI 用量").performScrollTo().performClick()
 
         // 用量页：先只看这部作品，按功能；切到全部再看按作品。
@@ -162,10 +153,11 @@ class AiUsageUiTest {
     fun styleSamplesSettingsListAndSkip() {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         compose.runOnUiThread { vm.open(Screen.WorkAi(workId)) }
-        waitForText("这部书的口味")
-        // 首屏没有挑了哪几段；开关和挑了哪几段都在高级设置里。
+        waitForText("学我的改法")
+        // 设置页没有挑了哪几段；开关和挑了哪几段都在“写法”里（没定样章时用）。
         assertTrue(compose.onAllNodesWithText("看看挑了哪几段").fetchSemanticsNodes().isEmpty())
-        compose.onNodeWithText("高级设置").performScrollTo().performClick()
+        compose.onNodeWithText("写法").performScrollTo().performClick()
+        waitForText("这部书的口味")
         compose.onNodeWithText("用定稿章当文风范例").performScrollTo()
         compose.onNodeWithText("看看挑了哪几段").performScrollTo().performClick()
         waitForText("出自「第一章 渡口」")

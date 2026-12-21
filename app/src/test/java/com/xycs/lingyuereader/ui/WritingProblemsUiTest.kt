@@ -5,11 +5,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.text.TextRange
@@ -38,9 +36,9 @@ import java.net.InetSocketAddress
 import java.util.Collections
 
 /**
- * 编辑器里的“问题”面板：检查规则、AI 腔、写作建议合在一起列；状态行合成“N 处问题”，点了打开面板；
- * 顶上按来源筛选、带条数；每类原有的操作（跳到位置、以后都不要、改 / 忽略）照常能用。
- * 另外：AI 条里没有“矛盾检查”，工具“查”里是“问题”；写作建议设置里没有“查设定”，旧设置里带着它也照常读。
+ * 编辑器里的“问题”面板：检查规则、AI 腔合在一起列；状态行合成“N 处问题”，点了打开面板；
+ * 顶上按来源筛选、带条数；每类原有的操作（跳到位置、以后都不要）照常能用；工具“查”里是“问题”。
+ * 写作建议删了（写作模式 v2 第 7 步）：旧设置里开着也不发请求，面板里没有“建议”这一类。
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36], qualifiers = "w411dp-h891dp")
@@ -52,7 +50,7 @@ class WritingProblemsUiTest {
     private lateinit var server: HttpServer
     /** 发给假服务商的每个请求里用户那条消息。 */
     private val prompts: MutableList<String> = Collections.synchronizedList(mutableListOf())
-    /** 最后一个句号留给测试里打：写作建议只查打开以后改过的段。 */
+    /** 最后一个句号留给测试里打：以前写作建议查改过的段，现在打了也不发请求。 */
     private val text = "林月嘴角勾起，推开客栈的门。\n老周点了点头，没说话。\n沈默再门口等着，天色以晚"
 
     private val seed = object : ExternalResource() {
@@ -62,12 +60,7 @@ class WritingProblemsUiTest {
                     val msgs = JSONObject(ex.requestBody.readBytes().decodeToString()).getJSONArray("messages")
                     val user = msgs.getJSONObject(msgs.length() - 1).getString("content")
                     prompts += user
-                    val answer = when {
-                        "只找明显的错误" in user || "只找下面这几类问题" in user -> JSONObject().put("issues", JSONArray()
-                            .put(JSONObject().put("p", 1).put("wrong", "再门口").put("right", "在门口").put("reason", "错别字").put("kind", "TYPO"))
-                            .put(JSONObject().put("p", 1).put("wrong", "以晚").put("right", "已晚").put("reason", "用错的词").put("kind", "TYPO"))).toString()
-                        else -> "好。"
-                    }
+                    val answer = "好。"
                     val bytes = JSONObject().put("choices", JSONArray().put(JSONObject().put("message", JSONObject().put("content", answer)).put("finish_reason", "stop")))
                         .toString().toByteArray()
                     ex.responseHeaders.add("Content-Type", "application/json")
@@ -93,7 +86,7 @@ class WritingProblemsUiTest {
             chapterId = w.chapters[0].id
             store.saveText(workId, chapterId, text)
             store.addPackDoc(workId, PackKind.RULES, "检查规则", "禁用：点了点头\n")
-            // 旧版本存下的设置：写作建议开着，只勾了错字和设定。
+            // 旧版本存下的设置：写作建议开着，只勾了错字和设定（照读照存，不再用）。
             store.updateAssist(workId) { it.copy(realtime = true, suggestKinds = listOf("TYPO", "CANON")) }
         }
 
@@ -126,7 +119,7 @@ class WritingProblemsUiTest {
         waitForText("沈默再门口等着")
     }
 
-    /** 打最后一个句号，等写作建议回来：两条错字。 */
+    /** 打最后一个句号。 */
     private fun typeTheLastStop() {
         val node = compose.onNodeWithContentDescription("正文")
         node.performTextInputSelection(TextRange(text.length))
@@ -140,14 +133,16 @@ class WritingProblemsUiTest {
         waitForText("2 处问题")
         assertEquals(0, count("条不合规则") + count("处 AI 腔") + count("条写作建议"))
         typeTheLastStop()
-        waitForText("4 处问题")
-        // 旧设置里的“设定”读的时候去掉了：只查错字，照常查。
-        assertTrue(prompts.single().contains("只找明显的错误"))
+        // 旧设置里写作建议开着：打了字也不发请求，处数不变。
+        Thread.sleep(1_500)
+        ShadowLooper.idleMainLooper()
+        assertTrue(prompts.isEmpty())
+        waitForText("2 处问题")
 
-        compose.onNodeWithText("4 处问题", substring = true).performClick()
-        waitForText("全部 4")
-        listOf("规则 1", "AI 腔 1", "建议 2").forEach { waitForText(it) }
-        assertEquals(0, count("审稿"))
+        compose.onNodeWithText("2 处问题", substring = true).performClick()
+        waitForText("全部 2")
+        listOf("规则 1", "AI 腔 1").forEach { waitForText(it) }
+        assertEquals(0, count("审稿") + count("建议 ") + count("AI 腔审读"))
         // 全部：按在正文里的先后排，最前面是第一句里的 AI 腔。
         waitForText("「嘴角勾起」")
         // 各筛选只列这一类。
@@ -158,18 +153,14 @@ class WritingProblemsUiTest {
         compose.onNodeWithText("AI 腔 1").performClick()
         waitForText("「嘴角勾起」")
         waitFor { count("「点了点头」1 处，不用") == 0 }
-        compose.onNodeWithText("建议 2").performClick()
-        waitFor { compose.onAllNodesWithContentDescription("错字类建议").fetchSemanticsNodes().size == 2 }
-        waitForText("用错的词")
-        assertEquals(0, count("「嘴角勾起」"))
         // 收起再从工具“查”里打开：是同一个面板。
         compose.onNodeWithContentDescription("收起").performClick()
-        waitFor { count("用错的词") == 0 }
+        waitFor { count("「嘴角勾起」") == 0 }
         compose.onNodeWithText("查").performClick()
         waitFor { compose.onAllNodesWithContentDescription("问题").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(0, compose.onAllNodesWithContentDescription("规则检查").fetchSemanticsNodes().size)
         compose.onNodeWithContentDescription("问题").performClick()
-        waitForText("全部 4")
+        waitForText("全部 2")
     }
 
     @Test
@@ -177,10 +168,8 @@ class WritingProblemsUiTest {
         val store = WorkStore(writingDir)
         openEditor()
         waitForText("2 处问题")
-        typeTheLastStop()
-        waitForText("4 处问题")
-        compose.onNodeWithText("4 处问题", substring = true).performClick()
-        waitForText("全部 4")
+        compose.onNodeWithText("2 处问题", substring = true).performClick()
+        waitForText("全部 2")
 
         // 规则：跳到位置。
         compose.onNodeWithText("规则 1").performClick()
@@ -194,37 +183,8 @@ class WritingProblemsUiTest {
         compose.onNodeWithText("以后都不要").performClick()
         waitFor { store.assist(workId).banned == listOf("嘴角勾起") }
         waitForText("AI 腔 2")
-        waitForText("5 处问题")
-
-        // 建议：改一条、忽略一条。
-        compose.onNodeWithText("建议 2").performClick()
-        waitForText("用错的词")
-        compose.onAllNodesWithText("改").onFirst().performClick()
-        waitFor { store.text(workId, chapterId).contains("沈默在门口等着") }
-        waitForText("建议 1")
-        compose.onNodeWithText("忽略").performClick()
-        waitForText("建议 0")
-        waitForText("这一类都处理了")
-        assertTrue(store.text(workId, chapterId).endsWith("天色以晚。"))
-
-    }
-
-    @Test
-    fun aiBarHasNoConsistencyCheckAndSettingsHaveNoCanon() {
-        openEditor()
-        compose.onNodeWithContentDescription("AI 写作").performClick()
-        compose.onNodeWithText("改稿").performClick()
-        compose.onNodeWithText("按要求改…").performScrollTo()
-        assertEquals(0, count("矛盾检查"))
-
-        // 写作建议挪进了“高级设置”。
-        compose.runOnUiThread { vm.open(Screen.WorkAiAdvanced(workId)) }
-        waitFor { vm.writingAi.assists.value[workId] != null }
-        compose.onNodeWithText("查口吻").performScrollTo()
-        assertEquals(0, compose.onAllNodesWithText("查设定").fetchSemanticsNodes().size)
-        // 旧设置里只勾了错字和设定：读出来只剩错字。
-        assertEquals(listOf("TYPO"), WorkStore(writingDir).assist(workId).suggestKinds)
-        compose.onNodeWithText("查规范").performScrollTo().performClick()
-        waitFor { WorkStore(writingDir).assist(workId).suggestKinds == listOf("TYPO", "STYLE") }
+        waitForText("3 处问题")
+        // 不花钱：一个请求都没发。
+        assertTrue(prompts.isEmpty())
     }
 }

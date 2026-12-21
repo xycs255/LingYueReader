@@ -850,56 +850,6 @@ internal fun CheckboxRow(
 }
 
 /**
- * 对话框里挑一项、项带“做过了”标记（“写这一拍”挑节拍）：名字最多 [titleMaxLines] 行；
- * 做过的（[done]）左边一个成功色小勾、名字淡一点，读屏念 [doneLabel]；选中的名字变强调色、右边打勾，同 [CheckRow]。
- */
-@Composable
-internal fun MarkedOptionRow(
-    title: String,
-    selected: Boolean,
-    done: Boolean,
-    doneLabel: String,
-    titleMaxLines: Int = 2,
-    onClick: () -> Unit,
-) {
-    val c = LocalGroupedColors.current
-    val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .clip(RoundedCornerShape(Radius.Medium))
-            .background(pressHighlight(pressed))
-            .selectable(selected = selected, interactionSource = source, indication = null, role = Role.RadioButton, onClick = onClick)
-            .semantics { if (done) stateDescription = doneLabel }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-            if (done) Icon(LingYueIcons.Check, contentDescription = null, tint = c.success, modifier = Modifier.size(16.dp))
-        }
-        val titleColor by animateColorAsState(
-            when {
-                selected -> c.tint
-                done -> c.tertiary
-                else -> c.label
-            },
-            Motion.color(), label = "markedTitle",
-        )
-        Text(title, color = titleColor, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(start = 8.dp))
-        AnimatedVisibility(
-            visible = selected,
-            enter = Effects.enter(scaleIn(Motion.pop(), initialScale = 0.6f) + fadeIn(Motion.standard(Motion.SHORT))),
-            exit = Effects.exit(fadeOut(Motion.exit())),
-        ) {
-            Icon(LingYueIcons.Check, contentDescription = null, tint = c.tint, modifier = Modifier.padding(start = 12.dp).size(20.dp))
-        }
-    }
-}
-
-/**
  * 选一项的一行（miuix 的下拉选择）：右边是当前值和上下小箭头，点开弹出菜单，选中的打勾。
  * 选项不多（两到六个）时用；选项多或需要说明时用 [CheckRow] 列表单独成页。
  */

@@ -175,9 +175,8 @@ class WritingFormatUiTest {
         waitFor { body() == "林月，“" }
         field.performTextInput("\"")
         waitFor { body() == "林月，“”" }
-        // 从写作工具里切到快捷标点，旧的插入操作仍可用。
-        compose.onNodeWithContentDescription("AI 写作").performClick()
-        compose.onNodeWithText("标点").performClick()
+        // 底栏“标点”（快捷标点）一排标点，旧的插入操作仍可用。
+        compose.onNodeWithContentDescription("快捷标点").performClick()
         compose.onNodeWithContentDescription("插入……").performClick()
         waitFor { body() == "林月，“”……" }
 

@@ -152,33 +152,28 @@ class WritingEditorTabsUiTest {
     @Test
     fun everyTabOpensAndItsEntriesGoToTheRightPlace() {
         openEditor()
-        // 写：AI 写… 弹出“AI 写”对话框；标点换成一排快捷标点，点了插进正文。
-        tab(EditorToolGroup.WRITE).performClick()
-        listOf("AI 写…", "灵感", "改稿", "标点").forEach { waitForText(it) }
-        assertFalse("整章草稿页删了", has("整章草稿"))
-        tab(EditorToolGroup.WRITE).assertIsSelected()
-        compose.onNodeWithText("AI 写…").performClick()
-        waitForText("从光标处往下写")
-        compose.onNodeWithText("取消").performClick()
-        waitFor { !has("从光标处往下写") }
-        tab(EditorToolGroup.WRITE).performClick()
-        compose.onNodeWithText("标点").performClick()
+        // 标点：点开直接是一排快捷标点，点了插进正文。旧的 AI 写、灵感、改稿删了（写作模式 v2 第 7 步）。
+        tab(EditorToolGroup.PUNCTUATION).performClick()
+        waitFor { hasDescription("插入……") }
+        listOf("整章草稿", "AI 写…", "灵感", "改稿").forEach { assertFalse("$it 删了", has(it)) }
+        tab(EditorToolGroup.PUNCTUATION).assertIsSelected()
         compose.onNodeWithContentDescription("正文").performTextInputSelection(TextRange(text.length))
         compose.onNodeWithContentDescription("插入……").performClick()
         waitFor { body() == "$text……" }
-        // 再点一次“AI”：收起。
-        tab(EditorToolGroup.WRITE).performClick()
+        // 再点一次“标点”：收起。
+        tab(EditorToolGroup.PUNCTUATION).performClick()
         waitFor { !hasDescription("插入……") }
 
-        // 查：问题打开问题面板；本章资料进本章资料页。
+        // 查：问题打开问题面板；故事账本进账本。本章资料页删了。
         tab(EditorToolGroup.CHECK).performClick()
-        listOf("问题", "本章资料", "故事账本").forEach { waitForText(it) }
+        listOf("体检", "问题", "故事账本").forEach { waitForText(it) }
         assertFalse("三道审稿删了", has("三道审稿"))
+        assertFalse("本章资料删了", has("本章资料"))
         compose.onNodeWithText("问题").performClick()
         waitFor { hasDescription("收起") }
         tab(EditorToolGroup.CHECK).performClick()
-        compose.onNodeWithText("本章资料").performClick()
-        waitFor { top() is Screen.ChapterBrief }
+        compose.onNodeWithText("故事账本").performClick()
+        waitFor { top() is Screen.WorkLedger }
         back()
 
         // 整理：自动排版打开排版预览。细纲卡页删了，这一排没有它。
@@ -288,26 +283,25 @@ class WritingEditorTabsUiTest {
         waitFor { !has("菜单挪到底部了") }
     }
 
-    /** ✦ 跟着光标走：选中文字是润色（+ 扩写、去 AI 腔），段中间是润色这段，章末有没写的拍是写第 2 拍。 */
+    /**
+     * ✦ 跟着光标走，都是写作台的入口：选中文字是“选中改”（只这一项），别处是“写”（按下一个要点写一段）。
+     * 旧的润色、扩写、去 AI 腔、写第 N 拍删了（写作模式 v2 第 7 步）。
+     */
     @Test
     fun sparkFollowsTheCaret() {
         openEditor()
-        waitFor { hasDescription("智能推荐：写第 2 拍", substring = true) }
-        // 选中“林月嘴角勾起”：命中 AI 腔，三项都给。
+        waitFor { hasDescription("智能推荐：写，", substring = true) }
+        // 选中“林月嘴角勾起”：选中改，没有别的推荐。
         compose.onNodeWithContentDescription("正文").performTextInputSelection(TextRange(0, 6))
-        waitFor { hasDescription("智能推荐：润色", substring = true) }
-        waitFor { hasDescription("还有 2 项推荐") }
-        compose.onNodeWithContentDescription("还有 2 项推荐").performClick()
-        waitForText("扩写")
-        waitForText("去 AI 腔")
-        compose.onNodeWithContentDescription("收起推荐").performClick()
+        waitFor { hasDescription("智能推荐：选中改，已选 6 字", substring = true) }
+        assertFalse(hasDescription("项推荐", substring = true))
         compose.onNodeWithContentDescription("正文").performTextInputSelection(TextRange(18))
-        waitFor { hasDescription("智能推荐：润色这段", substring = true) }
-        // 点推荐的“写第 2 拍”：直接在光标处写，结果先显示等采纳。
+        waitFor { hasDescription("智能推荐：写，", substring = true) }
+        // 章末点“写”：写作台写下一个要点（细纲里没写的第 2 拍），先放进待收块。
         compose.onNodeWithContentDescription("正文").performTextInputSelection(TextRange(text.length))
-        waitFor { hasDescription("智能推荐：写第 2 拍", substring = true) }
-        compose.onNodeWithContentDescription("智能推荐：写第 2 拍", substring = true).performClick()
-        waitForText("采纳")
+        waitFor { hasDescription("智能推荐：写，", substring = true) }
+        compose.onNodeWithContentDescription("智能推荐：写，", substring = true).performClick()
+        waitFor { hasDescription("收下第 1 块") }
     }
 
     // ---------- 截图 ----------
@@ -323,33 +317,22 @@ class WritingEditorTabsUiTest {
         output.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    /** 浅色：键盘收起，四个标签各展开一次；✦ 在三种位置。 */
+    /** 浅色：键盘收起，四个标签各展开一次；✦ 在章末和选中文字时。 */
     @Test
     fun shotLight() {
         openEditor()
-        waitFor { hasDescription("智能推荐：写第 2 拍", substring = true) }
+        waitFor { hasDescription("智能推荐：写，", substring = true) }
         capture("light-collapsed")
         EditorToolGroup.entries.forEach { g ->
             tab(g).performClick()
-            waitFor { has(editorTabEntries(g, locked = false, lastChapter = false).first().label) }
+            val first = editorTabEntries(g, locked = false, lastChapter = false).firstOrNull()
+            if (first != null) waitFor { has(first.label) } else waitFor { hasDescription("插入……") }
             compose.mainClock.advanceTimeBy(600)
             capture("light-tab-${g.name.lowercase()}")
         }
         tab(EditorToolGroup.MORE).performClick()
-        // ✦：章末（有没写的拍）、段中间、选中文字。
-        compose.onNodeWithContentDescription("还有 1 项推荐").performClick()
-        compose.mainClock.advanceTimeBy(600)
-        capture("spark-chapter-end")
-        compose.onNodeWithContentDescription("收起推荐").performClick()
-        compose.onNodeWithContentDescription("正文").performTextInputSelection(TextRange(18))
-        waitFor { hasDescription("还有 1 项推荐") }
-        compose.onNodeWithContentDescription("还有 1 项推荐").performClick()
-        compose.mainClock.advanceTimeBy(600)
-        capture("spark-mid-paragraph")
-        compose.onNodeWithContentDescription("收起推荐").performClick()
         compose.onNodeWithContentDescription("正文").performTextInputSelection(TextRange(0, 6))
-        waitFor { hasDescription("还有 2 项推荐") }
-        compose.onNodeWithContentDescription("还有 2 项推荐").performClick()
+        waitFor { hasDescription("智能推荐：选中改", substring = true) }
         compose.mainClock.advanceTimeBy(600)
         capture("spark-selection")
     }
@@ -366,10 +349,10 @@ class WritingEditorTabsUiTest {
     fun inkShotDark() {
         openEditor()
         capture("dark-collapsed")
-        tab(EditorToolGroup.WRITE).performClick()
-        waitForText("灵感")
+        tab(EditorToolGroup.CHECK).performClick()
+        waitForText("故事账本")
         compose.mainClock.advanceTimeBy(600)
-        capture("dark-tab-write")
+        capture("dark-tab-check")
     }
 
     @Test
@@ -390,21 +373,18 @@ class WritingEditorTabsUiTest {
     fun smallShotKeyboardHalfScreen() {
         openEditor()
         capture("small360-keyboard-collapsed")
-        tab(EditorToolGroup.WRITE).performClick()
-        waitForText("灵感")
+        tab(EditorToolGroup.CHECK).performClick()
+        waitForText("故事账本")
         compose.mainClock.advanceTimeBy(600)
         // 合成一行：左边是“收起”的标签，原来的四个标签不在了。
-        waitFor { hasDescription("收起“AI”") }
+        waitFor { hasDescription("收起“查”") }
         assertFalse(has("整理"))
         val body = compose.onNodeWithContentDescription("正文").getUnclippedBoundsInRoot()
         val back = compose.onNodeWithContentDescription("返回").getUnclippedBoundsInRoot()
         // 正文从顶栏下面（返回钮下沿再加顶栏的 6dp 留白）往下 12dp 开始，到正文框底边上方 4dp（矮屏）为止。
         val visible = (body.bottom - 4.dp) - (back.bottom + 6.dp + 12.dp)
         assertTrue("正文只剩 $visible 高，放不下 5 行", visible >= 32.dp * 5)
-        capture("small360-keyboard-tab-write")
-        compose.onNodeWithText("改稿").performClick()
-        waitForText("扩写")
-        capture("small360-keyboard-revise")
+        capture("small360-keyboard-tab-check")
     }
 
     /** 360 × 640 的小屏，键盘收起：展开的那排在标签上面。 */
@@ -412,9 +392,9 @@ class WritingEditorTabsUiTest {
     @Config(qualifiers = "w360dp-h640dp")
     fun smallShot() {
         openEditor()
-        tab(EditorToolGroup.WRITE).performClick()
-        waitForText("灵感")
+        tab(EditorToolGroup.CHECK).performClick()
+        waitForText("故事账本")
         compose.mainClock.advanceTimeBy(600)
-        capture("small360-tab-write")
+        capture("small360-tab-check")
     }
 }

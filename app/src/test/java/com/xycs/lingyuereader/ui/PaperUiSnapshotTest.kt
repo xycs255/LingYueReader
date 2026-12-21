@@ -88,16 +88,16 @@ class PaperUiSnapshotTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
     }
 
-    /** 底栏“AI”展开的那排大图标：等“灵感”那一格。 */
+    /** 底栏“查”展开的那排大图标：等“体检”那一格。 */
     private fun waitForToolsPanel() {
         compose.waitUntil(10_000) {
-            compose.onAllNodesWithText("灵感").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("体检").fetchSemanticsNodes().isNotEmpty()
         }
     }
 
     private fun waitForEditorTools() {
         compose.waitUntil(10_000) {
-            compose.onAllNodesWithContentDescription("AI 写作").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithContentDescription("快捷标点").fetchSemanticsNodes().isNotEmpty()
         }
     }
 
@@ -134,7 +134,7 @@ class PaperUiSnapshotTest {
         chapterRows[chapterRows.fetchSemanticsNodes().lastIndex].performClick()
         waitFor("他推开门")
         capture("paper-editor")
-        compose.onNodeWithContentDescription("AI 写作").performClick()
+        compose.onNodeWithText("查").performClick()
         waitForToolsPanel()
         capture("paper-editor-tools")
         compose.onNodeWithContentDescription("返回").performClick()
@@ -191,7 +191,7 @@ class PaperUiSnapshotTest {
         compose.onNode(chapterRow).performScrollTo().performClick()
         waitFor("天终于亮了")
         capture("ink-editor")
-        compose.onNodeWithContentDescription("AI 写作").performClick()
+        compose.onNodeWithText("查").performClick()
         waitForToolsPanel()
         capture("ink-editor-tools")
     }
@@ -207,12 +207,12 @@ class PaperUiSnapshotTest {
         waitFor("继续写")
         compose.onNodeWithText("继续写").performClick()
         waitForEditorTools()
-        compose.onNodeWithContentDescription("AI 写作").performClick()
+        compose.onNodeWithText("查").performClick()
         waitForToolsPanel()
         compose.waitForIdle()
         // 360 × 640 上展开写作工具后，正文上方仍留着好几行可见的地方，不被面板挤没。
         val bodyTop = compose.onNodeWithContentDescription("正文").getUnclippedBoundsInRoot().top
-        val panelTop = compose.onNodeWithText("灵感").getUnclippedBoundsInRoot().top
+        val panelTop = compose.onNodeWithText("体检").getUnclippedBoundsInRoot().top
         assertTrue("写作工具面板不能把正文挤掉：正文顶 $bodyTop、面板顶 $panelTop", panelTop - bodyTop >= 200.dp)
         capture("paper-editor-compact-tools")
     }

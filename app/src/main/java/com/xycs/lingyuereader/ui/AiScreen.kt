@@ -127,7 +127,7 @@ fun AiScreen(vm: AppViewModel) {
                 if (config.preset == AiPresets.DEEPSEEK) {
                     GroupedSection(
                         header = "DeepSeek V4 系列",
-                        footer = "Pro 适合长篇创作，Flash 更快更省。写作资料预算仍按 128K token 估算，不保证整份项目包都送进模型。",
+                        footer = "Pro 适合长篇创作，Flash 更快更省。写作资料按 128K token 的上下文估算。",
                     ) {
                         row {
                             CheckRow("V4 Pro", config.model == AiPresets.DEEPSEEK_V4_PRO,

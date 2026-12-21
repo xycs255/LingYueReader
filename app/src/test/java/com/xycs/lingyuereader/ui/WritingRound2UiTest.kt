@@ -3,20 +3,13 @@ package com.xycs.lingyuereader.ui
 import android.content.Context
 import android.net.Uri
 import android.os.Build
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -24,11 +17,11 @@ import com.sun.net.httpserver.HttpServer
 import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.MainActivity
 import com.xycs.lingyuereader.Screen
-import com.xycs.lingyuereader.WriteAiTask
 import com.xycs.lingyuereader.ai.AiPresets
 import com.xycs.lingyuereader.ai.DeviceModels
 import com.xycs.lingyuereader.data.PackKind
 import com.xycs.lingyuereader.data.WorkStore
+import com.xycs.lingyuereader.data.WriteRecord
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -112,28 +105,29 @@ class WritingRound2UiTest {
 
     private fun waitForText(text: String) = waitFor { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
 
+    /**
+     * 作品 AI 设置一页：资料上限、每次写多少当场存；“AI 记录”在最底下，点开一条只有复制、删除。
+     * 以前这里要一次灵感、在“高级设置”里改本章资料上限、看“最近一次发给 AI 的内容”：灵感、高级设置都删了
+     * （写作模式 v2 第 7 步），AI 记录直接放一条进去。
+     */
     @Test
-    fun aiLogSentRequestAndBriefLimit() {
+    fun aiLogAndTheLimitsOnTheOneSettingsPage() {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         val store = WorkStore(writingDir)
-        // 要一次灵感：记进 AI 记录。
-        compose.runOnUiThread { vm.writingAi.run(workId, chapterId, store.text(workId, chapterId), com.xycs.lingyuereader.WriteAiTask.Idea(com.xycs.lingyuereader.ai.IdeaKind.entries.first())) }
-        waitFor { store.aiLog(workId).isNotEmpty() }
+        store.addAiLog(workId, WriteRecord("r1", System.currentTimeMillis(), chapterId, "第一章", "写", "按要点写一段", "让门外有脚步声。"))
 
-        // 这两样在作品 AI 设置的“高级设置”里。本章资料上限改成 2 万字。
-        compose.runOnUiThread { vm.open(Screen.WorkAiAdvanced(workId)) }
-        waitForText("本章资料上限")
-        compose.onNodeWithText("本章资料上限").performScrollTo().performClick()
-        waitForText("20 千字")
-        compose.onNodeWithText("20 千字").performClick()
-        waitFor { store.assist(workId).briefLimit == 20_000 }
-        compose.onNodeWithText("最近一次发给 AI 的内容").performScrollTo().performClick()
-        waitForText("系统提示（")
-        compose.onNodeWithText("好").performClick()
-
-        // “AI 记录”在作品 AI 设置首屏的最底下（不在高级设置里）。
         compose.runOnUiThread { vm.open(Screen.WorkAi(workId)) }
-        waitForText("高级设置")
+        waitForText("资料上限")
+        compose.onNodeWithText("资料上限").performScrollTo().performClick()
+        waitForText("3 万字")
+        compose.onNodeWithText("3 万字").performClick()
+        waitFor { store.assist(workId).knowledgeLimit == 30_000 }
+        compose.onNodeWithText("每次写多少").performScrollTo().performClick()
+        waitForText("1000–2000 字")
+        compose.onNodeWithText("1000–2000 字").performClick()
+        waitFor { store.assist(workId).pointLength == 2_000 }
+        assertEquals(0, compose.onAllNodesWithText("高级设置").fetchSemanticsNodes().size)
+
         compose.onNodeWithText("AI 记录").performScrollTo().performClick()
         waitForText("让门外有脚步声")
         compose.onAllNodesWithText("让门外有脚步声", substring = true)[0].performClick()

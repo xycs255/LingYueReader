@@ -4,8 +4,6 @@ import com.sun.net.httpserver.HttpServer
 import com.xycs.lingyuereader.ai.AiAssistant
 import com.xycs.lingyuereader.ai.AiClient
 import com.xycs.lingyuereader.ai.AiConfig
-import com.xycs.lingyuereader.ai.InlineMode
-import com.xycs.lingyuereader.ai.WritePrompts
 import com.xycs.lingyuereader.data.ChapterCard
 import com.xycs.lingyuereader.data.ChapterHandoff
 import com.xycs.lingyuereader.data.FinishOptions
@@ -36,8 +34,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * 交接卡的整条路（假的官方 DeepSeek V4 服务，文本自造、人名虚构）：收尾时请 AI 整理一次（不带温度、关思考、只要 JSON、
- * 只给最后约 3000 字和钩子），没整理成不拦收尾；编辑器里在章首写的请求带“上一章交接”和任务卡那一句，写到中间的不带；
- * 作者改过的不被盖掉；挪章以后上一章跟着目录走。
+ * 只给最后约 3000 字和钩子），没整理成不拦收尾；作者改过的不被盖掉；挪章以后上一章跟着目录走。
+ * 编辑器里旧的 AI 写（章首写时带“上一章交接”）删了（写作模式 v2 第 7 步），那几处跟着删了。
  */
 class HandoffFlowTest {
     @get:Rule
@@ -119,14 +117,6 @@ class HandoffFlowTest {
         }
     }
 
-    /** 编辑器里在第二章开头“AI 写”（会带上一章的交接卡）。 */
-    private fun writeOpening() {
-        asked.clear()
-        writing.writeInline(workId, second, "", 0, InlineMode.SCENE)
-        waitFor("章首写") { writing.inline.value?.let { !it.anyLoading } == true }
-        writing.discardInline()
-    }
-
     /** 作者改过的交接卡（以前在草稿页“接上一章”里改；现在直接存）。 */
     private fun authorHandoff(card: ChapterHandoff) {
         val prior = store.get(workId)!!.chapter(first)!!
@@ -135,7 +125,6 @@ class HandoffFlowTest {
     }
 
     private fun handoffRequests() = asked.filter { isHandoff(it.user) }
-    private fun proseRequest() = asked.last { WritePrompts.CARD_HEADER in it.user }.user
 
     @Test
     fun theAuthorsEditWins() {
@@ -143,9 +132,6 @@ class HandoffFlowTest {
         assertEquals(HandoffOrigin.AUTHOR, store.handoff(workId, first)!!.origin)
         // 正文又改了：作者改过的照用，不自动重新整理。
         store.saveText(workId, first, store.text(workId, first) + "\n杜娘关了门。", count = false)
-        writeOpening()
-        assertTrue(handoffRequests().isEmpty())
-        assertTrue(proseRequest().contains("场景：北岸芦苇荡"))
         runBlocking { assertTrue(writing.handoffView(workId, second)!!.outdated) }
         // 收尾整理时也不盖掉。
         writing.updateAssist(workId) { it.copy(finish = FinishOptions(sync = false, summary = false, review = false, learn = false, handoff = true)) }
@@ -176,13 +162,7 @@ class HandoffFlowTest {
         val saved = store.handoff(workId, first)!!
         assertEquals(HandoffOrigin.AI, saved.origin)
         assertEquals(Handoffs.hash(store.text(workId, first)), saved.hash)
-        // 下一章在开头写：带上交接卡，不再整理。
-        writeOpening()
-        assertTrue(handoffRequests().isEmpty())
-        val p = proseRequest()
-        assertTrue(p.contains(WritePrompts.HANDOFF_HEADER))
-        assertTrue(p.contains("场景：渡口茶馆门口，天快黑了"))
-        assertTrue(p.contains(WritePrompts.CONTINUITY))
+        assertEquals("渡口茶馆门口，天快黑了", saved.scene)
     }
 
     @Test
@@ -195,26 +175,6 @@ class HandoffFlowTest {
         waitFor("走到确认") { writing.finish.value?.stage == FinishStage.CONFIRM }
         assertEquals(StepState.FAILED, writing.finish.value!!.handoff)
         assertTrue(writing.finish.value!!.handoffError!!.contains("交接卡没整理成"))
-    }
-
-    @Test
-    fun theEditorCarriesTheHandoffOnlyWhenWritingFromTheChapterStart() {
-        authorHandoff(ChapterHandoff(scene = "北岸芦苇荡"))
-        asked.clear()
-        writing.writeInline(workId, second, "", 0, InlineMode.SCENE)
-        waitFor("章首写") { writing.inline.value?.let { !it.anyLoading } == true }
-        val opening = proseRequest()
-        assertTrue(opening.contains(WritePrompts.HANDOFF_HEADER) && opening.contains("场景：北岸芦苇荡"))
-        assertTrue(opening.contains(WritePrompts.CONTINUITY))
-        // 编辑器里不为交接卡另发请求。
-        assertTrue(handoffRequests().isEmpty())
-        asked.clear()
-        val text = "沈默撑开船，雾很大。"
-        writing.writeInline(workId, second, text, text.length, InlineMode.SCENE)
-        waitFor("写到中间") { writing.inline.value?.let { !it.anyLoading && it.at == text.length } == true }
-        val middle = proseRequest()
-        assertFalse(middle.contains(WritePrompts.HANDOFF_HEADER))
-        assertFalse(middle.contains(WritePrompts.CONTINUITY))
     }
 
     @Test

@@ -517,7 +517,8 @@ object WritingContext {
         }
         val banned = banned(src.assist)
         if (banned.isNotEmpty()) out += Piece(part, "禁用套话（正文里一个都不要出现；想用时换成具体的动作、对白、细节）：", "禁用套话", bannedLine(banned), prio = 99, never = true)
-        val learned = src.assist.learned.takeLast(LEARNED)
+        // 关了“学我的改法”就不带学到的规则（[WorkAssist.learnedForPrompt]）。
+        val learned = src.assist.learnedForPrompt.takeLast(LEARNED)
         learned.forEachIndexed { i, rule ->
             out += Piece(part, "作者改稿里学到的偏好（作者反复这样改过，照着写）：", "学到的偏好：$rule", "- " + rule.trim(), prio = 7, rank = i.toDouble())
         }

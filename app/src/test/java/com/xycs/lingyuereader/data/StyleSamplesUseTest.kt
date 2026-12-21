@@ -2,12 +2,9 @@ package com.xycs.lingyuereader.data
 
 import com.sun.net.httpserver.HttpServer
 import com.xycs.lingyuereader.WritingAi
-import com.xycs.lingyuereader.WriteAiTask
 import com.xycs.lingyuereader.ai.AiAssistant
 import com.xycs.lingyuereader.ai.AiConfig
 import com.xycs.lingyuereader.ai.AiPresets
-import com.xycs.lingyuereader.ai.InlineMode
-import com.xycs.lingyuereader.ai.WriteAction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,7 +23,7 @@ import org.junit.rules.TemporaryFolder
 import java.net.InetSocketAddress
 import java.util.Collections
 
-/** 文风范例带不带：接着写、写本章、改稿带；挑错、读者点评、写作建议不带；只从当前章之前挑；本机模型的量。 */
+/** 文风范例怎么挑：只从当前章之前挑、关了不带、本机模型的量、缓存。编辑器里旧的接着写、改稿删了（写作模式 v2 第 7 步），写作台带范例见 WritingContext。 */
 class StyleSamplesUseTest {
     @get:Rule
     val tmp = TemporaryFolder()
@@ -89,49 +86,6 @@ class StyleSamplesUseTest {
             check(System.currentTimeMillis() < until) { "等不到：$what" }
             Thread.sleep(20)
         }
-    }
-
-    /** 最近一次要求里带 [marker] 的请求的系统提示。 */
-    private fun systemFor(marker: String): String = sent.last { marker in it.first }.second
-
-    /** 最近一次带 [marker] 的请求本身（范例接在它的最后）。 */
-    private fun promptFor(marker: String): String = sent.last { marker in it.first }.first
-
-    @Test
-    fun writingEntriesCarrySamplesOthersDoNot() {
-        val text = store.text(workId, ids[2])
-        // AI 接着写。
-        writing.writeInline(workId, ids[2], text, text.length, InlineMode.WORDS)
-        waitFor("接着写") { writing.inline.value?.loading == false }
-        val inline = promptFor("【光标在这里】")
-        assertTrue(inline.contains(StyleSamples.HEADER))
-        assertTrue(inline.contains("第一章 渡口"))
-        // 范例在请求最后的写法要求里，不在系统提示里。
-        assertFalse(systemFor("【光标在这里】").contains(StyleSamples.HEADER))
-        assertTrue(inline.indexOf(StyleSamples.HEADER) > inline.indexOf("【光标在这里】"))
-        // 防剧透：当前章之后的第四章不拿。
-        val block = inline.substring(inline.indexOf(StyleSamples.HEADER)).substringBefore("\n\n")
-        assertTrue(block.contains("第一章 渡口"))
-        assertFalse(block.contains("夜雨"))
-        assertFalse(block.contains("第四章"))
-
-        // 润色带。
-        fun run(task: WriteAiTask, marker: String): String {
-            writing.run(workId, ids[2], text, task)
-            waitFor(marker) { writing.state.value?.loading == false && sent.any { marker in it.first } }
-            assertFalse(systemFor(marker).contains(StyleSamples.HEADER))
-            return promptFor(marker)
-        }
-        assertTrue(run(WriteAiTask.Edit(WriteAction.POLISH, "沈默在渡口等船。", 0, 8), "润色这段文字").contains(StyleSamples.HEADER))
-
-        // 同样的章再写一次：系统提示、请求都一字不差（前缀稳定）。
-        val before = systemFor("【光标在这里】")
-        writing.writeInline(workId, ids[2], text, text.length, InlineMode.WORDS)
-        waitFor("再接着写") { writing.inline.value?.loading == false && sent.count { "【光标在这里】" in it.first } == 2 }
-        assertEquals(before, systemFor("【光标在这里】"))
-        assertEquals(inline, promptFor("【光标在这里】"))
-        // 最近一次发给 AI 的内容里看得到范例。
-        assertTrue(writing.lastRequest.value!!.prompt.contains(StyleSamples.HEADER))
     }
 
     @Test
