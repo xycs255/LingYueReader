@@ -63,7 +63,7 @@ class WritingPolishTest {
         assertFalse(CategoryTone.SUCCESS in tones)
     }
 
-    /** 草稿页“你的构思”：细纲卡全空才合成一行“先写细纲卡”；只写了节拍、还没读出来都照常排四格。 */
+    /** 草稿页“你的构思”：细纲卡全空时不排四格；只写了节拍、还没读出来都照常排四格。 */
     @Test fun draftIdeaIsEmptyOnlyForABlankCard() {
         assertTrue(draftIdeaEmpty(ChapterCard()))
         assertTrue(draftIdeaEmpty(ChapterCard(summary = "写完以后的摘要不算")))

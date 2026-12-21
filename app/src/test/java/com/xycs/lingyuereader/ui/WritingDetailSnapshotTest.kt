@@ -64,7 +64,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 写作细节页的实测截图：编辑器四组工具、底栏、故事账本四个标签与对话框、规划树调整顺序、
- * 细纲卡、AI 写整章草稿、三道审稿、设定包、生词本，以及“AI 写”面板、灵感、作品 AI 设置与高级设置、排版设置、“这章写完了”收尾页、
+ * AI 写整章草稿、三道审稿、设定包、生词本，以及“AI 写”面板、灵感、作品 AI 设置与高级设置、排版设置、“这章写完了”收尾页、
  * 编辑器的“问题”面板（状态行的“N 处问题”、全部和各个筛选）。只截图供设计复核，不做像素断言；
  * 每张截图前都断言关键文字，确认真的点到了那个状态。
  */
@@ -328,21 +328,12 @@ class WritingDetailSnapshotTest {
         pickGroup("查", "三道审稿")
         waitForDescription("问题")
         capture("detail-editor-tools-check")
-        pickGroup("整理", "细纲卡")
+        pickGroup("整理", "收尾")
         waitForDescription("历史版本")
         capture("detail-editor-tools-tidy")
         pickGroup("更多", "章节状态")
         waitForDescription("预览本章")
         capture("detail-editor-tools-more")
-
-        // 细纲卡：从“整理”里点进去。
-        pickGroup("整理", "细纲卡")
-        compose.onNodeWithContentDescription("细纲卡").performClick()
-        waitForText("沈默的来意不点破")
-        waitForText("上一章「第2章 渡口」留下的")
-        capture("detail-chapter-card")
-        compose.onNodeWithContentDescription("返回").performClick()
-        waitForDescription("AI 写作")
 
         // 设定包：不常用，在右上“⋯”里。
         compose.onNodeWithContentDescription("更多").performClick()
@@ -531,13 +522,8 @@ class WritingDetailSnapshotTest {
         compose.onNodeWithText("取消").performClick()
         waitForGone("从光标处往下写")
         compose.onNodeWithText("整理").performClick()
-        waitForText("细纲卡")
+        waitForText("自动排版")
         capture("$prefix-editor-more-menu")
-        // “整理”里点“细纲卡”，再返回编辑器。
-        compose.onNodeWithText("细纲卡").performClick()
-        waitForText("沈默的来意不点破")
-        compose.onNodeWithContentDescription("返回").performClick()
-        waitForDescription("AI 写作")
         compose.onNodeWithContentDescription("AI 写作").performClick()
         compose.onNodeWithText("灵感").performClick()
         waitForText("问主意")
@@ -648,12 +634,12 @@ class WritingDetailSnapshotTest {
         waitForText("上次审稿")
         waitForText("按这条让 AI 改")
         capture("$prefix-problems-review")
-        // AI 条：没有“矛盾检查”，读者点评是最后一项。
+        // AI 条：没有“矛盾检查”，按要求改是最后一项。
         compose.onNodeWithContentDescription("收起").performClick()
         waitForGone("上次审稿")
         compose.onNodeWithContentDescription("AI 写作").performClick()
         compose.onNodeWithText("改稿").performClick()
-        compose.onNodeWithText("读者点评").performScrollTo()
+        compose.onNodeWithText("按要求改…").performScrollTo()
         check(count("矛盾检查") == 0)
         capture("$prefix-problems-ai-bar")
     }

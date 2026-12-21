@@ -80,7 +80,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -598,7 +597,6 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
         onRenameVolume = { renamingVolume = it },
         onDeleteVolume = { deletingVolume = it },
         onOpenChapter = { vm.open(Screen.Editor(workId, it.id)) },
-        onOpenCard = { vm.open(Screen.ChapterCard(workId, it.id)) },
         onOpenChapterMenu = { chapterMenu = it.id },
         onDismissChapterMenu = { chapterMenu = null },
         onRenameChapter = { renamingChapter = it },
@@ -1144,6 +1142,8 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     val deskBlocks = deskBlocksAll[deskKey].orEmpty()
     val deskPointsAll by vm.desk.points.collectAsStateWithLifecycle()
     val deskPoints = deskPointsAll[deskKey]
+    val deskFramesAll by vm.desk.frames.collectAsStateWithLifecycle()
+    val deskFrame = deskFramesAll[deskKey]
     val deskDirectionsAll by vm.desk.directions.collectAsStateWithLifecycle()
     val deskDirections = deskDirectionsAll[deskKey]
     val deskRevisionAny by vm.desk.revision.collectAsStateWithLifecycle()
@@ -1704,9 +1704,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                 if (editTarget(st.text.toString(), st.selection, WriteAction.CUSTOM) == null) vm.showMessage("先选中文字，或把光标放在要改的那段")
                 else asking = "想怎么改？" to { req -> runEdit(WriteAction.CUSTOM, req) }
             }
-            AiBarItem.Review ->
-                if (st.text.isBlank()) vm.showMessage("这一章还没有内容")
-                else runAi(WriteAiTask.Review)
         }
     }
 
@@ -1773,7 +1770,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
             EditorEntry.BRIEF -> vm.open(Screen.ChapterBrief(workId, chapterId))
             EditorEntry.LEDGER -> vm.open(Screen.WorkLedger(workId, chapterId))
             EditorEntry.REVIEW -> { saveNow(); vm.open(Screen.ChapterReview(workId, chapterId)) }
-            EditorEntry.CARD -> vm.open(Screen.ChapterCard(workId, chapterId))
             EditorEntry.FINISH -> openFinish()
             EditorEntry.FORMAT -> when {
                 locked -> vm.showMessage("这一章已定稿：要排版先解锁")
@@ -2075,32 +2071,9 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                 val shownRule = (settled as? RuleAt)?.let { s -> focusRule?.takeIf { it.key == s.key } ?: ruleSpans.firstOrNull { it.second.key == s.key }?.second }
 
                 val textScroll = remember(current) { androidx.compose.foundation.ScrollState(0) }
-                var editorFocused by remember(current) { mutableStateOf(false) }
                 var textLayout by remember(current) { mutableStateOf<TextLayoutResult?>(null) }
                 var textCoordinates by remember(current) { mutableStateOf<LayoutCoordinates?>(null) }
                 var viewportCoordinates by remember(current) { mutableStateOf<LayoutCoordinates?>(null) }
-                var settledCompanionCaret by remember(current) { mutableStateOf<Int?>(null) }
-                // 输入或移动光标时保留系统光标；停稳后书灵才出现，不遮住输入法合成文字或划选。
-                val canShowCompanion = current != null && current.composition == null && !readOnly
-                LaunchedEffect(current, caret, textNow, editorFocused, canShowCompanion) {
-                    settledCompanionCaret = null
-                    if (caret != null && editorFocused && canShowCompanion) {
-                        delay(450)
-                        settledCompanionCaret = caret
-                    }
-                }
-                val companionCaret = settledCompanionCaret?.takeIf {
-                    it == caret && editorFocused && canShowCompanion
-                }
-                val companionPosition = companionCaret?.let { at ->
-                    val layout = textLayout
-                    val text = textCoordinates
-                    val viewport = viewportCoordinates
-                    if (layout != null && text?.isAttached == true && viewport?.isAttached == true) {
-                        editorCompanionPosition(layout, if (deskPlan.empty || inline != null) at else deskPlan.display(at, end = true), text, viewport)
-                    } else null
-                }
-
                 // 本章要点卡（写作台）：在正文上面，点标题折起、展开；矮屏（键盘弹出）时只留标题一行。
                 val pointsExpanded = pointsOpen == true && !compact
                 DeskPointsCard(
@@ -2114,6 +2087,8 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                     onCloseDirections = { vm.desk.closeDirections(workId, chapterId) },
                     onInspect = { id -> inspect(id) },
                     modifier = Modifier.padding(top = padding.calculateTopPadding()),
+                    frame = deskFrame,
+                    onFrame = { f -> vm.desk.setFrame(workId, chapterId, f) },
                 )
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().onGloballyPositioned { viewportCoordinates = it }) {
                     if (current != null) {
@@ -2127,7 +2102,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                             modifier = Modifier
                                 .fillMaxSize()
                                 .focusRequester(focus)
-                                .onFocusChanged { editorFocused = it.isFocused }
                                 // 选中文字后，系统的剪切、复制、粘贴后面加上润色、扩写、缩写、去 AI 腔（选中的命中了才有）、问 AI。
                                 // 定稿、AI 在写的时候正文只读，不加。
                                 .appendTextContextMenuComponents {
@@ -2161,7 +2135,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                             // 每段首行空两格（只是显示，存的正文不带缩进），段和折行一眼分得清。
                             // 编辑器正文的字号、行距单独定（像书页，不跟界面字号档走）。
                             textStyle = TextStyle(color = scheme.onSurface, fontSize = 18.sp, lineHeight = 32.sp, textIndent = TextIndent(firstLine = 2.em)),
-                            cursorBrush = SolidColor(if (companionPosition == null) scheme.primary else Color.Unspecified),
+                            cursorBrush = SolidColor(scheme.primary),
                             lineLimits = TextFieldLineLimits.MultiLine(),
                             scrollState = textScroll,
                             onTextLayout = { result -> textLayout = result() },
@@ -2225,9 +2199,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                                 }
                             },
                         )
-                    }
-                    if (companionPosition != null) {
-                        WritingCaretCompanion(companionPosition, textScroll, aiConfig, scheme.primary)
                     }
                     // 每个待收块下面一行：收下 / 重写 / 不要 / AI 收到了什么。旧的“AI 写”在显示时不画（位置对不上）。
                     if (current != null && inline == null && deskPlan.blocks.isNotEmpty()) {
@@ -2727,10 +2698,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                     useReference = useReference,
                     onUseReference = { useReference = it },
                     onDismiss = { aiWriteOpen = false },
-                    onSplitBeats = {
-                        aiWriteOpen = false
-                        saveNow(); vm.open(Screen.ChapterCard(workId, chapterId))
-                    },
                 ) { choice ->
                     aiWriteOpen = false
                     if (choice.mode == InlineMode.CUSTOM) asking = "想让 AI 怎么写？" to { req -> writeChoice(choice, req) }

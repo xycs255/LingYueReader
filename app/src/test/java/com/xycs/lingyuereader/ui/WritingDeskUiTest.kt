@@ -309,9 +309,16 @@ class WritingDeskUiTest {
         }
         ui.clickDescription("删掉第 2 条要点")
         ui.waitFor(what = "删的存进卡") { store.card(workId, emptyId).points?.map { it.text } == listOf("林月到渡口，老周的船上没人") }
+        // 要点下面折着“视角与伏笔”（细纲卡页删了，视角、伏笔动作、事实边界在这里改）：改了停一下存进细纲卡，要点不动。
+        ui.clickDescription("视角与伏笔，没填")
+        compose.onNodeWithContentDescription("视角人物").performTextInput("沈默")
+        compose.onNodeWithContentDescription("伏笔动作").performTextInput("埋：铜灯底座的记号")
+        ui.waitFor(what = "视角、伏笔存进卡") { store.card(workId, emptyId).let { it.pov == "沈默" && it.moves.map { m -> m.text } == listOf("铜灯底座的记号") } }
+        assertEquals(listOf("林月到渡口，老周的船上没人"), store.card(workId, emptyId).points?.map { it.text })
         // 离开再回来（转屏）：还是存的那几条。
         compose.activityRule.scenario.recreate()
         ui.waitFor(hasContentDescription("本章要点，1 条"))
+        ui.waitFor(hasContentDescription("视角与伏笔，视角：沈默 · 伏笔 1 条"))
     }
 
     @Test

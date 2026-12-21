@@ -14,7 +14,6 @@ import com.xycs.lingyuereader.ui.applyEdit
 import com.xycs.lingyuereader.ui.applyIssue
 import com.xycs.lingyuereader.ui.clampRange
 import com.xycs.lingyuereader.ui.editTarget
-import com.xycs.lingyuereader.ui.mergeCard
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -69,9 +68,9 @@ class WritePromptsTest {
         assertEquals("第二段在这里。", para.original)
         assertEquals(text.indexOf("第二段"), para.start)
         // 光标在开头。
-        assertEquals("第一段。", editTarget(text, TextRange(0), WriteAction.PROOFREAD)!!.original)
+        assertEquals("第一段。", editTarget(text, TextRange(0), WriteAction.CONDENSE)!!.original)
         // 光标在段末（换行前）也算这一段。
-        assertEquals("第一段。", editTarget(text, TextRange(4), WriteAction.PROOFREAD)!!.original)
+        assertEquals("第一段。", editTarget(text, TextRange(4), WriteAction.CONDENSE)!!.original)
         // 空行上没什么可改。
         assertNull(editTarget(text, TextRange(text.indexOf("\n\n") + 1), WriteAction.POLISH))
         // 续写在光标处，前面得有字。
@@ -179,21 +178,6 @@ class WritePromptsTest {
         assertEquals(TextRange(3, 5), clampRange(3..9, 5))
         assertEquals(TextRange(5, 5), clampRange(40..45, 5))
         assertEquals(TextRange(1, 3), clampRange(1..2, 5))
-    }
-
-    @Test
-    fun cardIsMergedFieldByFieldOnSave() {
-        // 页面打开时的卡片；这期间“补写章节摘要”写进了摘要；作者在页面上改了事实。
-        val base = ChapterCard(facts = "林月进城", hook = "门外有人")
-        val latest = base.copy(summary = "林月进城，住进杜娘的茶馆。")
-        val edited = base.copy(facts = "林月进城，带着半块玉佩")
-        val merged = mergeCard(base, edited, latest)
-        assertEquals("林月进城，带着半块玉佩", merged.facts)
-        assertEquals("林月进城，住进杜娘的茶馆。", merged.summary)
-        assertEquals("门外有人", merged.hook)
-        // 页面上把摘要清空了：按页面的来。
-        assertEquals("", mergeCard(latest, latest.copy(summary = ""), latest.copy(hook = "老周来了")).summary)
-        assertEquals("老周来了", mergeCard(latest, latest.copy(summary = ""), latest.copy(hook = "老周来了")).hook)
     }
 
     @Test

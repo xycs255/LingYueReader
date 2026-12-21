@@ -171,10 +171,6 @@ class StyleSamplesTest {
         assertTrue(prompt.endsWith(WritePrompts.taskCard(ProseTask(1, "渡口", ChapterCard(facts = "林月守渡口。"), ProseScope.CHAPTER, opening = true))))
         assertTrue(prompt.indexOf(StyleSamples.HEADER) in 0 until prompt.indexOf(WritePrompts.CARD_HEADER))
         assertFalse(WritePrompts.voiceTail(assist, null).contains(StyleSamples.HEADER))
-        // 挑错不带；改稿、续写带。
-        assertFalse(WritePrompts.usesSamples(WriteAction.PROOFREAD))
-        listOf(WriteAction.POLISH, WriteAction.VIVID, WriteAction.EXPAND, WriteAction.CONDENSE, WriteAction.CUSTOM, WriteAction.CONTINUE)
-            .forEach { assertTrue(it.name, WritePrompts.usesSamples(it)) }
     }
 
     @Test

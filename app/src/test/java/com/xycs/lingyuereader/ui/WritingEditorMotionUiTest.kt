@@ -22,6 +22,7 @@ import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.MainActivity
 import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.WriteAiTask
+import com.xycs.lingyuereader.ai.IdeaKind
 import com.xycs.lingyuereader.ai.InlineMode
 import com.xycs.lingyuereader.ai.SuggestKind
 import com.xycs.lingyuereader.data.PackKind
@@ -63,8 +64,8 @@ class WritingEditorMotionUiTest {
     private val prompts: MutableList<String> = Collections.synchronizedList(mutableListOf())
     private val text = "沈默推开茶馆的门。\n杜娘抬头看他，说老周昨夜就死了。"
     private val name = TestName()
-    /** 读者点评先不回答：面板停在“正在想”，高矮不再变，好量正文框。 */
-    private val reviewGate = CountDownLatch(1)
+    /** 灵感先不回答：面板停在“正在想”，高矮不再变，好量正文框。 */
+    private val ideaGate = CountDownLatch(1)
 
     private val seed = object : ExternalResource() {
         override fun before() {
@@ -78,7 +79,7 @@ class WritingEditorMotionUiTest {
                         "只找下面这几类问题" in user ->
                             """{"issues":[{"p":1,"wrong":"老周昨夜就死了","right":"老周昨夜病倒了","reason":"杜娘说话爱绕弯，不会这么直白","kind":"VOICE","source":"《人物档案》杜娘"}]}"""
                         else -> {
-                            reviewGate.await(30, TimeUnit.SECONDS)
+                            ideaGate.await(30, TimeUnit.SECONDS)
                             "读来顺畅。"
                         }
                     }
@@ -115,7 +116,7 @@ class WritingEditorMotionUiTest {
         }
 
         override fun after() {
-            reviewGate.countDown()
+            ideaGate.countDown()
             server.stop(0)
         }
     }
@@ -159,21 +160,21 @@ class WritingEditorMotionUiTest {
         waitForText("沈默推开茶馆的门")
     }
 
-    /** 弹出读者点评的面板，量正文框在头几帧和停稳后的高度。 */
+    /** 弹出灵感“接下来怎么写”的面板，量正文框在头几帧和停稳后的高度。 */
     private fun bodyHeightsWhenThePanelOpens(waitForFirstFrame: Boolean = false): Pair<Float, Float> {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         openEditor(vm)
         val before = bodyHeight()
         compose.mainClock.autoAdvance = false
-        compose.runOnUiThread { vm.writingAi.run(workId, chapterId, text, WriteAiTask.Review) }
+        compose.runOnUiThread { vm.writingAi.run(workId, chapterId, text, WriteAiTask.Idea(IdeaKind.NEXT)) }
         advance(48)
         // 减少动效测试等到状态流与面板首帧接上，再量瞬时高度；普通动效仍在第 48 ms 取早期高度。
         if (waitForFirstFrame) {
             var frames = 0
-            while (!shown("读者点评") && frames++ < 30) advance(16)
-            if (shown("读者点评")) advance(16)
+            while (!shown("接下来怎么写") && frames++ < 30) advance(16)
+            if (shown("接下来怎么写")) advance(16)
         }
-        assertTrue("点评面板应当已经出来", shown("读者点评"))
+        assertTrue("灵感面板应当已经出来", shown("接下来怎么写"))
         val early = bodyHeight()
         advance(1_000)
         val settled = bodyHeight()

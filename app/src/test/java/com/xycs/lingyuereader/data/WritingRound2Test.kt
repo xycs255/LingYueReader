@@ -84,15 +84,17 @@ class WritingRound2Test {
     }
 
     @Test
-    fun aiLogIsKeptNewestFirstAndRated() {
+    fun aiLogIsKeptNewestFirstAndOldRatingsStillRead() {
         val s = WorkStore(tmp.newFolder())
         val w = s.create("长夜")
-        (1..3).forEach { s.addAiLog(w.id, WriteRecord("r$it", it * 10L, w.chapters[0].id, "第1章", "灵感", "", "第$it 条")) }
+        // 第 2 条是旧版标过“没用”的：评分不再显示，但照读照写。
+        (1..3).forEach { s.addAiLog(w.id, WriteRecord("r$it", it * 10L, w.chapters[0].id, "第1章", "灵感", "", "第$it 条", rating = if (it == 2) -1 else 0)) }
         assertEquals(listOf("r3", "r2", "r1"), s.aiLog(w.id).map { it.id })
-        s.rateAiLog(w.id, "r2", -1)
         assertEquals(-1, s.aiLog(w.id).first { it.id == "r2" }.rating)
         s.deleteAiLog(w.id, "r1")
         assertEquals(listOf("r3", "r2"), s.aiLog(w.id).map { it.id })
+        // 删一条会重写整个文件：旧评分跟着写回去。
+        assertEquals(-1, s.aiLog(w.id).first { it.id == "r2" }.rating)
         repeat(WriteRecord.KEEP + 5) { s.addAiLog(w.id, WriteRecord("x$it", 1_000L + it, "", "", "灵感", "", "x")) }
         assertEquals(WriteRecord.KEEP, s.aiLog(w.id).size)
     }

@@ -212,49 +212,9 @@ class WritingRound2UiTest {
         compose.onNodeWithText("AI 记录").performScrollTo().performClick()
         waitForText("让门外有脚步声")
         compose.onAllNodesWithText("让门外有脚步声", substring = true)[0].performClick()
-        compose.onNodeWithText("有用").performClick()
-        waitFor { store.aiLog(workId).first().rating == 1 }
-        waitForText("有用 1 条")
-    }
-
-    @Test
-    fun theCardIsTakenFromTheOutlineAndCanBeReplacedAfterEditing() {
-        val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
-        val store = WorkStore(writingDir)
-        store.renameChapter(workId, chapterId, "第1章 渡口")
-        store.addPackDoc(workId, PackKind.VOLUME, "第一卷细纲", "## 细纲\n\n- **第1章 渡口**：林月等船；钩子：船没来。\n- **第2章 对岸**：沈默过河。\n")
-        compose.runOnUiThread { vm.open(Screen.ChapterCard(workId, chapterId)) }
-        waitForText("自动提取")
-        waitForText("《第一卷细纲》 第 1 章「渡口」")
-        // 细纲卡的几项是小卡片：点开“章末钩子”那张，下面才有文本框。
-        compose.onNodeWithText("章末钩子").performScrollTo().performClick()
-        assertEquals(1, compose.onAllNodes(hasSetTextAction() and hasText("船没来。")).fetchSemanticsNodes().size)
-        assertEquals(0, compose.onAllNodesWithText("用细纲里的替换").fetchSemanticsNodes().size)
-
-        // 自己改了钩子：不再跟着细纲，可以换回细纲里的。
-        compose.onNode(hasSetTextAction() and hasText("船没来。")).performTextReplacement("门外有脚步声。")
-        waitFor { store.card(workId, chapterId).hook == "门外有脚步声。" }
-        compose.onNodeWithText("用细纲里的替换").performScrollTo().performClick()
-        compose.onNodeWithText("替换").performClick()
-        waitFor { store.card(workId, chapterId).let { it.hook == "船没来。" && it.auto != 0 } }
-        waitForText("自动提取")
-    }
-
-    @Test
-    fun aiDraftsAnOutlineForAChapterTheOutlineDoesNotCover() {
-        val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
-        val store = WorkStore(writingDir)
-        store.addPackDoc(workId, PackKind.VOLUME, "第一卷细纲", "- **第五章 对岸**：沈默过河。\n")
-        compose.runOnUiThread { vm.open(Screen.ChapterCard(workId, chapterId)) }
-        waitForText("没找到这一章")
-        waitForEnabled("AI 拟这一章的细纲")
-        compose.onNodeWithText("AI 拟这一章的细纲").performClick()
-        waitForText("AI 拟的细纲")
-        waitForText("对岸亮起一盏灯。")
-        // 发给 AI 的带着设定资料和拟细纲的要求。
-        assertTrue(asked.any { "拟细纲卡" in it && "章末钩子：" in it })
-        compose.onNodeWithText("用这份").performClick()
-        waitFor { store.card(workId, chapterId).let { it.hook == "对岸亮起一盏灯。" && it.facts == "林月在渡口等到天亮" && it.auto == 0 } }
+        // 点开一条只有复制、删除，不再标有用、没用。
+        waitForText("删除这条记录")
+        assertEquals(0, compose.onAllNodesWithText("有用").fetchSemanticsNodes().size)
     }
 
     @Test

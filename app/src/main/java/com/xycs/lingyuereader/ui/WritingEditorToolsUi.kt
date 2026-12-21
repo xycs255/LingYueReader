@@ -117,20 +117,17 @@ internal fun editorRecommendation(
             aiState.loading -> when (task) {
                 is WriteAiTask.Edit -> "正在${task.title}"
                 is WriteAiTask.Idea -> "正在构思灵感"
-                WriteAiTask.Review -> "正在生成点评"
             }
             else -> when (task) {
                 is WriteAiTask.Edit -> "核对${task.title}候选"
                 is WriteAiTask.Idea -> "查看灵感结果"
-                WriteAiTask.Review -> "查看读者点评"
             }
         }
         val reason = when {
             aiState.error != null -> "在上方重试或关闭"
             aiState.loading -> "结果在上方面板生成"
             task is WriteAiTask.Edit -> "在上方采纳或放弃"
-            task is WriteAiTask.Idea -> "在上方插入或关闭"
-            else -> "在上方查看或关闭"
+            else -> "在上方插入或关闭"
         }
         return EditorRecommendation(EditorRecommendationKind.PENDING_AI, label, reason, enabled = false)
     }
@@ -172,7 +169,7 @@ internal enum class EditorEntry(val label: String, val legacy: List<String> = li
     AI_WRITE("AI 写…"),
     IDEAS("灵感", listOf("书灵", "灵感")),
     DRAFT("整章草稿", listOf("AI 写整章草稿")),
-    REVISE("改稿", listOf("润色", "更生动", "扩写", "缩写", "挑错", "按要求改…", "读者点评", "去 AI 腔")),
+    REVISE("改稿", listOf("润色", "扩写", "缩写", "按要求改…", "去 AI 腔")),
     PUNCTUATION("标点", listOf("快捷标点")),
     PROBLEMS("问题"),
     /** 写作台的体检（写作模式 v2）：本机检查、对照状态、读者快检，一条条定位、让 AI 改、不改。 */
@@ -180,7 +177,6 @@ internal enum class EditorEntry(val label: String, val legacy: List<String> = li
     BRIEF("本章资料"),
     LEDGER("故事账本"),
     REVIEW("三道审稿"),
-    CARD("细纲卡"),
     FINISH("这章写完了"),
     /** 写作台的收尾（写作模式 v2）：摘要、状态更新清单、下一章要点，“收好”一次写进去。旧的“这章写完了”先留着（第 7 步删）。 */
     WRAP("收尾"),
@@ -207,7 +203,7 @@ internal enum class EditorEntry(val label: String, val legacy: List<String> = li
 internal fun editorTabEntries(group: EditorToolGroup, locked: Boolean, lastChapter: Boolean): List<EditorEntry> = when (group) {
     EditorToolGroup.WRITE -> listOf(EditorEntry.AI_WRITE, EditorEntry.IDEAS, EditorEntry.DRAFT, EditorEntry.REVISE, EditorEntry.PUNCTUATION)
     EditorToolGroup.CHECK -> listOf(EditorEntry.CHECKUP, EditorEntry.PROBLEMS, EditorEntry.BRIEF, EditorEntry.LEDGER, EditorEntry.REVIEW)
-    EditorToolGroup.ORGANIZE -> listOfNotNull(EditorEntry.CARD, EditorEntry.WRAP, EditorEntry.FINISH.takeIf { !locked }, EditorEntry.FORMAT, EditorEntry.HISTORY)
+    EditorToolGroup.ORGANIZE -> listOfNotNull(EditorEntry.WRAP, EditorEntry.FINISH.takeIf { !locked }, EditorEntry.FORMAT, EditorEntry.HISTORY)
     EditorToolGroup.MORE -> listOfNotNull(EditorEntry.STATUS, EditorEntry.RENAME, EditorEntry.PREVIEW, EditorEntry.LISTEN, EditorEntry.NEW_CHAPTER.takeIf { lastChapter })
 }
 
@@ -334,7 +330,6 @@ internal fun entryIcon(entry: EditorEntry): ImageVector = when (entry) {
     EditorEntry.BRIEF -> LingYueIcons.Info
     EditorEntry.LEDGER -> LingYueIcons.Book
     EditorEntry.REVIEW -> LingYueIcons.Search
-    EditorEntry.CARD -> LingYueIcons.ListView
     EditorEntry.FINISH -> LingYueIcons.Check
     EditorEntry.WRAP -> LingYueIcons.Threads
     EditorEntry.FORMAT -> LingYueIcons.Format

@@ -1355,9 +1355,6 @@ class WorkStore(
     fun addAiLog(workId: String, record: WriteRecord) = writeLog(workId, listOf(record) + aiLog(workId))
 
     @Synchronized
-    fun rateAiLog(workId: String, id: String, rating: Int) = writeLog(workId, aiLog(workId).map { if (it.id == id) it.copy(rating = rating) else it })
-
-    @Synchronized
     fun deleteAiLog(workId: String, id: String) = writeLog(workId, aiLog(workId).filterNot { it.id == id })
 
     private fun draftFile(workId: String, chapterId: String): File {

@@ -37,7 +37,7 @@ import org.robolectric.shadows.ShadowLooper
 import java.io.File
 
 /**
- * 交接卡的界面：草稿页“按这些写的”卡片里“接上一章”能展开、能改（存成“你改过的”）；细纲卡页显示“上一章交接：…”一行；
+ * 交接卡的界面：草稿页“按这些写的”卡片里“接上一章”能展开、能改（存成“你改过的”）；
  * 收尾页有“整理交接卡”的勾选项，默认勾上。不发 AI 请求：AI 设置指向一个不存在的本机地址。人名虚构、文本自造。
  */
 @RunWith(AndroidJUnit4::class)
@@ -122,14 +122,6 @@ class WritingHandoffUiTest {
         assertEquals(listOf(HandoffPerson("林月", "追到门口", "又急又气")), store.handoff(workId, priorId)!!.people)
         waitFor { seen("场景：北岸芦苇荡，起了雾") }
         waitFor { seen("你改过的") }
-    }
-
-    @Test
-    fun cardPageShowsThePreviousHandoffLine() {
-        compose.runOnUiThread { vm.open(Screen.ChapterCard(workId, chapterId)) }
-        waitFor { seen("上一章交接：场景：渡口茶馆门口，天快黑了") }
-        press("上一章交接")
-        waitFor { has("上一章《第一章 渡口》结尾时的样子") }
     }
 
     @Test

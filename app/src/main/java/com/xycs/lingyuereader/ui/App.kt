@@ -234,7 +234,6 @@ fun App(vm: AppViewModel = viewModel()) {
             is Screen.WorkPack -> WorkPackScreen(vm, screen.workId)
             is Screen.WorkLedger -> WorkLedgerScreen(vm, screen)
             is Screen.PackDoc -> PackDocScreen(vm, screen.workId, screen.docId, screen.draft, screen.condense)
-            is Screen.ChapterCard -> ChapterCardScreen(vm, screen.workId, screen.chapterId)
             is Screen.WorkChanges -> WorkChangesScreen(vm, screen.workId)
             is Screen.WorkRules -> WorkRulesScreen(vm, screen.workId)
             is Screen.ChapterBrief -> ChapterBriefScreen(vm, screen.workId, screen.chapterId)

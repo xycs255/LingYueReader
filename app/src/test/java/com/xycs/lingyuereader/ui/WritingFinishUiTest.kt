@@ -37,6 +37,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import com.xycs.lingyuereader.testing.ComposeUi
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -153,6 +154,7 @@ class WritingFinishUiTest {
 
     private val vm get() = ViewModelProvider(compose.activity)[AppViewModel::class.java]
     private val store get() = WorkStore(writingDir)
+    private val ui get() = ComposeUi(compose)
 
     private fun waitFor(timeout: Long = 15_000, condition: () -> Boolean) = compose.waitUntil(timeout) {
         ShadowLooper.idleMainLooper()
@@ -251,10 +253,13 @@ class WritingFinishUiTest {
         assertTrue(store.changes(workId).any { it.kind == ChangeKind.FINALIZE && it.chapterId == chapterId })
         assertTrue(store.history(workId, chapterId).isNotEmpty())
         // 定稿后入口都不在了：“更多”里是“解锁修改”，“整理”里没有“这章写完了”。
-        compose.onNodeWithContentDescription("更多工具").performClick()
-        waitForText("解锁修改")
-        compose.onNodeWithText("整理").performClick()
-        waitForText("细纲卡")
+        // “这一章定稿了”的提示条正好盖着底栏的标签，点下去会点在提示条上：等它收起再点。
+        ui.waitForGone("这一章定稿了")
+        ui.clickDescription("更多工具")
+        ui.waitForText("改章名")
+        assertEquals(2, compose.onAllNodesWithText("解锁修改").fetchSemanticsNodes().size)
+        ui.click("整理")
+        ui.waitForText("自动排版")
         assertFalse(has("这章写完了"))
         assertEquals(1, asked.size)
     }
@@ -304,7 +309,7 @@ class WritingFinishUiTest {
         openFinishFromMenu()
         press("开始收尾")
         waitFor { seen("完成收尾") }
-        // 等确认的时候，作者在细纲卡页上自己写了摘要：写摘要那一步不盖掉它，停下。
+        // 等确认的时候，作者在别处自己改了摘要：写摘要那一步不盖掉它，停下。
         store.saveCard(workId, chapterId, store.card(workId, chapterId).copy(summary = "沈默写的另一版摘要"))
         press("完成收尾")
         waitForText("把摘要写进细纲卡没成")

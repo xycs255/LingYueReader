@@ -37,7 +37,7 @@ import java.io.File
 import java.net.InetSocketAddress
 import java.util.Collections
 
-/** 节拍：细纲卡页拆节拍、勾已写；编辑器“AI 写…”面板里写这一拍、智能推荐“写第 N 拍”；“AI 写整章草稿”逐拍写，候选稿是各拍拼起来的。 */
+/** 节拍：编辑器“AI 写…”面板里写这一拍、智能推荐“写第 N 拍”；“AI 写整章草稿”逐拍写，候选稿是各拍拼起来的。 */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36], qualifiers = "w411dp-h891dp")
 class WritingBeatsUiTest {
@@ -125,42 +125,6 @@ class WritingBeatsUiTest {
     }
 
     @Test
-    fun theCardScreenSplitsBeatsForReviewAndTicksWrittenOnes() {
-        val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
-        val store = WorkStore(writingDir)
-        compose.runOnUiThread { vm.open(Screen.ChapterCard(workId, chapterId)) }
-        waitForText("AI 拆节拍")
-        // 一句说明：一行一拍，行尾可写篇幅。
-        waitForText("一行一拍，可以在行尾写篇幅")
-        waitForEnabled("AI 拆节拍")
-        compose.onNodeWithText("AI 拆节拍").performScrollTo().performClick()
-        // 拆好的先给作者看、改，没用之前不进卡片。
-        waitForText("AI 拆的节拍")
-        assertEquals("", store.card(workId, chapterId).beats)
-        compose.onNodeWithText("用这份").performClick()
-        waitFor { store.card(workId, chapterId).beats == "沈默赶到渡口，船不见了（800字）\n杜娘开门\n老周的信" }
-        assertTrue(prompts.single { "拆成 3 到 8 拍" in it }.contains("沈默到渡口，老周已经走了"))
-
-        // 每拍一行，可以手动勾成已写。
-        waitForText("2. 杜娘开门")
-        compose.onNodeWithText("2. 杜娘开门").performScrollTo().performClick()
-        waitFor { store.card(workId, chapterId).beatsDone == listOf(2) }
-        waitForText("已写进正文")
-
-        // 已经有节拍：先问一句，不用就不动。
-        waitForEnabled("AI 拆节拍")
-        compose.onNodeWithText("AI 拆节拍").performScrollTo().performClick()
-        waitForText("覆盖现有节拍？")
-        compose.onNodeWithText("重新拆").performClick()
-        waitForText("AI 拆的节拍")
-        compose.onNodeWithText("不用").performClick()
-        Thread.sleep(800)
-        ShadowLooper.idleMainLooper()
-        assertEquals("沈默赶到渡口，船不见了（800字）\n杜娘开门\n老周的信", store.card(workId, chapterId).beats)
-        assertEquals(listOf(2), store.card(workId, chapterId).beatsDone)
-    }
-
-    @Test
     fun theEditorWritesTheFirstUnwrittenBeatAndRecordsItWhenAccepted() {
         setBeats("沈默赶到渡口，发现船不见了\n杜娘开门\n老周的信", done = listOf(1))
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
@@ -220,8 +184,7 @@ class WritingBeatsUiTest {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         val store = WorkStore(writingDir)
         compose.runOnUiThread { vm.open(Screen.ChapterDraft(workId, chapterId)) }
-        // 节拍只读地列出来；改节拍走“你的构思”里的“编辑细纲卡”（本页唯一一处）。
-        waitForText("编辑细纲卡")
+        // 节拍只读地列出来。
         waitForText("3. 老周的信")
         // 按钮要等本章任务编好才可点：在慢机器上先出现、后可点，点早了会被忽略；预算估完前点，按钮还会被挤走。
         waitForWriteReady()

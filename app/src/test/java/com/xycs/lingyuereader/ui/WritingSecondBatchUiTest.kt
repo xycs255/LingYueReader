@@ -36,7 +36,7 @@ import java.io.File
 
 /**
  * 第二批写作功能在界面上的入口：账本伏笔的状态和“最近推进”、手动改状态；高级设置里的“记数值与持有”（默认关）；
- * “拟细纲前先给 3 个走向”（默认关，开了细纲卡页多一个按钮）；改定稿后核对挂进变更登记的“待同步”、账本条目标“待复核”、摘要过期的提示。
+ * “拟细纲前先给 3 个走向”（默认关）；改定稿后核对挂进变更登记的“待同步”、账本条目标“待复核”、摘要过期的提示。
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36], qualifiers = "w411dp-h891dp")
@@ -126,22 +126,6 @@ class WritingSecondBatchUiTest {
     }
 
     @Test
-    fun threeDirectionsIsOffByDefaultAndAddsAButtonOnTheCardPage() {
-        open(Screen.ChapterCard(workId, chapterId))
-        waitForText("AI 拟这一章的细纲")
-        assertEquals(0, count("先给 3 个走向", substring = false))
-
-        open(Screen.WorkAi(workId))
-        waitForText("拟细纲前先给 3 个走向")
-        compose.onNodeWithText("拟细纲前先给 3 个走向").performScrollTo().performClick()
-        waitFor { WorkStore(writingDir).assist(workId).planOptions }
-
-        open(Screen.ChapterCard(workId, chapterId))
-        waitForText("AI 拟这一章的细纲")
-        waitFor { count("先给 3 个走向", substring = false) == 1 }
-    }
-
-    @Test
     fun aRefinalizedChapterShowsWhatToRecheck() {
         store.saveCard(workId, chapterId, ChapterCard(facts = "林月在旧仓找到铜灯", summary = "林月在旧仓找到铜灯。"))
         store.updateCard(workId, chapterId) { it.copy(summaryStale = true) }
@@ -151,10 +135,6 @@ class WritingSecondBatchUiTest {
         ), "改定稿后核对")
         store.addChange(workId, ChangeEntry(WorkStore.newId(), System.currentTimeMillis(), ChangeKind.CASCADE, chapterId, "第1章 渡口",
             "第 1 章「第1章 渡口」定稿后又改过；第 4 章的账本条目「林月·位置：到了渡口」接的是这一章的「躲在旧仓」，可能要跟着改", canon = true))
-
-        // 细纲卡页：摘要过期了，说一声。
-        open(Screen.ChapterCard(workId, chapterId))
-        waitForText("下面的摘要可能过期了")
 
         // 变更登记：挂在“待同步”里，点开去看账本。
         open(Screen.WorkChanges(workId))

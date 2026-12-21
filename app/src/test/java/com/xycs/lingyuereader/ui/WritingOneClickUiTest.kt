@@ -33,7 +33,7 @@ import com.xycs.lingyuereader.testing.AiReply
 
 /**
  * 一键写本章的草稿页：空细纲卡点“写本章”，进度依次是拟细纲、拆节拍、写第几拍；写完上方列出“按这些写的”细纲和节拍，
- * AI 拟的挂小标签；作者在细纲卡里改过、确认过，标签就没了。
+ * AI 拟的挂小标签。
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36], qualifiers = "w411dp-h891dp")
@@ -143,61 +143,11 @@ class WritingOneClickUiTest {
         waitForText("林月在渡口等到沈默")
         waitForText("3. 老周的灯灭了")
         ui.waitFor { shown("AI 拟的", substring = false) && shown("AI 拆的", substring = false) }
-        // 去细纲卡的入口本页只留一处：“你的构思”里的“编辑细纲卡”（依据这一组只留“按改过的重写”）。
+        // 依据这一组只留“按改过的重写”；细纲卡页删了，本页不再有去细纲卡的入口。
         assertTrue(shown("按改过的重写"))
         assertFalse(shown("改细纲 / 节拍"))
-        assertEquals(1, compose.onAllNodesWithText("编辑细纲卡").fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText("编辑细纲卡").fetchSemanticsNodes().size)
         val card = store.card(workId, chapterId)
         assertTrue(card.aiOutline && card.aiBeats)
-    }
-
-    @Test
-    fun theTagsGoAwayOnceTheAuthorEditsOrConfirmsTheCard() {
-        val store = WorkStore(writingDir)
-        store.saveCard(workId, chapterId, ChapterCard(facts = "林月在渡口等到沈默", hook = "老周的灯灭了",
-            beats = "林月提灯到渡口\n沈默下船\n老周的灯灭了", aiOutline = true, aiBeats = true))
-        store.saveDraft(workId, chapterId, beatText.values.joinToString("\n"))
-        val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
-        compose.runOnUiThread { vm.open(Screen.ChapterDraft(workId, chapterId)) }
-        waitForText("这一章是按下面的细纲和节拍写的")
-        ui.waitFor { shown("AI 拟的", substring = false) && shown("AI 拆的", substring = false) }
-
-        // 去细纲卡：同样挂着标签；改一项事实，AI 拟的就没了；节拍点确认。
-        ui.click("编辑细纲卡", scroll = true)
-        waitForText("确认这份细纲")
-        // 细纲卡的几项是小卡片：先点开“本章事实与结果”那张，下面才有文本框。
-        ui.click("本章事实与结果", scroll = true)
-        compose.onNode(hasSetTextAction() and hasText("林月在渡口等到沈默")).performTextReplacement("林月在渡口等到沈默，老周没来")
-        ui.waitFor { !store.card(workId, chapterId).aiOutline }
-        assertEquals("林月在渡口等到沈默，老周没来", store.card(workId, chapterId).facts)
-        assertTrue(store.card(workId, chapterId).aiBeats)
-        ui.click("确认这些节拍", scroll = true)
-        ui.waitFor { !store.card(workId, chapterId).aiBeats }
-        assertEquals("林月提灯到渡口\n沈默下船\n老周的灯灭了", store.card(workId, chapterId).beats)
-
-        // 回到草稿页：按改过的显示，标签没了。
-        compose.runOnUiThread { vm.back() }
-        waitForText("林月在渡口等到沈默，老周没来")
-        waitForText("这一章是按下面的细纲和节拍写的")
-        assertTrue(!shown("AI 拟的", substring = false) && !shown("AI 拆的", substring = false))
-        assertTrue(shown("按改过的重写"))
-    }
-
-    /** 编辑器“AI 写…”：本章还没有节拍时给一个“先拆节拍”，去细纲卡拆；不拆照样按下面的写法写。 */
-    @Test
-    fun theEditorOffersToSplitBeatsFirstWhenThereAreNone() {
-        val store = WorkStore(writingDir)
-        store.saveText(workId, chapterId, "林月推开茶馆的门。", count = false)
-        store.saveCard(workId, chapterId, ChapterCard(facts = "林月在渡口等到沈默"))
-        val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
-        compose.runOnUiThread { vm.open(Screen.Editor(workId, chapterId)) }
-        waitForText("林月推开茶馆的门")
-        ui.click(androidx.compose.ui.test.hasContentDescription("AI 写作"))
-        ui.click("AI 写…")
-        waitForText("本章还没有节拍 · 先拆节拍")
-        waitForText("写多少")
-        ui.click("本章还没有节拍 · 先拆节拍")
-        waitForText("AI 拆节拍")
-        assertTrue(kinds.isEmpty())
     }
 }

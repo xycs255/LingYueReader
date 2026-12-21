@@ -232,7 +232,7 @@ class WritingUiTest {
 
         // 长按一章弹出菜单，删除放在最后，还要再确认。
         row("第二章 天亮").performTouchInput { longClick() }
-        waitForText("细纲卡")
+        waitForText("下移")
         compose.onNodeWithText("删除").performClick()
         waitForText("会从作品里删除")
         compose.waitUntil(10_000) { compose.onAllNodesWithText("删除").fetchSemanticsNodes().size == 1 }

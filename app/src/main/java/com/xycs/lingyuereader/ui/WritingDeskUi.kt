@@ -56,6 +56,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.xycs.lingyuereader.DeskDirections
+import com.xycs.lingyuereader.DeskFrame
 import com.xycs.lingyuereader.DeskPoints
 import com.xycs.lingyuereader.DeskRevision
 import com.xycs.lingyuereader.WritingDesk
@@ -64,6 +65,7 @@ import com.xycs.lingyuereader.ai.WritingTask
 import com.xycs.lingyuereader.data.BlockState
 import com.xycs.lingyuereader.data.ChapterPoint
 import com.xycs.lingyuereader.data.ChapterPoints
+import com.xycs.lingyuereader.data.ForeshadowMoves
 import com.xycs.lingyuereader.ui.glass.GlassDialog
 import com.xycs.lingyuereader.ui.glass.GlassSheet
 import top.yukonga.miuix.kmp.basic.Icon
@@ -78,7 +80,7 @@ internal const val POINTS_CARD_TAG = "desk-points"
 /**
  * 正文上方的“本章要点”卡：点标题折起、展开。展开时每条一行，直接改（改了马上显示、停一下存进细纲卡）；
  * 最后一行空着，打字就加一条。空的时候那一行写“先写两三句：这章发生什么、停在哪儿”。
- * 下面“给我 3 个走向”：作者要了才问，三条里点一条，按它填要点。
+ * 下面“给我 3 个走向”：作者要了才问，三条里点一条，按它填要点。再下面一行“视角与伏笔”（[DeskFrameSection]），[frame] 为空时不显示。
  */
 @Composable
 internal fun DeskPointsCard(
@@ -92,6 +94,8 @@ internal fun DeskPointsCard(
     onCloseDirections: () -> Unit,
     onInspect: (String) -> Unit,
     modifier: Modifier = Modifier,
+    frame: DeskFrame? = null,
+    onFrame: (DeskFrame) -> Unit = {},
 ) {
     val c = LocalGroupedColors.current
     val list = points?.points.orEmpty()
@@ -151,6 +155,69 @@ internal fun DeskPointsCard(
                 )
             }
             DirectionsArea(directions, onDirections, onPick, onCloseDirections, onInspect)
+            if (frame != null) DeskFrameSection(frame, onFrame)
+        }
+    }
+}
+
+/**
+ * 要点下面折起的一行“视角与伏笔”：点开是视角人物、伏笔动作、事实边界三个编辑框（细纲卡上原有的三项，写的时候 AI 照读）。
+ * 改了马上显示、停一下存（和要点一样）。折着时这一行后面写着填了哪几样。
+ */
+@Composable
+internal fun DeskFrameSection(frame: DeskFrame, onChange: (DeskFrame) -> Unit) {
+    val c = LocalGroupedColors.current
+    var open by remember { mutableStateOf(false) }
+    val moves = ForeshadowMoves.parse(frame.moves).size
+    val filled = listOfNotNull(
+        frame.pov.trim().takeIf { it.isNotEmpty() }?.let { "视角：$it" },
+        "伏笔 $moves 条".takeIf { moves > 0 },
+        "有事实边界".takeIf { frame.boundary.isNotBlank() },
+    ).joinToString(" · ").ifEmpty { "没填" }
+    Column(Modifier.padding(top = 6.dp).animateHeightChanges()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 40.dp)
+                .clickable(role = Role.Button) { open = !open }
+                .clearAndSetSemantics {
+                    contentDescription = "视角与伏笔，$filled"
+                    stateDescription = if (open) "已展开" else "已收起"
+                    role = Role.Button
+                    onClick(label = if (open) "收起视角与伏笔" else "展开视角与伏笔") { open = !open; true }
+                },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("视角与伏笔", color = c.secondary, fontSize = TypeScale.Footnote, fontWeight = FontWeight.Medium, maxLines = 1)
+            Text(filled, color = c.tertiary, fontSize = TypeScale.Footnote, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(start = 8.dp))
+            Icon(LingYueIcons.ChevronDown, contentDescription = null, tint = c.tertiary,
+                modifier = Modifier.size(16.dp).rotate(if (open) 180f else 0f))
+        }
+        if (!open) return@Column
+        FrameField("视角人物", frame.pov, "这一章跟着谁的眼睛走", singleLine = true) { onChange(frame.copy(pov = it.replace("\n", ""))) }
+        FrameField("伏笔动作", frame.moves, "一行一条：埋 / 推进 / 回收 / 暂缓：哪条伏笔") { onChange(frame.copy(moves = it)) }
+        FrameField("事实边界", frame.boundary, "后面的章节不能和哪些点冲突") { onChange(frame.copy(boundary = it)) }
+    }
+}
+
+/** “视角与伏笔”里的一项：左边小字项名，右边编辑框（空着时浅色提示）；读屏念项名。 */
+@Composable
+private fun FrameField(label: String, value: String, hint: String, singleLine: Boolean = false, onChange: (String) -> Unit) {
+    val c = LocalGroupedColors.current
+    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(vertical = 4.dp)) {
+        Text(label, color = c.secondary, fontSize = TypeScale.Footnote, maxLines = 1,
+            modifier = Modifier.width(64.dp).padding(top = 2.dp))
+        Box(Modifier.weight(1f).padding(end = 8.dp)) {
+            if (value.isEmpty()) Text(hint, color = c.tertiary, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine)
+            BasicTextField(
+                value = value,
+                onValueChange = onChange,
+                singleLine = singleLine,
+                textStyle = TextStyle(color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine),
+                cursorBrush = SolidColor(c.tint),
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
+            )
         }
     }
 }

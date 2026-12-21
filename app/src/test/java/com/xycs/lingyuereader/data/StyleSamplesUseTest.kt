@@ -121,7 +121,7 @@ class StyleSamplesUseTest {
         assertTrue(promptFor("写到哪里停：写完整章").contains(StyleSamples.HEADER))
         assertFalse(systemFor("写到哪里停：写完整章").contains(StyleSamples.HEADER))
 
-        // 润色带；挑错、读者点评不带。
+        // 润色带。
         fun run(task: WriteAiTask, marker: String): String {
             writing.run(workId, ids[2], text, task)
             waitFor(marker) { writing.state.value?.loading == false && sent.any { marker in it.first } }
@@ -129,8 +129,6 @@ class StyleSamplesUseTest {
             return promptFor(marker)
         }
         assertTrue(run(WriteAiTask.Edit(WriteAction.POLISH, "沈默在渡口等船。", 0, 8), "润色这段文字").contains(StyleSamples.HEADER))
-        assertFalse(run(WriteAiTask.Edit(WriteAction.PROOFREAD, "沈默在渡口等船。", 0, 8), "只改错").contains(StyleSamples.HEADER))
-        assertFalse(run(WriteAiTask.Review, "网文老读者").contains(StyleSamples.HEADER))
 
         // 同样的章再写一次：系统提示、请求都一字不差（前缀稳定）。
         val before = systemFor("【光标在这里】")
