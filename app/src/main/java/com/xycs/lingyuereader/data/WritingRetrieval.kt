@@ -350,7 +350,7 @@ class Bm25Windows(val texts: List<String>) {
  * 审读回查最早写定的样子（[FactRecall]）用。[build] 的各章是（章，第几章，正文），按目录顺序。
  */
 class ChapterArchive private constructor(val windows: List<Window>) {
-    /** 一个窗口：哪一章、第几章、来源编号（[ReviewEvidence.chapter] 的 C_…）、在正文里从第几个字起、文字。 */
+    /** 一个窗口：哪一章、第几章、来源编号（[SourceIds.of] 的 C_…）、在正文里从第几个字起、文字。 */
     class Window(val chapter: WorkChapter, val number: Int, val ref: String, val start: Int, val text: String, val chapterLength: Int) {
         /** “第3章 空船”：章名里写了第几章的照写，没写的前面补上。 */
         val label: String get() = if (ChapterRefs.number(chapter.title) != null) chapter.title else "第${number}章 ${chapter.title}".trim()
@@ -384,7 +384,7 @@ class ChapterArchive private constructor(val windows: List<Window>) {
         }
 
         fun build(chapters: List<Triple<WorkChapter, Int, String>>): ChapterArchive {
-            val refs = chapters.map { (c, _, text) -> ReviewEvidence.ref("C", c.id, text) }
+            val refs = chapters.map { (c, _, text) -> SourceIds.of("C", c.id, text) }
             val key = chapters.mapIndexed { i, (c, n, _) -> Triple(refs[i], c.title, n) }
             synchronized(memo) { memo[key] }?.let { return it }
             return ChapterArchive(chapters.flatMapIndexed { i, (c, n, text) ->
@@ -397,7 +397,7 @@ class ChapterArchive private constructor(val windows: List<Window>) {
 /**
  * 审读时回查：这一章写到的人和物，在前文里最早是怎么写定的。早写定的（外貌、伤、身份、手里的东西）最容易被后文写岔，
  * 账本快照里同一人同一方面又只留最新一条，早年的会被顶掉。每个人、每样东西取账本里最早成立的一条和定稿正文里最早写到它的一段，
- * 带上来源编号（L_、C_，[ReviewEvidence] 认得），审读意见照着引就能在本机核对。只给审读用，写正文不带。
+ * 带上来源编号（L_、C_，见 [SourceRef]），引的时候能认出出处。只给审读用，写正文不带。
  */
 object FactRecall {
     const val HEADER = "【本章出场的人和物：最早写定的（核对用）】"
@@ -455,7 +455,7 @@ object FactRecall {
         }
         e.whenLabel.takeIf { it.isNotEmpty() }?.let { append("（").append(it).append("）") }
         if (e.quote.isNotBlank()) append(" 原句「").append(cut(e.quote, 60).replace('\n', ' ')).append("」")
-        append(" [来源 ").append(ReviewEvidence.ledgerRef(e)).append("]")
+        append(" [来源 ").append(SourceIds.ledger(e)).append("]")
     }
 
     private fun chapterLine(name: String, w: ChapterArchive.Window): String {

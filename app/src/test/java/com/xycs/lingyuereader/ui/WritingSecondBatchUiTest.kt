@@ -1,13 +1,14 @@
 package com.xycs.lingyuereader.ui
 
 import android.content.Context
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -35,7 +36,7 @@ import org.robolectric.shadows.ShadowLooper
 import java.io.File
 
 /**
- * 第二批写作功能在界面上的入口：账本伏笔的状态和“最近推进”、手动改状态；高级设置里的“记数值与持有”（默认关）；
+ * 第二批写作功能在界面上的入口：账本伏笔的状态和“最近推进”、手动改状态；账本里“数值”这一格（作品开过“记数值与持有”或账本里已经有了才有）；
  * 改定稿后核对挂进变更登记的“待同步”、账本条目标“待复核”、摘要过期的提示。
  */
 @RunWith(AndroidJUnit4::class)
@@ -108,17 +109,20 @@ class WritingSecondBatchUiTest {
         waitForText("暂缓")
     }
 
+    /**
+     * 设置里的“记数值与持有”删了（写作模式 v2 第 7 步）：账本里已经有一条数值与持有（写作台收尾提的、导入的）时，
+     * 加一条就能选“数值”；都没有时这一格不占地方。
+     */
     @Test
-    fun holdingsAreOffUntilSwitchedOnInAdvancedSettings() {
+    fun holdingsShowUpOnceTheLedgerHasOne() {
         assertFalse(store.assist(workId).holdings)
-        open(Screen.WorkAiAdvanced(workId))
-        waitForText("记数值与持有")
-        compose.onNodeWithText("记数值与持有").performScrollTo().performClick()
-        waitFor { WorkStore(writingDir).assist(workId).holdings }
-        // 打开以后，账本里加一条能选“数值”。
+        store.applyLedger(workId, listOf(
+            LedgerOp.Add(LedgerEntry(id = "lamp-hold", kind = LedgerKind.HOLD, text = "持有", subject = "林月", aspect = "青铜灯", from = 1, item = true)),
+        ), "导入")
         open(Screen.WorkLedger(workId))
-        waitForText("手动添加")
-        compose.onAllNodesWithText("手动添加").onFirst().performClick()
+        // 账本不空，没有“手动添加”那枚胶囊：用顶栏的“添加一条”（账本读出来以后才能点）。
+        waitFor { compose.onAllNodes(hasContentDescription("添加一条") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodes(hasContentDescription("添加一条") and isEnabled()).onFirst().performClick()
         waitForText("添加一条")
         compose.onNodeWithText("数值", substring = false).performClick()
         waitForText("期初（这一章开始时）")

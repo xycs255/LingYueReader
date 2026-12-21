@@ -4,9 +4,6 @@ import com.xycs.lingyuereader.ai.AiConfig
 import com.xycs.lingyuereader.ai.AiPresets
 import com.xycs.lingyuereader.ai.AiProtocol
 import com.xycs.lingyuereader.ai.AiToolWire
-import com.xycs.lingyuereader.ai.WriteAction
-import com.xycs.lingyuereader.ai.ProseScope
-import com.xycs.lingyuereader.ai.ProseTask
 import com.xycs.lingyuereader.ai.WritePrompts
 import org.json.JSONArray
 import org.json.JSONObject
@@ -155,22 +152,10 @@ class StyleSamplesTest {
     }
 
     @Test
-    fun promptCarriesSamplesInTheVoiceTailNotTheSystem() {
-        val samples = StyleSamples.render(StyleSamples.pick(sources, options()))!!
-        val assist = WorkAssist(style = "第三人称，冷峻")
-        // 范例不进系统提示：系统提示只随设定变。
-        assertFalse(WritePrompts.system("渡口", assist, "本章提示：林月守渡口").contains(StyleSamples.HEADER))
-        // 在请求最后的写法要求里，排在文风要求后面；同样的输入一字不差。
-        val one = WritePrompts.voiceTail(assist, samples)
-        assertEquals(one, WritePrompts.voiceTail(assist, samples))
-        val at = one.indexOf(StyleSamples.HEADER)
-        assertTrue(at > one.indexOf("第三人称，冷峻"))
-        // 写正文：范例在写法要求里、任务卡前面（任务卡永远在最后）。
-        val tail = WritePrompts.proseTail(assist, samples)
-        val prompt = WritePrompts.continueAt("", "", ProseTask(1, "渡口", ChapterCard(facts = "林月守渡口。"), ProseScope.SCENE), tail)
-        assertTrue(prompt.endsWith(WritePrompts.taskCard(ProseTask(1, "渡口", ChapterCard(facts = "林月守渡口。"), ProseScope.SCENE))))
-        assertTrue(prompt.indexOf(StyleSamples.HEADER) in 0 until prompt.indexOf(WritePrompts.CARD_HEADER))
-        assertFalse(WritePrompts.voiceTail(assist, null).contains(StyleSamples.HEADER))
+    fun samplesStayOutOfTheSystemPrompt() {
+        // 范例不进整理、设定包 AI 用的系统提示：系统提示只随设定变。写作台写正文带范例见 WritingContext。
+        StyleSamples.render(StyleSamples.pick(sources, options()))!!
+        assertFalse(WritePrompts.system("渡口", WorkAssist(style = "第三人称，冷峻"), "本章提示：林月守渡口").contains(StyleSamples.HEADER))
     }
 
     @Test

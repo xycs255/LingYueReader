@@ -4,10 +4,6 @@ import com.sun.net.httpserver.HttpServer
 import com.xycs.lingyuereader.ai.AiAssistant
 import com.xycs.lingyuereader.ai.AiClient
 import com.xycs.lingyuereader.ai.AiConfig
-import com.xycs.lingyuereader.ai.IdeaKind
-import com.xycs.lingyuereader.ai.InlineMode
-import com.xycs.lingyuereader.ai.WriteAction
-import com.xycs.lingyuereader.ai.WriteDirection
 import com.xycs.lingyuereader.data.ChapterCard
 import com.xycs.lingyuereader.data.WorkStore
 import kotlinx.coroutines.CoroutineScope
@@ -20,8 +16,6 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -33,8 +27,9 @@ import java.net.URL
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * 官方 DeepSeek V4 上的“写正文时先思考”：写正文的请求默认关思考、编辑器里写压到 8192；开着时不写参数、用整章的上限。
- * 灵感这些照服务商默认。AI 一个字没写（上限全用在思考上）时如实报错，不当成“写了 0 字”给人采纳。
+ * 官方 DeepSeek V4 上，整理入账、写摘要这些旧整理的请求一律关思考、不带温度。
+ * 写正文的思考和温度搬到了写作台（v2）的任务上，见 [com.xycs.lingyuereader.ai.WritingTaskProseTest]；
+ * 编辑器里旧的写、改稿、灵感删了（写作模式 v2 第 7 步）。
  */
 class WritingThinkingTest {
     @get:Rule
@@ -122,38 +117,6 @@ class WritingThinkingTest {
         return asked.toList()
     }
 
-    private fun inline(variants: Boolean = false): List<Asked> = requestsOf("在编辑器里写", {
-        writing.writeInline(workId, chapterId, text, text.length, InlineMode.SCENE, variants = variants)
-    }) { writing.inline.value?.let { !it.anyLoading } == true }
-
-    private fun task(task: WriteAiTask): Asked = requestsOf(task.title, { writing.run(workId, chapterId, text, task) }) {
-        writing.state.value?.loading == false
-    }.single()
-
-    @Test
-    fun proseRequestsTurnThinkingOffByDefaultAndNothingElseDoes() {
-        assertFalse(store.assist(workId).thinking)
-        // 编辑器里写：关思考，上限压到 8192。
-        val written = inline().single()
-        assertEquals("disabled", written.thinking)
-        assertEquals(8_192, written.maxTokens)
-        assertEquals("林月在船头等着。", writing.inline.value!!.text.trim())
-        writing.discardInline()
-        // 3 个方向：每一路都一样。
-        val three = inline(variants = true)
-        assertEquals(3, three.size)
-        assertTrue(three.all { it.thinking == "disabled" && it.maxTokens == 8_192 })
-        writing.discardInline()
-        // 润色这类改稿：关思考；灵感照服务商默认。
-        listOf(WriteAction.POLISH, WriteAction.EXPAND, WriteAction.CUSTOM).forEach { action ->
-            assertEquals(action.label, "disabled", task(WriteAiTask.Edit(action, "杜娘抬头看他。", 10, 17, instruction = "多写神态")).thinking)
-        }
-        assertNull(task(WriteAiTask.Idea(IdeaKind.NEXT)).thinking)
-        // 摘要只是概括一段：关思考（见 summariesAndSyncNeverThink）。
-        var summarized = false
-        assertEquals("disabled", requestsOf("章节摘要", { runBlocking { writing.summarize(workId, chapterId) }; summarized = true }) { summarized }.single().thinking)
-    }
-
     /**
      * 整理入账、写摘要：要完整的 JSON 或一段短答，用不着先想。V4 默认开着思考，思考的 token 也算进上限，
      * 收尾那次整理加摘要的上限只有 5120，以前会被思考吃光、报“回答太长”。作品开着“写正文时先思考”也一样关；不带温度。
@@ -171,62 +134,4 @@ class WritingThinkingTest {
         assertEquals("disabled", summary.thinking)
         assertFalse(summary.body.has("temperature"))
     }
-
-    @Test
-    fun thinkingOnSendsNothingAndUsesTheFullBudget() {
-        store.updateAssist(workId) { it.copy(thinking = true) }
-        val written = inline().single()
-        assertFalse(written.body.has("thinking"))
-        assertEquals(32_768, written.maxTokens)
-        writing.discardInline()
-        assertTrue(inline(variants = true).all { !it.body.has("thinking") && it.maxTokens == 32_768 })
-        writing.discardInline()
-    }
-
-    @Test
-    fun inlineThatOnlyThoughtIsAnErrorAndCannotBeAccepted() {
-        emptyWhen = { "length" }
-        store.updateAssist(workId) { it.copy(thinking = true) }
-        inline()
-        val thought = writing.inline.value!!
-        assertEquals("模型把这次的输出上限都用在思考上，没写出正文。可以在作品 AI 设置里关掉“写正文时先思考”再试", thought.error)
-        assertEquals("", thought.text)
-        assertNull(thought.note)
-        // 花费照常记着。
-        assertEquals(8_192L, thought.usage!!.output)
-        assertNotNull(thought.cost)
-        assertNull(writing.acceptInline(text))
-        assertEquals(text, store.text(workId, chapterId))
-
-        // 关着思考也截断了：只说原因，不叫作者去关。（改的是写作 AI 记着的设置，和设置页一样。）
-        writing.updateAssist(workId) { it.copy(thinking = false) }
-        inline()
-        assertEquals("模型把这次的输出上限都用在思考上，没写出正文", writing.inline.value!!.error)
-
-        // 正常结束、一个字没有。
-        emptyWhen = { "stop" }
-        inline()
-        assertEquals("AI 没有写出正文，再试一次", writing.inline.value!!.error)
-        assertNull(writing.acceptInline(text))
-    }
-
-    @Test
-    fun onlyTheEmptyDirectionFails() {
-        emptyWhen = { user -> "length".takeIf { "【这一版的方向：${WriteDirection.SURPRISE.label}】" in user } }
-        assertEquals(3, inline(variants = true).size)
-        val d = writing.inline.value!!
-        val failed = d.variants.single { it.direction == WriteDirection.SURPRISE }
-        assertEquals("模型把这次的输出上限都用在思考上，没写出正文", failed.error)
-        assertEquals("", failed.text)
-        d.variants.filter { it.direction != WriteDirection.SURPRISE }.forEach { v ->
-            assertNull(v.error)
-            assertEquals("林月在船头等着。", v.text.trim())
-        }
-        // 选中出错的那一版不能采纳；另一版照样能。
-        writing.selectInline(d.variants.indexOf(failed))
-        assertNull(writing.acceptInline(text))
-        writing.selectInline(0)
-        assertNotNull(writing.acceptInline(text))
-    }
-
 }

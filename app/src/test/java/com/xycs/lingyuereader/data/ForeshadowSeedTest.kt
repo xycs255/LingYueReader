@@ -1,8 +1,5 @@
 package com.xycs.lingyuereader.data
 
-import com.xycs.lingyuereader.ai.ProseScope
-import com.xycs.lingyuereader.ai.ProseTask
-import com.xycs.lingyuereader.ai.WritePrompts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -60,26 +57,6 @@ class ForeshadowSeedTest {
         assertEquals(ChapterBrief.SEEDS, many.seeds().size)
         // 没有相关的：一条也没有。
         assertTrue(ChapterBriefs.build(docs, "", "老周在城里。", chapter = 3, volume = 1, ahead = false).seeds().isEmpty())
-    }
-
-    @Test
-    fun theTaskCardListsSeedsOnlyWhenThereAreAny() {
-        val task = ProseTask(3, "第3章 空船", ChapterCard(facts = card), ProseScope.CHAPTER, seeds = listOf("玉佩的来历", "白沙渡码头下沉着一口铁箱"))
-        val c = WritePrompts.taskCard(task)
-        assertTrue(c, "这一章可以埋的伏笔" in c)
-        assertTrue(c, "- 玉佩的来历（只点到为止）\n- 白沙渡码头下沉着一口铁箱（只点到为止）" in c)
-        assertTrue("别让人物提前知道" in c)
-        // 没有可埋的：这一节不写。
-        assertFalse("可以埋的伏笔" in WritePrompts.taskCard(task.copy(seeds = emptyList())))
-        // 修订不加新东西。
-        assertFalse("可以埋的伏笔" in WritePrompts.taskCard(task.copy(scope = ProseScope.REVISE)))
-    }
-
-    @Test
-    fun theToolGuideSaysLaterPlotIsOnlyForForeshadowing() {
-        val g = WritePrompts.proseToolGuide(listOf("总纲", "第一卷细纲"))
-        assertTrue(g, "后面的剧情只用来埋伏笔、做铺垫" in g)
-        assertTrue("不能让人物提前知道" in g && "不能说破" in g && "不能写出后面才发生的事" in g)
     }
 
     @Test

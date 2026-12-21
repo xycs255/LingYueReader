@@ -5,7 +5,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.xycs.lingyuereader.RealtimeState
 import com.xycs.lingyuereader.data.Appearance
 import com.xycs.lingyuereader.data.Monotony
 import com.xycs.lingyuereader.data.MonotonyKind
@@ -30,12 +29,12 @@ class RepeatProblemsUiTest {
     private val mono = Monotony(MonotonyKind.SAME_OPENING, "连着 4 段都用“他”开头；换个开头，或者把其中两段并起来", listOf(12..12, 18..18), "他")
 
     private fun show(dark: Boolean, actions: ProblemActions) {
-        val problems = collectProblems(text, null, emptyList(), RepeatReport(listOf(phrase), listOf(mono)))
+        val problems = collectProblems(text, null, RepeatReport(listOf(phrase), listOf(mono)))
         compose.setContent {
             LingYueTheme(Appearance(mode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT)) { ProvideGroupedColors {
                 ProblemsPanel(
-                    problems, ProblemFilter.REPEAT, {}, text, null, hasRules = false, realtime = RealtimeState(), realtimeOn = false,
-                    actions = actions, onClose = {}, onCliche = null, onOpenRules = {},
+                    problems, ProblemFilter.REPEAT, {}, text, null, hasRules = false,
+                    actions = actions, onClose = {}, onOpenRules = {},
                 )
             } }
         }
@@ -47,7 +46,7 @@ class RepeatProblemsUiTest {
         val banned = mutableListOf<String>()
         val dismissed = mutableListOf<String>()
         val jumped = mutableListOf<IntRange>()
-        show(dark = false, ProblemActions({ _, _ -> }, { banned += it }, {}, {}, {},
+        show(dark = false, ProblemActions(jump = { _, _ -> }, ban = { banned += it },
             jumpRange = { jumped += it }, dismissRepeat = { dismissed += it }))
         // 分段控件里有“本书高频 2”。
         assertTrue(compose.onAllNodesWithText("本书高频 2").fetchSemanticsNodes().isNotEmpty())
@@ -66,7 +65,7 @@ class RepeatProblemsUiTest {
 
     @Test
     fun itDrawsInTheDarkToo() {
-        show(dark = true, ProblemActions({ _, _ -> }, {}, {}, {}, {}))
+        show(dark = true, ProblemActions(jump = { _, _ -> }, ban = {}))
         compose.onNodeWithText("「嘴角勾起一抹弧度」近 10 章 9 次").assertExists()
         assertEquals(2, compose.onAllNodesWithText("不再提").fetchSemanticsNodes().size)
     }

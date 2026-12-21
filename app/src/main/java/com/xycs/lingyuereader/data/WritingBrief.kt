@@ -1073,7 +1073,7 @@ fun WorkStore.brief(workId: String, chapterId: String, text: String? = null, lim
     val budget = limit ?: assist(workId).briefLimit
     val skip = own.map { it.text }
     // 账本只带写定了的（[StoryLedger.established]）：这一章自己整理进去的不带（重写时那是旧稿里的事），
-    // 只认定稿时（项目包）没定稿的章整理进去的也不带，待复核的不当定论。
+    // 只认定稿时（[confirmedOnly]）没定稿的章整理进去的也不带，待复核的不当定论。
     val ledger = StoryLedger.established(ledger(workId), work, chapterId, confirmedOnly)
     // 同样的输入（设定包同一版）只挑一次：写正文的一次流程里要拿好几次。
     // 键里不放整章正文：挑资料只用到正文里各出场人物出现几次（排谁在前）和结尾那段（在 query 里），别的字改了结果一样。

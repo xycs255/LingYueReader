@@ -40,7 +40,7 @@ import java.io.File
 /**
  * 写作侧入口精简以后的盘点：删掉的每一处入口，功能都还有一个自然的去处，点得到、进对地方。
  * 对照 docs/design.md 的“入口与叫法”：作品页“⋯”、更多功能、进度卡、规划树的总纲和伏笔记号、故事账本的“伏笔”标签、
- * 写作 AI 首屏和高级设置、编辑器的“⋯”和“查”。逐页打磨时挪过的：规划树标题右边的“排序”、进度卡标题区的作品信息、
+ * 写作 AI 设置页和“写法”、编辑器的“⋯”和“查”。逐页打磨时挪过的：规划树标题右边的“排序”、进度卡标题区的作品信息、
  * “更多功能”里的故事至今和线索体检、账本顶上的两枚筛选、黑名单和学到的右上“+”。
  */
 @RunWith(AndroidJUnit4::class)
@@ -186,7 +186,10 @@ class WritingEntriesUiTest {
         waitFor { top() is Screen.PackDoc }
     }
 
-    /** 写作 AI：AI 记录在首屏最底下；设定包、写作范本不在高级设置里，分别从作品页、编辑器“⋯”进。 */
+    /**
+     * 写作 AI：一页（没有高级设置了），AI 记录、AI 用量在最底下，口味、样章、黑名单、学到的在“写法”里；
+     * 设定包不在设置里，从作品页进。写作范本删了（写作模式 v2 第 7 步）。
+     */
     @Test
     fun aiLogIsOnTheFirstScreenAndContentEntriesLeftTheSettings() {
         openWork()
@@ -198,13 +201,16 @@ class WritingEntriesUiTest {
         back()
         waitFor { top() == Screen.WorkAi(workId) }
         compose.waitForIdle()
-        compose.onNodeWithText("高级设置").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
-        waitForText("知识库上限")
-        compose.waitForIdle()
+        assertTrue(has("资料上限"))
+        assertTrue(has("学我的改法"))
         compose.onNodeWithText("AI 用量").performScrollTo()
+        assertFalse(has("高级设置"))
         assertFalse(has("设定包"))
         assertFalse(has("写作范本"))
+        compose.onNodeWithText("写法").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        waitFor { top() == Screen.WorkCraft(workId) }
         back()
+        waitFor { top() == Screen.WorkAi(workId) }
         back()
         waitFor { top() == Screen.Work(workId) }
         compose.waitForIdle()
@@ -212,17 +218,18 @@ class WritingEntriesUiTest {
         waitFor { top() == Screen.WorkPack(workId) }
     }
 
-    /** 编辑器“⋯”：没有三道审稿，有写作范本…、设定包、写作 AI 设置（这部书的）。 */
+    /** 编辑器“⋯”：没有三道审稿、写作范本，有整理进设定包、设定包、写作 AI 设置（这部书的）。 */
     @Test
     fun editorOverflow() {
         compose.runOnUiThread { vm.open(Screen.Editor(workId, chapterId)) }
         waitFor { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("更多").performClick()
         waitForText("写作 AI 设置")
-        listOf("整理进设定包", "写作范本…", "设定包", "写作 AI 设置").forEach { assertTrue(it, has(it)) }
+        listOf("整理进设定包", "设定包", "写作 AI 设置").forEach { assertTrue(it, has(it)) }
         assertFalse(has("三道审稿"))
-        compose.onNodeWithText("写作范本…").performClick()
-        waitFor { top() == Screen.WritingReference(workId, chapterId) }
+        assertFalse(has("写作范本…"))
+        compose.onNodeWithText("写作 AI 设置").performClick()
+        waitFor { top() == Screen.WorkAi(workId) }
         back()
         waitFor { top() is Screen.Editor }
     }

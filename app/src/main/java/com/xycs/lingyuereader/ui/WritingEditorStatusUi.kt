@@ -15,24 +15,23 @@ import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextOverflow
 import top.yukonga.miuix.kmp.basic.Text
 
 /**
- * 编辑器顶栏章名下面那一行的几段：章节状态、字数、“你改过 x%”（AI 写的字里改过多少，写作台）、保存状态、“写作建议已开”。
+ * 编辑器顶栏章名下面那一行的几段：章节状态、字数、“你改过 x%”（AI 写的字里改过多少，写作台）、保存状态。
  * 问题数不在这一行：挂在底栏“查”的角标上（360dp 宽时这一行连着问题数一起被截，问题面板的入口跟着没了）。
  */
-internal enum class EditorStatusPart { STATE, WORDS, EDITED, SAVING, TAIL }
+internal enum class EditorStatusPart { STATE, WORDS, EDITED, SAVING }
 
 /** 这一行实际露出了哪几段（给测试核对：读屏念的是完整的一句，不跟着省）。 */
 internal val EditorStatusShown = SemanticsPropertyKey<List<EditorStatusPart>>("EditorStatusShown")
 
-/** 放不下时先省的在前：“写作建议已开”、“你改过 x%”、字数、保存状态、章节状态。 */
-private val DROP_ORDER = listOf(EditorStatusPart.TAIL, EditorStatusPart.EDITED, EditorStatusPart.WORDS, EditorStatusPart.SAVING, EditorStatusPart.STATE)
+/** 放不下时先省的在前：“你改过 x%”、字数、保存状态、章节状态（以前最先省的“写作建议已开”跟着写作建议删了）。 */
+private val DROP_ORDER = listOf(EditorStatusPart.EDITED, EditorStatusPart.WORDS, EditorStatusPart.SAVING, EditorStatusPart.STATE)
 
 /**
  * 状态行这次露哪几段：整行放得下就全露；放不下按 [DROP_ORDER] 一段一段省，直到放得下（[fits] 量的是省过以后的那一行）。
- * 字号放大、屏又窄时“草稿 · 740 字 · 已保存 · 写作建议已开”放不下：先省“写作建议已开”，再省字数、“已保存”。
+ * 字号放大、屏又窄时“草稿 · 740 字 · 你改过 12% · 已保存”放不下：先省“你改过 12%”，再省字数、“已保存”。
  */
 internal fun editorStatusShown(parts: List<EditorStatusPart>, fits: (List<EditorStatusPart>) -> Boolean): List<EditorStatusPart> {
     var shown = parts
@@ -84,10 +83,6 @@ internal fun EditorStatusLine(
                             label = "saveState",
                         ) { Text(it, color = c.secondary, fontSize = TypeScale.Footnote, maxLines = 1) }
                     }
-                    EditorStatusPart.TAIL -> Text(
-                        dot + text, color = c.secondary, fontSize = TypeScale.Footnote, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
                     else -> Text(dot + text, color = c.secondary, fontSize = TypeScale.Footnote, maxLines = 1)
                 }
             }

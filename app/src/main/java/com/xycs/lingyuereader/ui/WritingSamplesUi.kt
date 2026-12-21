@@ -18,7 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -48,12 +47,12 @@ private fun rememberStylePick(vm: AppViewModel, workId: String, assist: WorkAssi
     return pick
 }
 
-/** “高级设置”里“文风范例”一节的开关；带多少字、没有定稿章时退回、看看挑了哪几段紧跟在下面（[StyleSamplesMoreSection]）。 */
+/** “写法”里自动挑的文风范例一节的开关；带多少字、没有定稿章时退回、看看挑了哪几段紧跟在下面（[StyleSamplesMoreSection]）。 */
 @Composable
 internal fun StyleSamplesSection(vm: AppViewModel, workId: String, assist: WorkAssist) {
     GroupedSection(
-        header = "文风范例",
-        footer = "从定稿的章里挑几段叙述、对白、动作当范例，AI 写和改稿时学句式和节奏、不抄内容；写第 N 章只从前面的章挑。",
+        header = "自动挑的文风范例",
+        footer = "还没定作者样章时，从定稿的章里挑几段叙述、对白、动作当范例，AI 写的时候学句式和节奏、不抄内容；写第 N 章只从前面的章挑。",
     ) {
         row {
             ToggleRow("用定稿章当文风范例", assist.sampleLimit > 0) { on ->
@@ -63,7 +62,7 @@ internal fun StyleSamplesSection(vm: AppViewModel, workId: String, assist: WorkA
     }
 }
 
-/** “高级设置”里的文风范例：最多带、没有定稿章时退回、看看挑了哪几段；开关关着时只说一句。紧跟在开关下面时不再写组名（[header] 传空）。 */
+/** “写法”里的文风范例：最多带、没有定稿章时退回、看看挑了哪几段；开关关着时只说一句。紧跟在开关下面时不再写组名（[header] 传空）。 */
 @Composable
 internal fun StyleSamplesMoreSection(vm: AppViewModel, workId: String, assist: WorkAssist, header: String? = "文风范例") {
     val assists by vm.writingAi.assists.collectAsStateWithLifecycle()
@@ -119,7 +118,7 @@ fun WorkStyleSamplesScreen(vm: AppViewModel, workId: String) {
             item(key = "body") {
                 when {
                     pick == null -> LoadingState("正在挑……")
-                    assist.sampleLimit <= 0 -> EmptyState(LingYueIcons.Notes, "文风范例关着", "在“写作 AI → 高级设置”里打开“用定稿章当文风范例”，AI 写的时候会照着你定稿的几段学写法。")
+                    assist.sampleLimit <= 0 -> EmptyState(LingYueIcons.Notes, "文风范例关着", "在“写作 AI → 写法”里打开“用定稿章当文风范例”，AI 写的时候会照着你定稿的几段学写法。")
                     pick.samples.isEmpty() -> EmptyState(
                         LingYueIcons.Notes,
                         "还没有可用的段落",
@@ -172,7 +171,7 @@ fun WorkStyleSamplesScreen(vm: AppViewModel, workId: String) {
                     }
                 }
                 FooterText(
-                    "范例只用来学写法，AI 不照抄、不接着它的情节写；实际带上的在“最近一次发给 AI 的内容”里看。",
+                    "范例只用来学写法，AI 不照抄、不接着它的情节写；定了作者样章就不再带这些。实际带上的在“AI 记录”里看。",
                     Modifier.padding(horizontal = 28.dp),
                 )
             }

@@ -1,13 +1,10 @@
 package com.xycs.lingyuereader.data
 
-import com.xycs.lingyuereader.ai.ProseScope
-import com.xycs.lingyuereader.ai.ProseTask
 import com.xycs.lingyuereader.ai.WritePrompts
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -16,7 +13,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /**
- * 细纲卡新加的两栏“本章改变了什么”“伏笔动作”：读写、旧数据、备份、对上账本伏笔、写正文的任务卡。
+ * 细纲卡新加的两栏“本章改变了什么”“伏笔动作”：读写、旧数据、备份、对上账本伏笔、带给 AI 的细纲卡文字。
  * 人名、文字都是造的（《渡灯》）。
  */
 class ChapterChangeFieldsTest {
@@ -111,44 +108,9 @@ class ChapterChangeFieldsTest {
     }
 
     @Test
-    fun theTaskCardCarriesTheChangeAndTheMoves() {
-        val text = WritePrompts.taskCard(ProseTask(7, "第七章 旧仓", card, ProseScope.CHAPTER))
-        assertTrue(text.contains(WritePrompts.CHANGE_HEAD + "林月和沈默从互相提防变成暂时合作"))
-        assertTrue(text.contains(WritePrompts.MOVES_HEAD))
-        assertTrue(text.contains("- 埋：铜灯底座的记号"))
-        assertTrue(text.contains("- 暂缓：顾长风的来历"))
-        // 原有的几行照旧，最后一句照旧。
-        assertTrue(text.contains("本章必须成立的事：林月在旧仓找到铜灯"))
-        assertTrue(text.endsWith("这些事要写出来，但写成场面和对话，不要列清单式交代。"))
-        // 修订：变化照带，伏笔动作不再列（和可以埋的伏笔一样）。
-        val revise = WritePrompts.taskCard(ProseTask(7, "第七章 旧仓", card, ProseScope.REVISE))
-        assertTrue(revise.contains(WritePrompts.CHANGE_HEAD))
-        assertFalse(revise.contains(WritePrompts.MOVES_HEAD))
-        // 两项都空：任务卡和以前一字不差。
-        val plain = ChapterCard(facts = "林月在旧仓找到铜灯")
-        val before = WritePrompts.taskCard(ProseTask(7, "第七章 旧仓", plain, ProseScope.CHAPTER))
-        assertFalse(before.contains(WritePrompts.CHANGE_HEAD))
-        assertFalse(before.contains(WritePrompts.MOVES_HEAD))
-        // 细纲卡带给 AI 的文字（改稿、灵感用）也有这两项。
+    fun theCardTextCarriesTheChangeAndTheMoves() {
+        // 细纲卡带给 AI 的文字（整理用）有这两项。写正文的任务卡跟着旧写正文删了（写作模式 v2 第 7 步），v2 的见 WritingContext。
         assertTrue(WritePrompts.card(card, null, null)!!.contains("本章改变了什么：林月和沈默"))
         assertTrue(WritePrompts.card(card, null, null)!!.contains("伏笔动作：埋：铜灯底座的记号；推进"))
-    }
-
-    @Test
-    fun theProjectTaskCarriesThemAndTheirFingerprintOnlyWhenWritten() {
-        val s = WorkStore(tmp.newFolder())
-        val w = s.create("渡灯")
-        val c = w.chapters.single().id
-        s.saveCard(w.id, c, ChapterCard(facts = "林月在旧仓找到铜灯"))
-        val plain = s.writingTask(w.id, c)!!
-        assertFalse(plain.render().contains("伏笔动作"))
-        s.saveCard(w.id, c, card)
-        val task = s.writingTask(w.id, c)!!
-        assertTrue(task.render().contains("本章要改变的（人物关系、处境、知道的事）：\n林月和沈默从互相提防变成暂时合作"))
-        assertTrue(task.render().contains("伏笔动作：\n埋：铜灯底座的记号"))
-        assertNotEquals(plain.fingerprint, task.fingerprint)
-        // 写回空的：指纹和没有这两项时一样。
-        s.saveCard(w.id, c, ChapterCard(facts = "林月在旧仓找到铜灯"))
-        assertEquals(plain.fingerprint, s.writingTask(w.id, c)!!.fingerprint)
     }
 }

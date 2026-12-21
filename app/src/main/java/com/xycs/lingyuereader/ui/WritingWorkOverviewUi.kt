@@ -71,7 +71,6 @@ internal fun WritingWorkOverview(
     work: Work,
     packCount: Int?,
     ledgerCount: Int?,
-    aiAdviceEnabled: Boolean,
     pendingChanges: Int,
     unsyncedChapters: Int,
     ruleCount: Int?,
@@ -156,7 +155,7 @@ internal fun WritingWorkOverview(
             ) { actions.openLedger() }
             EntryCard(
                 "写作 AI",
-                value = (aiProvider ?: "未设置") + if (aiAdviceEnabled) " · 写作建议已开" else "",
+                value = aiProvider ?: "未设置",
                 icon = LingYueIcons.Sparkle,
                 modifier = Modifier.weight(1f),
             ) { actions.openAi() }

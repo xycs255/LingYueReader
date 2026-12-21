@@ -226,7 +226,7 @@ private fun LimitLine(label: String, used: Int, limit: Int) {
 
 /**
  * “AI 每次带多少”的明细：放不下、被截掉的一份份列在最前面（删除色）并说清为什么，然后是各类各带了多少字、两个上限分别是什么。
- * 左键“去调上限”进高级设置，右键“好”。
+ * 左键“去调上限”进“写作 AI”（资料上限），右键“好”。
  */
 @Composable
 internal fun PackBudgetDialog(budget: PackBudget, onDismiss: () -> Unit, onSettings: () -> Unit) {

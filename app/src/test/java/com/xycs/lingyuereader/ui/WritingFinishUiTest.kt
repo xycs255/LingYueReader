@@ -16,7 +16,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -196,9 +198,11 @@ class WritingFinishUiTest {
 
     @Test
     fun theRecommendationOffersFinishingOnceTheBeatsAreDone() {
+        // 旧卡上的两拍都写过：推导出的两条要点都写完了。✦ 在章末给“这章写完了”。
         store.saveCard(workId, chapterId, ChapterCard(beats = "杜娘说老周走了\n林月识破沈默", beatsDone = listOf(1, 2)))
         openEditor()
-        waitFor { hasDescription("智能推荐：这章写完了，细纲卡的 2 拍都写完了") }
+        compose.onNodeWithContentDescription("正文").performTextInputSelection(TextRange(store.text(workId, chapterId).length))
+        waitFor { hasDescription("智能推荐：这章写完了，本章 2 条要点都写完了") }
         compose.onNodeWithContentDescription("智能推荐：这章写完了", substring = true).performClick()
         waitForText("收尾要做的")
         // 默认：定稿固定勾上不能取消，整理、摘要勾上；以前的“顺带三道审稿”没有了。
@@ -212,12 +216,13 @@ class WritingFinishUiTest {
     @Test
     fun theRecommendationOffersFinishingOnceTheLengthIsReached() {
         store.addPackDoc(workId, PackKind.RULES, "检查规则", "字数：至少 20\n")
-        // 还没到：推荐照旧是接着写。
+        // 还没到：推荐照旧是写作台的“写”。
         store.saveText(workId, chapterId, "渡口起了雾。", count = false)
         openEditor()
-        waitFor { hasDescription("智能推荐：AI 接着写") }
-        // 接着写到字数够了：推荐换成“这章写完了”。
+        waitFor { hasDescription("智能推荐：写，按下一个要点写一段") }
+        // 接着写到字数够了：章末的推荐换成“这章写完了”。
         compose.onNodeWithContentDescription("正文").performTextReplacement(text)
+        compose.onNodeWithContentDescription("正文").performTextInputSelection(TextRange(text.length))
         waitFor { hasDescription("智能推荐：这章写完了，已写") }
         // 底栏“整理”里也有它。
         compose.onNodeWithText("整理").performClick()

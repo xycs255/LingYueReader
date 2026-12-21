@@ -292,7 +292,7 @@ object StyleSamples {
         return java.lang.Long.toHexString(crc.value)
     }
 
-    /** 接在请求最后（写法要求里，见 WritePrompts.voiceTail）的一节；没有范例时为空。 */
+    /** 文风范例拼成的一节（以前接在旧写正文请求的写法要求里）；没有范例时为空。 */
     fun render(samples: List<StyleSample>): String? {
         if (samples.isEmpty()) return null
         return buildString {
@@ -379,4 +379,13 @@ fun WorkStore.stylePick(workId: String, chapterId: String?, assist: WorkAssist, 
     val pick = SamplePick(StyleSamples.pick(texts, options), fallback, sources.size)
     runCatching { saveSampleCache(workId, StyleSamples.encodeCache(cache.filter { it.first != sig } + (sig to pick))) }
     return pick
+}
+
+/**
+ * 写法页挑作者样章的候选：自动挑出的段（[picked]）里去掉已经是样章的（[own]，按去掉两头空白的正文比）、
+ * 超过 [WorkAssist.SAMPLE_CHARS] 字的（存不下）和空的。顺序照原样。
+ */
+fun sampleChoices(picked: List<StyleSample>, own: List<AuthorSample>): List<StyleSample> {
+    val have = own.map { it.text.trim() }.toSet()
+    return picked.filter { s -> s.text.trim().let { it.isNotEmpty() && it.length <= WorkAssist.SAMPLE_CHARS && it !in have } }
 }

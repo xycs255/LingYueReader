@@ -22,12 +22,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.text.contextmenu.builder.item
@@ -47,7 +44,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.platform.LocalDensity
@@ -77,7 +73,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -85,11 +80,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -108,25 +101,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.CrashLog
 import com.xycs.lingyuereader.ExportFormat
-import com.xycs.lingyuereader.WriteAiTask
-import com.xycs.lingyuereader.ai.IdeaKind
-import com.xycs.lingyuereader.ai.InlineMode
-import com.xycs.lingyuereader.ai.WriteAction
 import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.data.StoryPulse
-import com.xycs.lingyuereader.data.ChapterCard
 import com.xycs.lingyuereader.data.ChapterMove
 import com.xycs.lingyuereader.data.ChapterRefs
 import com.xycs.lingyuereader.data.ChapterStatus
-import com.xycs.lingyuereader.data.Beats
-import com.xycs.lingyuereader.data.beats
-import com.xycs.lingyuereader.data.withBeatDone
 import com.xycs.lingyuereader.data.ChapterSyncs
 import com.xycs.lingyuereader.data.CheckRule
 import com.xycs.lingyuereader.data.CheckRules
 import com.xycs.lingyuereader.data.AiCliche
-import com.xycs.lingyuereader.ai.SuggestKind
-import com.xycs.lingyuereader.data.ReferenceAnalysis
 import com.xycs.lingyuereader.data.FormatKind
 import com.xycs.lingyuereader.data.FormatResult
 import com.xycs.lingyuereader.data.FormatSettings
@@ -148,50 +131,31 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.SnackbarResult
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import java.time.LocalDate
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
-import com.xycs.lingyuereader.InlineWrite
-import com.xycs.lingyuereader.RealtimeState
-import com.xycs.lingyuereader.WriteAiState
-import com.xycs.lingyuereader.ai.WriteIssue
 import com.xycs.lingyuereader.data.RuleHit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -718,7 +682,6 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
                         work = work,
                         packCount = pack?.size,
                         ledgerCount = ledgers[workId]?.size,
-                        aiAdviceEnabled = assist?.realtime == true,
                         pendingChanges = pendingChanges,
                         unsyncedChapters = unsynced.size,
                         ruleCount = ruleCount,
@@ -1104,36 +1067,11 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     var savedText by remember(workId, chapterId) { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
-    // 底栏标签展开的那一排（四个标签之一，或 ✦ 的几项推荐），一次一排；“AI”那排还能换成改稿的几样、快捷标点。
+    // 底栏标签展开的那一排（四个标签之一，或 ✦ 的几项推荐），一次一排；“标点”那排是一排快捷标点。
     var row by remember(workId, chapterId) { mutableStateOf<EditorRow?>(null) }
-    var writeSub by remember(workId, chapterId) { mutableStateOf(WriteSub.TILES) }
     // 菜单挪到了底部：第一次打开新编辑器时提示一次，整个应用只提示这一次（不分作品）。
     // 真显示出来了才记成提示过（见下面提示那里）；旋转屏幕重建时记着还没看过的，接着提示。
     var tabsTip by rememberSaveable { mutableStateOf(vm.editorTabsTipPending()) }
-    var asking by remember { mutableStateOf<Pair<String, (String) -> Unit>?>(null) }
-    var companionOpen by rememberSaveable(workId, chapterId) { mutableStateOf(false) }
-    var companionChoosing by remember(workId, chapterId) { mutableStateOf(false) }
-    var companionAnalyses by remember(workId, chapterId) { mutableStateOf<List<ReferenceAnalysis>>(emptyList()) }
-    var companionSelection by remember(workId, chapterId) { mutableStateOf(vm.companionReference(workId, chapterId)) }
-    val chosenCompanionAnalysis = companionAnalyses.firstOrNull { it.id == companionSelection }
-    val aiState by vm.writingAi.state.collectAsStateWithLifecycle()
-    val aiLookup by vm.writingAi.lookup.collectAsStateWithLifecycle()
-    // AI 在编辑器里写的那一段（这一章的才显示）；写的时候正文只读。
-    val inlineAll by vm.writingAi.inline.collectAsStateWithLifecycle()
-    val inline = inlineAll?.takeIf { it.workId == workId && it.chapterId == chapterId }
-    // “AI 写”面板：在光标处让 AI 写正文只从这里进（AI 条第一项、智能推荐）。
-    var aiWriteOpen by remember { mutableStateOf(false) }
-    // 书灵里选了范本时，“AI 写”面板和推荐的“写第 N 拍”带不带它；默认带，作者在面板里关了这一章就不带。
-    var useReference by remember(workId, chapterId) { mutableStateOf(true) }
-    // 本章细纲卡：“AI 写”面板列节拍、推荐“写第 N 拍”要知道有哪几拍、哪几拍写过。进来读一次，
-    // 打开菜单、打开面板、AI 写完（采纳或撤回）再读，细纲卡页改过也跟得上。
-    var beatCard by remember(workId, chapterId) { mutableStateOf<ChapterCard?>(null) }
-    LaunchedEffect(workId, chapterId, menu, aiWriteOpen, inline == null) {
-        try { beatCard = mergeBeatsDone(vm.writing.cards(workId, chapterId).first.card, beatCard) }
-        catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (_: Exception) { }
-    }
-    val realtime by vm.writingAi.realtime.collectAsStateWithLifecycle()
     val assists by vm.writingAi.assists.collectAsStateWithLifecycle()
     val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
     // 写作台（v2）：本章要点、待收块、选中改、“AI 收到了什么”，状态都在 vm.desk（转屏、离开页面都还在）。
@@ -1175,12 +1113,12 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     }
     LaunchedEffect(workId, chapterId) { vm.desk.open(workId, chapterId) }
     val locked = chapter?.locked == true
-    // 定稿锁定、AI 在写（或写完等采纳）时正文只读：快捷标点、撤销重做也不能改。
-    val readOnly = locked || inline != null
+    // 定稿锁定时正文只读：快捷标点、撤销重做也不能改。
+    val readOnly = locked
     var statusDialog by remember { mutableStateOf(false) }
     // 标为定稿以后问一句“要不要顺手整理进设定包”。
     var syncTip by remember { mutableStateOf(false) }
-    // 问题面板：本章的检查规则、AI 腔、写作建议没处理的都列在这里；从检查规则页点进来时直接打开、看规则。
+    // 问题面板：本章的检查规则、AI 腔、本书高频、事实问题没处理的都列在这里；从检查规则页点进来时直接打开、看规则。
     var problemsOpen by remember(workId, chapterId) { mutableStateOf(check) }
     var problemFilter by remember(workId, chapterId) { mutableStateOf(if (check) ProblemFilter.RULE else ProblemFilter.ALL) }
     // 检查规则从设定包读（文档改过就重读），正文停笔 0.4 秒重新检查，都在本机算。
@@ -1191,35 +1129,18 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     var report by remember(workId, chapterId) { mutableStateOf<RuleReport?>(null) }
     // 点同一条，依次选中它在正文里的下一处。
     var lastJump by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    // 定稿的章不给写作建议（反正不能改）。
-    val realtimeOn = assists[workId]?.realtime == true && aiConfig.ready && !locked
-    // 正文里显示的建议：写作建议（开了才有）加上作者点的去 AI 腔（写作建议关着也显示）；别的章、定稿的章不显示。
-    val shownRealtime = remember(realtime, realtimeOn, chapterId, locked) {
-        if (locked || realtime.chapterId != chapterId) RealtimeState()
-        else realtime.copy(issues = realtime.issues.filter { realtimeOn || it.kind == SuggestKind.CLICHE.name })
-    }
     LaunchedEffect(workId) { vm.writingAi.loadAssist(workId) }
     // 自动排版：先在键盘上方给预览（按类勾掉的不排），排好作为一步编辑写进正文。
     val formatSettings = assists[workId]?.format ?: FormatSettings()
     var formatOpen by remember(workId, chapterId) { mutableStateOf(false) }
     var formatSkip by remember(workId, chapterId) { mutableStateOf(emptySet<FormatKind>()) }
-    // 定稿了、AI 开始写了：收起排版预览（这时不能排）。
-    LaunchedEffect(locked, inline != null) { if (locked || inline != null) formatOpen = false }
-    LaunchedEffect(inline, aiState) {
-        if (inline != null || aiState?.let { it.workId == workId && it.chapterId == chapterId } == true) row = null
-    }
+    // 定稿了：收起排版预览（这时不能排）。
+    LaunchedEffect(locked) { if (locked) formatOpen = false }
 
     LaunchedEffect(workId, chapterId) {
         val text = vm.writing.open(workId, chapterId)
         savedText = text
-        // 写作建议只查打开以后改过、新写的段：已有的段落算查过。
-        vm.writingAi.baseline(workId, chapterId, text)
         state = TextFieldState(text).apply { edit { placeCursorAtEnd() } }
-    }
-    LaunchedEffect(workId, chapterId) {
-        try { companionAnalyses = vm.writing.referenceAnalyses(workId, chapterId) }
-        catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (e: Exception) { vm.showMessage("读取范本分析失败：${e.message}") }
     }
     val current = state
     // 存过一次就重读来源标记（“你改过 x%”跟着正文变）。
@@ -1231,14 +1152,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
         LaunchedEffect(current) {
             snapshotFlow { current.text.toString() }.drop(1).debounce(800).collect { text ->
                 vm.writing.save(workId, chapterId, text, onSaved = { savedText = text })
-            }
-        }
-    }
-    // 写作建议（作品里开了才有）：停笔 3 秒，把改过的段落发给 AI 看。
-    if (current != null && realtimeOn) {
-        LaunchedEffect(current, realtimeOn) {
-            snapshotFlow { current.text.toString() }.debounce(3_000).collect { text ->
-                vm.writingAi.checkRealtime(workId, chapterId, text)
             }
         }
     }
@@ -1275,15 +1188,11 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     DisposableEffect(workId, chapterId) {
         onDispose {
             latest?.text?.toString()?.let { vm.writing.save(workId, chapterId, it, closing = true) }
-            vm.writingAi.stopRealtime()
-            // 只停下、收起：作者没看完就离开（或旋转屏幕），不算“不采纳”。
-            if (vm.writingAi.state.value?.chapterId == chapterId) vm.writingAi.dismiss()
         }
     }
 
     // 本章所有的问题：状态行的“N 处问题”和问题面板用同一份，数目对得上。
-    // 在后台算：每条建议都要在全文里找一遍再整张排序。正文在变（作者在打字）时停笔一会儿再算，
-    // 检查结果、建议变了马上算。
+    // 在后台算，整张排序。正文在变（作者在打字）时停笔一会儿再算，检查结果变了马上算。
     val problemText = current?.text?.toString().orEmpty()
     var problems by remember(workId, chapterId) { mutableStateOf<List<Problem>>(emptyList()) }
     val problemsFor = remember(workId, chapterId) { arrayOfNulls<String>(1) }
@@ -1304,32 +1213,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
             null
         }
     }
-    // AI 腔审读：作者在问题面板点了“AI 查 AI 腔”才查（默认不跑），结果只在这次打开的编辑器里，换章、离开就没了。
-    var tones by remember(workId, chapterId) { mutableStateOf<List<com.xycs.lingyuereader.data.ToneIssue>>(emptyList()) }
-    var tone by remember(workId, chapterId) { mutableStateOf(ToneState()) }
-    val toneScope = rememberCoroutineScope()
-    // 这次查出来的几条里作者最后一次怎么定的（点了“这段不行”为真、“忽略”为假）：改主意按最后一次算，同一条不重复记。
-    val toneDecided = remember(workId, chapterId) { mutableMapOf<String, Boolean>() }
-    fun startTone() {
-        if (tone.running) return
-        tone = ToneState(running = true)
-        val text = problemText
-        // 本机已经标出来的套话、本书高频：告诉 AI 不必再列，重叠的也不要（问题面板里已经有那一条了）。
-        val local = report?.hits.orEmpty().filter(AiCliche::isVoice).flatMap { it.ranges } +
-            repeats?.phrases.orEmpty().flatMap { it.here }
-        toneScope.launch {
-            tone = try {
-                val found = vm.writingAi.toneReview(workId, chapterId, text, local)
-                toneDecided.clear()
-                tones = found
-                ToneState(note = if (found.isEmpty()) "AI 这次没挑出 AI 腔（可能有漏的）。" else "AI 查出 ${found.size} 处，列在“建议”里；只是建议，看着改。")
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                ToneState(error = e.message ?: "请求失败")
-            }
-        }
-    }
     // 数值与持有对账（本机算）：账本里有这一类时，打开问题面板、换章时算一次。
     var holds by remember(workId, chapterId) { mutableStateOf<List<com.xycs.lingyuereader.data.HoldIssue>>(emptyList()) }
     LaunchedEffect(workId, chapterId, problemsOpen) {
@@ -1342,20 +1225,11 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
             emptyList()
         }
     }
-    // 作者常标不改的几类 AI 腔审读意见：问题面板里折成一行，点“展开”再列。
-    val mutedAll by vm.writingAi.reviewMuted.collectAsStateWithLifecycle()
-    val muted = mutedAll[workId].orEmpty()
-    LaunchedEffect(workId) { vm.writingAi.loadReviewMuted(workId) }
-    var unfold by remember(workId, chapterId) { mutableStateOf(false) }
-    LaunchedEffect(problemText, report, shownRealtime.issues, repeats, tones, holds, muted, unfold) {
+    LaunchedEffect(problemText, report, repeats, holds) {
         if (problemsFor[0] != null && problemsFor[0] != problemText) delay(PROBLEMS_DEBOUNCE_MS)
-        val issues = shownRealtime.issues
         val found = repeats
-        val toneFound = tones
         val holdFound = holds
-        val mutedNow = muted
-        val unfoldNow = unfold
-        problems = withContext(Dispatchers.Default) { collectProblems(problemText, report, issues, found, toneFound, holdFound, mutedNow, unfoldNow) }
+        problems = withContext(Dispatchers.Default) { collectProblems(problemText, report, found, holdFound) }
         problemsFor[0] = problemText
     }
 
@@ -1373,99 +1247,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
         problemsOpen = true
         checkOpen = false
         row = null
-        companionOpen = false
         formatOpen = false
-    }
-
-    val currentAi = aiState?.takeIf { it.workId == workId && it.chapterId == chapterId }
-
-    /**
-     * AI 的结果还在写、或写好了等采纳：不再发起新的，提示先处理。新的一发起，上一个结果就被悄悄换掉了。
-     * 出错的那份没什么可采纳的，可以直接换一样再试。选中菜单、底栏、✦ 都走这里，说法和 ✦ 上的“在上方采纳或放弃”对得上。
-     * 现读 AI 的状态，不用组合时记下的：选中菜单的回调可能是早先那次组合留下的。
-     */
-    fun blockedByPendingAi(): Boolean {
-        val edit = vm.writingAi.state.value?.takeIf { it.workId == workId && it.chapterId == chapterId && it.error == null }
-        val writing = vm.writingAi.inline.value?.takeIf { it.workId == workId && it.chapterId == chapterId }
-        if (edit == null && writing == null) return false
-        vm.showMessage(PENDING_AI_MESSAGE)
-        return true
-    }
-
-    /** 跑一个 AI 任务：用编辑框里现在的全文（可能还没存盘）。 */
-    fun runAi(task: WriteAiTask) {
-        val st = current ?: return
-        if (blockedByPendingAi()) return
-        problemsOpen = false
-        vm.writingAi.run(workId, chapterId, st.text.toString(), task)
-    }
-
-    /** 改稿类：选中的文字或光标所在的段。 */
-    fun runEdit(action: WriteAction, instruction: String = "") {
-        val st = current ?: return
-        if (locked) {
-            vm.showMessage("这一章已定稿：要改先解锁并登记原因")
-            return
-        }
-        val target = editTarget(st.text.toString(), st.selection, action, instruction)
-        if (target == null) vm.showMessage(if (action == WriteAction.CONTINUE) "先写一点，再让 AI 接着写" else "先选中文字，或把光标放在要改的那段")
-        else runAi(target)
-    }
-
-    /** 从光标处让 AI 接着写（写的字先显示在光标处，采纳才进正文）。 */
-    fun startInline(mode: InlineMode, instruction: String = "", referenceAnalysisId: String? = null, beat: Int? = null, variants: Boolean = false) {
-        val st = current ?: return
-        if (locked) {
-            vm.showMessage("这一章已定稿：要改先解锁并登记原因")
-            return
-        }
-        if (blockedByPendingAi()) return
-        val text = st.text.toString()
-        val at = st.selection.max
-        vm.writingAi.writeInline(workId, chapterId, text, at, mode, instruction, referenceAnalysisId, beat, variants)
-    }
-
-    /** 按“AI 写”面板选好的写；开着“照范本写法”且书灵里选的范本还在时带上范本（各种写法都能带，写完照样核验）。 */
-    fun writeChoice(choice: AiWriteChoice, instruction: String = "") {
-        val reference = chosenCompanionAnalysis?.id?.takeIf { choice.reference }
-        startInline(choice.mode, instruction, referenceAnalysisId = reference, beat = choice.beat, variants = choice.variants)
-    }
-
-    /** 打开“AI 写”面板。 */
-    fun openAiWrite() {
-        if (locked) vm.showMessage("这一章已定稿：要改先解锁并登记原因") else if (!blockedByPendingAi()) aiWriteOpen = true
-    }
-
-    /**
-     * 推荐的“写第 N 拍”：不弹面板，按细纲卡现在的样子写第一拍没写的；3 个方向按作品记住的，范本按开关。
-     * 先重读一次细纲卡（细纲卡页可能改过节拍）。
-     */
-    fun writeNextBeat(scope: CoroutineScope) {
-        if (locked) {
-            vm.showMessage("这一章已定稿：要改先解锁并登记原因")
-            return
-        }
-        scope.launch {
-            val disk = try { vm.writing.cards(workId, chapterId).first.card }
-            catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { null }
-            val card = disk?.let { mergeBeatsDone(it, beatCard) } ?: beatCard
-            beatCard = card
-            val n = card?.let { Beats.firstUndone(it) }
-            if (n == null) vm.showMessage("细纲卡的节拍都写过了")
-            else writeChoice(AiWriteChoice(InlineMode.BEAT, n, variants = assists[workId]?.beatVariants == true,
-                reference = chosenCompanionAnalysis != null && useReference))
-        }
-    }
-
-    /** 书灵里问主意：起名、随便问先问一句，别的直接问；结果在 AI 面板里看，可以插到光标处。 */
-    fun askIdea(kind: IdeaKind) {
-        companionOpen = false
-        when (kind) {
-            IdeaKind.NAMES -> asking = "给什么起名？" to { what -> runAi(WriteAiTask.Idea(kind, what)) }
-            IdeaKind.ASK -> asking = "想问什么？" to { q -> runAi(WriteAiTask.Idea(kind, q)) }
-            else -> runAi(WriteAiTask.Idea(kind))
-        }
     }
 
     /** 预览、听稿、整理要使用这一刻的编辑框，而不是等 800ms 自动保存。 */
@@ -1492,13 +1274,12 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
 
     /**
      * 这章写完了：先把编辑框里的正文存下，存好再进收尾页（收尾页按存盘的正文整理、写摘要）。
-     * 定稿的章没有这个入口；AI 写的还没采纳或撤回时先处理它。
+     * 定稿的章没有这个入口。
      */
     fun openFinish() {
         val text = current?.text?.toString() ?: return
         when {
             locked -> vm.showMessage("这一章已经定稿了")
-            inline != null -> vm.showMessage("AI 写的还没采纳或撤回，先处理它再收尾")
             text.isBlank() -> vm.showMessage("这一章还没有内容")
             else -> vm.writing.save(workId, chapterId, text, onSaved = { vm.open(Screen.ChapterFinish(workId, chapterId)) })
         }
@@ -1516,14 +1297,10 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     val landingScope = rememberCoroutineScope()
     val fixLanding = remember(workId, chapterId) { FixLanding(landingScope) }
 
-    /** 写作台能不能改正文：定稿、旧的“AI 写”还在等采纳时不能。不能时说一声。 */
+    /** 写作台能不能改正文：定稿了不能，说一声。 */
     fun deskBlocked(): Boolean {
-        val why = when {
-            locked -> "这一章已定稿：要改先解锁并登记原因"
-            vm.writingAi.inline.value?.let { it.workId == workId && it.chapterId == chapterId } == true -> "先处理正在写入的 AI 正文"
-            else -> return false
-        }
-        vm.showMessage(why)
+        if (!locked) return false
+        vm.showMessage("这一章已定稿：要改先解锁并登记原因")
         return true
     }
 
@@ -1541,7 +1318,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
         val st = current ?: return
         checkOpen = true
         problemsOpen = false
-        companionOpen = false
         formatOpen = false
         if (vm.deskWrap.checks.value[deskKey] == null) vm.deskWrap.check(workId, chapterId, st.text.toString())
     }
@@ -1549,10 +1325,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     /** 收尾：一屏写本章摘要、勾状态更新、起下一章要点；开着的接着显示。顺带跑一次体检。 */
     fun openWrap() {
         val st = current ?: return
-        if (inline != null) {
-            vm.showMessage("AI 写的还没采纳或撤回，先处理它再收尾")
-            return
-        }
         vm.deskWrap.wrap(workId, chapterId, st.text.toString())
     }
 
@@ -1644,132 +1416,47 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
         ai.firstOrNull()?.let { first -> fixLanding.show(first.first..ai.last().last, st.text.length) }
     }
 
-    /**
-     * 采纳一条建议：换掉正文里那几个字；去 AI 腔的还记进采纳过的修改，以后当例子学。
-     * 这是 AI 提的改法：学习数据里那段原稿跟着换（收尾比对时不算作者改的）。
-     */
-    fun fixIssue(st: TextFieldState, issue: WriteIssue) {
-        val at = issueAt(st.text.toString(), issue)
-        if (!applyIssue(st, issue)) vm.showMessage("那段已经改动了")
-        else {
-            at?.let { fixLanding.show(it until it + issue.right.length, st.text.length) }
-            vm.writingAi.recordAiEdit(workId, chapterId, issue.paragraph, issue.paragraph.replaceFirst(issue.wrong, issue.right))
-            if (issue.kind == SuggestKind.CLICHE.name) vm.writingAi.acceptCliche(workId, issue)
-        }
-        vm.writingAi.dismissIssue(issue)
-    }
-
-    /**
-     * 去 AI 腔：按现在的正文重新数一遍标出的 AI 腔、黑名单（停笔检查可能还没跟上），把那几段发给 AI。
-     * 给了 [within]（选中的文字）时只改和它沾边的那几处。
-     */
-    val clicheScope = rememberCoroutineScope()
-    fun startCliche(within: TextRange? = null) {
-        val st = current ?: return
-        if (locked) {
-            vm.showMessage("这一章已定稿：要改先解锁并登记原因")
-            return
-        }
-        val text = st.text.toString()
-        val rules = voiceRules
-        clicheScope.launch {
-            // 整章按内置清单、黑名单查一遍（八十来个说法各跑一遍正则）：几万字的章要几十毫秒，不放在主线程上。
-            val ranges = withContext(Dispatchers.Default) { CheckRules.check(text, rules).hits.filter(AiCliche::isVoice).flatMap { it.ranges } }
-                .filter { r -> within == null || (r.first < within.max && r.last >= within.min) }
-            // 菜单、✦ 按停笔时的检查结果给的“去 AI 腔”，刚改过字可能对不上：这一章别处也许还有，只说选中的这段。
-            if (within != null && ranges.isEmpty()) {
-                vm.showMessage("选中的文字里没有标出的 AI 腔")
-                return@launch
-            }
-            // 去 AI 腔的改法和写作建议一样，在问题面板的“建议”里一条条改或忽略。
-            if (ranges.isNotEmpty() && vm.writingAi.ready) {
-                problemsOpen = true
-                problemFilter = ProblemFilter.SUGGEST
-            }
-            vm.writingAi.decliche(workId, chapterId, text, ranges)
-        }
-    }
-
-    fun onAiItem(item: AiBarItem) {
-        val st = current ?: return
-        when (item) {
-            AiBarItem.Cliche -> startCliche()
-            AiBarItem.Write -> openAiWrite()
-            is AiBarItem.Edit -> runEdit(item.action)
-            AiBarItem.Custom -> {
-                if (editTarget(st.text.toString(), st.selection, WriteAction.CUSTOM) == null) vm.showMessage("先选中文字，或把光标放在要改的那段")
-                else asking = "想怎么改？" to { req -> runEdit(WriteAction.CUSTOM, req) }
-            }
-        }
-    }
-
     val chapters = work?.chapters.orEmpty()
     val index = chapters.indexOfFirst { it.id == chapterId }
-    // 推荐“这章写完了”：节拍都写过了，或字数到了检查规则里写的下限（按汉字算的按汉字数）。
+    // 推荐“这章写完了”：本章要点都写过了，或字数到了检查规则里写的下限（按汉字算的按汉字数）。
     val lengthRule = ruleSet?.rules?.filterIsInstance<CheckRule.Length>()?.firstOrNull { it.min != null }
     // 字数接近目标（九成以上）也算：✦ 只在章末给“这章写完了”。
     val words = report?.stats?.let { if (lengthRule?.han == true) it.han else it.words } ?: 0
+    val shownPoints = deskPoints?.points.orEmpty().filter { it.text.isNotBlank() }
     val finished = finishHint(
-        beatCount = beatCard?.let { beats(it).size } ?: 0,
-        beatsLeft = beatCard?.let { Beats.firstUndone(it) } != null,
+        pointCount = shownPoints.size,
+        pointsLeft = shownPoints.any { !it.done },
         words = words,
         minWords = lengthRule?.min,
     ) ?: nearFinishHint(words, lengthRule?.min)
     val picked = current?.selection ?: TextRange(0)
-    // 选中的文字命中了本机标出的 AI 腔：✦ 和选中菜单才给“去 AI 腔”。
-    val selectionCliche = !picked.collapsed && !locked &&
-        report?.hits?.any { h -> AiCliche.isVoice(h) && h.ranges.any { it.first < picked.max && it.last >= picked.min } } == true
-    // ✦ 按光标位置给的 1–3 项：第一项在底栏上，一点就做；其余点“+N”展开。
+    // ✦ 按光标位置给的一两项：第一项在底栏上，一点就做；其余点“+N”展开。
     val spark = sparkActions(
         text = current?.text ?: "",
         selection = picked,
         status = if (locked) ChapterStatus.FINAL else chapter?.status,
         aiReady = aiConfig.ready,
-        inline = inline,
-        aiState = currentAi,
-        nextBeat = beatCard?.let { card -> Beats.firstUndone(card)?.let { n -> beats(card).firstOrNull { it.index == n } } },
         finished = finished,
-        selectionCliche = selectionCliche,
     )
     val lastChapter = index == chapters.lastIndex && index >= 0
 
     /** 换到别的章（上一章、下一章、写下一章）。 */
     fun goTo(id: String) = vm.replaceTop(Screen.Editor(workId, id))
 
-    /**
-     * 底栏标签、右上“⋯”、顶栏箭头里的每一项。进别的页、开面板、弹对话框的先收起那一排；
-     * “改稿”“标点”在“AI”那排里换成改稿的几样、快捷标点，排还开着。
-     */
+    /** 底栏标签、右上“⋯”、顶栏箭头里的每一项。进别的页、开面板、弹对话框的先收起那一排。 */
     fun onEntry(entry: EditorEntry) {
         val st = current ?: return
-        if (entry != EditorEntry.REVISE && entry != EditorEntry.PUNCTUATION) row = null
+        row = null
         when (entry) {
-            EditorEntry.AI_WRITE -> openAiWrite()
-            EditorEntry.IDEAS -> when {
-                // 问主意不改稿子：定稿的章也能打开灵感（书灵）面板。
-                inline != null -> vm.showMessage("先处理正在写入的 AI 正文")
-                currentAi != null -> vm.showMessage("先处理当前的 AI 结果，再打开灵感")
-                else -> {
-                    companionOpen = true
-                    formatOpen = false
-                    problemsOpen = false
-                    checkOpen = false
-                }
-            }
-            EditorEntry.REVISE -> writeSub = WriteSub.REVISE
-            EditorEntry.PUNCTUATION -> writeSub = WriteSub.PUNCTUATION
             EditorEntry.PROBLEMS -> openProblems()
             EditorEntry.CHECKUP -> openCheck()
             EditorEntry.WRAP -> openWrap()
-            EditorEntry.BRIEF -> vm.open(Screen.ChapterBrief(workId, chapterId))
             EditorEntry.LEDGER -> vm.open(Screen.WorkLedger(workId, chapterId))
             EditorEntry.FINISH -> openFinish()
             EditorEntry.FORMAT -> when {
                 locked -> vm.showMessage("这一章已定稿：要排版先解锁")
-                inline != null -> vm.showMessage("AI 写的还没采纳或撤回，先处理它再排版")
                 else -> {
                     formatOpen = true
-                    companionOpen = false
                     problemsOpen = false
                     checkOpen = false
                 }
@@ -1786,7 +1473,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
             EditorEntry.LISTEN -> { saveNow(); vm.previewWork(workId, chapterId, listen = true) }
             EditorEntry.NEW_CHAPTER -> work?.volumeOf(chapterId)?.let { volume -> vm.writing.addChapter(workId, volume.id) { goTo(it.id) } }
             EditorEntry.SYNC -> startSync()
-            EditorEntry.REFERENCE -> { saveNow(); vm.open(Screen.WritingReference(workId, chapterId)) }
             EditorEntry.PACK -> vm.open(Screen.WorkPack(workId))
             EditorEntry.WORK_AI -> vm.open(Screen.WorkAi(workId))
             EditorEntry.PREV_CHAPTER -> chapters.getOrNull(index - 1)?.let { goTo(it.id) }
@@ -1794,41 +1480,24 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
         }
     }
 
-    /** 做 ✦ 推荐的一项：都是到现有流程的入口，AI 写的、改的照样先看再采纳。 */
-    fun runSpark(r: EditorRecommendation, scope: CoroutineScope) {
+    /** 做 ✦ 推荐的一项：都是到现有流程的入口，AI 写的、改的照样先看再收。 */
+    fun runSpark(r: EditorRecommendation) {
         when (r.kind) {
-            EditorRecommendationKind.PENDING_AI -> Unit // 只是状态；采纳等操作在上方结果面板。
             EditorRecommendationKind.UNLOCK -> statusDialog = true
             EditorRecommendationKind.CONFIGURE_AI -> vm.open(Screen.Ai)
-            // 空章：写作台按要点写一段（同写作台的“写”），写的先放在待收块里。
-            EditorRecommendationKind.DRAFT_CHAPTER -> deskWrite(rest = false)
-            EditorRecommendationKind.REVISE_SELECTION, EditorRecommendationKind.POLISH_PARAGRAPH -> runEdit(WriteAction.POLISH)
-            EditorRecommendationKind.EXPAND_SELECTION, EditorRecommendationKind.EXPAND_PARAGRAPH -> runEdit(WriteAction.EXPAND)
-            EditorRecommendationKind.CONDENSE_SELECTION -> runEdit(WriteAction.CONDENSE)
-            EditorRecommendationKind.DECLICHE_SELECTION -> current?.let { startCliche(it.selection) }
-            EditorRecommendationKind.WRITE_BEAT -> writeNextBeat(scope)
-            EditorRecommendationKind.FINISH_CHAPTER -> openFinish()
-            // 接着写：不弹面板，从光标处写下一场（范本按开关带）；要别的写法从“AI”里的“AI 写…”进。
-            EditorRecommendationKind.CONTINUE -> writeChoice(AiWriteChoice(InlineMode.SCENE, reference = chosenCompanionAnalysis != null && useReference))
-        }
-    }
-
-    /** 选中文字后菜单里加的几样：和 AI 条、✦ 走同一条改稿流程（先看对比再采纳）。 */
-    fun onSelectionAction(action: SelectionAction) {
-        val st = current ?: return
-        // 菜单照样弹出（系统的复制、粘贴还要用），点了改稿的几样先看有没有等采纳的结果。
-        if (blockedByPendingAi()) return
-        when (action) {
-            SelectionAction.POLISH -> runEdit(WriteAction.POLISH)
-            SelectionAction.EXPAND -> runEdit(WriteAction.EXPAND)
-            SelectionAction.CONDENSE -> runEdit(WriteAction.CONDENSE)
-            SelectionAction.DECLICHE -> startCliche(st.selection)
-            SelectionAction.ASK -> {
-                val text = st.text.toString()
-                val picked = text.substring(st.selection.min.coerceIn(0, text.length), st.selection.max.coerceIn(0, text.length))
-                if (picked.isBlank()) vm.showMessage("先选中文字")
-                else asking = "关于选中的文字，想问什么？" to { q -> runAi(WriteAiTask.Idea(IdeaKind.ASK, "选中的文字：「$picked」\n$q")) }
+            // 写作台按下一个要点写一段（同写作台的“写”），写的先放在待收块里。
+            EditorRecommendationKind.WRITE -> deskWrite(rest = false)
+            // 选中改：挑怎么改，结果在正文里原地出差异。
+            EditorRecommendationKind.REVISE_SELECTION -> current?.selection?.takeIf { !it.collapsed }?.let { sel ->
+                if (!deskBlocked()) {
+                    vm.desk.closeRevision()
+                    reviseRange = sel
+                    problemsOpen = false
+                    checkOpen = false
+                    formatOpen = false
+                }
             }
+            EditorRecommendationKind.FINISH_CHAPTER -> openFinish()
         }
     }
     val scheme = MiuixTheme.colorScheme
@@ -1856,20 +1525,18 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                         val count = remember(text) { text?.let { WordCount.of(it.toString()) } ?: 0 }
                         val state = chapter?.status?.label.orEmpty()
                         val saving = if (locked) "已锁定" else if (text == null) "载入中" else if (text.toString() == savedText) "已保存" else "编辑中"
-                        // 规则、AI 腔、写作建议没处理的合成一个数，挂在底栏“查”的角标上，这一行不再写（小屏上会和别的字一起被截掉）；
-                        // 读屏照旧念一整行，带着问题数，点这一行也照旧打开问题面板。写作建议开着留一个短标识。
+                        // 规则、AI 腔这些没处理的合成一个数，挂在底栏“查”的角标上，这一行不再写（小屏上会和别的字一起被截掉）；
+                        // 读屏照旧念一整行，带着问题数，点这一行也照旧打开问题面板。
                         val issues = if (problems.isNotEmpty()) "${problems.size} 处问题" else ""
-                        val tail = if (realtimeOn) "写作建议已开" else ""
                         // 来源标记：这一章有 AI 写的字才说“你改过 x%”，按推断算的注一个“推断”。
                         val edited = editedShareLabel(deskMarks?.editedShare, deskMarks?.inferred == true).orEmpty()
-                        val whole = listOf(state, "$count 字", edited, saving, issues, tail).filter { it.isNotEmpty() }.joinToString(" · ")
+                        val whole = listOf(state, "$count 字", edited, saving, issues).filter { it.isNotEmpty() }.joinToString(" · ")
                         EditorStatusLine(
                             mapOf(
                                 EditorStatusPart.STATE to state,
                                 EditorStatusPart.WORDS to "$count 字",
                                 EditorStatusPart.EDITED to edited,
                                 EditorStatusPart.SAVING to saving,
-                                EditorStatusPart.TAIL to tail,
                             ),
                             Modifier
                                 .clip(RoundedCornerShape(Radius.Small))
@@ -1936,28 +1603,27 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                             if (at == null) {
                                 vm.showMessage("正文里没找到这一句，可能已经改过了" + if (j.instruction != null) "；没有让 AI 改" else "")
                             } else {
-                                current.edit { selection = TextRange(at, at + minOf(quote.length, text.length - at)) }
+                                val end = at + minOf(quote.length, text.length - at)
+                                current.edit { selection = TextRange(at, end) }
                                 runCatching { focus.requestFocus() }
-                                // “按这条改”：选中的这句交给 AI 按意见改，结果照常先看对比再采纳。
-                                j.instruction?.let { runEdit(WriteAction.CUSTOM, it) }
+                                // “按这条改”：选中的这句交给写作台的选中改按意见改，结果在正文里原地出差异，一处处收。
+                                j.instruction?.let { ask -> if (!deskBlocked()) vm.desk.revise(workId, chapterId, text, at, end, com.xycs.lingyuereader.ai.WritingTask.EditMode.CUSTOM, ask) }
                             }
                         }
                     }
                 }
 
-                // 正文里标出来的：写作建议（按类上色、划线）、不合检查规则的（提醒色底）。只是显示，不改正文。
+                // 正文里标出来的：不合检查规则的（提醒色底）、体检的几条（按类上色、划线）。只是显示，不改正文。
                 // 一次检查出来的标记不整片冒出来、整片消失：新的淡入，去掉的在原处淡掉。
                 val effects = rememberCoroutineScope()
-                val accepted = remember(current) { AcceptSettle() }
                 val textNow = current?.text?.toString().orEmpty()
-                val issueSpans = remember(textNow, shownRealtime.issues) { locateIssues(textNow, shownRealtime.issues) }
                 val ruleSpans = remember(textNow, report) {
                     report?.hits.orEmpty().flatMap { h -> h.ranges.filter { it.last < textNow.length }.map { it to h } }.take(300)
                 }
                 // 体检开着：规则的标记换成体检列的那几条（不改过的不标），按类上色、划线。
                 val checkSpans = remember(shownCheckList, textNow) { shownCheckList.mapNotNull { s -> s.at?.takeIf { it.last < textNow.length }?.let { it to s.item } } }
-                val marks = remember(issueSpans, ruleSpans, c, checkOpen, checkSpans) {
-                    // 按“哪条建议”“哪条规则的第几处”认，不按位置：正文一改位置就变，淡入淡出不能跟着乱。
+                val marks = remember(ruleSpans, c, checkOpen, checkSpans) {
+                    // 按“哪条体检”“哪条规则的第几处”认，不按位置：正文一改位置就变，淡入淡出不能跟着乱。
                     // 底色很淡，主要靠划线分（见 EditorMarks.kt）；同一条规则第 4 处起只画线不铺底，整页不像打满补丁。
                     val nth = HashMap<String, Int>()
                     (if (checkOpen) checkSpans.map { (r, i) ->
@@ -1966,11 +1632,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                     } else ruleSpans.map { (r, h) ->
                         val n = nth.merge(h.key, 1) { a, b -> a + b }!!
                         TextMark(h.key to n, r.first, r.last + 1, markFill(c.warning, c.dark, n), line = ruleMarkLine, lineColor = markLineColor(c.warning))
-                    }) +
-                        issueSpans.map { (r, i) ->
-                            val color = suggestColor(i.kind, c)
-                            TextMark(i, r.first, r.last + 1, markFill(color, c.dark), line = suggestLine(i.kind), lineColor = color)
-                        }
+                    })
                 }
                 val markFades = remember(current) { MarkFades(effects) }
                 SideEffect { markFades.update(marks) }
@@ -1981,22 +1643,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                 // 输入时自动排版：定稿、只读时不换。
                 val formatNow by rememberUpdatedState(formatSettings.takeIf { !readOnly })
                 val typing = remember(current) { current?.let { st -> TypingFormatInput(st, effects) { formatNow } } }
-                // AI 写的字：新来的一截淡入，在写时末尾一根细光标（见 StreamText.kt）；采纳后那一段从浅色过渡到正文色。
-                // 出几个版本时换一版：浅色预览整段重新淡入。
-                val inlineFade = remember(current) { StreamFade(effects) }
-                val inlineLength = inline?.text?.length ?: 0
-                val inlineVersion = inline?.selected
-                val inlineStreaming = inline?.loading == true
-                SideEffect {
-                    inlineFade.update(inlineLength, inlineVersion)
-                    inlineFade.streaming(inlineStreaming)
-                }
-                val fadeNow by rememberUpdatedState(inlineFade)
-                val caretBreath = streamCaretBreath(inlineStreaming)
-                val pendingStyle = SpanStyle(color = scheme.primary, background = scheme.primary.copy(alpha = 0.08f))
-                val inlineNow by rememberUpdatedState(inline)
-                val pendingNow by rememberUpdatedState(pendingStyle)
-                val bodyNow by rememberUpdatedState(scheme.onSurface)
                 // 待收块、选中改的差异：只在显示时插进正文（正文里没有它们）。按编辑框这一刻的字算（打字时比组合快一步），
                 // 算好的记在 deskShown 里，画底、画标记、摆按钮都用同一份。
                 val deskBlocksNow by rememberUpdatedState(deskBlocks)
@@ -2007,52 +1653,31 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                 val deskPlan = deskCache.plan(textNow, deskBlocks, deskRevision)
                 val output = remember(current) {
                     OutputTransformation {
-                        val d = inlineNow
-                        // 采纳那一下：正文已经插好，AI 那段的状态还没收起，不能再叠一遍（写的时候正文只读，长度对得上才是还没采纳）。
-                        if (d != null && d.text.isNotEmpty() && d.at <= length && length == d.base.length) {
-                            deskCache.shown = null
-                            replace(d.at, d.at, d.text)
-                            addStyle(pendingNow, d.at, d.at + d.text.length)
-                            // 新来的一截淡入不在这里改文字样式：样式一变整章就要重排，淡入的每一帧都排一遍，长章节里卡。
-                            // 改成在正文上面盖一层底色慢慢揭开（见下面的 drawStreamFade），只重画、不重排。
-                        } else {
-                            val real = asCharSequence().toString()
-                            val plan = deskCache.plan(real, deskBlocksNow, deskRevisionNow)
-                            deskCache.shown = plan
-                            val realLength = real.length
-                            if (!plan.empty) applyDesk(plan, deskLookNow)
-                            fun shown(at: Int, end: Boolean = false) = if (plan.empty) at else plan.display(at, end)
-                            markFades.forEach { m, alpha ->
-                                if (alpha > 0f && m.start in 0 until m.end && m.end <= realLength) addStyle(m.style(alpha), shown(m.start), shown(m.end, end = true))
-                            }
-                            accepted.range?.let { r ->
-                                val start = r.first.coerceIn(0, realLength)
-                                val end = (r.last + 1).coerceIn(start, realLength)
-                                val f = accepted.progress.value
-                                if (start < end && f < 1f) {
-                                    val back = pendingNow.background
-                                    addStyle(SpanStyle(color = lerp(pendingNow.color, bodyNow, f), background = back.copy(alpha = back.alpha * (1f - f))), shown(start), shown(end, end = true))
-                                }
-                            }
+                        val real = asCharSequence().toString()
+                        val plan = deskCache.plan(real, deskBlocksNow, deskRevisionNow)
+                        deskCache.shown = plan
+                        val realLength = real.length
+                        if (!plan.empty) applyDesk(plan, deskLookNow)
+                        fun shown(at: Int, end: Boolean = false) = if (plan.empty) at else plan.display(at, end)
+                        markFades.forEach { m, alpha ->
+                            if (alpha > 0f && m.start in 0 until m.end && m.end <= realLength) addStyle(m.style(alpha), shown(m.start), shown(m.end, end = true))
                         }
                     }
                 }
-                // 光标落在一条建议、一处不合规则的地方：键盘上方显示它。
+                // 光标落在一处不合规则的地方：键盘上方显示它。
                 val caret = current?.selection?.takeIf { it.collapsed }?.start
-                val focusIssue = caret?.let { at -> issueSpans.firstOrNull { (r, _) -> at in r.first..r.last + 1 }?.second }
-                val focusRule = caret?.takeIf { focusIssue == null }?.let { at -> ruleSpans.firstOrNull { (r, _) -> at in r.first..r.last + 1 }?.second }
+                val focusRule = caret?.let { at -> ruleSpans.firstOrNull { (r, _) -> at in r.first..r.last + 1 }?.second }
                 // 光标停稳一会儿（CARET_SETTLE）才换：光标掠过划线的地方不一闪一闪，挪开了也等停稳再收。
-                // 那条已经改掉、忽略、规则不再命中了就马上收。规则按它的 key 认（正文一改，检查结果是新算的）。
-                val pointed: Any? = focusIssue ?: focusRule?.let { RuleAt(it.key) }
-                var settled by remember(workId, chapterId) { mutableStateOf<Any?>(null) }
+                // 规则不再命中了就马上收。规则按它的 key 认（正文一改，检查结果是新算的）。
+                val pointed: RuleAt? = focusRule?.let { RuleAt(it.key) }
+                var settled by remember(workId, chapterId) { mutableStateOf<RuleAt?>(null) }
                 LaunchedEffect(pointed) {
                     if (pointed != settled) {
                         delay(CARET_SETTLE)
                         settled = pointed
                     }
                 }
-                val shownIssue = (settled as? WriteIssue)?.takeIf { s -> issueSpans.any { it.second == s } }
-                val shownRule = (settled as? RuleAt)?.let { s -> focusRule?.takeIf { it.key == s.key } ?: ruleSpans.firstOrNull { it.second.key == s.key }?.second }
+                val shownRule = settled?.let { s -> focusRule?.takeIf { it.key == s.key } ?: ruleSpans.firstOrNull { it.second.key == s.key }?.second }
 
                 val textScroll = remember(current) { androidx.compose.foundation.ScrollState(0) }
                 var textLayout by remember(current) { mutableStateOf<TextLayoutResult?>(null) }
@@ -2079,26 +1704,19 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                         LaunchedEffect(current) { if (current.text.isEmpty()) runCatching { focus.requestFocus() } }
                         BasicTextField(
                             state = current,
-                            // 定稿的正文锁定：只能看、能选中复制，不能改。AI 在写（或写完等采纳）时也先不能改。
+                            // 定稿的正文锁定：只能看、能选中复制，不能改。
                             readOnly = readOnly,
                             inputTransformation = typing,
                             outputTransformation = output,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .focusRequester(focus)
-                                // 选中文字后，系统的剪切、复制、粘贴后面加上润色、扩写、缩写、去 AI 腔（选中的命中了才有）、问 AI。
-                                // 定稿、AI 在写的时候正文只读，不加。
+                                // 选中文字后，系统的剪切、复制、粘贴后面加上写作台的“选中改”。定稿的时候正文只读，不加。
                                 .appendTextContextMenuComponents {
                                     val sel = latest?.selection
                                     if (sel != null && !sel.collapsed && !readOnly) {
                                         separator()
-                                        selectionMenu(selectionCliche).forEach { action ->
-                                            item(key = action, label = action.label) {
-                                                close()
-                                                onSelectionAction(action)
-                                            }
-                                        }
-                                        // 写作台的选中改：结果在正文里原地显示差异，逐处收（上面几样是原来的改稿流程，先留着）。
+                                        // 写作台的选中改：结果在正文里原地显示差异，逐处收。
                                         item(key = DESK_REVISE, label = DESK_REVISE) {
                                             close()
                                             latest?.selection?.takeIf { !it.collapsed }?.let { picked ->
@@ -2155,25 +1773,13 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                                                 }
                                             }
                                         }
-                                        // 写作建议的划线（按类分线形）：照排版结果画在正文底下，滚动在绘制时再算，不重组、不重排。
-                                        // AI 写的字插在正文里显示时位置对不上，先不画（底色那边同样不叠）。
+                                        // 体检、规则的划线（按类分线形）：照排版结果画在正文底下，滚动在绘制时再算，不重组、不重排。
                                         .drawBehind {
-                                            if (inlineNow?.text.isNullOrEmpty()) {
-                                                val scroll = textScroll.value.toFloat()
-                                                val desk = deskCache.shown
-                                                desk?.let { drawDeskBlocks(it, textLayout, scroll, c.accentSoft, c.tint) }
-                                                drawFixLanding(fixLanding, textLayout, scroll, scheme.primary, desk)
-                                                drawMarkLines(markFades, textLayout, scroll, desk)
-                                            }
-                                        }
-                                        // AI 写的字新来的一截淡入：在字上面盖一层底色、慢慢揭开（只重画，不重排整章）；末尾一根细光标。
-                                        .drawWithContent {
-                                            drawContent()
-                                            inlineNow?.takeIf { it.text.isNotEmpty() }?.let { d ->
-                                                val scroll = textScroll.value.toFloat()
-                                                drawStreamFade(fadeNow, textLayout, scroll, d.at, d.text.length, scheme.surface)
-                                                drawStreamCaret(textLayout, scroll, d.at + d.text.length, scheme.primary, fadeNow.caret.value * caretBreath.value)
-                                            }
+                                            val scroll = textScroll.value.toFloat()
+                                            val desk = deskCache.shown
+                                            desk?.let { drawDeskBlocks(it, textLayout, scroll, c.accentSoft, c.tint) }
+                                            drawFixLanding(fixLanding, textLayout, scroll, scheme.primary, desk)
+                                            drawMarkLines(markFades, textLayout, scroll, desk)
                                         },
                                 ) {
                                     if (current.text.isEmpty()) {
@@ -2184,8 +1790,8 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                             },
                         )
                     }
-                    // 每个待收块下面一行：收下 / 重写 / 不要 / AI 收到了什么。旧的“AI 写”在显示时不画（位置对不上）。
-                    if (current != null && inline == null && deskPlan.blocks.isNotEmpty()) {
+                    // 每个待收块下面一行：收下 / 重写 / 不要 / AI 收到了什么。
+                    if (current != null && deskPlan.blocks.isNotEmpty()) {
                         DeskBlockBars(
                             plan = deskPlan,
                             layout = textLayout,
@@ -2203,7 +1809,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                         )
                     }
                 }
-                // 键盘上方的几样（定稿锁定条、AI 的面板、写作建议、伏笔提醒）出现、收起都平滑：高矮慢慢变，正文框跟着慢慢变高变矮，
+                // 键盘上方的几样（定稿锁定条、写作台和问题的面板、伏笔提醒）出现、收起都平滑：高矮慢慢变，正文框跟着慢慢变高变矮，
                 // 正在写的那一行不猛跳；只淡入、升起，不横着动。减少动效时直接出现、直接消失。
                 AnimatedVisibility(locked, enter = barEnter(), exit = barExit()) {
                     Row(
@@ -2214,39 +1820,20 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                         TextButton(text = "解锁修改", onClick = { statusDialog = true })
                     }
                 }
-                // AI 的结果面板、写作建议，都在键盘上方，不挡正在写的地方。一次放一样，按优先次序挑。
-                val aiPanel = aiState?.takeIf { it.chapterId == chapterId && it.workId == workId }
-                // AI 写完、还没采纳的那段：本机数一下有几处 AI 腔、黑名单（只提醒，不拦采纳）。写的途中不数，写完数一次，在后台数。
-                val inlineDone = inline?.takeIf { !it.loading && it.text.isNotBlank() }?.text
-                val inlineCliche by produceState(0, inlineDone, voiceRules) {
-                    value = 0
-                    val w = inlineDone ?: return@produceState
-                    value = try {
-                        withContext(Dispatchers.Default) { AiCliche.count(CheckRules.check(w, voiceRules).hits) }
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        CrashLog.caught(e)
-                        0
-                    }
-                }
+                // 写作台、问题、排版的面板都在键盘上方，不挡正在写的地方。一次放一样，按优先次序挑。
                 val panel: EditorPanel = when {
                     current == null -> EditorPanel.None
-                    inline != null -> EditorPanel.Inline(inline)
                     reviseRange != null || deskRevision != null -> EditorPanel.Revise
                     checkOpen -> EditorPanel.Check
                     formatOpen -> EditorPanel.Format
-                    aiPanel != null -> EditorPanel.Ai(aiPanel)
                     problemsOpen -> EditorPanel.Problems
-                    companionOpen -> EditorPanel.Companion
-                    shownIssue != null && !locked -> EditorPanel.Suggestion(shownIssue)
                     shownRule != null -> EditorPanel.Rule(shownRule)
                     else -> EditorPanel.None
                 }
                 AnimatedContent(
                     panel,
                     transitionSpec = {
-                        // 换了一种：旧的落回底边、新的从底边升起，高矮用标准缓动过去。同一种（换一条建议、结果长出来）
+                        // 换了一种：旧的落回底边、新的从底边升起，高矮用标准缓动过去。同一种（换一条规则、结果长出来）
                         // 不在这里量高矮，交给面板自己平滑，免得两层一前一后地拖。
                         val sameKind = initialState::class == targetState::class
                         (Motion.edgeEnter() togetherWith Motion.edgeExit()) using (
@@ -2260,47 +1847,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                 ) { p ->
                     val st = current
                     if (st != null) when (p) {
-                        EditorPanel.Companion -> WritingCompanionPanel(
-                            source = chosenCompanionAnalysis?.let { "《${it.referenceTitle}》·${it.chapterTitle}（${it.part.label}）" },
-                            model = if (aiConfig.ready) aiConfig.providerLabel else "AI 未设置",
-                            ready = aiConfig.ready,
-                            // 选过的范本已经不在了（删了、重新分析了）：说一声，范本那一行显示没选。
-                            missing = companionSelection != null && chosenCompanionAnalysis == null,
-                            onIdea = { kind -> askIdea(kind) },
-                            onSelectReference = { companionChoosing = true },
-                            onClearReference = {
-                                companionSelection = null
-                                vm.clearCompanionReference(workId, chapterId)
-                            },
-                            onConfigureAi = { vm.open(Screen.Ai) },
-                            onClose = { companionOpen = false },
-                        )
-                        is EditorPanel.Inline -> InlineBar(
-                            p.write,
-                            lookup = aiLookup,
-                            onStop = { vm.writingAi.stopInline() },
-                            onAccept = {
-                                val w = p.write
-                                val done = vm.writingAi.acceptInline(st.text.toString())
-                                if (done == null) {
-                                    vm.showMessage(vm.writingAi.inline.value?.error ?: if (w.referenceAnalysisId != null && !w.referenceValidated)
-                                        "这一段未通过范本核验，请重写" else "正文或范本已经变化，请重新生成")
-                                } else {
-                                    st.edit {
-                                        replace(0, length, done.first)
-                                        selection = TextRange(done.second)
-                                    }
-                                    // 刚放进正文的那一段从浅色过渡到正文色。
-                                    effects.launch { accepted.play(w.at until w.at + w.text.length) }
-                                    // 写的是一拍：先在这里记成已写（细纲卡随后落盘），推荐马上换到下一拍。
-                                    w.beat?.let { n -> beatCard = beatCard?.takeIf { beats(it).size == w.beatTotal }?.withBeatDone(n, true) ?: beatCard }
-                                }
-                            },
-                            onRetry = { vm.writingAi.retryInline() },
-                            onDiscard = { vm.writingAi.discardInline() },
-                            cliche = inlineCliche,
-                            onSelect = { vm.writingAi.selectInline(it) },
-                        )
                         EditorPanel.Check -> DeskCheckPanel(
                             shown = shownCheckList,
                             gone = goneChecks,
@@ -2357,7 +1903,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                             onApply = apply@{
                                 when {
                                     locked -> vm.showMessage("这一章已定稿：要排版先解锁")
-                                    inline != null -> vm.showMessage("AI 写的还没采纳或撤回，先处理它再排版")
                                     else -> {
                                         val before = st.text.toString()
                                         val kinds = formatSettings.kinds - formatSkip
@@ -2371,7 +1916,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                                         while (head < before.length && head < after.length && before[head] == after[head]) head++
                                         var tail = 0
                                         while (tail < before.length - head && tail < after.length - head && before[before.length - 1 - tail] == after[after.length - 1 - tail]) tail++
-                                        // 写作建议、规则的标记按位置画：先收掉旧的，等按新正文重算，不错位。
+                                        // 规则的标记按位置画：先收掉旧的，等按新正文重算，不错位。
                                         markFades.reset()
                                         report = null
                                         st.edit {
@@ -2379,58 +1924,12 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                                             selection = TextRange(r.map(sel.start), r.map(sel.end))
                                         }
                                         vm.writing.applyFormat(workId, chapterId, before, after)
-                                        vm.writingAi.afterFormat(workId, chapterId) { p -> TextFormat.formatParagraph(p, formatSettings, kinds) }
                                         vm.showMessage("排好了 ${r.changes.size} 处；撤销一下能回到排版前")
                                     }
                                 }
                             },
                             onSettings = { vm.open(Screen.WorkFormatSettings(workId)) },
                             onClose = { formatOpen = false },
-                        )
-                        is EditorPanel.Ai -> WriteAiPanel(
-                            p.state,
-                            lookup = aiLookup,
-                            model = "${aiConfig.providerLabel} · ${aiConfig.model}",
-                            onAccept = accept@{ result ->
-                                if (locked) {
-                                    vm.showMessage("这一章已定稿：要改先解锁并登记原因")
-                                    return@accept
-                                }
-                                val task = p.state.task as WriteAiTask.Edit
-                                when (applyEdit(st, task, result)) {
-                                    EditApply.DONE -> {
-                                        // 换进去的字停在光标前面：落点从那里往前数。
-                                        val end = st.selection.end
-                                        fixLanding.show((end - result.length).coerceAtLeast(0) until end, st.text.length)
-                                        // AI 改的、接着写的字记成 AI 原稿：收尾学习时不当成作者自己的改法。
-                                        vm.writingAi.recordAiEdit(workId, chapterId, if (task.action == WriteAction.CONTINUE) "" else task.original, result)
-                                        vm.writingAi.accepted(workId, task.action, task.original, result)
-                                    }
-                                    EditApply.MISSING -> vm.showMessage(
-                                        if (task.action == WriteAction.CONTINUE) "正文已变化，接着写的光标位置可能失效；请重新生成或复制结果手动插入"
-                                        else "那段原文已经改动，没找到要替换的地方"
-                                    )
-                                    EditApply.AMBIGUOUS -> vm.showMessage("原来的位置附近有几处一样的文字，不知道换哪一处，没有替换：可以复制结果自己改")
-                                }
-                            },
-                            onInsert = { result ->
-                                if (locked) {
-                                    vm.showMessage("这一章已定稿：要改先解锁并登记原因")
-                                } else {
-                                    val replaced = st.selection.let { sel -> st.text.substring(sel.min, sel.max) }
-                                    st.edit { replace(selection.min, selection.max, result) }
-                                    vm.writingAi.recordAiEdit(workId, chapterId, replaced, result)
-                                    vm.writingAi.close()
-                                }
-                            },
-                            onRetry = { vm.writingAi.retry() },
-                            onClose = { vm.writingAi.close() },
-                        )
-                        is EditorPanel.Suggestion -> SuggestionBar(
-                            p.issue,
-                            onFix = { fixIssue(st, p.issue) },
-                            onIgnore = { vm.writingAi.ignoreIssue(p.issue) },
-                            onMute = { vm.writingAi.muteKind(workId, p.issue.kind) }.takeIf { p.issue.kind != SuggestKind.CLICHE.name },
                         )
                         is EditorPanel.Rule -> {
                             val hit = p.hit
@@ -2460,8 +1959,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                             text = textNow,
                             report = report,
                             hasRules = ruleSet?.isEmpty == false,
-                            realtime = shownRealtime,
-                            realtimeOn = realtimeOn && realtime.chapterId == chapterId,
                             actions = ProblemActions(
                                 // 跳到位置：选中那几个字（规则有几处时依次选下一处），面板留着，接着看下一条。
                                 jump = jump@{ hit, range ->
@@ -2478,9 +1975,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                                     vm.writingAi.updateAssist(workId) { it.ban(ph) }
                                     vm.showMessage("「$ph」加进了我的黑名单")
                                 },
-                                fix = { i -> fixIssue(st, i) },
-                                ignore = { vm.writingAi.ignoreIssue(it) },
-                                mute = { k -> vm.writingAi.muteKind(workId, k) },
                                 jumpRange = { r ->
                                     st.edit { selection = clampRange(r, length) }
                                     runCatching { focus.requestFocus() }
@@ -2490,37 +1984,17 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                                     vm.showMessage("以后不再提")
                                 },
                                 jumpQuote = { q -> vm.writing.jump.value = com.xycs.lingyuereader.Jump(chapterId, q) },
-                                // 接到“这段不行”：选中原句所在的那一段，按这一条的原因和意见让 AI 只重写这一段，照常先看对比再采纳。
-                                rewriteTone = { t: com.xycs.lingyuereader.data.ToneIssue ->
-                                    val paragraph = textNow.split('\n').firstOrNull { t.quote in it }?.trim()
-                                    if (paragraph.isNullOrEmpty()) vm.showMessage("正文里没找到这一句，可能已经改过了")
-                                    else {
-                                        // 作者要改这一条：按类记一次“改了”。
-                                        vm.writingAi.decideTone(workId, t, previous = toneDecided.put(t.key, true), fixed = true)
-                                        vm.writing.jump.value = com.xycs.lingyuereader.Jump(chapterId, paragraph, t.instruction())
-                                    }
-                                }.takeIf { !locked },
-                                dropTone = { t ->
-                                    vm.writingAi.decideTone(workId, t, previous = toneDecided.put(t.key, false), fixed = false)
-                                    tones = tones - t
-                                },
-                                unfold = { unfold = true },
                                 openLedger = { saveNow(); vm.open(Screen.WorkLedger(workId, chapterId)) },
                             ),
-                            onClose = {
-                                problemsOpen = false
-                                vm.writingAi.clearClicheNote()
-                            },
-                            onCliche = { startCliche() }.takeIf { !locked && report?.hits?.any(AiCliche::isVoice) == true },
+                            onClose = { problemsOpen = false },
                             onOpenRules = { vm.open(Screen.WorkRules(workId)) },
-                            onTone = { startTone() }.takeIf { aiConfig.ready && !aiConfig.onDevice && !locked && textNow.isNotBlank() },
-                            tone = tone,
                         )
                         EditorPanel.None -> Spacer(Modifier.fillMaxWidth())
                     }
                 }
-                AnimatedVisibility(due.isNotEmpty() && aiPanel == null && !problemsOpen && !companionOpen, enter = barEnter(), exit = barExit()) {
-                    EditorNote("这一章计划回收的伏笔：" + due.joinToString("、")) { vm.open(Screen.ChapterBrief(workId, chapterId)) }
+                // 点了去故事账本的伏笔（以前去“本章资料”页，那一页删了）。
+                AnimatedVisibility(due.isNotEmpty() && !problemsOpen, enter = barEnter(), exit = barExit()) {
+                    EditorNote("这一章计划回收的伏笔：" + due.joinToString("、")) { saveNow(); vm.open(Screen.WorkLedger(workId, chapterId, promises = true)) }
                 }
                 // 一次性提示放在底栏上面、和面板一样占地方：不浮在正文上，盖不住正在写的最后两行。
                 if (current != null && tabsTip) {
@@ -2534,9 +2008,9 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                 AnimatedVisibility(tabsTip && current != null, enter = barEnter(), exit = barExit()) {
                     // 进了界面才算提示过：正文还没读出来就离开、旋转，下次照样提示。
                     SideEffect { if (vm.editorTabsTipPending()) vm.editorTabsTipShown() }
-                    EditorTip("菜单挪到底部了：AI / 查 / 整理 / 更多") { tabsTip = false }
+                    EditorTip("菜单挪到底部了：标点 / 查 / 整理 / 更多") { tabsTip = false }
                 }
-                // 底栏：左边“AI / 查 / 整理 / 更多”四个标签，右边 ✦ 推荐。点标签在上面展开一排大图标，再点一次收起。
+                // 底栏：左边“标点 / 查 / 整理 / 更多”四个标签，右边 ✦ 推荐。点标签在上面展开一排大图标，再点一次收起。
                 EditorBottomBar(
                     row = row,
                     compact = compact,
@@ -2545,17 +2019,15 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                     problems = problems.size,
                     onRow = { r ->
                         tabsTip = false
-                        if (r != row) writeSub = WriteSub.TILES
                         row = r
-                        // 一次只开一样：展开一排时收起问题、灵感、排版面板，键盘上方不叠两层。
+                        // 一次只开一样：展开一排时收起问题、排版面板，键盘上方不叠两层。
                         if (r != null) {
-                            companionOpen = false
                             formatOpen = false
                             problemsOpen = false
                             checkOpen = false
                         }
                     },
-                    onSpark = { r -> runSpark(r, effects) },
+                    onSpark = { r -> runSpark(r) },
                     write = {
                         DeskWriteButton(
                             enabled = current != null,
@@ -2566,26 +2038,12 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                     },
                 ) { r ->
                     when {
-                        r is EditorRow.Tab && r.group == EditorToolGroup.WRITE && writeSub == WriteSub.REVISE -> {
-                            val clicheHere = !locked && report?.hits?.any(AiCliche::isVoice) == true
-                            EditorChipRow(backDescription = "返回“AI”", onBack = { writeSub = WriteSub.TILES }) {
-                                (if (clicheHere) listOf(AiBarItem.Edit(WriteAction.POLISH), AiBarItem.Cliche) + AI_BAR.drop(2) else AI_BAR.drop(1)).forEach { item ->
-                                    EditorChip(item.label) {
-                                        row = null
-                                        onAiItem(item)
-                                    }
-                                }
-                            }
-                        }
-                        r is EditorRow.Tab && r.group == EditorToolGroup.WRITE && writeSub == WriteSub.PUNCTUATION ->
-                            EditorChipRow(backDescription = "返回“AI”", onBack = { writeSub = WriteSub.TILES }) {
+                        r is EditorRow.Tab && r.group == EditorToolGroup.PUNCTUATION ->
+                            EditorChipRow {
                                 QUICK_INSERTS.forEach { mark ->
                                     EditorChip(mark, description = "插入$mark", fontSize = 17) {
-                                        when {
-                                            locked -> vm.showMessage("这一章已定稿：要改先解锁并登记原因")
-                                            inline != null -> vm.showMessage("AI 写的还没采纳或撤回，先处理它再改正文")
-                                            else -> current?.let { insert(it, mark) }
-                                        }
+                                        if (locked) vm.showMessage("这一章已定稿：要改先解锁并登记原因")
+                                        else current?.let { insert(it, mark) }
                                     }
                                 }
                             }
@@ -2594,7 +2052,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                             compact = compact,
                         )
                         else -> EditorTiles(
-                            spark.map { rec -> ToolTile(rec.label, sparkIcon(rec.kind)) { row = null; runSpark(rec, effects) } },
+                            spark.map { rec -> ToolTile(rec.label, sparkIcon(rec.kind)) { row = null; runSpark(rec) } },
                             compact = compact,
                         )
                     }
@@ -2606,27 +2064,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                     renaming = false
                     vm.writing.renameChapter(workId, chapterId, it)
                 }
-            }
-            if (companionChoosing) {
-                WritingCompanionSelectionDialog(
-                    analyses = companionAnalyses,
-                    selectedId = companionSelection,
-                    onSelect = { id ->
-                        companionSelection = id
-                        vm.chooseCompanionReference(workId, chapterId, id)
-                        companionOpen = true
-                        companionChoosing = false
-                    },
-                    onCreate = {
-                        companionChoosing = false
-                        current?.text?.toString()?.let { text ->
-                            vm.writing.save(workId, chapterId, text, onSaved = {
-                                vm.open(Screen.WritingReference(workId, chapterId))
-                            })
-                        }
-                    },
-                    onDismiss = { companionChoosing = false },
-                )
             }
             if (statusDialog && chapter != null) {
                 StatusDialog(chapter, ruleHits = report?.hits?.count { !AiCliche.isVoice(it) }, onDismiss = { statusDialog = false }) { st, reason, canon ->
@@ -2648,21 +2085,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                         startSync()
                     },
                 )
-            }
-            if (aiWriteOpen) {
-                AiWriteDialog(
-                    card = beatCard,
-                    variants = assists[workId]?.beatVariants == true,
-                    onVariants = { on -> vm.writingAi.updateAssist(workId) { it.copy(beatVariants = on) } },
-                    reference = chosenCompanionAnalysis?.let { "《${it.referenceTitle}》·${it.chapterTitle}" },
-                    useReference = useReference,
-                    onUseReference = { useReference = it },
-                    onDismiss = { aiWriteOpen = false },
-                ) { choice ->
-                    aiWriteOpen = false
-                    if (choice.mode == InlineMode.CUSTOM) asking = "想让 AI 怎么写？" to { req -> writeChoice(choice, req) }
-                    else writeChoice(choice)
-                }
             }
             rewriting?.let { id ->
                 DeskRewriteDialog(onDismiss = { rewriting = null }) { ask ->
@@ -2690,33 +2112,16 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                 onDiscard = { vm.deskWrap.closeWrap(workId, chapterId) },
                 canInspect = deskWrap?.requestId?.let { deskRecords[it] } != null,
             )
-            asking?.let { (title, then) ->
-                AskDialog(title, hint = if (title.startsWith("给")) "比如：女主角的师父、一座边城" else "", confirm = "好", onDismiss = { asking = null }) {
-                    asking = null
-                    then(it)
-                }
-            }
         }
     }
 }
-
-/**
- * 编辑器里记着的细纲卡和刚从盘上读的合起来：采纳一拍时编辑器先把它记成已写，细纲卡随后才落盘，
- * 这中间读到的卡还没记上。节拍没改过时两边的“已写”合起来算，免得推荐又回到刚写过的那一拍、重写一遍；
- * 节拍改过了以盘上的为准。离开编辑器再回来，编辑器记着的就清了，细纲卡页取消的“已写”照样生效。
- */
-private fun mergeBeatsDone(disk: ChapterCard, local: ChapterCard?): ChapterCard =
-    if (local != null && disk.beats == local.beats) disk.copy(beatsDone = (disk.beatsDone + local.beatsDone).distinct().sorted()) else disk
 
 /** 测试看编辑器正文那一大块重组了几次（键盘动画的每一帧不该都重组）。只在主线程上加。 */
 internal object EditorTrace {
     var bodyCompositions = 0
 }
 
-/** AI 的结果还在等采纳时又要发起新的：选中菜单、底栏、✦ 说同一句。 */
-private const val PENDING_AI_MESSAGE = "先采纳或放弃上一个结果"
-
-/** 光标在一处划线上停稳多久才显示那条建议（光标掠过时不一闪一闪）。 */
+/** 光标在一处划线上停稳多久才显示那条规则（光标掠过时不一闪一闪）。 */
 private const val CARET_SETTLE = 150L
 
 /**
@@ -2731,10 +2136,6 @@ private val COMPACT_EXIT = 500.dp
 
 /** 键盘上方那块放什么：一次放一样，换了种类才升起、落下，同一种只换里面的字。 */
 private sealed interface EditorPanel {
-    data object Companion : EditorPanel
-    data class Inline(val write: InlineWrite) : EditorPanel
-    data class Ai(val state: WriteAiState) : EditorPanel
-    data class Suggestion(val issue: WriteIssue) : EditorPanel
     data class Rule(val hit: RuleHit) : EditorPanel
     data object Problems : EditorPanel
     data object Format : EditorPanel
@@ -2903,23 +2304,6 @@ private fun DrawScope.drawFixLanding(landing: FixLanding, layout: TextLayoutResu
     if (a <= 0f || total != landing.length || r.last >= total) return
     val path = layout.getPathForRange(plan?.display(r.first) ?: r.first, plan?.display(r.last + 1, end = true) ?: (r.last + 1))
     translate(top = -scroll) { drawPath(path, accent.copy(alpha = 0.14f * a)) }
-}
-
-/** 采纳 AI 写的那段：从浅色过渡到正文色（[Motion.MEDIUM]），看得出“写进正文”这一下；减少动效时直接变。 */
-private class AcceptSettle {
-    var range by mutableStateOf<IntRange?>(null)
-        private set
-    val progress = Animatable(1f)
-
-    suspend fun play(r: IntRange) {
-        range = r
-        try {
-            progress.snapTo(0f)
-            progress.animateTo(1f, Motion.standard(Motion.MEDIUM))
-        } finally {
-            if (range == r) range = null
-        }
-    }
 }
 
 /**

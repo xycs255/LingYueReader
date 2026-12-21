@@ -145,8 +145,8 @@ class WritingPackGridUiTest {
         assertTrue(shown("整份没带 · 北岸地理"))
         assertTrue(shown("知识库上限 3.0 万字 放不下"))
         assertTrue(shown("写正文带上的"))
-        // “去调上限”进高级设置。
+        // “去调上限”进写作 AI 设置（资料上限在那一页；高级设置删了）。
         compose.onNodeWithText("去调上限").performClick()
-        waitFor { shown("知识库上限") }
+        waitFor { shown("资料上限") && shown("学我的改法") }
     }
 }

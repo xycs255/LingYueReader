@@ -133,10 +133,8 @@ class WritingRound2Test {
         s.updateAssist(w.id) { it.copy(declined = listOf(StyleExample("润色", "风很大。", "狂风呼啸，天地变色。", 1)), briefLimit = 20_000) }
         val a = s.assist(w.id)
         assertEquals(20_000, a.briefLimit)
-        // 没采纳的改法在请求最后的写法要求里，不在系统提示里。
-        val voice = WritePrompts.voiceTail(a, null, examples = true)
-        assertTrue("作者没有采纳的改法（不要这样改）：\n原文：风很大。\n没采纳的改法：狂风呼啸，天地变色。" in voice)
-        assertFalse("没有采纳" in WritePrompts.voiceTail(a, null, examples = false))
+        // 照读照存（旧改稿例子删了，不再发给 AI），也不在系统提示里。
+        assertEquals("狂风呼啸，天地变色。", a.declined.single().after)
         assertFalse("没有采纳" in WritePrompts.system("长夜", a))
     }
 

@@ -285,38 +285,6 @@ class LedgerCommitTest {
         assertEquals(closed, op.expected)
     }
 
-    @Test
-    fun theWritingTaskWarnsWhenEarlierFinalChaptersAreNotInTheLedger() {
-        val s = WorkStore(tmp.newFolder())
-        val w = s.create("渡灯")
-        val ids = listOf(w.chapters[0].id) + listOf("第2章", "第3章", "第4章").map { s.addChapter(w.id, w.volumes[0].id, it)!!.second.id }
-        ids.take(3).forEachIndexed { i, id -> s.saveText(w.id, id, "第 ${i + 1} 章：林月在渡口。", count = false); s.setStatus(w.id, id, ChapterStatus.FINAL) }
-        // 不用账本的作品：不提。
-        val quiet = s.writingTask(w.id, ids[3])!!
-        assertEquals("", quiet.ledgerLag)
-        // 第 1 章整理过，第 2、3 章定稿了还没整理。
-        s.updateAssist(w.id) { it.copy(synced = mapOf(ids[0] to SyncMark(ChapterSyncs.hash(s.text(w.id, ids[0])), 1))) }
-        val task = s.writingTask(w.id, ids[3])!!
-        assertEquals("第 2、3 章已定稿但还没整理进故事账本：账本只记到第 1 章，后面的人物状态、伏笔可能没跟上；可以先点作品页进度卡上的“章待整理”。", task.ledgerLag)
-        assertTrue(task.ledgerLag in task.warnings)
-        assertTrue(task.blocking.none { "账本" in it })
-        // 提醒不进指纹：资料没变，只是提醒变了，旧的审读照样算数。
-        assertEquals(quiet.fingerprint, task.fingerprint)
-        // 整理以后正文又改过的也算没整理。
-        s.updateAssist(w.id) { it.copy(synced = ids.take(3).associateWith { id -> SyncMark(ChapterSyncs.hash(s.text(w.id, id)), 1) }) }
-        assertEquals("", s.writingTask(w.id, ids[3])!!.ledgerLag)
-        s.setStatus(w.id, ids[0], ChapterStatus.DRAFT, reason = "改一处")
-        s.saveText(w.id, ids[0], "第 1 章：林月离开了渡口。", count = false)
-        s.setStatus(w.id, ids[0], ChapterStatus.FINAL)
-        // 后面第 2、3 章整理过：不说账本记到哪一章。
-        assertEquals("第 1 章已定稿但还没整理进故事账本，后面的人物状态、伏笔可能没跟上；可以先点作品页进度卡上的“章待整理”。",
-            s.writingTask(w.id, ids[3])!!.ledgerLag)
-        // 账本里有手记的条目、一章都没整理过。
-        s.applyLedger(w.id, listOf(LedgerOp.Add(LedgerEntry(kind = LedgerKind.EVENT, text = "老周离开了渡口"))), "手动")
-        s.updateAssist(w.id) { it.copy(synced = emptyMap()) }
-        assertTrue(s.writingTask(w.id, ids[3])!!.ledgerLag.startsWith("第 1、2、3 章已定稿但还没整理进故事账本：账本里还没有整理过的章，"))
-    }
-
     /** 删卷：整卷记进账本的一批处理、只存一个历史版本；后面的章先倒回，后一章收了前一章的伏笔也撤得干净。 */
     @Test
     fun deletingAVolumeUndoesLaterChaptersFirstAndStoresOneLedgerVersion() {

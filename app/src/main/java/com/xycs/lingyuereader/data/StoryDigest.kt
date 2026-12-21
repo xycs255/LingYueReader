@@ -124,7 +124,7 @@ object StoryDigests {
      * 写 [chapterId] 时用得上的前情层（只用本章之前的，防剧透）：
      * - 故事至今：写到的那一章在本章之前才用；写到的那章被删了，按记下的章号比；
      * - 往卷（目录里排在本章所在卷前面的卷）的卷摘要；
-     * [confirmedOnly] 为真（项目包流程只认定稿）时，故事至今写到的那章、卷摘要用到的各章都得还是定稿，不然不用（已经删掉的章不算）。
+     * [confirmedOnly] 为真（只认定稿）时，故事至今写到的那章、卷摘要用到的各章都得还是定稿，不然不用（已经删掉的章不算）。
      * 没有可用的层为空，前情照旧只用章摘要。
      */
     fun layers(work: Work, chapterId: String, number: Int, digests: Digests, confirmedOnly: Boolean = false): PastLayers? {

@@ -233,7 +233,6 @@ class WritingOutlineTest {
         // Direct outline matching remains strict; the WorkStore knows this catalog is unsplit.
         assertTrue(ChapterOutlines.match(s.outlineEntries(w.id), 10, 1, "第十章 河桥").isEmpty())
         assertEquals("陈青在桥边等待旧友。", s.plannedCard(w.id, chapterId).card.facts)
-        assertEquals(2, s.writingTask(w.id, chapterId)!!.volume)
         assertEquals(2, s.brief(w.id, chapterId)!!.volume)
         assertTrue("《第二卷细纲》第 10 章「河桥」" in s.chapterHints(w.id, chapterId, ""))
     }
@@ -249,7 +248,6 @@ class WritingOutlineTest {
 
         assertTrue(s.chapterOutlineEntries(s.get(w.id)!!, chapterId, s.outlineEntries(w.id)).isEmpty())
         assertTrue(s.plannedCard(w.id, chapterId).card.facts.isBlank())
-        assertEquals(1, s.writingTask(w.id, chapterId)!!.volume)
         assertEquals(1, s.brief(w.id, chapterId)!!.volume)
 
         val explicit = s.create("江南")
@@ -259,7 +257,6 @@ class WritingOutlineTest {
         s.addPackDoc(explicit.id, PackKind.VOLUME, "第二卷细纲", "# 第二卷\n### 第十章 河桥\n事实：第二卷的事。")
         s.addPackDoc(explicit.id, PackKind.VOLUME, "第二卷前章", "# 第二卷\n### 第九章 旧桥\n事实：旧桥上的事。")
         assertTrue(s.chapterOutlineEntries(s.get(explicit.id)!!, explicitChapter, s.outlineEntries(explicit.id)).isEmpty())
-        assertEquals(1, s.writingTask(explicit.id, explicitChapter)!!.volume)
         assertEquals(1, s.brief(explicit.id, explicitChapter)!!.volume)
     }
 

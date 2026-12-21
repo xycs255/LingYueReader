@@ -473,17 +473,6 @@ class WritingSyncUiTest {
     }
 
     @Test
-    fun theFinalizingTipCanBeSwitchedBackOnInAdvancedSettings() {
-        val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
-        val store = WorkStore(writingDir)
-        store.updateAssist(workId) { it.copy(syncTip = false) }
-        compose.runOnUiThread { vm.open(Screen.WorkAiAdvanced(workId)) }
-        waitFor { seen("定稿时问要不要整理") }
-        compose.onNodeWithText("定稿时问要不要整理").performClick()
-        waitFor { WorkStore(writingDir).assist(workId).syncTip }
-    }
-
-    @Test
     fun theChapterMenuRevertsItsSyncAndDeletingAsksAboutItsLedgerEntries() {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         val store = WorkStore(writingDir)

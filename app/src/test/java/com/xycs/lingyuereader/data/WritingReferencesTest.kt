@@ -194,7 +194,6 @@ class WritingReferencesTest {
         val normalContexts = listOf(
             store.aiPack(work.id, 20_000).prefix,
             store.aiPack(work.id, 20_000, WritingPhase.CREATE).prefix,
-            store.writingTask(work.id, target)!!.render(),
             store.chapterHints(work.id, target, ""),
         )
         normalContexts.forEach { context ->

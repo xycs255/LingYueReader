@@ -65,7 +65,7 @@ class WritingKnowledgeTest {
         assertTrue(part.startsWith("## 四、分卷速查") && "第二卷《对岸》" in part)
         val section = call("read_doc", """{"title":"全书总纲","section":"第二卷"}""")
         assertEquals("**第二卷《对岸》**\n- 沈默在对岸立足。", section.substringBefore("备注").trim())
-        assertTrue(section.endsWith("[来源 ${ReviewEvidence.ref("P", "o", outline)}]"))
+        assertTrue(section.endsWith("[来源 ${SourceIds.of("P", "o", outline)}]"))
         // 长文档分页，说清怎么接着读。
         val page = call("read_doc", """{"title":"全书总纲"}""")
         assertTrue(page.contains("用 offset=${PackTools.PAGE} 接着读"))
@@ -155,7 +155,7 @@ class WritingKnowledgeTest {
         docs().forEach { (d, t) -> s.addPackDoc(w.id, d.kind, d.title, t, d.priority, d.always) }
         val text = "林月提着灯上了船。"
         val hints = s.chapterHints(w.id, two.id, text, refs = true)
-        val ref = ReviewEvidence.chapter(s.get(w.id)!!.chapters[0], s.text(w.id, one.id)).ref
+        val ref = SourceIds.of("C", s.get(w.id)!!.chapters[0].id, s.text(w.id, one.id))
         assertTrue(hints, hints.indexOf(FactRecall.HEADER) in 0 until hints.indexOf("【已写的章"))
         assertTrue(hints, "林月 最早写到：第一章 夜渡「林月在渡口等船，左手提着一盏青铜灯。」 [来源 $ref]" in hints)
         assertFalse(FactRecall.HEADER in s.chapterHints(w.id, two.id, text))

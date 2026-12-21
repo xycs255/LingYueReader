@@ -114,8 +114,8 @@ class WritingUiTest {
         compose.onNodeWithContentDescription("正文").performTextInput("他推开门，风雪灌进来。")
         // 停笔后自动保存。
         waitForText("11 字 · 已保存")
-        compose.onNodeWithContentDescription("AI 写作").performClick()
-        compose.onNodeWithText("标点").performClick()
+        // 底栏第一个标签“标点”（读屏念“快捷标点”）：点开直接是一排标点。
+        compose.onNodeWithContentDescription("快捷标点").performClick()
         compose.onNodeWithContentDescription("插入「」").performClick()
         waitForText("13 字")
 
@@ -200,9 +200,9 @@ class WritingUiTest {
         waitForText("预览本章")
         // 不常用的在右上“⋯”里。
         compose.onNodeWithContentDescription("更多").performClick()
-        waitForText("写作范本…")
-        compose.onNodeWithText("写作范本…").performClick()
-        compose.waitUntil(10_000) { vm.stack.value.last() is com.xycs.lingyuereader.Screen.WritingReference }
+        waitForText("写作 AI 设置")
+        compose.onNodeWithText("写作 AI 设置").performClick()
+        compose.waitUntil(10_000) { vm.stack.value.last() is com.xycs.lingyuereader.Screen.WorkAi }
     }
 
     @Test

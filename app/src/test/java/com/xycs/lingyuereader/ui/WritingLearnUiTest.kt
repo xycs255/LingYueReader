@@ -208,7 +208,8 @@ class WritingLearnUiTest {
     @Test
     fun learnedRulesCanBeAddedAndDeletedInSettings() {
         store.updateAssist(workId) { it.learn("长句拆短。") }
-        compose.runOnUiThread { vm.open(Screen.WorkAi(workId)) }
+        // 学到的在“写法”里（写作 AI 设置 → 写法）。
+        compose.runOnUiThread { vm.open(Screen.WorkCraft(workId)) }
         press("从改稿学到的")
         waitFor { has("长句拆短。") }
         // 列表在上；右上“+”弹对话框加一条。

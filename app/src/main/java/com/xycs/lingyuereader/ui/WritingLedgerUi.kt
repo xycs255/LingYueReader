@@ -130,8 +130,6 @@ fun WorkLedgerScreen(vm: AppViewModel, screen: Screen.WorkLedger) {
     val works by vm.writing.works.collectAsStateWithLifecycle()
     val assists by vm.writingAi.assists.collectAsStateWithLifecycle()
     LaunchedEffect(workId) { vm.writingAi.loadAssist(workId) }
-    // 数值与持有按作品开关（默认关）：关着时加一条的类别里没有这一格，账本里已有的照样列着。
-    val holdings = assists[workId]?.holdings == true
     val work = works.firstOrNull { it.id == workId }
     val packs by vm.writing.packs.collectAsStateWithLifecycle()
     val pack = packs[workId]
@@ -140,6 +138,9 @@ fun WorkLedgerScreen(vm: AppViewModel, screen: Screen.WorkLedger) {
         vm.writing.loadPack(workId)
     }
     val entries = ledgers[workId]
+    // 数值与持有：作品以前打开过这一类（[WorkAssist.holdings]，设置里的开关删了），或账本里已经有了（写作台收尾会提），
+    // 加一条的类别里才有这一格；都没有时不占地方。
+    val holdings = assists[workId]?.holdings == true || entries.orEmpty().any { it.kind == LedgerKind.HOLD }
     // 伏笔标签：设定包伏笔表里的条目（还没导入的也列）和写到了第几章（算哪些该回收了）；设定包、账本变了重读。
     var foreshadowSource by remember { mutableStateOf<Pair<List<Foreshadow>, Int>?>(null) }
     // 读不出来时按没有伏笔表算：没读完（null）时页面按加载中显示，不能一直卡在加载中。

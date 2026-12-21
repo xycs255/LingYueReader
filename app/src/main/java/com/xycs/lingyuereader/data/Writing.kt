@@ -240,8 +240,8 @@ data class WorkAssist(
     /** 我的黑名单：作者不想再看到的说法（最旧的在前，最多 [KEEP_BANNED] 条）。本机全文禁用，生成时也告诉 AI 别用。 */
     val banned: List<String> = emptyList(),
     /**
-     * 写正文的温度：只用在写正文、改正文的请求上（接着写、写本章、项目包的创作、润色扩写这类改稿、多方向版本），
-     * 审稿、修订、整理、拟细纲这些求稳的不用。空是服务商默认（请求里不带这个参数）。见 [TEMPERATURES]。
+     * 写正文的温度：只用在写正文、改正文的请求上（写作台的写这一段、写下去、改这段，见 [com.xycs.lingyuereader.ai.WritingTaskRunner]），
+     * 整理、设定包的 AI 这些求稳的不用。空是服务商默认（请求里不带这个参数）。见 [TEMPERATURES]。
      */
     val temperature: Float? = null,
     /**
@@ -257,7 +257,7 @@ data class WorkAssist(
     val draftPrep: Boolean = true,
     /**
      * 从改稿学到的写法规则（最旧的在前，最多 [KEEP_LEARNED] 条）：收尾时作者勾了才进来，也能在作品 AI 设置里看、删、手动加。
-     * 写正文、改稿时带最近 [PROMPT_LEARNED] 条（见 [com.xycs.lingyuereader.ai.WritePrompts.proseTail]）。
+     * 写正文、改稿时带最近 [PROMPT_LEARNED] 条（见 [com.xycs.lingyuereader.ai.WritingContext]）。
      */
     val learned: List<String> = emptyList(),
     /**
@@ -279,9 +279,25 @@ data class WorkAssist(
      * 旧数据没有，空着；和自动挑的文风范例（[sampleLimit] 那几项）是两回事，那几项照旧。
      */
     val samples: List<AuthorSample> = emptyList(),
+    /**
+     * 写作台“写”一次写多少字（每块的上限，[POINT_LENGTHS] 里挑；实际按 [pointRange]，上限的一半到上限）。
+     * 旧数据没有，按 [POINT_LENGTH]（400 到 800 字，和以前写死的一样）。只在改过时写进存盘。
+     */
+    val pointLength: Int = POINT_LENGTH,
+    /**
+     * 学我的改法：开着时记下 AI 写的段落和作者改后的样子（learn.json），收尾时能从改稿学，学到的规则写正文时带上；
+     * 关了就不记、不学、不带（已经学到的留着，开回来照用）。旧数据没有，开着。只在关了时写进存盘。
+     */
+    val learnEdits: Boolean = true,
 ) {
     /** 挑文风范例用的设置。 */
     val sampleOptions: SampleOptions get() = SampleOptions(sampleLimit, sampleSkip.toSet(), sampleShift)
+
+    /** 写作台“写”一次写多少字：上限的一半到上限；存着的数不在常理范围里（坏数据）按默认。 */
+    val pointRange: IntRange get() = (pointLength.takeIf { it in POINT_MIN..POINT_MAX } ?: POINT_LENGTH).let { (it / 2)..it }
+
+    /** 写正文时带的学到的规则（[learned]）：关了“学我的改法”就不带。 */
+    val learnedForPrompt: List<String> get() = if (learnEdits) learned else emptyList()
 
     /** 把 [phrase] 加进黑名单：已有的挪到最后（最近加的），超过上限丢最旧的。 */
     fun ban(phrase: String): WorkAssist = copy(banned = cleanBanned(banned.filter { it != phrase.trim() } + phrase))
@@ -302,6 +318,18 @@ data class WorkAssist(
     /** 去掉一段作者样章。 */
     fun removeSample(id: String): WorkAssist = copy(samples = samples.filterNot { it.id == id })
 
+    /** 这段能不能加成作者样章：能加为空，不能加是给作者看的原因（空的、太长、已经满了、已经有了）。 */
+    fun sampleProblem(text: String): String? {
+        val t = text.trim()
+        return when {
+            t.isEmpty() -> "这段是空的"
+            t.length > SAMPLE_CHARS -> "一段样章最多 $SAMPLE_CHARS 字，这段有 ${t.length} 字，删短一点再加"
+            samples.size >= MAX_SAMPLES -> "样章最多 $MAX_SAMPLES 段，先去掉一段再加"
+            samples.any { it.text == t } -> "这段已经是样章了"
+            else -> null
+        }
+    }
+
     companion object {
         /** 采纳的修改最多记这么多条。 */
         const val KEEP_EXAMPLES = 20
@@ -311,6 +339,11 @@ data class WorkAssist(
         /** 学到的写法规则最多记这么多条；写正文时只带最近的 [PROMPT_LEARNED] 条（多了模型顾不过来，也挤占篇幅）。 */
         const val KEEP_LEARNED = 50
         const val PROMPT_LEARNED = 12
+        /** 写作台“写”一次写多少字（上限）的默认值和可选的几档；[POINT_MIN]、[POINT_MAX] 外的存盘值按默认。 */
+        const val POINT_LENGTH = 800
+        val POINT_LENGTHS = listOf(400, 800, 1_200, 2_000)
+        const val POINT_MIN = 200
+        const val POINT_MAX = 4_000
         /** 作者样章最多几段、每段最多多少字。 */
         const val MAX_SAMPLES = 3
         const val SAMPLE_CHARS = 1500
@@ -1826,8 +1859,8 @@ class WorkStore(
                 SavePart("blocks", if (rest.isEmpty()) null else PendingBlocks.toJson(rest).toString().toByteArray()),
                 SavePart("marks", SourceMarks.toJson(marks).toString().toByteArray()),
             ))
-            // 改稿学习照旧记下这段 AI 原稿（和别的采纳入口一样）；记不下不挡收下。
-            if (block.text.isNotBlank()) runCatching { updateLearning(workId) { EditLearning.record(it, chapterId, block.text, clock()) } }
+            // 改稿学习记下这段 AI 原稿（作品关了“学我的改法”就不记）；记不下不挡收下。
+            if (block.text.isNotBlank()) runCatching { if (assist(workId).learnEdits) updateLearning(workId) { EditLearning.record(it, chapterId, block.text, clock()) } }
             saved
         }
 
@@ -1986,12 +2019,14 @@ class WorkStore(
     }
 
     /**
-     * 记一段采纳进 [chapterId] 正文的 AI 原稿（编辑器里“AI 写”的采纳、逐拍写的采纳；以前还有草稿页的放进正文）。
-     * [replace] 为真是整章替换，这章以前记的作废。章不在了不记。
+     * 记一段采纳进 [chapterId] 正文的 AI 原稿。以前编辑器里“AI 写”、逐拍写的采纳和草稿页的放进正文走这里，都删了；
+     * 写作台收下待收块在 [acceptBlock] 里记。[replace] 为真是整章替换，这章以前记的作废。章不在了不记。
      */
     @Synchronized
     fun recordAiText(workId: String, chapterId: String, text: String, replace: Boolean = false) {
         if (get(workId)?.chapter(chapterId) == null) return
+        // 作品关了“学我的改法”：不记。
+        if (!assist(workId).learnEdits) return
         updateLearning(workId) { EditLearning.record(it, chapterId, text, clock(), replace) }
     }
 
@@ -2134,9 +2169,6 @@ class WorkStore(
 
     /** 放掉记着的设定包和挑好的资料（系统内存紧张时）：下次用到再读。 */
     fun trimMemory() = packCache.clear()
-
-    /** 这部作品按项目包流程写（有阶段提示词、卷纲细纲或带提示词的合订本）。不编整章任务，只看设定包。 */
-    fun isProject(workId: String): Boolean = packSources(workId).project
 
     /**
      * 设定包里的文档，按优先级排好。第一次打开时，把旧版“设定集”里的条目按类别并成几份文档
@@ -3275,6 +3307,8 @@ class WorkStore(
             .put("holdings", holdings).put("planOptions", planOptions)
             .apply { if (autoRevise) put("autoRevise", true) }
             .apply { if (staleForeshadow != Foreshadows.STALE) put("staleForeshadow", staleForeshadow) }
+            .apply { if (pointLength != WorkAssist.POINT_LENGTH) put("pointLength", pointLength) }
+            .apply { if (!learnEdits) put("learnEdits", false) }
             .apply { if (samples.isNotEmpty()) put("samples", JSONArray().apply { samples.forEach { e ->
                 put(JSONObject().put("id", e.id).put("text", e.text).apply { e.from?.let { put("from", it) } })
             } }) }
@@ -3378,6 +3412,9 @@ class WorkStore(
                 autoRevise = optBoolean("autoRevise", false),
                 // 旧数据没有这一项：伏笔 30 章没推进算冷了。坏数据（不是正数）也按默认。
                 staleForeshadow = optInt("staleForeshadow", Foreshadows.STALE).takeIf { it > 0 } ?: Foreshadows.STALE,
+                // 旧数据没有这两项：每次写 400 到 800 字（以前写死的数），学我的改法开着。
+                pointLength = optInt("pointLength", WorkAssist.POINT_LENGTH),
+                learnEdits = optBoolean("learnEdits", true),
                 // 旧数据没有作者样章：空着。有却损坏的（不是数组、哪一段缺 id 或正文）整份按读不出处理、另存原件，不悄悄丢掉几段。
                 samples = if (!has("samples") || isNull("samples")) emptyList() else opt("samples").let { raw ->
                     require(raw is JSONArray) { "作者样章损坏" }
