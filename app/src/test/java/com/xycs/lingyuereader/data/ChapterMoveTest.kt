@@ -153,21 +153,21 @@ class ChapterMoveTest {
     }
 
     @Test
-    fun finalizedChaptersLockTheirTextButNotTheirPlace() {
+    fun wrappedChaptersStillMove() {
         val s = store()
         val (w, ids) = twoVolumes(s)
         s.saveText(w.id, ids[0], "林月推开门，风雪灌进来。")
         s.setStatus(w.id, ids[0], ChapterStatus.FINAL)
-        assertTrue(s.get(w.id)!!.chapter(ids[0])!!.locked)
+        assertEquals("已收尾", s.get(w.id)!!.chapter(ids[0])!!.status.label)
 
         val move = s.moveChapterTo(w.id, ids[0], w.volumes[1].id, 1)
         assertNotNull(move)
         val moved = s.get(w.id)!!
         assertEquals(w.volumes[1].id, moved.volumeOf(ids[0])!!.id)
-        // 还是定稿，正文没动。
+        // 还是已收尾，正文没动。
         assertEquals(ChapterStatus.FINAL, moved.chapter(ids[0])!!.status)
         assertEquals("林月推开门，风雪灌进来。", s.text(w.id, ids[0]))
-        // 上下箭头（备用方式）也照样能挪定稿的章。
+        // 上下箭头（备用方式）也照样能挪已收尾的章。
         s.moveChapter(w.id, ids[0], -1)
         assertEquals(0, s.get(w.id)!!.volumes[1].chapters.indexOfFirst { it.id == ids[0] })
     }

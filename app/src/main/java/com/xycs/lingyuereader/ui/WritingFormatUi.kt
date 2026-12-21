@@ -61,7 +61,7 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
  * 输入时自动排版：作者打进去的字提交了（输入法不在组合中）以后，紧接着把它就地换掉（规则见 [TypingFormat]）。
  * 换的这一下不在作者那一下编辑里改，而是单独的一步编辑：撤销时第一次先撤销自动转换（像系统的自动更正），再撤销打的字本身。
  * 撤销重做、快捷标点条、采纳 AI 写的字都不是在键盘上打的，不经过这里；拼音还没上屏（有组合）时不换，上屏那一下再看。
- * [settings] 返回空表示这会儿不换（定稿、只读）。
+ * [settings] 返回空表示这会儿不换（只读）。
  */
 internal class TypingFormatInput(
     private val state: TextFieldState,
@@ -370,7 +370,7 @@ private const val FORMAT_MORE_RULES = 10
 // ---------- 全书排版 ----------
 
 /**
- * 全书排版：先看各章要改几处（按类计数，可以关掉一类），定稿的章不排并列出来；点“排版”按目录一章章排，有进度、可以停。
+ * 全书排版：先看各章要改几处（按类计数，可以关掉一类）；点“排版”按目录一章章排，有进度、可以停。
  * 每章排之前存一个历史版本，排版改的不算码字数。
  */
 @Composable
@@ -417,7 +417,7 @@ fun WorkFormatScreen(vm: AppViewModel, workId: String) {
                             row {
                                 TwoLine(
                                     if (run.stopped) "排到第 ${run.done} 章停了" else "排好了",
-                                    "改了 ${run.changed} 章、${run.edits} 处" + if (run.skipped.isNotEmpty()) "；定稿的 ${run.skipped.size} 章没排" else "",
+                                    "改了 ${run.changed} 章、${run.edits} 处",
                                 )
                             }
                         }
@@ -465,17 +465,6 @@ fun WorkFormatScreen(vm: AppViewModel, workId: String) {
                     GroupedListCell(ch === todo.first(), ch === todo.last(), Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
                         NavRow(ch.chapter.title, value = "$n 处") { vm.open(Screen.Editor(workId, ch.chapter.id)) }
                     }
-                }
-            }
-            if (p.locked.isNotEmpty()) {
-                item(key = "locked") {
-                    Text(
-                        "定稿的 ${p.locked.size} 章不排：${p.locked.joinToString("、") { it.title }}。要排先解锁。",
-                        color = c.secondary,
-                        fontSize = TypeScale.Caption,
-                        lineHeight = TypeScale.CaptionLine,
-                        modifier = Modifier.padding(horizontal = 28.dp, vertical = 4.dp),
-                    )
                 }
             }
         }

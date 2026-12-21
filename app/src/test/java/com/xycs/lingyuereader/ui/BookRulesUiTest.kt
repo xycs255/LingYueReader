@@ -21,6 +21,7 @@ import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.MainActivity
 import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.data.TextRules
+import com.xycs.lingyuereader.testing.ComposeUi
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -55,8 +56,38 @@ class BookRulesUiTest {
     @get:Rule
     val rules: RuleChain = RuleChain.outerRule(seed).around(compose)
 
-    private fun waitForText(text: String) {
-        compose.waitUntil(15_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    private val ui = ComposeUi(compose)
+
+    private fun waitForText(text: String) = ui.waitForText(text)
+
+    private fun chapterCount(): Int = JSONArray(File(context.filesDir, "books/index.json").readText()).getJSONObject(0).getInt("chapterCount")
+
+    /**
+     * 点“保存并重新分章”：滚过去、等它能点再点。然后等书重新分成 [chapters] 章；超时时报出 index.json 里的章数、
+     * 规则文件的内容和当时提示条上的那一句。
+     */
+    private fun saveAndWaitFor(chapters: Int) {
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("保存并重新分章"))
+        ui.waitForEnabled("保存并重新分章")
+        ui.click("保存并重新分章")
+        waitForChapters(chapters)
+    }
+
+    private fun waitForChapters(chapters: Int, also: () -> Boolean = { true }) {
+        try {
+            ui.waitFor(what = "重新分成 $chapters 章") { chapterCount() == chapters && also() }
+        } catch (e: Throwable) {
+            val rules = File(context.filesDir, "books/b1/rules.json").let { if (it.isFile) it.readText() else "（没有 rules.json）" }
+            // 正显示着的提示条（拿不到锁就算了，别让出错信息本身卡住）。
+            val snackbar = runCatching {
+                kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(1_000) { vm.messages.host.newestSnackbarData()?.visuals?.message } }
+            }.getOrNull()
+            throw AssertionError(
+                "等不到重新分成 $chapters 章：index.json 里 chapterCount=${runCatching { chapterCount() }.getOrElse { "读不出（${it.message}）" }}；" +
+                    "rules.json：$rules；提示条：${snackbar ?: "（没有）"}（最近发的一句：${vm.messages.last.value}）",
+                e,
+            )
+        }
     }
 
     @Test
@@ -77,11 +108,7 @@ class BookRulesUiTest {
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("添加"))
         compose.onNodeWithText("添加").performClick()
         waitForText("匹配 2 处")
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("保存并重新分章"))
-        compose.onNodeWithText("保存并重新分章").performClick()
-        compose.waitUntil(15_000) {
-            JSONArray(File(context.filesDir, "books/index.json").readText()).getJSONObject(0).getInt("chapterCount") == 3
-        }
+        saveAndWaitFor(3)
         val rules = JSONObject(File(context.filesDir, "books/b1/rules.json").readText())
         assertEquals("本章未完", rules.getJSONArray("replace").getJSONObject(0).getString("pattern"))
     }
@@ -133,7 +160,7 @@ class BookRulesUiTest {
             // 绕过界面硬存：保存失败，“忙”照样结束，书的规则没变。
             val entry = vm.shelf.value.single()
             compose.runOnUiThread { vm.saveRules(entry, TextRules(toc = slow)) }
-            compose.waitUntil(15_000) { !vm.busy.value && !File(context.filesDir, "books").listFiles().orEmpty().any { it.name.startsWith(".rules-") } }
+            ui.waitFor(what = "保存失败、忙结束") { !vm.busy.value && !File(context.filesDir, "books").listFiles().orEmpty().any { it.name.startsWith(".rules-") } }
             compose.waitForIdle()
             assertFalse(vm.busy.value)
             assertFalse(File(context.filesDir, "books/b1/rules.json").exists())
@@ -152,9 +179,7 @@ class BookRulesUiTest {
             vm.open(Screen.Detail("b1"))
             vm.saveRules(entry, TextRules(toc = TextRules.TOC_PRESETS.first { it.label == "【章名】" }.pattern))
         }
-        compose.waitUntil(15_000) {
-            JSONArray(File(context.filesDir, "books/index.json").readText()).getJSONObject(0).getInt("chapterCount") == 3 && !vm.busy.value
-        }
+        waitForChapters(3) { !vm.busy.value }
         compose.waitForIdle()
         assertEquals(Screen.Detail("b1"), vm.stack.value.last())
         assertEquals(Screen.BookRules("b1"), vm.stack.value[vm.stack.value.size - 2])
@@ -181,11 +206,7 @@ class BookRulesUiTest {
         waitForText("→ 删除 · 匹配 2 处")
         waitForText("将匹配 1 处")
         waitForText("他下了山")
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("保存并重新分章"))
-        compose.onNodeWithText("保存并重新分章").performClick()
-        compose.waitUntil(15_000) {
-            JSONArray(File(context.filesDir, "books/index.json").readText()).getJSONObject(0).getInt("chapterCount") == 3
-        }
+        saveAndWaitFor(3)
         val rules = JSONObject(File(context.filesDir, "books/b1/rules.json").readText())
         assertEquals(TextRules.TOC_PRESETS.first { it.label == "【章名】" }.pattern, rules.getString("toc"))
         assertEquals("本章未完", rules.getJSONArray("replace").getJSONObject(0).getString("pattern"))

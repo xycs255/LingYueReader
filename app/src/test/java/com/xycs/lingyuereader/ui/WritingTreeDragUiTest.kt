@@ -52,7 +52,7 @@ import java.io.File
 import com.xycs.lingyuereader.testing.ComposeUi
 
 /**
- * 作品页图形化的实测：在真的作品页上拖动规划树调顺序、撤销，长按不挪弹菜单，上下箭头备用模式；
+ * 作品页图形化的实测：在真的作品页上拖动章纲调顺序、撤销，长按不挪弹菜单，上下箭头备用模式；
  * 以及作品页（浅色、深色、墨水屏、360dp 小屏）和拖动中的一帧截图，图存到 app/build/outputs/ui-check/tree/，只供设计复核。
  * 方法名以 “shot” 开头的种一部 3 卷 60 章的作品；“ink” 开头用深色，“eink” 开头打开墨水屏模式。
  */
@@ -101,7 +101,7 @@ class WritingTreeDragUiTest {
         store.applyLedger(w.id, listOf(LedgerOp.Add(LedgerEntry(kind = LedgerKind.PROMISE, text = "半块玉佩", from = 1, payoff = 3))), "测试")
     }
 
-    /** 3 卷 60 章：第一卷多半定稿，第二卷修订、草稿混着，第三卷多是细纲；几章有细纲卡和节拍，一章是 AI 拟的待确认。 */
+    /** 3 卷 60 章：第一卷多半已收尾，第二卷修订、草稿混着，第三卷多是细纲；几章有细纲卡和节拍，一章是 AI 拟的待确认。 */
     private fun seedBig(store: WorkStore) {
         val w = store.create("长夜", "沈默")
         workId = w.id
@@ -154,7 +154,7 @@ class WritingTreeDragUiTest {
             LedgerEntry(kind = LedgerKind.PROMISE, text = "对岸的灯", from = 21, payoff = 30),
             LedgerEntry(kind = LedgerKind.PROMISE, text = "老周的旧伤", from = 22, payoff = 24),
         ).map { LedgerOp.Add(it) }, "截图示例")
-        // 大多数有正文的章整理过；留两三章没整理，色块右上角有小红点。
+        // 大多数有正文的章收过尾；留两三章没收尾，色块右上角有小红点。
         val unsynced = setOf(all[18], all[25], all[33])
         store.updateAssist(w.id) { a -> a.copy(synced = texts.filterKeys { it !in unsynced }.mapValues { SyncMark(ChapterSyncs.hash(it.value), 1L) }) }
         store.setGoal(3000)
@@ -163,6 +163,9 @@ class WritingTreeDragUiTest {
     private val ui = ComposeUi(compose)
 
     private fun chapterRow(title: String) = compose.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
+
+    /** 章纲上的第二卷那一行（作品进度卡的色块带上也写着卷名）。 */
+    private val secondVolumeRow = androidx.compose.ui.test.hasContentDescription("第二卷 夜航已收尾", substring = true)
 
     private fun titles(): List<String> = WorkStore(writingDir).get(workId)!!.chapters.map { it.title }
 
@@ -174,7 +177,7 @@ class WritingTreeDragUiTest {
         ui.waitForText("作品进度")
     }
 
-    /** 滚到规划树里 [title] 那一章，让它的上边停在离屏幕顶 [at] dp 处（露在标题栏下面、离底边也远）。 */
+    /** 滚到章纲里 [title] 那一章，让它的上边停在离屏幕顶 [at] dp 处（露在标题栏下面、离底边也远）。 */
     private fun scrollTreeTo(title: String, at: Int = 300) =
         scrollListTo(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick), at)
 
@@ -189,14 +192,20 @@ class WritingTreeDragUiTest {
         compose.waitForIdle()
     }
 
-    /** 长按 [from] 那一章，拖到 [to] 那一章的下半（不松手）。 */
+    /**
+     * 长按 [from] 那一章，拖到 [to] 那一章的下半（不松手）。章纲上一章占的是章名一行加下面的要点、伏笔几行，
+     * 这一章的下沿按下一章（同一卷里的，或者卷末的“新的一章”）的上沿算。
+     */
     private fun dragOnto(from: String, to: String) {
         val src = chapterRow(from).getUnclippedBoundsInRoot()
-        val dst = chapterRow(to).getUnclippedBoundsInRoot()
+        val work = WorkStore(writingDir).get(workId)!!
+        val siblings = work.volumeOf(work.chapters.first { it.title == to }.id)!!.chapters.map { it.title }
+        val next = siblings.getOrNull(siblings.indexOf(to) + 1)
+        val bottom = (if (next != null) chapterRow(next) else compose.onNode(hasText("新的一章"))).getUnclippedBoundsInRoot().top
         chapterRow(from).performTouchInput {
             down(center)
             advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
-            val target = (dst.bottom - 8.dp - src.top).toPx()
+            val target = (bottom - 8.dp - src.top).toPx()
             val steps = 12
             repeat(steps) { i ->
                 moveTo(Offset(centerX, centerY + (target - centerY) * (i + 1) / steps))
@@ -235,7 +244,7 @@ class WritingTreeDragUiTest {
         scrollTreeTo("渡口")
         chapterRow("渡口").performTouchInput { longClick() }
         ui.waitForText("改名")
-        compose.onNodeWithText("状态：细纲").assertExists()
+        compose.onNodeWithText("交接卡").assertExists()
         ui.click("改名")
         ui.waitForText("章名")
         ui.click("取消")
@@ -302,11 +311,10 @@ class WritingTreeDragUiTest {
         openWork()
         // 写到的章已经过了计划收章：卡片先说该回收的。
         ui.waitForText("条该回收")
-        ui.waitForText("定稿 17 / 共 60 章")
-        ui.waitForText("3 章待整理")
+        ui.waitForText("已收尾 17 / 共 60 章")
         capture("$prefix-work")
-        scrollListTo(hasText("20 章 · 定稿 0", substring = true), at = 220)
-        ui.waitFor { compose.onAllNodesWithContentDescription("埋下", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        scrollListTo(secondVolumeRow, at = 220)
+        ui.waitFor { compose.onAllNodesWithContentDescription("伏笔：埋「", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         capture("$prefix-tree")
     }
 
@@ -326,7 +334,7 @@ class WritingTreeDragUiTest {
     @Test
     fun shotDragFrame() {
         openWork()
-        scrollListTo(hasText("20 章 · 定稿 0", substring = true), at = 220)
+        scrollListTo(secondVolumeRow, at = 220)
         dragOnto("第21章 风起", "第23章 石桥")
         ui.waitForText("松手移到这里")
         capture("drag-frame")

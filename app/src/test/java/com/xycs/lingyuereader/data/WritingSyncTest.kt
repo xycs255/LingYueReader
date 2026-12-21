@@ -1,7 +1,5 @@
 package com.xycs.lingyuereader.data
 
-import com.xycs.lingyuereader.ChapterSyncResult
-import com.xycs.lingyuereader.SyncSession
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -229,103 +227,6 @@ class WritingSyncTest {
     }
 
     @Test
-    fun editedTextAspectAndPayoffTakeEffect() {
-        val s = store()
-        val w = s.create("长夜")
-        val c = w.chapters[0].id
-        val state = SyncItem(SyncGroup.STATE, "林月·位置：在渡口", "原句", PackKind.CHARACTER, name = "林月", text = "在渡口", chapterId = c, chapter = 12, place = SyncPlace.LEDGER,
-            entry = LedgerEntry(kind = LedgerKind.STATE, text = "在渡口", subject = "林月", aspect = "位置", from = 12, origin = LedgerOrigin.SYNC))
-        val promise = SyncItem(SyncGroup.PROMISE, "埋下：顾长风说三日后再来", "原句", PackKind.FORESHADOW, text = "顾长风说三日后再来", chapterId = c, chapter = 12, place = SyncPlace.LEDGER,
-            entry = LedgerEntry(kind = LedgerKind.PROMISE, text = "顾长风说三日后再来", from = 12, origin = LedgerOrigin.SYNC))
-        val session = SyncSession("w").with(ChapterSyncResult(c, "第十二章", 12, 0, listOf(state, promise))).copy(
-            edits = mapOf(state.key to "在渡口的茶馆里"),
-            aspects = mapOf(state.key to "情绪"),
-            payoffs = mapOf(promise.key to 15),
-        )
-        assertEquals(setOf(state.key, promise.key), session.picked)
-        assertEquals(mapOf(PackSync.LEDGER to 2), s.applySyncWithSnapshot(w.id, session.chosen))
-        val ledger = s.ledger(w.id)
-        val st = ledger.single { it.kind == LedgerKind.STATE }
-        assertEquals("在渡口的茶馆里", st.text)
-        assertEquals("情绪", st.aspect)
-        assertEquals(15, ledger.single { it.kind == LedgerKind.PROMISE }.payoff)
-        // 计划第几章收改成空着。
-        assertNull(session.copy(payoffs = mapOf(promise.key to null)).chosen.last().entry!!.payoff)
-    }
-
-    @Test
-    fun ledgerItemsRepeatedByLaterChaptersAreNotPickedByDefault() {
-        fun event(id: String, n: Int, text: String) = SyncItem(SyncGroup.EVENT, text, "原句", PackKind.CANON, text = text, chapterId = id, chapter = n, place = SyncPlace.LEDGER,
-            entry = LedgerEntry(kind = LedgerKind.EVENT, text = text, from = n))
-        fun time(id: String, n: Int) = SyncItem(SyncGroup.TIME, "时间：当夜", "原句", PackKind.CANON, text = "当夜", chapterId = id, chapter = n, place = SyncPlace.LEDGER,
-            entry = LedgerEntry(kind = LedgerKind.TIME, text = "当夜", from = n))
-        val p = LedgerEntry(id = "p1", kind = LedgerKind.PROMISE, text = "顾长风说三日后再来", from = 1)
-        fun close(id: String, n: Int) = SyncItem(SyncGroup.PROMISE, "收起：${p.text}", "原句$n", PackKind.FORESHADOW, text = p.text, chapterId = id, chapter = n, place = SyncPlace.LEDGER, closes = p)
-        val s = SyncSession("w")
-            .with(ChapterSyncResult("c4", "第4章", 4, 0, listOf(event("c4", 4, "老周死在渡口"), time("c4", 4), close("c4", 4))))
-            .with(ChapterSyncResult("c5", "第5章", 5, 0, listOf(event("c5", 5, "老周死在了渡口"), time("c5", 5), close("c5", 5))))
-        val later = s.results.last().items
-        // 同一件事、收同一条伏笔：后面那章的不勾；时间每章各记各的。
-        assertEquals(setOf(later[0].key, later[2].key), s.repeats)
-        assertTrue(later[1].key in s.picked)
-        assertEquals(4, s.picked.size)
-    }
-
-    @Test
-    fun batchKeepsAStateThatReturnsToAnEarlierValueAndWritesTheRightSnapshot() {
-        val store = store()
-        val work = store.create("长夜")
-        val one = work.chapters.single()
-        val (_, two) = store.addChapter(work.id, work.volumes.single().id, "第二章")!!
-        val (_, three) = store.addChapter(work.id, work.volumes.single().id, "第三章")!!
-        val (_, four) = store.addChapter(work.id, work.volumes.single().id, "第四章")!!
-        fun state(c: WorkChapter, number: Int, where: String): SyncItem {
-            val quote = "林月$where。"
-            val item = SyncItem(
-                SyncGroup.STATE, "林月·位置：$where", quote, PackKind.CHARACTER, name = "林月", text = where,
-                chapterId = c.id, chapter = number, place = SyncPlace.LEDGER,
-                entry = LedgerEntry(kind = LedgerKind.STATE, text = where, subject = "林月", aspect = "位置", from = number),
-            )
-            return PackSync.plan(listOf(item), emptyList(), store.ledger(work.id)).single()
-        }
-        val a = state(one, 1, "在渡口")
-        val b = state(two, 2, "在京城")
-        val back = state(three, 3, "在渡口")
-        val unchanged = state(four, 4, "在渡口")
-        val session = listOf(a, b, back, unchanged).fold(SyncSession(work.id)) { current, item ->
-            current.with(ChapterSyncResult(item.chapterId, "第${item.chapter}章", item.chapter, 0, listOf(item)))
-        }
-        assertEquals(setOf(unchanged.key), session.repeats)
-        assertEquals(listOf(a.key, b.key, back.key), session.chosen.map { it.key })
-        assertEquals(mapOf(PackSync.LEDGER to 3), store.applySyncWithSnapshot(work.id, session.chosen))
-        val ledger = store.ledger(work.id)
-        assertEquals("在京城", StoryLedger.snapshot(ledger, 2).states.single().text)
-        assertEquals("在渡口", StoryLedger.snapshot(ledger, 3).states.single().text)
-        assertEquals("在渡口", StoryLedger.snapshot(ledger, 4).states.single().text)
-        assertEquals(listOf(1, 2, 3), ledger.map { it.from })
-        assertEquals(emptyMap<String, Int>(), store.applySyncWithSnapshot(work.id, session.chosen))
-    }
-
-    @Test
-    fun insertingTheMiddleChapterRestoresTheLaterStateToTheDefaultSelection() {
-        fun state(id: String, chapter: Int, text: String) = SyncItem(
-            SyncGroup.STATE, "林月·位置：$text", "原句$id", PackKind.CHARACTER, name = "林月", text = text,
-            chapterId = id, chapter = chapter, place = SyncPlace.LEDGER,
-            entry = LedgerEntry(kind = LedgerKind.STATE, text = text, subject = "林月", aspect = "位置", from = chapter),
-        )
-        fun result(item: SyncItem) = ChapterSyncResult(item.chapterId, "第${item.chapter}章", item.chapter, 0, listOf(item))
-        val one = state("c1", 1, "在渡口")
-        val two = state("c2", 2, "在京城")
-        val three = state("c3", 3, "在渡口")
-        val before = SyncSession("w").with(result(one)).with(result(three))
-        assertEquals(setOf(three.key), before.repeats)
-        assertFalse(three.key in before.picked)
-        val after = before.with(result(two))
-        assertTrue(after.repeats.isEmpty())
-        assertEquals(setOf(one.key, two.key, three.key), after.picked)
-    }
-
-    @Test
     fun anExpiredStateAndAnUnrelatedAspectDoNotHideANewState() {
         fun state(id: String, chapter: Int, aspect: String, until: Int? = null) = SyncItem(
             SyncGroup.STATE, "林月·$aspect：无伤", "原句$id", PackKind.CHARACTER, text = "无伤",
@@ -518,7 +419,7 @@ class WritingSyncTest {
         val event = SyncItem(SyncGroup.EVENT, "林月见老周", source, PackKind.CANON,
             text = "林月在渡口见到老周", chapterId = c.id, chapter = 1, place = SyncPlace.LEDGER,
             entry = LedgerEntry(kind = LedgerKind.EVENT, text = "林月在渡口见到老周", from = 1))
-        val snapshot = com.xycs.lingyuereader.ChapterSyncResult(c.id, c.title, 1, ChapterSyncs.hash(source),
+        val snapshot = ChapterSyncResult(c.id, c.title, 1, ChapterSyncs.hash(source),
             listOf(proposed, event), sourceDigest = ChapterSyncs.digest(source))
         s.saveText(w.id, c.id, "林月在渡口没见到老周。", count = false)
 
@@ -539,7 +440,7 @@ class WritingSyncTest {
         val proposed = SyncItem(SyncGroup.EVENT, "渡口起雾", source, PackKind.CANON,
             text = "渡口起雾", chapterId = c.id, chapter = 1, place = SyncPlace.LEDGER,
             entry = LedgerEntry(kind = LedgerKind.EVENT, text = "渡口起雾", from = 1))
-        val snapshot = com.xycs.lingyuereader.ChapterSyncResult(c.id, c.title, 1, ChapterSyncs.hash(source),
+        val snapshot = ChapterSyncResult(c.id, c.title, 1, ChapterSyncs.hash(source),
             listOf(proposed), sourceDigest = ChapterSyncs.digest(source))
         val reformatted = "林月 走到渡口，雾起了。"
         s.saveText(w.id, c.id, reformatted, count = false)
@@ -665,30 +566,6 @@ class WritingSyncTest {
     }
 
     @Test
-    fun failedChapterProposalsStayVisibleButCannotBeSelectedOrWritten() {
-        val s = store()
-        val w = s.create("长夜")
-        val c = w.chapters.single()
-        val source = "林月在渡口见到老周。"
-        s.saveText(w.id, c.id, source, count = false)
-        val item = SyncItem(SyncGroup.EVENT, "林月见老周", source, PackKind.CANON,
-            text = "林月见到老周", chapterId = c.id, chapter = 1, place = SyncPlace.LEDGER,
-            entry = LedgerEntry(kind = LedgerKind.EVENT, text = "林月见到老周", from = 1))
-        val failed = ChapterSyncResult(c.id, c.title, 1, ChapterSyncs.hash(source), listOf(item),
-            error = "第二段请求失败", sourceDigest = ChapterSyncs.digest(source))
-        val session = SyncSession(w.id).with(failed)
-        assertEquals(listOf(item), session.items)
-        assertTrue(session.picked.isEmpty())
-        val later = item.copy(chapterId = "later", chapter = 2, entry = item.entry!!.copy(from = 2))
-        val continued = session.with(ChapterSyncResult("later", "第二章", 2, 0, listOf(later)))
-        assertEquals(setOf(later.key), continued.picked)
-
-        val failure = runCatching { s.applySync(w.id, listOf(item), listOf(failed)) }.exceptionOrNull()
-        assertTrue(failure is IllegalStateException && failure.message.orEmpty().contains("尚未整理完成"))
-        assertTrue(s.ledger(w.id).isEmpty())
-    }
-
-    @Test
     fun duplicateOrMismatchedSourceResultsCannotAuthorizeAChosenItem() {
         val s = store()
         val w = s.create("长夜")
@@ -741,7 +618,7 @@ class WritingSyncTest {
         val item = SyncItem(SyncGroup.EVENT, "林月见老周", "林月在渡口见到老周。", PackKind.CANON,
             text = "林月见到老周", chapterId = chapter.id, chapter = 1, place = SyncPlace.LEDGER,
             entry = LedgerEntry(kind = LedgerKind.EVENT, text = "林月见到老周", from = 1))
-        val snapshot = com.xycs.lingyuereader.ChapterSyncResult(chapter.id, chapter.title, 1,
+        val snapshot = ChapterSyncResult(chapter.id, chapter.title, 1,
             ChapterSyncs.hash(first.text(work.id, chapter.id)), listOf(item),
             sourceDigest = ChapterSyncs.digest(first.text(work.id, chapter.id)))
         val applied = AtomicReference<Throwable?>()
@@ -951,28 +828,6 @@ class WritingSyncTest {
     }
 
     @Test
-    fun laterChaptersRepeatingAnEarlierOneAreNotPickedByDefault() {
-        val docs = listOf(doc(PackKind.CHARACTER, "人物档案", "| 人物 | 身份 |\n|---|---|\n| 林月 | 药铺掌柜的女儿 |"))
-        fun result(id: String, n: Int, vararg items: SyncItem) = ChapterSyncResult(id, "第${n}章", n, 0, PackSync.plan(items.map { it.copy(chapterId = id, chapter = n) }, docs))
-        val s4 = SyncSession("w").with(result("c4", 4, person("老周", "身份" to "船夫"), knows("林月", "沈默是朝廷的卧底")))
-        assertEquals(2, s4.picked.size)
-        val s5 = s4.with(result("c5", 5, person("老周", "身份" to "船夫"), person("杜娘")))
-        val (zhou5, du5) = s5.results.last().items
-        // 第 5 章的老周：前面章已有，不勾；杜娘照样勾上。
-        assertEquals(setOf(zhou5.key), s5.repeats)
-        assertFalse(zhou5.key in s5.picked)
-        assertTrue(du5.key in s5.picked)
-        // 后来单独整理了更前面的第 3 章，并进来：第 3 章的老周勾上，第 4 章的老周变成重复、取消勾选。
-        val s3 = s5.with(result("c3", 3, person("老周", "身份" to "船夫")))
-        assertEquals(3, s3.results.size)
-        assertTrue(s3.results.last().items.single().key in s3.picked)
-        assertFalse(s3.results.first().items.first().key in s3.picked)
-        assertTrue(s3.results.first().items.last().key in s3.picked)
-        // 同一章再整理一次：换掉原来的结果。
-        assertEquals(3, s3.with(result("c3", 3, person("老周"))).results.size)
-    }
-
-    @Test
     fun partsOfALongChapterMergeTheSamePerson() {
         val a = person("老周", "身份" to "船夫", "本章" to "撑船送林月过河")
         val b = person("老周", "关系" to "杜娘的表哥", "本章" to "在渡口等沈默")
@@ -1115,69 +970,4 @@ class WritingSyncTest {
         assertEquals(2, s.ledgerVersion(w.id, versions.first().at)!!.size)
     }
 
-    @Test
-    fun aMisbeliefIsRecordedAsAStanceAndEndsWhenTheTruthComesOut() {
-        val s = store()
-        val w = s.create("渡灯")
-        val c = w.chapters[0].id
-        val first = "林月一直以为老周是内鬼，见了他就躲。"
-        s.saveText(w.id, c, first, count = false)
-        // 第 4 章：AI 回的察觉类型是“误会”，记成误会（内容不再带“（误会）”前缀）。
-        val parsed = com.xycs.lingyuereader.ai.WritePrompts.parseSync(
-            """{"awareness":[{"who":"林月","what":"老周是内鬼","type":"误会","since":"第4章","quote":"林月一直以为老周是内鬼"}]}""", first, c, 4,
-        ).items.single()
-        assertEquals("林月：（误会）老周是内鬼", parsed.title)
-        assertEquals("老周是内鬼", parsed.text)
-        assertEquals(KnowStance.MISTAKEN, parsed.entry?.stance)
-        val docs = s.pack(w.id).map { it to s.packText(w.id, it.id) }
-        val planned = PackSync.plan(listOf(parsed), docs, s.ledger(w.id)).single()
-        s.applySyncWithSnapshot(w.id, listOf(planned))
-        val wrong = s.ledger(w.id).single()
-        assertEquals(Triple("老周是内鬼", KnowStance.MISTAKEN, 4), Triple(wrong.text, wrong.stance, wrong.from))
-        // 已经知道了这件事的人不算记过这条误会；再整理一次同样的误会不再提。
-        assertTrue(PackSync.plan(listOf(parsed), docs, s.ledger(w.id)).isEmpty())
-
-        // 第 9 章整理时：账本把误会单独列出来，带编号。
-        val view = ChapterSyncs.ledgerView(s.ledger(w.id), 9, present = listOf("林月"))
-        val code = view.codes.entries.single { it.value.id == wrong.id }.key
-        assertEquals("B1", code)
-        assertTrue(view.text, "B1：林月以为老周是内鬼（其实不是）" in view.text)
-        val p = com.xycs.lingyuereader.ai.WritePrompts.sync("第九章 夜渡", 9, "", ledger = view.text)
-        assertTrue("beliefs_corrected" in p && "误会解开" in p)
-        // AI 回 beliefs_corrected：用编号指认，原句要找得到；编的编号、拿误会编号去收伏笔的都丢掉。
-        val ninth = "老周掀开衣襟，林月这才明白他一直在护着自己。"
-        val answer = """{"beliefs_corrected":[{"id":"B1","quote":"林月这才明白他一直在护着自己"},{"id":"B7","quote":"老周掀开衣襟"}],
-            "threads_closed":[{"id":"B1","quote":"老周掀开衣襟"}]}"""
-        val corrected = com.xycs.lingyuereader.ai.WritePrompts.parseSync(answer, ninth, c, 9, view.codes).items.single()
-        assertEquals(wrong, corrected.corrects)
-        assertTrue(corrected.writable && corrected.defaultOn)
-        // 记进账本：那条误会到第 9 章止，第 9 章起不再算误会着。
-        val ops = PackSync.ledgerOps(corrected, s.ledger(w.id))
-        // 连同是哪一章、哪一句解开的一起记下（重写那一章时不算解开，原句没了能改回去）。
-        assertTrue("林月这才明白他一直在护着自己" in corrected.quote)
-        assertEquals(listOf(LedgerOp.Update(wrong.copy(until = 9, correctedIn = c, correctedQuote = corrected.quote))), ops)
-        val after = StoryLedger.apply(s.ledger(w.id), ops, 2L).first
-        assertTrue(StoryLedger.snapshot(after, 8).known.any { it.id == wrong.id })
-        assertTrue(StoryLedger.snapshot(after, 9).known.none { it.id == wrong.id })
-        assertTrue(PackSync.inLedger(corrected, after))
-    }
-
-    @Test
-    fun aMisbeliefWrittenByTheOldVersionIsNotProposedAgain() {
-        // 旧版整理写的误会：内容前面带“（误会）”，没有 stance。重新整理第 4 章，AI 回同样的误会，不再提。
-        val legacy = LedgerEntry(id = "old", kind = LedgerKind.KNOW, text = "（误会）老周是内鬼", subject = "林月", from = 4, origin = LedgerOrigin.SYNC)
-        val first = "林月一直以为老周是内鬼，见了他就躲。"
-        val parsed = com.xycs.lingyuereader.ai.WritePrompts.parseSync(
-            """{"awareness":[{"who":"林月","what":"老周是内鬼","type":"误会","since":"第4章","quote":"林月一直以为老周是内鬼"}]}""", first, "c", 4,
-        ).items.single()
-        assertTrue(PackSync.inLedger(parsed.copy(place = SyncPlace.LEDGER), listOf(legacy)))
-        assertTrue(PackSync.plan(listOf(parsed), emptyList(), listOf(legacy)).isEmpty())
-        // 短的内容也一样（以前查重比不上，又默认勾上）。
-        val short = com.xycs.lingyuereader.ai.WritePrompts.parseSync(
-            """{"awareness":[{"who":"林月","what":"他是贼","type":"误会","since":"第4章","quote":"林月一直以为老周是内鬼"}]}""", first, "c", 4,
-        ).items.single()
-        assertTrue(PackSync.plan(listOf(short), emptyList(), listOf(legacy.copy(id = "old2", text = "（误会）他是贼"))).isEmpty())
-        // 同一件事知道了的照旧是另一条。
-        assertEquals(1, PackSync.plan(listOf(parsed), emptyList(), listOf(legacy.copy(text = "老周是内鬼"))).size)
-    }
 }

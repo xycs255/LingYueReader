@@ -53,6 +53,9 @@ fun WorkCraftScreen(vm: AppViewModel, workId: String) {
     val assist = assists[workId] ?: WorkAssist()
     val work = vm.writing.works.collectAsStateWithLifecycle().value.firstOrNull { it.id == workId }
     var flavor by rememberAssistText(vm, workId, { it.flavor }) { a, text -> a.copy(flavor = text) }
+    // 旧“整理”时代存下的文风说明：现在不再发给 AI，有值时才露出来，给作者看、改或清掉（字段照旧保存、随备份走）。
+    var style by rememberAssistText(vm, workId, { it.style }) { a, text -> a.copy(style = text) }
+    val showStyle = remember(workId, assists[workId] != null) { assist.style.isNotBlank() }
     var picking by remember { mutableStateOf(false) }
     var pasting by remember { mutableStateOf(false) }
     val snackbar = rememberAppMessages(vm)
@@ -76,6 +79,21 @@ fun WorkCraftScreen(vm: AppViewModel, workId: String) {
                             useLabelAsPlaceholder = true,
                             modifier = Modifier.fillMaxWidth().padding(12.dp).heightIn(min = 64.dp, max = 160.dp),
                         )
+                    }
+                }
+                if (showStyle) {
+                    GroupedSection(
+                        header = "以前记下的文风",
+                        footer = "这是以前“整理”用的文风说明，现在 AI 不再读它。想留着照着写口味，可以挪到上面；不要了就清空。",
+                    ) {
+                        row {
+                            GroupedTextField(
+                                value = style,
+                                onValueChange = { style = it },
+                                label = "以前记下的文风",
+                                modifier = Modifier.fillMaxWidth().padding(12.dp).heightIn(min = 64.dp, max = 160.dp),
+                            )
+                        }
                     }
                 }
                 GroupedSection(

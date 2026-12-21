@@ -14,9 +14,10 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * 一章的状态：先有细纲，再写草稿，改稿时是修订，定稿后正文锁定（要改先登记原因，见 [ChangeEntry]）。
+ * 一章的状态：以前是细纲、草稿、修订、定稿四样，定稿后正文锁定。写作模式 v2 没有定稿锁：写作台“收好”就记成 [FINAL]，
+ * 显示成“已收尾”，以后照样能改。存盘照旧按名字存（旧数据、旧备份照读），文风范例只从已收尾的章里挑、卷写完了没有，照旧按它判断。
  */
-enum class ChapterStatus(val label: String) { OUTLINE("细纲"), DRAFT("草稿"), REVISION("修订"), FINAL("定稿") }
+enum class ChapterStatus(val label: String) { OUTLINE("细纲"), DRAFT("草稿"), REVISION("修订"), FINAL("已收尾") }
 
 /** 作品里的一章。正文另存一个文件，这里只记章名、字数、最后修改时间和状态。 */
 data class WorkChapter(
@@ -25,9 +26,7 @@ data class WorkChapter(
     val words: Int = 0,
     val updatedAt: Long = 0,
     val status: ChapterStatus = ChapterStatus.OUTLINE,
-) {
-    val locked: Boolean get() = status == ChapterStatus.FINAL
-}
+)
 
 /**
  * 一章的细纲卡：细纲只划事实边界，不管怎么写。
@@ -119,8 +118,8 @@ data class ChapterCard(
     }
 }
 
-/** 变更登记的种类。 */
-enum class ChangeKind(val label: String) { UNLOCK("解锁修改"), FINALIZE("定稿"), CANON("设定变更"), CASCADE("改定稿后核对") }
+/** 变更登记的种类。UNLOCK、FINALIZE 是以前定稿锁的“解锁修改”“定稿”（第 7 步之四去掉了锁），名字照旧存，显示成改回修订、收尾。 */
+enum class ChangeKind(val label: String) { UNLOCK("改回修订"), FINALIZE("收尾"), CANON("设定变更"), CASCADE("改定稿后核对") }
 
 /**
  * 一条变更登记：哪一章、为什么改。[canon] 为真表示改动涉及不变量或设定，要同步改设定包（不变量、细纲、人物档案、察觉表），
@@ -1030,23 +1029,22 @@ class WorkStore(
     // ---------- 状态与变更登记 ----------
 
     /**
-     * 改一章的状态。从定稿改出去（解锁）必须写原因，记一条登记；[canon] 为真表示改动涉及设定，要同步设定包。
-     * 定稿时把正文存一个历史版本，记一条登记。状态没变不记。
+     * 改一章的状态（写作台收好时记成已收尾，导入时按文件名记）。没有定稿锁了：改出已收尾不用写原因（[reason] 有就记上），
+     * 照旧记一条登记；[canon] 为真表示改动涉及设定。记成已收尾时把正文存一个历史版本，记一条登记。状态没变不记。
+     * [currentText] 不为空时先在同一把锁里存下眼前的正文（存不成就不改状态）。
      */
     @Synchronized
     fun setStatus(workId: String, chapterId: String, status: ChapterStatus, reason: String = "", canon: Boolean = false, currentText: String? = null): Work? {
         var work = get(workId) ?: return null
         var c = work.chapter(chapterId) ?: return null
-        // 编辑器的自动保存可能还在等待停笔。先在同一把锁里保存眼前的正文，
-        // 成功后才锁定；保存失败时保留可编辑状态，不能把旧盘稿误当成定稿。
-        if (status == ChapterStatus.FINAL && currentText != null && !c.locked) {
+        if (currentText != null) {
             work = requireNotNull(saveText(workId, chapterId, currentText)) { "章节不在了" }
             c = requireNotNull(work.chapter(chapterId)) { "章节不在了" }
         }
         if (c.status == status) return work
-        if (c.locked) require(reason.isNotBlank()) { "改定稿的章节要先写原因" }
+        val wasFinal = c.status == ChapterStatus.FINAL
         when {
-            c.locked -> addChange(workId, ChangeEntry(newId(), clock(), ChangeKind.UNLOCK, c.id, c.title, reason.trim(), canon,
+            wasFinal -> addChange(workId, ChangeEntry(newId(), clock(), ChangeKind.UNLOCK, c.id, c.title, reason.trim(), canon,
                 textHash = ChapterSyncs.hash(text(workId, chapterId)), summaryHash = ChapterSyncs.hash(card(workId, chapterId).summary)))
             status == ChapterStatus.FINAL -> {
                 text(workId, chapterId).takeIf { it.isNotBlank() }?.let { snapshot(workId, chapterId, it) }
@@ -1733,7 +1731,6 @@ class WorkStore(
         val oldText = if (file.isFile) file.readText() else null
         val sameText = oldText == text
         if (sameText && old.words == words && parts.isEmpty()) return work
-        if (!sameText) check(!old.locked) { "这一章已定稿，先解锁再改" }
         val all = if (sameText || parts.any { it.kind == "marks" }) parts
             else parts + listOfNotNull(rebasedMarks(workId, chapterId, oldText.orEmpty(), text))
         // 统计坏了（原文件已另存一份）：正文照常保存，只是这次不计数，也不覆盖坏的统计文件。
@@ -2315,8 +2312,8 @@ class WorkStore(
                     val old = text(workId, c.id)
                     if (old == body) return@forEach
                     if (old.isNotBlank()) snapshot(workId, c.id, old)
-                    // 定稿的章换稿：先解锁，变更登记里记一笔。
-                    if (same.locked) setStatus(workId, c.id, ChapterStatus.REVISION, "重新导入正文：$fileName")
+                    // 已收尾（以前的定稿）的章换稿：不再算收尾过，变更登记里记一笔。
+                    if (same.status == ChapterStatus.FINAL) setStatus(workId, c.id, ChapterStatus.REVISION, "重新导入正文：$fileName")
                 }
                 saveText(workId, c.id, body, count = false)
                 // 文件名（不看文件夹）写着“已定”“定稿”的正文，导进来就是定稿；“未定稿”“待定稿”不算。

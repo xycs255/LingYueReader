@@ -5,6 +5,9 @@ import com.xycs.lingyuereader.ai.ContextRecord
 import com.xycs.lingyuereader.ai.WritingTask
 import com.xycs.lingyuereader.ai.WritingTaskRunner
 import com.xycs.lingyuereader.data.ChapterCard
+import com.xycs.lingyuereader.data.ChapterHandoff
+import com.xycs.lingyuereader.data.HandoffOrigin
+import com.xycs.lingyuereader.data.Handoffs
 import com.xycs.lingyuereader.data.ChapterPoint
 import com.xycs.lingyuereader.data.ChapterPoints
 import com.xycs.lingyuereader.data.ChapterSyncs
@@ -21,6 +24,7 @@ import com.xycs.lingyuereader.data.Work
 import com.xycs.lingyuereader.data.WorkStore
 import com.xycs.lingyuereader.data.chapterNo
 import com.xycs.lingyuereader.data.plannedCard
+import com.xycs.lingyuereader.data.syncNames
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -38,6 +42,8 @@ import java.util.UUID
 // 细纲卡上的伏笔动作）、“可能过时”（这一章的要点存下以后，设定改过、前面收过尾的章又改过）。点一章去写作台。
 // “接下来 10 章”：AI 按总纲、状态和已有的章纲给一版，作者逐条勾、改；勾了的建章（或填进还没要点的章），已有要点的章不勾“替换”不动。
 // 都是算出来的，不另存什么：要点存在细纲卡上（和写作台同一份），“可能过时”按卡、设定包文档、作品里的时间算。
+// 第 7 步起章纲就画在作品页上、占了原来规划树的位置（ui/WritingOutlinePageUi.kt），目录管理（改名、删、移卷、拖动排序、建卷、
+// 单建一章、卷摘要、撤回收尾）都在章纲的行上；一章的交接卡也在这里看、改（[handoffEdit]）。
 
 /** 一章写到哪儿：没正文是未写，有正文是在写，收尾时记的正文指纹对得上是已收尾。 */
 enum class OutlineStatus(val label: String) { UNWRITTEN("未写"), WRITING("在写"), WRAPPED("已收尾") }
@@ -60,6 +66,8 @@ data class OutlineRow(
     val promises: List<OutlinePromise> = emptyList(),
     val stale: String? = null,
     val stateStale: Boolean = false,
+    /** 细纲卡上有这一章的摘要（收尾、补摘要写的）。 */
+    val summarized: Boolean = false,
 ) {
     /** 有字的要点。 */
     val written: List<ChapterPoint> get() = points.filter { it.text.isNotBlank() }
@@ -150,10 +158,14 @@ object OutlinePlan {
                     ?: chapters.take(i).lastOrNull { e -> e.updatedAt > at && wrapped(e.id) == false }?.let { "「${it.title}」收尾以后又改过" }
             }
             out += OutlineRow(c.id, c.title, work.volumeOf(c.id)?.title.orEmpty(), i + 1, points, card.points != null, status,
-                attached, stale, stateStale = ok == false)
+                attached, stale, stateStale = ok == false, summarized = card.summary.isNotBlank())
         }
         return out
     }
+
+    /** 要补摘要的章：有正文、没收过尾、还没有摘要（导入的长书一下子几十章，见 [WritingAi.summarizeAll]）。 */
+    fun needSummary(rows: List<OutlineRow>): List<OutlineRow> =
+        rows.filter { it.status == OutlineStatus.WRITING && !it.summarized }
 
     /**
      * “接下来几章”从哪一章起：目录里第一章没正文、也没要点的（从 0 数）；都有就是目录末尾（全是新建的）。
@@ -213,6 +225,49 @@ fun WorkStore.outlineRows(workId: String): List<OutlineRow> {
     val planned = work.chapters.associate { c -> c.id to runCatching { plannedCard(workId, c.id).card }.getOrNull() }
     val ledger = runCatching { LedgerIds.fill(ledger(workId), work, cards) }.getOrDefault(emptyList())
     return OutlinePlan.rows(work, cards, planned, { text(workId, it) }, ledger, pack(workId), assist(workId).synced)
+}
+
+/**
+ * 章纲上一章的交接卡（这一章结尾的场面、在场人物、情绪、没了结的、章末钩子，给下一章开头接住）：[card] 是现在的那份——
+ * 存着的（作者改过的，或正文没改过的），不然本机从结尾抽一份（不存）。[stored] 为真是存过；[outdated] 为真是作者改过的那份照用，
+ * 但这一章正文之后又改过。没正文、也没存过的为空。
+ */
+data class HandoffEdit(val chapterId: String, val title: String, val card: ChapterHandoff, val stored: Boolean, val outdated: Boolean = false)
+
+/** 读一章的交接卡（在写盘队列里调）。 */
+fun WorkStore.handoffEdit(workId: String, chapterId: String): HandoffEdit? {
+    val work = get(workId) ?: return null
+    val c = work.chapter(chapterId) ?: return null
+    val stored = handoff(workId, chapterId)
+    var body: String? = null
+    fun text() = body ?: text(workId, chapterId).also { body = it }
+    val fresh = stored != null && Handoffs.fresh(stored, c.updatedAt, ::text)
+    if (stored != null && (fresh || stored.edited)) return HandoffEdit(c.id, c.title, stored, stored = true, outdated = !fresh)
+    if (text().isBlank()) return null
+    // 账本里记过的地点（人物状态里“位置”那一方面、短的）：本机抽“场景”用。
+    val places = runCatching { ledger(workId) }.getOrDefault(emptyList())
+        .filter { it.kind == LedgerKind.STATE && it.aspect == "位置" && it.text.trim().length in 2..12 }.map { it.text.trim().trimEnd('。') }
+    val hook = runCatching { plannedCard(workId, chapterId).card.hook }.getOrDefault("")
+    return HandoffEdit(c.id, c.title, Handoffs.local(text(), syncNames(workId), places, hook), stored = false)
+}
+
+/**
+ * 存作者改过的交接卡：记成“你改过的”（[HandoffOrigin.AUTHOR]，不会被自动重新整理盖掉），连同现在正文的指纹和章的修改时间。
+ * [card] 为空是不要存着的那份了（以后本机从结尾抽）。
+ */
+fun WorkStore.saveHandoffEdit(workId: String, chapterId: String, card: ChapterHandoff?, now: Long = System.currentTimeMillis()) {
+    val c = get(workId)?.chapter(chapterId) ?: throw IllegalStateException("章节不在了")
+    if (card == null) {
+        saveHandoff(workId, chapterId, null)
+        return
+    }
+    val clean = card.copy(
+        scene = card.scene.trim(), mood = card.mood.trim(), hook = card.hook.trim(),
+        people = card.people.filter { it.name.isNotBlank() },
+        open = card.open.map { it.trim() }.filter { it.isNotEmpty() }.take(Handoffs.MAX_OPEN),
+        origin = HandoffOrigin.AUTHOR, hash = Handoffs.hash(text(workId, chapterId)), textAt = c.updatedAt, at = now,
+    )
+    saveHandoff(workId, chapterId, clean)
 }
 
 /**
@@ -349,6 +404,31 @@ class WritingOutlinePage(
             p.lines.filter { it.writes && it.targetId != null }.forEach { desk.open(workId, it.targetId!!) }
             load(workId)
             message(savedLine(saved))
+        }
+    }
+
+    /** 读一章的交接卡（[handoffEdit]）；读不出说一声、为空。 */
+    suspend fun handoff(workId: String, chapterId: String): HandoffEdit? = try {
+        writing.onDisk { handoffEdit(workId, chapterId) to null }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        message("交接卡没读出来：" + (e.message ?: "读取出错"))
+        null
+    }
+
+    /** 存作者改过的交接卡（[card] 为空是不要存着的那份了），成了调 [then]。 */
+    fun saveHandoff(workId: String, chapterId: String, card: ChapterHandoff?, then: () -> Unit = {}) {
+        scope.launch {
+            try {
+                writing.onDisk { saveHandoffEdit(workId, chapterId, card) to null }
+                message(if (card == null) "交接卡换回自动抽的" else "交接卡存好了")
+                then()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message("交接卡没存上：" + (e.message ?: "写入出错"))
+            }
         }
     }
 

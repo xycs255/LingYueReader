@@ -176,22 +176,19 @@ class WritingEditorTabsUiTest {
         waitFor { top() is Screen.WorkLedger }
         back()
 
-        // 整理：自动排版打开排版预览。细纲卡页删了，这一排没有它。
+        // 整理：自动排版打开排版预览。细纲卡页、旧的“这章写完了”都删了，这一排没有它们。
         tab(EditorToolGroup.ORGANIZE).performClick()
-        listOf("收尾", "这章写完了", "自动排版", "历史版本").forEach { waitForText(it) }
+        listOf("收尾", "自动排版", "历史版本").forEach { waitForText(it) }
         assertFalse(has("细纲卡"))
+        assertFalse("旧的收尾流程删了", has("这章写完了"))
         compose.onNodeWithText("自动排版").performClick()
         waitFor { hasDescription("排版设置", substring = true) || has("排版设置") }
 
-        // 更多：章节状态弹状态对话框；改章名弹改名框。
+        // 更多：改章名弹改名框。手动改章节状态去掉了（状态跟着收尾、撤回收尾走）。
         tab(EditorToolGroup.MORE).performClick()
-        listOf("章节状态", "改章名", "预览本章", "听本章").forEach { waitForText(it) }
+        listOf("改章名", "预览本章", "听本章").forEach { waitForText(it) }
         assertFalse("不是最后一章，没有“写下一章”", has("写下一章"))
-        compose.onNodeWithText("章节状态").performClick()
-        waitForText("的状态")
-        compose.onNodeWithText("取消").performClick()
-        waitFor { !has("的状态") }
-        tab(EditorToolGroup.MORE).performClick()
+        assertFalse("章节状态的入口删了", has("章节状态"))
         compose.onNodeWithText("改章名").performClick()
         waitFor { has("保存") && has("章名") }
     }
@@ -325,7 +322,7 @@ class WritingEditorTabsUiTest {
         capture("light-collapsed")
         EditorToolGroup.entries.forEach { g ->
             tab(g).performClick()
-            val first = editorTabEntries(g, locked = false, lastChapter = false).firstOrNull()
+            val first = editorTabEntries(g, lastChapter = false).firstOrNull()
             if (first != null) waitFor { has(first.label) } else waitFor { hasDescription("插入……") }
             compose.mainClock.advanceTimeBy(600)
             capture("light-tab-${g.name.lowercase()}")

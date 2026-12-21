@@ -1,17 +1,9 @@
 package com.xycs.lingyuereader.ui
 
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.hasText
 import android.content.Context
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
@@ -22,6 +14,7 @@ import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.data.ChangeKind
 import com.xycs.lingyuereader.data.ChapterStatus
 import com.xycs.lingyuereader.data.WorkStore
+import com.xycs.lingyuereader.testing.ComposeUi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -30,7 +23,6 @@ import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowLooper
 import java.io.File
 
 @RunWith(AndroidJUnit4::class)
@@ -62,61 +54,38 @@ class WritingPlanUiTest {
     @get:Rule
     val rules: RuleChain = RuleChain.outerRule(seed).around(compose)
 
-    private fun waitFor(timeout: Long = 15_000, condition: () -> Boolean) = compose.waitUntil(timeout) {
-        ShadowLooper.idleMainLooper()
-        condition()
-    }
+    private val ui = ComposeUi(compose)
 
-    private fun waitForText(text: String) = waitFor { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
-
-    /** 状态对话框里的分段控件那一格（章节卡片上也有同名的状态小标签，按“标签页”的角色找）。 */
-    private fun statusTab(label: String) = compose.onNode(hasText(label) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
-
+    /**
+     * 定稿锁去掉了（第 7 步之四）：已收尾的章照样能打字、存盘；改回修订时写的原因、“涉及设定”照旧记进变更登记，
+     * 待同步的那条能标为已同步。
+     */
     @Test
-    fun finalizeLocksTheTextAndUnlockingNeedsAReason() {
+    fun aWrappedChapterStaysEditableAndAReopeningWithAReasonCanBeMarkedSynced() {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         val store = WorkStore(writingDir)
+        store.setStatus(workId, chapterId, ChapterStatus.FINAL)
+        // 应用一启动就读过作品列表：直接在盘上改的状态要重读一次才看得见。
+        compose.runOnUiThread { vm.writing.reload() }
+        ui.waitFor(what = "重读出已收尾") { vm.writing.work(workId)?.chapter(chapterId)?.status == ChapterStatus.FINAL }
         compose.runOnUiThread { vm.open(Screen.Editor(workId, chapterId)) }
-        waitForText("草稿 · 5 字")
+        ui.waitForText("已收尾 · 5 字")
+        assertTrue(compose.onAllNodesWithText("已锁定", substring = true).fetchSemanticsNodes().isEmpty())
+        // 打字照样进得去、存得下。
+        compose.onNodeWithContentDescription("正文").performTextInput("又加一句。")
+        ui.waitFor(what = "已收尾的章存下新打的字") { "又加一句。" in store.text(workId, chapterId) }
+        assertEquals(ChapterStatus.FINAL, store.get(workId)!!.chapter(chapterId)!!.status)
 
-        // 定稿：正文锁定。
-        compose.onNodeWithContentDescription("更多工具").performClick()
-        compose.onNodeWithText("章节状态").performClick()
-        waitForText("的状态")
-        statusTab("定稿").performClick()
-        waitForText("定稿后正文锁定")
-        compose.onNodeWithText("好").performClick()
-        waitFor { store.get(workId)!!.chapter(chapterId)!!.status == ChapterStatus.FINAL }
-        waitForText("已定稿，正文锁定")
-        waitForText("定稿 · 5 字 · 已锁定")
-        // 打字进不去。
-        runCatching { compose.onNodeWithContentDescription("正文").performTextInput("偷偷加一句。") }
-        Thread.sleep(1_200)
-        ShadowLooper.idleMainLooper()
-        assertEquals("他推开门。", store.text(workId, chapterId))
-        // AI 也不行：✦ 只剩“解锁修改”（写作台的写、选中改都要先解锁）。
-        waitForText("解锁修改")
-        assertTrue(compose.onAllNodesWithText("选中改").fetchSemanticsNodes().isEmpty())
-
-        // 解锁：原因必填，选“涉及设定”。
-        compose.onNodeWithText("解锁修改").performClick()
-        waitForText("为什么要改")
-        statusTab("修订").performClick()
-        compose.onAllNodes(hasSetTextAction()).onLast().performTextInput("老周改为第九章战死")
-        compose.onNodeWithText("涉及设定，要同步设定包").performClick()
-        compose.onNodeWithText("解锁").performClick()
-        waitFor { store.get(workId)!!.chapter(chapterId)!!.status == ChapterStatus.REVISION }
-        val unlock = store.changes(workId).first()
-        assertEquals(ChangeKind.UNLOCK to "老周改为第九章战死", unlock.kind to unlock.reason)
-        assertTrue(unlock.pending)
-        waitForText("修订 · 5 字")
-
-        // 变更登记：待同步的那条标为已同步。
+        // 改回修订、写了原因、涉及设定：变更登记里待同步，能标为已同步。
+        store.setStatus(workId, chapterId, ChapterStatus.REVISION, "老周改为第九章战死", canon = true)
+        val reopen = store.changes(workId).first()
+        assertEquals(ChangeKind.UNLOCK to "老周改为第九章战死", reopen.kind to reopen.reason)
+        assertTrue(reopen.pending)
         compose.runOnUiThread { vm.open(Screen.WorkChanges(workId)) }
-        waitForText("待同步设定")
-        compose.onAllNodesWithText("解锁修改 · 第1章")[0].performClick()
-        waitForText("标为已同步")
-        compose.onNodeWithText("标为已同步").performClick()
-        waitFor { !store.changes(workId).first().pending }
+        ui.waitForText("待同步设定")
+        ui.click("改回修订 · 第1章", substring = true, index = 0)
+        ui.waitForText("标为已同步")
+        ui.click("标为已同步")
+        ui.waitFor(what = "标为已同步") { !store.changes(workId).first().pending }
     }
 }

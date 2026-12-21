@@ -203,40 +203,6 @@ class DataLayerFixesTest {
         assertTrue(FinalCascade.quoteKept("前面的话。沈默替她挡了一刀。老周藏起的半本账册还在。后面的话。", quote))
     }
 
-    // ---------- H2（级联核对） ----------
-
-    private fun cascadeWork(root: File = tmp.newFolder()): Pair<WorkStore, Pair<String, String>> {
-        val s = WorkStore(root)
-        val w = s.create("渡灯")
-        val id = w.chapters.single().id
-        s.renameChapter(w.id, id, "第1章 灯")
-        s.saveText(w.id, id, "林月躲进旧仓。\n沈默替她挡了一刀。", count = false)
-        s.saveCard(w.id, id, ChapterCard(summary = "林月躲进旧仓，沈默替她挡刀。"))
-        s.applyLedger(w.id, listOf(LedgerOp.Add(LedgerEntry(id = "hide", kind = LedgerKind.STATE, text = "躲在旧仓", subject = "林月", aspect = "位置",
-            from = 1, quote = "林月躲进旧仓。", chapterId = id))), "整理")
-        s.setStatus(w.id, id, ChapterStatus.FINAL)
-        s.setStatus(w.id, id, ChapterStatus.DRAFT, "林月改去渡口")
-        s.saveText(w.id, id, "林月跑去了渡口。\n沈默替她挡了一刀。", count = false)
-        return s to (w.id to id)
-    }
-
-    @Test
-    fun aSummaryRewrittenAfterUnlockingIsNotMarkedStale() {
-        val (s, ids) = cascadeWork()
-        val (workId, id) = ids
-        // 收尾时写了新摘要再定稿：新摘要按改后的正文写，不标过期。
-        s.updateCard(workId, id) { it.copy(summary = "林月跑去渡口，沈默替她挡刀。") }
-        s.setStatus(workId, id, ChapterStatus.FINAL)
-        val report = s.cascadeFinal(workId, id)
-        assertFalse(s.card(workId, id).summaryStale)
-        assertFalse(report.summary)
-        // 没换摘要就重新定稿：照旧标过期。
-        val (s2, ids2) = cascadeWork()
-        s2.setStatus(ids2.first, ids2.second, ChapterStatus.FINAL)
-        assertTrue(s2.cascadeFinal(ids2.first, ids2.second).summary)
-        assertTrue(s2.card(ids2.first, ids2.second).summaryStale)
-    }
-
     // ---------- L1 ----------
 
     @Test
@@ -245,27 +211,6 @@ class DataLayerFixesTest {
         // 卷摘要里记着一章已经删掉了的：只认定稿时照样用这一卷。
         val digests = Digests(volumes = mapOf("v1" to VolumeDigest("第一卷。", ids(1..40) + "gone")))
         assertEquals(listOf("v1"), StoryDigests.layers(work, "c50", 50, digests, confirmedOnly = true)!!.volumes.map { it.volumeId })
-    }
-
-    // ---------- L2 ----------
-
-    @Test
-    fun aLedgerThatCannotBeWrittenIsNotReportedAsMarked() {
-        val root = tmp.newFolder()
-        val (s, ids) = cascadeWork(root)
-        val (workId, id) = ids
-        s.setStatus(workId, id, ChapterStatus.FINAL)
-        // 账本的历史版本目录被一个文件占着：标待复核时存不了历史版本，账本写不进去。
-        val dir = File(root, "works/$workId/ledger-history")
-        dir.deleteRecursively()
-        dir.writeText("占位")
-        val report = s.cascadeFinal(workId, id)
-        assertFalse(s.ledger(workId).single().recheck)
-        assertEquals(0, report.recheck)
-        assertTrue(report.message("第1章 灯").contains("没标上"))
-        val cascade = s.changes(workId).filter { it.kind == ChangeKind.CASCADE }
-        assertTrue(cascade.none { it.reason.contains("已在账本里标") })
-        assertTrue(cascade.any { it.reason.contains("没能标") && it.reason.contains("躲在旧仓") })
     }
 
     // ---------- L3 ----------

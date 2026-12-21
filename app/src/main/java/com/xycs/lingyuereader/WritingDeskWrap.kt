@@ -14,6 +14,22 @@ import com.xycs.lingyuereader.data.RepeatReport
 import com.xycs.lingyuereader.data.RuleHit
 import com.xycs.lingyuereader.data.RuleReport
 import com.xycs.lingyuereader.data.SyncMark
+import com.xycs.lingyuereader.data.ChapterStatus
+import com.xycs.lingyuereader.data.DigestJob
+import com.xycs.lingyuereader.data.EditLearning
+import com.xycs.lingyuereader.data.LearnCandidate
+import com.xycs.lingyuereader.data.LearnKind
+import com.xycs.lingyuereader.data.PackDoc
+import com.xycs.lingyuereader.data.PackKind
+import com.xycs.lingyuereader.data.PackSync
+import com.xycs.lingyuereader.data.StoryDigest
+import com.xycs.lingyuereader.data.StoryDigests
+import com.xycs.lingyuereader.data.SyncGroup
+import com.xycs.lingyuereader.data.SyncItem
+import com.xycs.lingyuereader.data.VolumeDigest
+import com.xycs.lingyuereader.data.WorkAssist
+import com.xycs.lingyuereader.data.addPackNotes
+import com.xycs.lingyuereader.data.chapterNo
 import com.xycs.lingyuereader.data.staleLedger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -186,6 +202,60 @@ data class WrapLine(val update: WritingTask.StateUpdate, val text: String, val c
     val label: String get() = edited().label
 }
 
+/**
+ * 收尾清单里的一条新人物、新设定：AI 提的 [note]，作者能改那一句（[text]），[chosen] 是勾没勾，[where] 是写进设定包的哪儿
+ * （“写进《人物档案》· 追加到末尾”）。勾了的“收好”时按那时的设定包再定一次位置写进去，已经有了的不再写。
+ */
+data class WrapSetting(val note: WritingTask.SettingNote, val text: String, val where: String, val chosen: Boolean = true) {
+    /** 作者改过以后的这一条。 */
+    fun edited(): WritingTask.SettingNote = if (text.isNotBlank() && text.trim() != note.text) note.copy(text = text.trim()) else note
+}
+
+/**
+ * 收尾里的“从改稿学”（作品开着“学我的改法”才有）：本机把这一章记下的 AI 原稿和正文逐段比、跨章累积出来的，加上 AI 归纳的（[candidates]）。
+ * [picked] 是勾了的（本机比对来的默认勾，AI 归纳的默认不勾），[declined] 是作者取消过勾选的（收好时记进“不再提”）。
+ * [loading] 在比、在问，[note] 是没做全的原因（对不齐、AI 没归纳成）。
+ */
+data class WrapLearn(
+    val loading: Boolean = true,
+    val candidates: List<LearnCandidate> = emptyList(),
+    val picked: Set<String> = emptySet(),
+    val declined: Set<String> = emptySet(),
+    val note: String? = null,
+) {
+    /** 勾上、取消一条：取消勾选算作者明确不要。 */
+    fun toggle(key: String, on: Boolean): WrapLearn =
+        copy(picked = if (on) picked + key else picked - key, declined = if (on) declined - key else declined + key)
+
+    /** 收好时记进“不再提”的：没勾的本机比对来的，和作者取消过勾选的 AI 归纳的（没看就收好的 AI 归纳不记，下次还能再提）。 */
+    val dismissed: List<String> get() = candidates.filter { it.key !in picked && (it.source != EditLearning.FROM_AI || it.key in declined) }.map { it.key }
+}
+
+/** 收尾的新设定、新人物怎么变成设定包里的一条（纯计算，界面、测试共用）。 */
+object WrapSettings {
+    /** 一条变成定位用的整理条目（新设定一组）：人物带身份，设定带一句。 */
+    fun item(note: WritingTask.SettingNote, chapterId: String, chapterNo: Int): SyncItem = SyncItem(
+        group = SyncGroup.NEW,
+        title = (if (note.character) "新人物：" else "新设定：") + note.name.ifBlank { note.text.take(12) },
+        quote = note.quote,
+        kind = if (note.character) PackKind.CHARACTER else PackKind.CANON,
+        name = note.name.trim(),
+        fields = if (note.character) listOf("身份" to note.text.trim()) else emptyList(),
+        text = if (note.character) "" else note.text.trim(),
+        chapterId = chapterId,
+        chapter = chapterNo,
+    )
+
+    /**
+     * 按现在的设定包 [docs] 给 [notes] 定位置：设定包里已经有的（同名的人物、提到过的设定）不要，返回留下的几条和它们写在哪。
+     */
+    fun plan(notes: List<WritingTask.SettingNote>, chapterId: String, chapterNo: Int, docs: List<Pair<PackDoc, String>>): List<Pair<WritingTask.SettingNote, SyncItem>> {
+        val items = notes.map { it to item(it, chapterId, chapterNo) }
+        val planned = PackSync.plan(items.map { it.second }, docs).associateBy { it.key }
+        return items.mapNotNull { (n, i) -> planned[i.key]?.let { n to it } }
+    }
+}
+
 /** 下一章要点存到哪：[chapterId] 为空是这一章已经是最后一章，收好时新建一章。[points] 是那一章已经存着的要点条数。 */
 data class WrapNext(val chapterId: String?, val title: String, val points: Int)
 
@@ -209,13 +279,28 @@ data class DeskWrap(
     val saving: Boolean = false,
     val conflict: Boolean = false,
     val shown: Boolean = true,
+    /** 新人物、新设定（勾了的写进设定包）。 */
+    val settings: List<WrapSetting> = emptyList(),
+    /** 从改稿学；作品关着“学我的改法”、这一章没有记下的 AI 原稿时为空。 */
+    val learn: WrapLearn? = null,
 ) {
     /** 勾了的几条在提议里的下标。 */
     val chosen: List<Int> get() = lines.indices.filter { lines[it].chosen }
 }
 
-/** “收好”写进去了什么：新加了几条状态、改了几条、要点存进了哪一章（没存为空）。 */
-data class WrapSaved(val added: Int, val changed: Int, val nextTitle: String?, val nextId: String?)
+/**
+ * “收好”写进去了什么：新加了几条状态、改了几条、要点存进了哪一章（没存为空），设定包里写了几条（[pack]：文档标题 → 条数），
+ * 学到了几条（[learned]），设定包没写成的原因（[packError]：状态、摘要照样写了）。
+ */
+data class WrapSaved(
+    val added: Int,
+    val changed: Int,
+    val nextTitle: String?,
+    val nextId: String?,
+    val pack: Map<String, Int> = emptyMap(),
+    val learned: Int = 0,
+    val packError: String? = null,
+)
 
 /**
  * 写作台的体检和收尾。请求走 [runner]，“AI 收到了什么”记进写作台的记录（[record]）；读写排进 [writing] 的写盘队列。
@@ -258,6 +343,7 @@ class WritingDeskWrap(
 
     private val checkJobs = ConcurrentHashMap<String, List<Job>>()
     private val wrapJobs = ConcurrentHashMap<String, Job>()
+    private val learnJobs = ConcurrentHashMap<String, Job>()
 
     private fun key(workId: String, chapterId: String) = WritingDesk.key(workId, chapterId)
 
@@ -367,6 +453,8 @@ class WritingDeskWrap(
         _wraps.update { it + (k to DeskWrap(requestId = id, loading = ready, stale = _stale.value[k] ?: 0,
             error = if (ready) null else if (text.isBlank()) "这一章还没有正文" else "设置了 AI 服务，AI 才能起草摘要和状态更新；也可以自己写。")) }
         if (!again || _checks.value[k] == null) check(workId, chapterId, text)
+        learnJobs.remove(k)?.cancel()
+        learnJobs[k] = scope.launch { learn(workId, chapterId, text, id) }
         wrapJobs[k] = scope.launch {
             val (target, stale) = writing.onDisk { nextOf(workId, chapterId) to staleLedger(workId, chapterId, text).size to null }
             _stale.update { it + (k to stale) }
@@ -375,11 +463,18 @@ class WritingDeskWrap(
             val next = try {
                 val out = runner.run(WritingTask.WrapUp(), workId, chapterId, text, onRecord = { r -> record(id, r) })
                 val p = out.result.value
-                { w: DeskWrap ->
+                // 新人物、新设定按现在的设定包定位置：已经有了的不列。
+                val settings = p?.settings.orEmpty().takeIf { it.isNotEmpty() }?.let { notes ->
+                    runCatching {
+                        writing.onDisk { WrapSettings.plan(notes, p!!.chapterId, p.chapterNo, pack(workId).map { it to packText(workId, it.id) }) to null }
+                    }.getOrElse { e -> if (e is CancellationException) throw e else emptyList() }
+                }.orEmpty().map { (n, item) -> WrapSetting(n, n.text, item.where) }
+                val apply: (DeskWrap) -> DeskWrap = { w ->
                     w.copy(loading = false, proposal = p, problems = out.result.problems, error = out.result.error,
                         summary = p?.summary.orEmpty(), lines = p?.updates.orEmpty().map { u -> WrapLine(u, (u as? WritingTask.StateUpdate.Add)?.entry?.text.orEmpty()) },
-                        next = p?.next.orEmpty().take(ChapterPoints.MAX), conflict = false)
+                        next = p?.next.orEmpty().take(ChapterPoints.MAX), conflict = false, settings = settings)
                 }
+                apply
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -402,7 +497,52 @@ class WritingDeskWrap(
     fun closeWrap(workId: String, chapterId: String) {
         val k = key(workId, chapterId)
         wrapJobs.remove(k)?.cancel()
+        learnJobs.remove(k)?.cancel()
         _wraps.update { it - k }
+    }
+
+    /**
+     * 收尾里的“从改稿学”（旧收尾的“从这章的改稿里学”搬过来）：作品开着“学我的改法”、这一章记下过 AI 原稿才做。
+     * 本机把原稿和正文 [text] 按段对齐、数出作者的改法，记进跨章的累积数（同一章再收尾是重算，不叠加）；设置了联网的 AI 服务时
+     * 再挑几对“原段 → 改后”请 AI 归纳（[WritingTask.LearnRules]）。本机来的默认勾，AI 归纳的默认不勾。没做全不拦收尾，原因写在收尾页上。
+     */
+    private suspend fun learn(workId: String, chapterId: String, text: String, id: String) {
+        val k = key(workId, chapterId)
+        fun set(transform: (WrapLearn?) -> WrapLearn?) =
+            _wraps.update { all -> all[k]?.takeIf { it.requestId == id }?.let { all + (k to it.copy(learn = transform(it.learn))) } ?: all }
+        try {
+            val (data, assist) = writing.onDisk { (learning(workId) to assist(workId)) to null }
+            val originals = data.originals[chapterId].orEmpty()
+            if (!assist.learnEdits || originals.isEmpty()) return
+            set { WrapLearn() }
+            val edits = EditLearning.compare(originals, text)
+            val observed = if (edits == null) emptyList() else EditLearning.observe(edits, text)
+            val updated = writing.onDisk { updateLearning(workId) { EditLearning.tally(it, chapterId, observed, clock()) } to null }
+            val notes = mutableListOf<String>()
+            if (edits == null) notes += "AI 原稿和正文对不齐（改动太多或正文是空的），这一章没法逐段比对"
+            var fromAi = emptyList<LearnCandidate>()
+            val pairs = edits?.let { EditLearning.pairsForAi(it) }.orEmpty()
+            if (pairs.isNotEmpty() && ai.currentConfig.ready && !ai.currentConfig.onDevice) {
+                try {
+                    val known = assist.banned.takeLast(30).map { "「$it」" } + assist.learned.takeLast(WorkAssist.PROMPT_LEARNED)
+                    val out = runner.run(WritingTask.LearnRules(pairs, known), workId, chapterId, text, onRecord = { r -> record(id + LEARN, r) })
+                    fromAi = out.result.value.orEmpty()
+                    out.result.error?.let { notes += "AI 归纳没成：$it" }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    notes += "AI 归纳没成：" + (e.message ?: "请求失败")
+                }
+            }
+            val list = EditLearning.candidates(updated, assist, fromAi)
+            set { WrapLearn(loading = false, candidates = list, picked = list.filter { c -> c.source != EditLearning.FROM_AI }.map { c -> c.key }.toSet(),
+                note = notes.joinToString("；").ifEmpty { null }) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            CrashLog.caught(e)
+            set { WrapLearn(loading = false, note = "比对出错：" + (e.message ?: e.javaClass.simpleName)) }
+        }
     }
 
     /**
@@ -437,13 +577,35 @@ class WritingDeskWrap(
                             nextTitle = target.title
                         }
                     }
-                    updateAssist(workId) { it.copy(synced = it.synced + (chapterId to SyncMark(ChapterSyncs.hash(text), clock()))) }
-                    WrapSaved(added, chosen.count { w.lines[it].update !is WritingTask.StateUpdate.Add }, nextTitle, nextId) to get(workId)
+                    // 新人物、新设定：按现在的设定包再定一次位置写进去。写不成不拦别的（账本已经写了），说清楚没写成。
+                    val notes = w.settings.filter { it.chosen }.map { it.edited() }
+                    var packError: String? = null
+                    val packed = if (p == null || notes.isEmpty()) emptyMap() else try {
+                        val planned = WrapSettings.plan(notes, chapterId, p.chapterNo, pack(workId).map { it to packText(workId, it.id) })
+                        addPackNotes(workId, planned.map { it.second })
+                    } catch (e: Exception) {
+                        packError = e.message ?: "写入出错"
+                        emptyMap()
+                    }
+                    // 从改稿学：勾了的记进黑名单、学到的规则，作者不要的记进“不再提”。
+                    val learn = w.learn?.takeIf { !it.loading }
+                    val learned = learn?.candidates.orEmpty().filter { it.key in learn!!.picked }
+                    updateAssist(workId) { a ->
+                        learned.fold(a) { acc, c -> if (c.kind == LearnKind.BAN) acc.ban(c.text) else acc.learn(c.text) }
+                            .copy(synced = a.synced + (chapterId to SyncMark(ChapterSyncs.hash(text), clock())))
+                    }
+                    learn?.dismissed?.takeIf { it.isNotEmpty() }?.let { keys -> runCatching { updateLearning(workId) { EditLearning.dismiss(it, keys) } } }
+                    // 收好就算“已收尾”（章的状态记成 FINAL，以前叫定稿）：文风范例、卷写完了没有照旧按它判断。没有锁，以后照样能改。
+                    setStatus(workId, chapterId, ChapterStatus.FINAL)
+                    WrapSaved(added, chosen.count { w.lines[it].update !is WritingTask.StateUpdate.Add }, nextTitle, nextId, packed, learned.size, packError) to get(workId)
                 }
                 _wraps.update { it - k }
+                learnJobs.remove(k)?.cancel()
                 _stale.update { it + (k to 0) }
                 changed(workId, saved.nextId)
                 then(saved)
+                saved.packError?.let { message("设定包没写成：$it；状态、摘要照样收好了") }
+                digest(workId, chapterId)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: LedgerConflict) {
@@ -457,8 +619,56 @@ class WritingDeskWrap(
         }
     }
 
+    /**
+     * 整理前情（旧收尾的“整理前情”搬过来）：收好以后，按 [StoryDigests.plan] 看这一次要不要更新故事至今、要不要汇总这一卷的卷摘要，
+     * 要的话发一次小请求（[WritingTask.Digest]）。只用已收尾（状态是 FINAL）的章的摘要；作者改过的故事至今、卷摘要不盖掉
+     * （整理途中改了也不盖）。没设置 AI 服务、用的是本机模型时不做；没成只说一声，下次收尾时没并进去的章一起补上。
+     */
+    private fun digest(workId: String, chapterId: String) {
+        val config = ai.currentConfig
+        if (!config.ready || config.onDevice) return
+        scope.launch {
+            try {
+                val (job, number) = writing.onDisk {
+                    val w = get(workId) ?: return@onDisk (DigestJob(false, "", emptyList()) to 0) to null
+                    val summaries = w.chapters.filter { it.status == ChapterStatus.FINAL }.associate { c -> c.id to card(workId, c.id).summary }
+                    val job = StoryDigests.plan(w, chapterId, summaries[chapterId].orEmpty(), summaries, digests(workId), chapterNo(w, chapterId))
+                    (job to (chapterNo(w, job.throughId.ifEmpty { chapterId }) ?: 0)) to null
+                }
+                if (job.isEmpty) return@launch
+                val id = UUID.randomUUID().toString()
+                val out = runner.run(WritingTask.Digest(job), workId, chapterId, onRecord = { r -> record(id, r) })
+                val (story, volume) = out.result.value ?: run {
+                    message("前情没整理成：" + (out.result.error ?: "没读懂 AI 的回答") + "；下次收尾再补")
+                    return@launch
+                }
+                val throughId = job.throughId.ifEmpty { chapterId }
+                val now = clock()
+                writing.onDisk {
+                    updateDigests(workId) { d ->
+                        var next = d
+                        if (story != null && d.story?.edited != true) next = next.copy(story = StoryDigest(story, throughId, number, at = now))
+                        val vid = job.volumeId
+                        if (volume != null && vid != null && d.volumes[vid]?.edited != true) next = next.copy(volumes = next.volumes + (vid to VolumeDigest(volume, job.volumeChapterIds, at = now)))
+                        next
+                    } to null
+                }
+                writing.loadDigests(workId)
+                val notes = listOfNotNull("故事至今更新到这一章".takeIf { story != null }, "《${job.volumeTitle}》的卷摘要汇总好了".takeIf { volume != null })
+                if (notes.isNotEmpty()) message(notes.joinToString("；") + "，写后面的章时当前情带上")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message("前情没整理成：" + (e.message ?: "请求失败") + "；下次收尾再补")
+            }
+        }
+    }
+
     companion object {
         const val CONFLICT = "AI 整理以后账本又改过（手动改了、别的章收尾了），这次什么都没写。点“重新整理”再来一次。"
+
+        /** 收尾里“从改稿学”那一次请求的记录 id：收尾提议的 id 加上它。 */
+        const val LEARN = "#learn"
 
         /** 这一章后面那一章（目录顺序）；最后一章时为空、标题写“新的一章”。 */
         fun com.xycs.lingyuereader.data.WorkStore.nextOf(workId: String, chapterId: String): WrapNext {

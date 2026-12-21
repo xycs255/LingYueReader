@@ -98,7 +98,7 @@ class WritingDataFixTest {
     }
 
     @Test
-    fun onlyFileNamesThatSayFinalLockTheChapters() {
+    fun onlyFileNamesThatSayFinalMarkTheChaptersWrapped() {
         val s = WorkStore(tmp.newFolder())
         val w = s.create("长夜")
         s.importPack(w.id, listOf(
@@ -107,8 +107,8 @@ class WritingDataFixTest {
             manuscript("已定正文_第3-3章.md", "## 第三章\n三"),
             manuscript("正文_第4-4章（定稿）.md", "## 第四章\n四"),
         ))
-        val locked = s.get(w.id)!!.chapters.associate { it.title to it.locked }
-        assertEquals(mapOf("第一章" to false, "第二章" to false, "第三章" to true, "第四章" to true), locked)
+        val wrapped = s.get(w.id)!!.chapters.associate { it.title to (it.status == ChapterStatus.FINAL) }
+        assertEquals(mapOf("第一章" to false, "第二章" to false, "第三章" to true, "第四章" to true), wrapped)
     }
 
     @Test
@@ -122,7 +122,7 @@ class WritingDataFixTest {
         assertEquals("林月守渡口。\n~~~\n夜深了。", s.text(w.id, chapters[0].id))
         assertEquals("沈默回来。", s.text(w.id, chapters[1].id))
         // 文件名写着“已定”的三章各自定稿；“未定稿”的不定稿。
-        assertEquals(listOf(true, true, true, false), chapters.map { it.locked })
+        assertEquals(listOf(true, true, true, false), chapters.map { it.status == ChapterStatus.FINAL })
     }
 
     @Test

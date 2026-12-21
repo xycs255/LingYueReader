@@ -131,11 +131,12 @@ class WritePromptsTest {
     }
 
     @Test
-    fun systemPromptCarriesStyleAndPackButNotAcceptedExamples() {
+    fun systemPromptCarriesThePackButNotTheOldStyleOrAcceptedExamples() {
         val assist = WorkAssist(style = "第一人称，口语化", accepted = listOf(StyleExample("润色", "风很大。", "风刮得很猛。", 1)))
         val s = WritePrompts.system("长夜", assist, pack = "【人物档案·人物（优先级 3）】\n林月：药铺掌柜的女儿")
         assertTrue("《长夜》" in s)
-        assertTrue("作者对文风的要求（最优先" in s && "第一人称，口语化" in s)
+        // 以前的“对文风的要求”（旧整理时代记下的）不再发给 AI（第 7 步之四），只在“写法”页给作者看、改。
+        assertFalse("作者对文风的要求" in s || "第一人称，口语化" in s)
         assertTrue("林月：药铺掌柜的女儿" in s)
         // 采纳过的修改（旧改稿例子，照读照存）不发给 AI。
         assertFalse("改为" in s)

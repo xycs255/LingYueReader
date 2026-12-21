@@ -179,18 +179,18 @@ class WritingEditorKeyboardUiTest {
         waitFor { !has("菜单挪到底部了") }
     }
 
-    /** 系统字号调大（1.15 倍），360dp 宽的矮屏：展开的“更多”那排五格（最后一章）仍在一行，不折成两行。 */
+    /** 系统字号调大（1.15 倍），360dp 宽的矮屏：展开的“更多”那排四格（最后一章）仍在一行，不折成两行。 */
     @Test
     @Config(qualifiers = "w360dp-h320dp")
     fun compactRowStaysOnOneLineWithLargeFont() {
         openEditor()
         compose.onNodeWithContentDescription("更多工具").performClick()
         waitFor { hasDescription("收起“更多”") }
-        val tops = editorTabEntries(EditorToolGroup.MORE, locked = false, lastChapter = true).map { e ->
+        val tops = editorTabEntries(EditorToolGroup.MORE, lastChapter = true).map { e ->
             waitFor { hasDescription(e.label) }
             compose.onNodeWithContentDescription(e.label).getUnclippedBoundsInRoot().top
         }
-        assertEquals("五格应在同一行：$tops", 1, tops.distinct().size)
+        assertEquals("四格应在同一行：$tops", 1, tops.distinct().size)
     }
 
     /** 字号 1.3 倍、360dp 宽，选中文字（✦ 推荐“选中改”）：四个标签不把 ✦ 挤没，✦ 至少还有 88dp 宽，看得见推荐的是什么。 */

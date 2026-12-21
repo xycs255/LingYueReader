@@ -47,7 +47,6 @@ class WritingWorkOverviewUiTest {
                         packCount = 2,
                         ledgerCount = 3,
                         pendingChanges = 1,
-                        unsyncedChapters = 1,
                         ruleCount = 2,
                         busy = false,
                         actions = WritingWorkOverviewActions(
@@ -59,7 +58,6 @@ class WritingWorkOverviewUiTest {
                             preview = { called += "preview" },
                             openChanges = { called += "changes" },
                             openRules = { called += "rules" },
-                            organizeUnsynced = { called += "organize" },
                         ),
                     )
                     }
@@ -73,10 +71,10 @@ class WritingWorkOverviewUiTest {
         compose.onNodeWithText("写作 AI").performClick()
         assertEquals(listOf("chapter", "pack", "ledger", "ai"), called)
 
-        // 进度卡上的“待整理”“待同步设定”能点：一个直接整理，一个打开变更登记。
-        compose.onNodeWithText("1 章待整理 ›").performClick()
+        // 进度卡上的“待同步设定”能点，打开变更登记；旧的“N 章待整理”去掉了（没收尾的章在章纲上看）。
+        compose.onNodeWithText("章待整理", substring = true).assertDoesNotExist()
         compose.onNodeWithText("1 条待同步设定 ›").performClick()
-        assertEquals(listOf("chapter", "pack", "ledger", "ai", "organize", "changes"), called)
+        assertEquals(listOf("chapter", "pack", "ledger", "ai", "changes"), called)
 
         // “更多功能”在本页展开（读屏念已收起 / 已展开），没有组名“其他写作工具”，也没有单独的“伏笔”“整理没整理的章节”行。
         compose.onNodeWithText("其他写作工具").assertDoesNotExist()
@@ -90,7 +88,7 @@ class WritingWorkOverviewUiTest {
         compose.onNodeWithText("伏笔").assertDoesNotExist()
         compose.onNodeWithText("整理没整理的章节").assertDoesNotExist()
         assertEquals(
-            listOf("chapter", "pack", "ledger", "ai", "organize", "changes", "preview", "changes", "rules"),
+            listOf("chapter", "pack", "ledger", "ai", "changes", "preview", "changes", "rules"),
             called,
         )
     }
@@ -117,7 +115,6 @@ class WritingWorkOverviewUiTest {
                             packCount = 7,
                             ledgerCount = 12,
                             pendingChanges = 0,
-                            unsyncedChapters = 2,
                             ruleCount = 0,
                             busy = false,
                             unsyncedIds = setOf("c3", "c4"),
@@ -134,7 +131,6 @@ class WritingWorkOverviewUiTest {
                                 preview = {},
                                 openChanges = {},
                                 openRules = {},
-                                organizeUnsynced = {},
                                 openChapterMenu = { menu += it.id },
                             ),
                         )
@@ -153,9 +149,9 @@ class WritingWorkOverviewUiTest {
         compose.onNode(hasText("设定包") and hasText("7 份文档")).assertExists()
         compose.onNode(hasText("故事账本") and hasText("4 条伏笔没收")).assertExists()
         compose.onNode(hasText("写作 AI") and hasText("DeepSeek")).assertExists()
-        // 进度环：定稿 24 / 60，旁边写着；有每天的目标时再写今天写了多少。
-        compose.onNodeWithText("定稿 24 / 共 60 章").assertExists()
-        compose.onNodeWithContentDescription("定稿 24 / 共 60 章", substring = true).assertExists()
+        // 进度环：已收尾 24 / 60，旁边写着；有每天的目标时再写今天写了多少。
+        compose.onNodeWithText("已收尾 24 / 共 60 章").assertExists()
+        compose.onNodeWithContentDescription("已收尾 24 / 共 60 章", substring = true).assertExists()
         compose.onNodeWithText("今天写了 1200 字 · 目标 3000").assertExists()
     }
 
@@ -167,9 +163,9 @@ class WritingWorkOverviewUiTest {
                 ProvideGroupedColors {
                     WritingWorkOverview(
                         work = Work("w", "长夜", volumes = listOf(Volume("v", "正文", listOf(chapter)))),
-                        packCount = 0, ledgerCount = 0, pendingChanges = 0, unsyncedChapters = 0,
+                        packCount = 0, ledgerCount = 0, pendingChanges = 0,
                         ruleCount = null, busy = false,
-                        actions = WritingWorkOverviewActions({}, {}, {}, {}, {}, {}, {}, {}, {}),
+                        actions = WritingWorkOverviewActions({}, {}, {}, {}, {}, {}, {}, {}),
                     )
                 }
             }
@@ -202,19 +198,19 @@ class WritingWorkOverviewUiTest {
     fun eachVolumeIsDescribedAndEachChapterCanBeOpenedFromTheAccessibilityActions() {
         val opened = mutableListOf<String>()
         setOverview(mixedWork(), opened)
-        // 每卷一段文字说明：状态分布和没整理的章数。
-        compose.onNodeWithContentDescription("第一卷 20 章：定稿 8、修订 4、草稿 4、细纲 4，2 章没整理").assertExists()
-        compose.onNodeWithContentDescription("第三卷 20 章：定稿 8、修订 4、草稿 4、细纲 4").assertExists()
+        // 每卷一段文字说明：状态分布和没收尾的章数。
+        compose.onNodeWithContentDescription("第一卷 20 章：已收尾 8、修订 4、草稿 4、细纲 4，2 章没收尾").assertExists()
+        compose.onNodeWithContentDescription("第三卷 20 章：已收尾 8、修订 4、草稿 4、细纲 4").assertExists()
         // 逐章：自定义操作，名字里有章名和状态。
         val node = compose.onNodeWithContentDescription("第一卷 20 章", substring = true).fetchSemanticsNode()
         val actions = node.config[SemanticsActions.CustomActions]
         assertEquals(20, actions.size)
         val third = actions.single { it.label.startsWith("打开第3章 渡口3") }
-        assertEquals("打开第3章 渡口3，草稿，没整理", third.label)
+        assertEquals("打开第3章 渡口3，草稿，没收尾", third.label)
         third.action()
         assertEquals(listOf("c3"), opened)
-        // 图例：四种状态和“没整理”。
-        listOf("细纲", "草稿", "修订", "定稿（锁定）", "没整理").forEach { compose.onNodeWithText(it).assertExists() }
+        // 图例：四种状态和“没收尾”。
+        listOf("细纲", "草稿", "修订", "已收尾", "没收尾").forEach { compose.onNodeWithText(it).assertExists() }
     }
 
     /** 少于 10 章：只有环和数字，不画色块、不排图例；10 章起才有。 */
@@ -227,20 +223,20 @@ class WritingWorkOverviewUiTest {
                 ProvideGroupedColors {
                     androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
                         WritingWorkOverview(
-                            work = work, packCount = 0, ledgerCount = 0, pendingChanges = 0, unsyncedChapters = 0,
-                            ruleCount = null, busy = false, actions = WritingWorkOverviewActions({}, {}, {}, {}, {}, {}, {}, {}, {}),
+                            work = work, packCount = 0, ledgerCount = 0, pendingChanges = 0,
+                            ruleCount = null, busy = false, actions = WritingWorkOverviewActions({}, {}, {}, {}, {}, {}, {}, {}),
                         )
                     }
                 }
             }
         }
-        compose.onNodeWithText("定稿 0 / 共 9 章").assertExists()
+        compose.onNodeWithText("已收尾 0 / 共 9 章").assertExists()
         compose.onNodeWithContentDescription("正文 9 章", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("定稿（锁定）").assertDoesNotExist()
-        compose.onNodeWithText("没整理").assertDoesNotExist()
+        compose.onNodeWithText("已收尾").assertDoesNotExist()
+        compose.onNodeWithText("没收尾").assertDoesNotExist()
         work = Work("w", "长夜", volumes = listOf(Volume("v", "正文", (1..10).map { WorkChapter("c$it", "第${it}章", words = 10, status = ChapterStatus.DRAFT) })))
         compose.onNodeWithContentDescription("正文 10 章", substring = true).assertExists()
-        compose.onNodeWithText("定稿（锁定）").assertExists()
+        compose.onNodeWithText("已收尾").assertExists()
         assertEquals(10, CHAPTER_MAP_MIN)
     }
 
@@ -255,14 +251,14 @@ class WritingWorkOverviewUiTest {
                     androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
                         WritingWorkOverview(
                             work = Work("w", "长夜", author = "沈默", volumes = listOf(Volume("v", "正文", listOf(chapter)))),
-                            packCount = 1, ledgerCount = 1, pendingChanges = 0, unsyncedChapters = 0,
+                            packCount = 1, ledgerCount = 1, pendingChanges = 0,
                             ruleCount = 0, busy = false,
                             story = com.xycs.lingyuereader.data.StoryDigest("林月过了河。\n老周没回来。", "c", 1, edited = true),
                             pulse = "2 条冷了",
                             pulseWarn = true,
                             pulseAlerts = 2,
                             actions = WritingWorkOverviewActions(
-                                {}, {}, {}, {}, {}, {}, {}, {}, {},
+                                {}, {}, {}, {}, {}, {}, {}, {},
                                 editInfo = { called += "info" },
                                 openStory = { called += "story" },
                                 openPulse = { called += "pulse" },
@@ -273,8 +269,8 @@ class WritingWorkOverviewUiTest {
             }
         }
         // 标题区能点，读屏念“改作品信息”。
-        compose.onNode(hasText("定稿 0 / 共 1 章") and androidx.compose.ui.test.hasClickAction()).assertExists()
-        compose.onNodeWithText("定稿 0 / 共 1 章").performClick()
+        compose.onNode(hasText("已收尾 0 / 共 1 章") and androidx.compose.ui.test.hasClickAction()).assertExists()
+        compose.onNodeWithText("已收尾 0 / 共 1 章").performClick()
         compose.onNodeWithText("2 条线索冷了 ›").performClick()
         assertEquals(listOf("info", "pulse"), called)
         compose.onNodeWithText("故事至今").assertDoesNotExist()

@@ -40,24 +40,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.xycs.lingyuereader.AppViewModel
+import com.xycs.lingyuereader.HandoffEdit
 import com.xycs.lingyuereader.NextLine
 import com.xycs.lingyuereader.NextProposal
 import com.xycs.lingyuereader.OutlineRow
 import com.xycs.lingyuereader.OutlineStatus
-import com.xycs.lingyuereader.Screen
+import com.xycs.lingyuereader.OutlinePlan
 import com.xycs.lingyuereader.ai.WritingTask
+import com.xycs.lingyuereader.data.ChapterHandoff
 import com.xycs.lingyuereader.data.ChapterPoint
+import com.xycs.lingyuereader.data.Handoffs
 import com.xycs.lingyuereader.data.ChapterPoints
 import com.xycs.lingyuereader.WritingDesk
 import com.xycs.lingyuereader.ui.glass.GlassSheet
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
-// ---------- 写作模式 v2：章纲页的界面（控制在 WritingOutlinePage.kt） ----------
+// ---------- 写作模式 v2：章纲的界面（控制在 WritingOutlinePage.kt） ----------
 //
-// 目录即章纲：按卷，一章一行。行上：状态点、第几章和章名（点了去写作台）、第一条要点（点了就地展开改）、挂的伏笔、“可能过时”。
-// 顶上“接下来 10 章”：AI 给一版，底部面板里逐条勾、改；已有要点的章不勾“替换”不动。
+// 第 7 步起章纲画在作品页上、占了原来规划树的位置：卷行、章行、拖动和菜单在 WritingOutlineListUi.kt，这里是章行下面的要点块、
+// 上面那一组（“接下来 10 章”、补摘要）、“接下来几章”的底部面板和交接卡面板。
 
 /** 状态点的颜色：未写用淡墨，在写用强调色，已收尾用墨色（和定稿同一个意思：写完、定下来）。都是配色里已有的色。 */
 internal fun outlineColor(status: OutlineStatus, c: GroupedColors): Color = when (status) {
@@ -66,100 +68,48 @@ internal fun outlineColor(status: OutlineStatus, c: GroupedColors): Color = when
     OutlineStatus.WRAPPED -> c.label
 }
 
+/**
+ * 作品页章纲上面那一组：“接下来 10 章”（AI 给一版，你来勾），还有没收尾、没摘要的章时多一行“补摘要”（导入的长书一下子几十章，
+ * 复用 [com.xycs.lingyuereader.WritingAi.summarizeAll]：一章一次请求，写一章存一章，能停，再点接着补）。
+ */
 @Composable
-fun WorkOutlineScreen(vm: AppViewModel, workId: String) {
-    val works by vm.writing.works.collectAsStateWithLifecycle()
-    val work = works.firstOrNull { it.id == workId }
-    val all by vm.outlinePage.rows.collectAsStateWithLifecycle()
-    val nexts by vm.outlinePage.next.collectAsStateWithLifecycle()
-    val records by vm.desk.records.collectAsStateWithLifecycle()
-    val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
-    val snackbar = rememberAppMessages(vm)
-    val rows = all[workId]
-    val next = nexts[workId]
-    var expanded by rememberSaveable(workId) { mutableStateOf<String?>(null) }
-    var inspect by remember { mutableStateOf<String?>(null) }
-    // 进来读一次；章节增删、改名（作品变了）再读。要点改着的时候不重读（停一下存，存的不改作品）。
-    LaunchedEffect(workId, work?.chapters?.map { it.id to it.title }) { vm.outlinePage.load(workId) }
-
-    SubPageScaffold("章纲", onBack = { vm.back() }, snackbar = snackbar, subtitle = work?.title) { padding ->
-        LazyColumn(
-            Modifier.fillMaxSize().imePadding().overScrollVertical(),
-            contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 32.dp),
-            overscrollEffect = null,
-        ) {
-            item(key = "head") {
-                val planned = rows?.count { it.written.isNotEmpty() }
-                GroupedSection(
-                    footer = "一章一行：要点、写到哪儿、挂的伏笔。点章名去写作台，点要点就地改（和写作台的要点卡是同一份）。" +
-                        "要点存下以后设定改过、前面收过尾的章又改过，标“可能过时”。",
-                ) {
-                    row {
-                        NavRow(
-                            "接下来 ${WritingTask.DEFAULT_NEXT} 章",
-                            value = if (aiConfig.ready) "AI 给一版，你来勾" else "要先设置 AI 服务",
-                            icon = LingYueIcons.Sparkle,
-                            iconBackground = LocalGroupedColors.current.tint,
-                            enabled = next?.loading != true,
-                            subtitle = planned?.let { "${rows.size} 章，$it 章有要点" },
-                        ) { vm.outlinePage.proposeNext(workId) }
-                    }
-                }
-            }
-            when {
-                work == null || rows == null -> item(key = "loading") { LoadingState("正在读章纲……") }
-                rows.isEmpty() -> item(key = "empty") { EmptyState(LingYueIcons.ListView, "还没有章", "在作品页加一章，或者让 AI 排接下来 ${WritingTask.DEFAULT_NEXT} 章。") }
-                else -> {
-                    val volumes = rows.groupBy { it.volumeTitle }
-                    volumes.forEach { (title, list) ->
-                        item(key = "vol-$title") { GroupedListHeader(title) }
-                        items(list, key = { it.chapterId }) { r ->
-                            GroupedListCell(r === list.first(), r === list.last()) {
-                                OutlineRowCell(
-                                    r,
-                                    expanded = expanded == r.chapterId,
-                                    onToggle = { expanded = if (expanded == r.chapterId) null else r.chapterId },
-                                    onOpen = { vm.open(Screen.Editor(workId, r.chapterId)) },
-                                    onPoints = { vm.outlinePage.setPoints(workId, r.chapterId, it) },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+internal fun OutlineHead(
+    rows: List<OutlineRow>?,
+    aiReady: Boolean,
+    nextLoading: Boolean,
+    summarizing: Boolean,
+    onNext: () -> Unit,
+    onSummaries: () -> Unit,
+) {
+    val planned = rows?.count { it.written.isNotEmpty() }
+    val missing = rows?.let { OutlinePlan.needSummary(it).size } ?: 0
+    GroupedSection(
+        footer = "要点存下以后设定改过、前面收过尾的章又改过，标“可能过时”。" +
+            if (missing > 0) "补摘要只补没收过尾、还没有摘要的章，写后面的章时当前情；中途能停，再点一次接着补。" else "",
+    ) {
+        row {
+            NavRow(
+                "接下来 ${WritingTask.DEFAULT_NEXT} 章",
+                value = if (aiReady) "AI 给一版，你来勾" else "要先设置 AI 服务",
+                icon = LingYueIcons.Sparkle,
+                iconBackground = LocalGroupedColors.current.tint,
+                enabled = !nextLoading,
+                subtitle = planned?.let { "${rows.size} 章，$it 章有要点" },
+            ) { onNext() }
         }
-
-        // 面板画在骨架里（弹层的宿主在骨架里）。
-        NextSheet(
-            next,
-            onEdit = { i, t -> vm.outlinePage.editNext(workId, i, t) },
-            onApply = { vm.outlinePage.applyNext(workId) },
-            onAgain = { vm.outlinePage.proposeNext(workId) },
-            onInspect = { inspect = it },
-            onClose = { vm.outlinePage.closeNext(workId) },
-        )
-        DeskContextSheet(record = inspect?.let { records[it] }, onDismiss = { inspect = null })
+        if (missing > 0 && !summarizing) {
+            row { NavRow("补摘要", value = "$missing 章没收尾、没摘要", icon = LingYueIcons.ListView) { onSummaries() } }
+        }
     }
 }
 
-/** 章纲的一行：状态点、章名（点了去写作台）、第一条要点（点了展开改）、伏笔和“可能过时”的小标签。 */
+/** 章行下面那一块：第一条要点（点了展开逐条改）、“可能过时”“按旧细纲推导”和挂的伏笔（点了去账本）。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun OutlineRowCell(r: OutlineRow, expanded: Boolean, onToggle: () -> Unit, onOpen: () -> Unit, onPoints: (List<ChapterPoint>) -> Unit) {
+internal fun OutlinePointsBlock(r: OutlineRow, expanded: Boolean, onToggle: () -> Unit, onPoints: (List<ChapterPoint>) -> Unit, onPromise: () -> Unit) {
     val c = LocalGroupedColors.current
     val first = r.written.firstOrNull()?.text
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button, onClick = onOpen)
-                .semantics(mergeDescendants = true) { contentDescription = "第${r.number}章「${r.title}」，${r.status.label}，去写作台" }
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(outlineColor(r.status, c)))
-            Text(r.title, color = c.label, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(start = 10.dp))
-            Text(r.status.label, color = c.secondary, fontSize = TypeScale.Footnote, modifier = Modifier.padding(start = 8.dp))
-        }
+    Column(Modifier.fillMaxWidth()) {
         // 要点：收着只露第一条（还有几条写在后面），点了展开逐条改。
         val more = r.written.size - 1
         Text(
@@ -169,7 +119,7 @@ private fun OutlineRowCell(r: OutlineRow, expanded: Boolean, onToggle: () -> Uni
             maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onToggle)
                 .semantics { contentDescription = "第${r.number}章要点：" + (first ?: "还没有") + if (expanded) "，收起" else "，点开改" }
-                .padding(start = 34.dp, end = 16.dp, top = 2.dp, bottom = 4.dp),
+                .padding(start = 34.dp, end = 16.dp, top = 0.dp, bottom = 6.dp),
         )
         if (r.promises.isNotEmpty() || r.stale != null || !r.saved && first != null) {
             FlowRow(
@@ -181,7 +131,8 @@ private fun OutlineRowCell(r: OutlineRow, expanded: Boolean, onToggle: () -> Uni
                 if (!r.saved && first != null) Tag("按旧细纲推导", c.secondary)
                 r.promises.forEach { p ->
                     Tag("${p.label}：${p.text}", if (p.done) c.secondary else categoryColor(CategoryTone.PURPLE, c),
-                        Modifier.semantics { contentDescription = "第${r.number}章伏笔：${p.label}「${p.text}」" })
+                        Modifier.clip(Radius.Full).clickable(role = Role.Button, onClick = onPromise)
+                            .semantics { contentDescription = "第${r.number}章伏笔：${p.label}「${p.text}」，去故事账本看" })
                 }
             }
         }
@@ -213,7 +164,7 @@ private fun OutlineRowCell(r: OutlineRow, expanded: Boolean, onToggle: () -> Uni
 /** “接下来几章”的底部面板：在问、读回答时丢了的，一章一条（勾、改、已有要点的勾“替换”），下面收下、重来、AI 收到了什么。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NextSheet(
+internal fun NextSheet(
     next: NextProposal?,
     onEdit: (Int, (NextLine) -> NextLine) -> Unit,
     onApply: () -> Unit,
@@ -281,6 +232,60 @@ private fun NextLineRow(line: NextLine, onChange: ((NextLine) -> NextLine) -> Un
                     LingYueCheckbox(line.replace, onClick = null)
                     Text("替换", color = if (line.replace) c.label else c.secondary, fontSize = TypeScale.Footnote)
                 }
+            }
+        }
+    }
+}
+
+/**
+ * 一章的交接卡面板（章纲长按菜单里的“交接卡”）：这一章结尾的场景、在场人物（一行一人，“名字：在做什么；什么状态”）、情绪基调、
+ * 没了结的（一行一条，最多 [Handoffs.MAX_OPEN] 条）、章末钩子。存下记成“你改过的”，不会被自动整理盖掉；
+ * 存过的还能“换回自动抽的”（删掉存着的那份，以后本机从结尾抽）。[edit] 为空时不显示。
+ */
+@Composable
+internal fun HandoffSheet(edit: HandoffEdit?, onSave: (ChapterHandoff) -> Unit, onReset: () -> Unit, onClose: () -> Unit) {
+    GlassSheet(show = edit != null, title = edit?.let { "交接卡 · ${it.title}" } ?: "交接卡", onDismissRequest = onClose) {
+        val e = edit ?: return@GlassSheet
+        val c = LocalGroupedColors.current
+        val card = e.card
+        var scene by remember(e) { mutableStateOf(card.scene) }
+        var people by remember(e) { mutableStateOf(card.people.joinToString("\n") { it.line() }) }
+        var mood by remember(e) { mutableStateOf(card.mood) }
+        var open by remember(e) { mutableStateOf(card.open.joinToString("\n")) }
+        var hook by remember(e) { mutableStateOf(card.hook) }
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = 600.dp).verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                when {
+                    e.outdated -> "这是你改过的那份；这一章正文之后又改过，看一眼还对不对。"
+                    e.stored -> "${card.origin.label}那份。写下一章时开头先接住这里。"
+                    else -> "还没存过：这是本机从这一章结尾抽的，改了存下就是你的。"
+                },
+                color = if (e.outdated) c.warning else c.secondary, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine,
+            )
+            GroupedTextField(value = scene, onValueChange = { scene = it }, label = "场景", modifier = Modifier.fillMaxWidth())
+            GroupedTextField(value = people, onValueChange = { people = it }, label = "在场人物（一行一人：名字：在做什么；什么状态）",
+                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp))
+            GroupedTextField(value = mood, onValueChange = { mood = it }, label = "情绪基调", modifier = Modifier.fillMaxWidth())
+            GroupedTextField(value = open, onValueChange = { open = it }, label = "没了结的（一行一条，最多 ${Handoffs.MAX_OPEN} 条）",
+                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp))
+            GroupedTextField(value = hook, onValueChange = { hook = it }, label = "章末钩子", modifier = Modifier.fillMaxWidth())
+            FlowRow(
+                Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PillButton("存下", {
+                    onSave(card.copy(
+                        scene = scene, mood = mood, hook = hook,
+                        people = people.lines().mapNotNull(Handoffs::person),
+                        open = open.lines().map { it.trim() }.filter { it.isNotEmpty() },
+                    ))
+                }, style = PillStyle.Filled)
+                if (e.stored) PillButton("换回自动抽的", onReset)
+                PillButton("不改了", onClose)
             }
         }
     }

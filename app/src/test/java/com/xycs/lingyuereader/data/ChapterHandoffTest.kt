@@ -1,6 +1,5 @@
 package com.xycs.lingyuereader.data
 
-import com.xycs.lingyuereader.ai.WritePrompts
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -122,14 +121,5 @@ class ChapterHandoffTest {
         assertTrue(finish.handoff)
         s.updateAssist(w.id) { it.copy(finish = it.finish.copy(handoff = false)) }
         assertFalse(WorkStore(root).assist(w.id).finish.handoff)
-    }
-
-    @Test fun handoffRequestOnlySendsTheLastPartAndAsksForJson() {
-        val long = "很早以前的事。".repeat(800) + "\n" + ending
-        val p = WritePrompts.handoff("第一章 渡口", long, "林月追问去向", listOf("林月"))
-        assertFalse(p.contains("很早以前的事。".repeat(500)))
-        assertTrue(p.contains("你到底要去哪？"))
-        assertTrue(p.contains("林月追问去向"))
-        assertTrue(p.contains("只输出 JSON"))
     }
 }

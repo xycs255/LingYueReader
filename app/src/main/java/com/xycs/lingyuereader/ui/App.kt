@@ -239,14 +239,11 @@ fun App(vm: AppViewModel = viewModel()) {
             is Screen.WorkAiLog -> WorkAiLogScreen(vm, screen.workId)
             is Screen.WorkStyleSamples -> WorkStyleSamplesScreen(vm, screen.workId)
             is Screen.AiUsage -> AiUsageScreen(vm, screen.workId)
-            is Screen.ChapterSync -> ChapterSyncScreen(vm, screen.workId)
-            is Screen.ChapterFinish -> ChapterFinishScreen(vm, screen.workId, screen.chapterId)
             is Screen.WorkFormatSettings -> WorkFormatSettingsScreen(vm, screen.workId)
             is Screen.WorkBanned -> WorkBannedScreen(vm, screen.workId)
             is Screen.WorkLearned -> WorkLearnedScreen(vm, screen.workId)
             is Screen.WorkFormat -> WorkFormatScreen(vm, screen.workId)
             Screen.NewBook -> OpenBookScreen(vm)
-            is Screen.WorkOutline -> WorkOutlineScreen(vm, screen.workId)
             Screen.CrashLog -> CrashLogScreen(vm)
         } }
     } }

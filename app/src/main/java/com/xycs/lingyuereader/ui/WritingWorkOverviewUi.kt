@@ -46,8 +46,7 @@ internal data class WritingWorkOverviewActions(
     val preview: () -> Unit,
     val openChanges: () -> Unit,
     val openRules: () -> Unit,
-    val organizeUnsynced: () -> Unit,
-    /** 长按色块：弹出和规划树长按一样的章节菜单。 */
+    /** 长按色块：弹出和章纲长按一样的章节菜单。 */
     val openChapterMenu: (WorkChapter) -> Unit = {},
     /** 点进度卡的标题区：改作品信息（书名、笔名、简介）。 */
     val editInfo: () -> Unit = {},
@@ -60,9 +59,10 @@ internal data class WritingWorkOverviewActions(
 internal const val CHAPTER_MAP_MIN = 10
 
 /**
- * 作品页顶部：进度环（中间总字数，环是定稿章数占总章数）、每章一格的色块带（[CHAPTER_MAP_MIN] 章以上才有）、四张大入口卡片；
+ * 作品页顶部：进度环（中间总字数，环是已收尾章数占总章数）、每章一格的色块带（[CHAPTER_MAP_MIN] 章以上才有）、四张大入口卡片；
  * 不常用的收在“更多功能”里（在本页展开）：故事至今、线索与节奏体检、当书预览、变更登记、检查规则。
- * 进度卡上的“N 章待整理”“N 条待同步设定”“体检：N 条冷了”能点；点标题区改作品信息。[chapterMenu] 是色块长按弹出的菜单（和规划树同一份，见 [ChapterMenuPopup]）。
+ * 进度卡上的“N 条待同步设定”“体检：N 条冷了”能点；点标题区改作品信息。[chapterMenu] 是色块长按弹出的菜单（和章纲同一份，见 [ChapterMenuPopup]）。
+ * [unsyncedIds] 是有正文、还没收尾（或收尾以后又改过）的章，色块上标一个小点。
  * [story] 是故事至今（还没有为空），[pulse] 是体检的一句结果（还没算完为空），[pulseWarn] 为真时有冷了、原地踏步的（[pulseAlerts] 条）。
  * [promises] 是账本和伏笔表合起来的伏笔数（还没算完为空），故事账本卡片上优先写“N 条该回收”。
  */
@@ -72,7 +72,6 @@ internal fun WritingWorkOverview(
     packCount: Int?,
     ledgerCount: Int?,
     pendingChanges: Int,
-    unsyncedChapters: Int,
     ruleCount: Int?,
     busy: Boolean,
     actions: WritingWorkOverviewActions,
@@ -103,8 +102,8 @@ internal fun WritingWorkOverview(
     GroupedSection(header = "作品进度", footer = work.synopsis.ifBlank { null }) {
         row {
             ProgressHead(
-                work, finalized, progress, statusSummary, todayWords, dailyGoal, unsyncedChapters, pendingChanges,
-                onUnsynced = actions.organizeUnsynced, onChanges = actions.openChanges, onInfo = actions.editInfo,
+                work, finalized, progress, statusSummary, todayWords, dailyGoal, pendingChanges,
+                onChanges = actions.openChanges, onInfo = actions.editInfo,
                 pulseAlert = pulseAlerts, onPulse = actions.openPulse,
             )
         }
@@ -162,8 +161,8 @@ internal fun WritingWorkOverview(
         }
     }
 
-    // 不常用的在本页展开（不跳页，用 ExpandRow）。伏笔在故事账本的“伏笔”里；整理没整理的章节点进度卡上的“N 章待整理”。
-    // 故事至今、线索体检是回头看全书用的，也收在这里（以前接在规划树下面，长篇要翻过几百章才找得到）；体检有冷了的线时进度卡上另有胶囊。
+    // 不常用的在本页展开（不跳页，用 ExpandRow）。伏笔在故事账本的“伏笔”里。
+    // 故事至今、线索体检是回头看全书用的，也收在这里（以前接在目录下面，长篇要翻过几百章才找得到）；体检有冷了的线时进度卡上另有胶囊。
     GroupedSection {
         row { ExpandRow("更多功能", moreExpanded, value = if (moreExpanded) null else "故事至今、体检等 5 项") { moreExpanded = !moreExpanded } }
         if (moreExpanded) {
@@ -225,9 +224,7 @@ private fun ProgressHead(
     statusSummary: String,
     todayWords: Int,
     dailyGoal: Int,
-    unsyncedChapters: Int,
     pendingChanges: Int,
-    onUnsynced: () -> Unit,
     onChanges: () -> Unit,
     onInfo: () -> Unit,
     pulseAlert: Int,
@@ -237,7 +234,7 @@ private fun ProgressHead(
     val total = work.chapters.size
     val (number, unit) = wordsParts(work.words)
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        ProgressRing(progress, description = "共 ${number}${unit}，定稿 $finalized / 共 $total 章", size = 88.dp) {
+        ProgressRing(progress, description = "共 ${number}${unit}，已收尾 $finalized / 共 $total 章", size = 88.dp) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(number, color = c.label, fontSize = TypeScale.Headline, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 Text(unit, color = c.secondary, fontSize = TypeScale.Micro, maxLines = 1)
@@ -245,7 +242,7 @@ private fun ProgressHead(
         }
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            // 标题区（定稿几章、笔名）能点：改作品信息。以前只在“⋯”里，作者常找不到；笔名后面一支小笔看得出能改。
+            // 标题区（收尾了几章、笔名）能点：改作品信息。以前只在“⋯”里，作者常找不到；笔名后面一支小笔看得出能改。
             val source = remember { MutableInteractionSource() }
             Column(
                 Modifier
@@ -255,7 +252,7 @@ private fun ProgressHead(
                     .clickable(interactionSource = source, indication = null, role = Role.Button, onClickLabel = "改作品信息", onClick = onInfo),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Text("定稿 $finalized / 共 $total 章", color = c.label, fontSize = TypeScale.Headline, fontWeight = FontWeight.SemiBold)
+                Text("已收尾 $finalized / 共 $total 章", color = c.label, fontSize = TypeScale.Headline, fontWeight = FontWeight.SemiBold)
                 val meta = listOfNotNull(
                     work.volumes.size.takeIf { it > 1 }?.let { "$it 卷" },
                     work.author.ifBlank { "作品信息" },
@@ -274,10 +271,9 @@ private fun ProgressHead(
                     maxLines = 2,
                 )
             }
-            if (unsyncedChapters > 0 || pendingChanges > 0 || pulseAlert > 0) {
+            if (pendingChanges > 0 || pulseAlert > 0) {
                 FlowRow(Modifier.padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    // 看着像能点的就真能点：待整理直接打开整理那一步，待同步设定打开变更登记，体检打开体检表。
-                    if (unsyncedChapters > 0) PillButton("$unsyncedChapters 章待整理 ›", onUnsynced, style = PillStyle.Tinted)
+                    // 看着像能点的就真能点：待同步设定打开变更登记，体检打开体检表。
                     if (pendingChanges > 0) PillButton("$pendingChanges 条待同步设定 ›", onChanges, style = PillStyle.Tinted)
                     if (pulseAlert > 0) PillButton("$pulseAlert 条线索冷了 ›", onPulse, style = PillStyle.Tinted)
                 }

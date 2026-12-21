@@ -453,10 +453,19 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
     // 长按哪一章 / 点了哪一卷弹出菜单；菜单里选了改名、删除再弹对话框。
     var chapterMenu by remember { mutableStateOf<String?>(null) }
     var volumeMenu by remember { mutableStateOf<String?>(null) }
-    // 作品页色块长按弹出的菜单（和规划树长按同一份菜单，弹在那一格上）。
+    // 作品页色块长按弹出的菜单（和章纲长按同一份菜单，弹在那一格上）。
     var mapMenu by remember { mutableStateOf<String?>(null) }
-    // 规划树每章的小标记（细纲卡、节拍、伏笔），作品或账本变了重读。
-    var treeMarks by remember { mutableStateOf<Map<String, com.xycs.lingyuereader.data.ChapterTreeMarks>>(emptyMap()) }
+    // 章纲（写作模式 v2，占了原来规划树的位置）：各章一行，要点、状态点、挂的伏笔；“接下来 10 章”的面板；展开改要点的那一章。
+    val outlineAll by vm.outlinePage.rows.collectAsStateWithLifecycle()
+    val nexts by vm.outlinePage.next.collectAsStateWithLifecycle()
+    val records by vm.desk.records.collectAsStateWithLifecycle()
+    val outlineRows = outlineAll[workId]
+    val outlineById = remember(outlineRows) { outlineRows.orEmpty().associateBy { it.chapterId } }
+    var expandedPoints by rememberSaveable(workId) { mutableStateOf<String?>(null) }
+    var inspect by remember { mutableStateOf<String?>(null) }
+    // 交接卡面板（章菜单里的“交接卡”）、“移到别卷”选卷。
+    var handoff by remember { mutableStateOf<com.xycs.lingyuereader.HandoffEdit?>(null) }
+    var movingChapter by remember { mutableStateOf<WorkChapter?>(null) }
     val stats by vm.writing.stats.collectAsStateWithLifecycle()
     val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
@@ -479,15 +488,14 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
     }
     // 还没数出来（没问过作者）就按留着标待复核删：不替作者删账本。
     fun deleteChoice() = if (deleteLedgerCount > 0) deleteLedger else com.xycs.lingyuereader.data.LedgerOnDelete.FLAG
-    // 有整理记录、能撤回整理的章（章菜单里多一项“撤回这一章的整理”）；账本变了重读。
+    // 有收尾记录、能撤回的章（章菜单里多一项“撤回这一章的收尾”）；账本变了重读。
     var revertable by remember { mutableStateOf<Set<String>>(emptySet()) }
     var revertingChapter by remember { mutableStateOf<WorkChapter?>(null) }
-    var statusFor by remember { mutableStateOf<WorkChapter?>(null) }
     val allChanges by vm.writing.changes.collectAsStateWithLifecycle()
     val pendingChanges = allChanges[workId].orEmpty().count { it.pending }
-    // 检查规则有几条（设定包改过就重读）；改状态时顺便看看这一章合不合规则。
+    // 检查规则有几条（设定包改过就重读）。
     var ruleCount by remember { mutableStateOf<Int?>(null) }
-    // 检查规则里写的篇幅：规划树每章的字数小条按它画。
+    // 检查规则里写的篇幅：章纲每章的字数小条按它画。
     var lengthRule by remember { mutableStateOf<CheckRule.Length?>(null) }
     LaunchedEffect(workId, pack) {
         val rules = vm.writing.rules(workId).rules
@@ -495,25 +503,18 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
         lengthRule = rules.filterIsInstance<CheckRule.Length>().firstOrNull()
     }
     val summaryProgress by vm.writingAi.summaries.collectAsStateWithLifecycle()
-    // 整理进设定包：批量整理的进度、哪些章还没整理（正文改过的也算），标为定稿后的提示。
-    val syncAll by vm.writingAi.sync.collectAsStateWithLifecycle()
-    val syncing = syncAll?.takeIf { it.workId == workId && it.batch }
-    val lastSyncing = remember { arrayOfNulls<com.xycs.lingyuereader.SyncSession>(1) }
-    if (syncing != null) lastSyncing[0] = syncing
+    // 有正文、还没收尾（收尾以后又改过的也算）的章：色块带上标个小点。
     var unsynced by remember { mutableStateOf<Set<String>>(emptySet()) }
     LaunchedEffect(workId, work, assist?.synced) { assist?.let { unsynced = vm.writing.unsynced(workId, it.synced) } }
-    var syncConfirm by remember { mutableStateOf(false) }
-    var syncTipFor by remember { mutableStateOf<WorkChapter?>(null) }
-    var statusHits by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(statusFor) { statusHits = statusFor?.let { ch -> vm.writing.checkChapter(workId, ch.id)?.hits?.size } }
     // 摘要写完时那一组要收起来：收起的那一下还显示最后一次的进度，不先变空。
     val summary = summaryProgress?.takeIf { it.workId == workId }
     val lastSummary = remember { arrayOfNulls<SummaryProgress>(1) }
     if (summary != null) lastSummary[0] = summary
 
-    LaunchedEffect(workId, work, ledgers[workId]) { treeMarks = vm.writing.treeMarks(workId) }
+    // 章纲行：作品（章、正文、状态）、账本、设定包变了重读。要点改着的时候不重读（停一下存，存的不改作品）。
+    LaunchedEffect(workId, work, ledgers[workId], pack) { vm.outlinePage.load(workId) }
     LaunchedEffect(workId, work, ledgers[workId]) { revertable = vm.writing.revertableChapters(workId) }
-    // 分层前情（故事至今、卷摘要）：规划树上看、改；作品变了（收尾刚整理过）重读。
+    // 分层前情（故事至今、卷摘要）：卷菜单里看、改卷摘要；作品变了（刚收过尾）重读。
     val allDigests by vm.writing.digests.collectAsStateWithLifecycle()
     LaunchedEffect(workId, work) { vm.writing.loadDigests(workId) }
     var editingStory by remember { mutableStateOf(false) }
@@ -540,10 +541,8 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
     drag.resolve = { ch, y -> treeDropAt(work, ch.id, collapsedVolumeIds, drag.slots(), y) }
 
     val moveTips = remember(snackbar) { UndoTips(snackbar) }
-    val treeActions = WritingTreeActions(
-        // 规划树标题右边的“章纲”：去章纲页（写作模式 v2）。
-        onOpenChapterOutline = { vm.open(Screen.WorkOutline(workId)) },
-        // 规划树的“总纲”打开总纲那份文档，名实一致；还没有就新建一份（带总纲模板）再打开。设定包没读出来时退回设定包页。
+    val treeActions = OutlineActions(
+        // 章纲的“总纲”打开总纲那份文档，名实一致；还没有就新建一份（带总纲模板）再打开。设定包没读出来时退回设定包页。
         onOpenOutline = {
             val docs = pack
             val outline = docs?.firstOrNull { it.kind == PackKind.OUTLINE }
@@ -564,8 +563,8 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
         onOpenChapterMenu = { chapterMenu = it.id },
         onDismissChapterMenu = { chapterMenu = null },
         onRenameChapter = { renamingChapter = it },
-        onStatusChapter = { statusFor = it },
         onMoveChapter = { ch, delta -> vm.writing.moveChapter(workId, ch.id, delta) },
+        onMoveToVolume = { movingChapter = it },
         onDeleteChapter = { deletingChapter = it },
         revertable = revertable,
         onRevertSync = { revertingChapter = it },
@@ -573,17 +572,18 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
             vm.writing.addChapter(workId, v.id) { vm.open(Screen.Editor(workId, it.id)) }
         },
         onToggleReorder = { reorderMode = !reorderMode },
-        // 规划树上的伏笔记号：去账本的“伏笔”标签、翻到这一章（原来单独的伏笔页并进了这里）。
+        // 章纲上的伏笔标签：去账本的“伏笔”标签、翻到这一章。
         onOpenLedger = { vm.open(Screen.WorkLedger(workId, it.id, promises = true)) },
-        onOpenStory = { editingStory = true },
         onVolumeDigest = { digestVolume = it },
-        onOpenPulse = { pulseOpen = true },
         onDropChapter = { ch, volumeId, index ->
             vm.writing.moveChapterTo(workId, ch.id, volumeId, index) { move ->
                 // 提示上带“撤销”：撤销时比对目录，之后又改过就不撤（见 [WorkStore.undoChapterMove]）。只留最新一次的提示。
                 moveTips.show(scope, moveTip(move)) { vm.writing.undoChapterMove(workId, move) { vm.showMessage("已撤销移动") } }
             }
         },
+        onHandoff = { ch -> scope.launch { handoff = vm.outlinePage.handoff(workId, ch.id) ?: run { vm.showMessage("这一章还没有正文，没有交接卡"); null } } },
+        onToggleExpand = { id -> expandedPoints = if (expandedPoints == id) null else id },
+        onPoints = { id, list -> vm.outlinePage.setPoints(workId, id, list) },
     )
 
     val launchers = ExportFormat.entries.associateWith { f ->
@@ -603,14 +603,13 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
                 OverlayListPopup(show = menu, alignment = PopupPositionProvider.Align.End, onDismissRequest = { menu = false }) {
                     PaperMenu {
                         ListPopupColumn {
-                            // 分三节：作品、导出、删除（单独一节、红字、放最后）。当书预览、整理没整理的章节在页面上就有，这里不再重复；
+                            // 分三节：作品、导出、删除（单独一节、红字、放最后）。当书预览、补摘要在页面上就有，这里不再重复；
                             // 全书排版和排版设置合成一项“排版…”，进全书排版页，那页右上角是“设置”。
                             // 导出的几种格式合成一项“导出…”、点了再选：菜单不用滚，360dp 的屏上也看得到最后的“删除作品”。
                             val sections = listOf<List<Pair<String, () -> Unit>>>(
                                 listOf(
                                     "新建一卷" to { addingVolume = true },
                                     "作品信息" to { editingInfo = true },
-                                    "补写章节摘要" to { vm.writingAi.summarizeAll(workId) },
                                     "排版…" to { vm.open(Screen.WorkFormat(workId)) },
                                 ),
                                 listOf("导出…" to { exporting = true }),
@@ -653,28 +652,9 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
                     ) {
                         val p = summary ?: lastSummary[0]
                         if (p != null) {
-                            GroupedSection(footer = "写好的摘要存在各章细纲卡里，可以改。写后面的章时，AI 会把前面几章的摘要当前情。") {
-                                row { TwoLine("正在写章节摘要 ${p.done + 1}/${p.total}", p.title, trailing = { Spinner() }) }
+                            GroupedSection(footer = "写好一章存一章，写后面的章时 AI 把前面几章的摘要当前情。停下以后再点“补摘要”接着补，写好的不重写。") {
+                                row { TwoLine("正在补章节摘要 ${p.done + 1}/${p.total}", p.title, trailing = { Spinner() }) }
                                 row { ActionRow("停止", destructive = true) { vm.writingAi.stopSummaries() } }
-                            }
-                        }
-                    }
-                    // 正在批量整理进设定包：那一组从上面长出来；整理完（或停下）换成“看整理结果”。
-                    AnimatedVisibility(
-                        visible = syncing != null,
-                        enter = Effects.enter(expandVertically(Motion.standard(Motion.MEDIUM), expandFrom = Alignment.Top) + fadeIn(Motion.standard(Motion.SHORT))),
-                        exit = Effects.exit(shrinkVertically(Motion.exit(), shrinkTowards = Alignment.Top) + fadeOut(Motion.exit())),
-                    ) {
-                        val p = syncing ?: lastSyncing[0]
-                        if (p != null) {
-                            GroupedSection(footer = "每章一次请求，带着设定包；整理完统一勾选，勾上的才写进设定包。") {
-                                if (p.running != null) {
-                                    row { TwoLine("正在整理进设定包 ${p.done + 1}/${p.total}", p.running, trailing = { Spinner() }) }
-                                    row { ActionRow("停止", destructive = true) { vm.writingAi.stopSync() } }
-                                } else {
-                                    row { NavRow("看整理结果", value = "${p.results.size} 章 · ${p.items.size} 条") { vm.open(Screen.ChapterSync(workId)) } }
-                                    row { ActionRow("不要这次的结果", destructive = true) { vm.writingAi.clearSync() } }
-                                }
                             }
                         }
                     }
@@ -683,10 +663,9 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
                         packCount = pack?.size,
                         ledgerCount = ledgers[workId]?.size,
                         pendingChanges = pendingChanges,
-                        unsyncedChapters = unsynced.size,
                         ruleCount = ruleCount,
                         busy = busy,
-                        unsyncedIds = if (pack?.isNotEmpty() == true) unsynced else emptySet(),
+                        unsyncedIds = unsynced,
                         promises = promises,
                         aiProvider = aiConfig.takeIf { it.ready }?.providerLabel,
                         todayWords = stats.on(LocalDate.now()),
@@ -711,14 +690,6 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
                             preview = { vm.previewWork(workId, null) },
                             openChanges = { vm.open(Screen.WorkChanges(workId)) },
                             openRules = { vm.open(Screen.WorkRules(workId)) },
-                            organizeUnsynced = {
-                                val blocked = vm.writingAi.syncBlocked
-                                when {
-                                    blocked != null -> vm.showMessage(blocked)
-                                    unsynced.isEmpty() -> vm.showMessage("有正文的章都整理过了")
-                                    else -> syncConfirm = true
-                                }
-                            },
                             openChapterMenu = { mapMenu = it.id },
                             editInfo = { editingInfo = true },
                             openStory = { editingStory = true },
@@ -726,22 +697,35 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
                         ),
                     )
                 }
-                writingPlanningTreeItems(
+                // 章纲：标题和右边的“排序”，上面一组（接下来 10 章、补摘要），然后总纲、各卷、各章。
+                item(key = "tree:heading", contentType = "tree-heading") {
+                    GroupedHeaderRow("章纲") { TreeReorderButton(reorderMode, treeActions.onToggleReorder) }
+                }
+                if (!reorderMode) item(key = "outline:head", contentType = "outline-head") {
+                    OutlineHead(
+                        outlineRows,
+                        aiReady = aiConfig.ready,
+                        nextLoading = nexts[workId]?.loading == true,
+                        summarizing = summary != null,
+                        onNext = { vm.outlinePage.proposeNext(workId) },
+                        onSummaries = { vm.writingAi.summarizeAll(workId) },
+                    )
+                }
+                writingOutlineItems(
                     work = work,
-                    unsyncedIds = unsynced,
-                    showUnsynced = pack?.isNotEmpty() == true,
+                    rows = outlineById,
                     collapsedVolumeIds = collapsedVolumeIds,
                     reorderMode = reorderMode,
                     volumeMenuId = volumeMenu,
                     chapterMenuId = chapterMenu,
+                    expandedId = expandedPoints,
                     actions = treeActions,
-                    marks = treeMarks,
                     length = lengthRule,
                     drag = drag,
                     digests = allDigests[workId] ?: com.xycs.lingyuereader.data.Digests(),
                 )
             }
-            // 规划树拖着的那一章浮在列表上面跟手。
+            // 章纲上拖着的那一章浮在列表上面跟手。
             TreeDragGhost(drag)
             // 预览、导出时的忙碌条浮在标题栏下面，不占地方：出现、消失时页面不被往下顶。
             AnimatedVisibility(
@@ -805,7 +789,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
             GlassDialog(
                 show = true,
                 title = "删除“${ch.title}”",
-                summary = (if (ch.locked) "这一章已定稿。" else "") + "这一章（${words(ch.words)}）会从作品里删除。有正文时仅留在本机历史文件中，应用内暂不能直接找回。",
+                summary = "这一章（${words(ch.words)}）会从作品里删除。有正文时仅留在本机历史文件中，应用内暂不能直接找回。",
                 onDismissRequest = { deletingChapter = null },
             ) {
                 DeleteLedgerChoice(deleteLedgerCount, "这一章", deleteLedger) { deleteLedger = it }
@@ -823,8 +807,8 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
         revertingChapter?.let { ch ->
             GlassDialog(
                 show = true,
-                title = "撤回这一章的整理",
-                summary = "“${ch.title}”整理时记进故事账本的条目倒回整理前的样子，这一章变回没整理。写进设定包文档的不动（文档有自己的历史版本）。" +
+                title = "撤回这一章的收尾",
+                summary = "“${ch.title}”收尾时记进故事账本的条目倒回收尾前的样子，这一章变回没收尾。写进设定包文档的、摘要、要点不动（文档有自己的历史版本）。" +
                     "撤回前的账本存在历史版本里。",
                 onDismissRequest = { revertingChapter = null },
             ) {
@@ -832,51 +816,46 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
                     onDismiss = { revertingChapter = null },
                     onConfirm = {
                         revertingChapter = null
-                        vm.writingAi.revertChapterSync(workId, ch.id) { vm.showMessage("已撤回“${ch.title}”的整理") }
+                        vm.writingAi.revertChapterSync(workId, ch.id) {
+                            vm.writing.reopen(workId, ch.id)
+                            vm.showMessage("已撤回“${ch.title}”的收尾")
+                        }
                     },
                     confirmText = "撤回",
                 )
             }
         }
-        statusFor?.let { ch ->
-            StatusDialog(ch, ruleHits = statusHits, onDismiss = { statusFor = null }) { st, reason, canon ->
-                statusFor = null
-                vm.writing.setStatus(workId, ch.id, st, reason, canon)
-                if (st == ChapterStatus.FINAL && assist?.syncTip != false && vm.writingAi.syncBlocked == null && ch.id in unsynced) syncTipFor = ch
-            }
-        }
-        syncTipFor?.let { ch ->
-            SyncTipDialog(
-                onDismiss = { never ->
-                    syncTipFor = null
-                    if (never) vm.writingAi.updateAssist(workId) { it.copy(syncTip = false) }
-                },
-                onSync = { never ->
-                    syncTipFor = null
-                    if (never) vm.writingAi.updateAssist(workId) { it.copy(syncTip = false) }
-                    vm.writingAi.syncChapter(workId, ch.id)
-                    vm.open(Screen.ChapterSync(workId))
-                },
-            )
-        }
-        if (syncConfirm) {
-            GlassDialog(
-                show = true,
-                title = "整理没整理的章节",
-                summary = "有 ${unsynced.size} 章还没整理（整理后正文改过的也算）。按目录顺序每章发一次请求，带着设定包；" +
-                    "整理完统一勾选再写进设定包，中途可以停。",
-                onDismissRequest = { syncConfirm = false },
-            ) {
-                DialogButtons(
-                    onDismiss = { syncConfirm = false },
-                    onConfirm = {
-                        syncConfirm = false
-                        vm.writingAi.syncAll(workId)
+        movingChapter?.let { ch ->
+            val here = work.volumeOf(ch.id)?.id
+            GlassDialog(show = true, title = "把“${ch.title}”移到", summary = "移到那一卷的末尾。", onDismissRequest = { movingChapter = null }) {
+                DialogOptionList(
+                    work.volumes.filter { it.id != here }.map { it to it.title },
+                    onPick = { v ->
+                        movingChapter = null
+                        val index = v.chapters.size
+                        vm.writing.moveChapterTo(workId, ch.id, v.id, index) { move ->
+                            moveTips.show(scope, moveTip(move)) { vm.writing.undoChapterMove(workId, move) { vm.showMessage("已撤销移动") } }
+                        }
                     },
-                    confirmText = "开始",
                 )
+                TextButton(text = "取消", onClick = { movingChapter = null }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             }
         }
+        NextSheet(
+            nexts[workId],
+            onEdit = { i, t -> vm.outlinePage.editNext(workId, i, t) },
+            onApply = { vm.outlinePage.applyNext(workId) },
+            onAgain = { vm.outlinePage.proposeNext(workId) },
+            onInspect = { inspect = it },
+            onClose = { vm.outlinePage.closeNext(workId) },
+        )
+        DeskContextSheet(record = inspect?.let { records[it] }, onDismiss = { inspect = null })
+        HandoffSheet(
+            handoff,
+            onSave = { card -> handoff?.let { h -> vm.outlinePage.saveHandoff(workId, h.chapterId, card) { handoff = null } } },
+            onReset = { handoff?.let { h -> vm.outlinePage.saveHandoff(workId, h.chapterId, null) { handoff = null } } },
+            onClose = { handoff = null },
+        )
         if (editingStory) {
             val story = allDigests[workId]?.story
             DigestEditDialog(
@@ -946,97 +925,6 @@ private fun DeleteLedgerChoice(count: Int, what: String, selected: com.xycs.ling
         onPick = onPick,
         selected = selected,
     )
-}
-
-/** 弹出菜单里的一项。[color] 在调用处读好传进来（菜单画在最外层的弹层宿主里，读不到设置页配色）；删除类传删除色。 */
-@Composable
-private fun MenuAction(label: String, color: Color, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .widthIn(min = 200.dp)
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(Radius.Medium))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, color = color, style = MiuixTheme.textStyles.body2, modifier = Modifier.weight(1f))
-    }
-}
-
-/**
- * 卷名一行：名字，右边章数和字数，最右“⋯”；点了弹出菜单（改名；不止一卷时还能删除，红色放最后）。
- * 字号、行高照 [NavRow]。
- */
-@Composable
-private fun VolumeRow(
-    v: Volume,
-    showMenu: Boolean,
-    canDelete: Boolean,
-    onClick: () -> Unit,
-    onDismissMenu: () -> Unit,
-    onRename: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val c = LocalGroupedColors.current
-    Box {
-        GroupedRow(onClick = onClick) {
-            Text(v.title, color = c.label, fontSize = TypeScale.Headline, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Text("${v.chapters.size} 章 · ${words(v.chapters.sumOf { it.words })}", color = c.secondary, fontSize = TypeScale.Caption, modifier = Modifier.padding(start = 12.dp))
-            Icon(LingYueIcons.More, contentDescription = "卷设置", tint = c.tertiary, modifier = Modifier.padding(start = 4.dp).size(16.dp))
-        }
-        OverlayListPopup(show = showMenu, alignment = PopupPositionProvider.Align.End, onDismissRequest = onDismissMenu) {
-            PaperMenu {
-                ListPopupColumn {
-                    MenuAction("改名", c.label) { onDismissMenu(); onRename() }
-                    if (canDelete) MenuAction("删除本卷", c.destructive) { onDismissMenu(); onDelete() }
-                }
-            }
-        }
-    }
-}
-
-/**
- * 一章一行：章名，右边字数和状态小标签、小箭头；点开写，长按弹出菜单：
- * 改名、状态、细纲卡、上移、下移，删除单独放最后、红色（还要再确认）。
- */
-@Composable
-private fun ChapterRow(
-    ch: WorkChapter,
-    unsynced: Boolean,
-    showMenu: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    onDismissMenu: () -> Unit,
-    onRename: () -> Unit,
-    onStatus: () -> Unit,
-    onCard: () -> Unit,
-    onMove: (Int) -> Unit,
-    onDelete: () -> Unit,
-) {
-    val c = LocalGroupedColors.current
-    Box {
-        NavRow(
-            ch.title,
-            // 有正文、还没整理进设定包的（整理后又改过的也算）：字数后面写“未整理”。
-            value = if (ch.words == 0) "空" else words(ch.words) + if (unsynced) " · 未整理" else "",
-            trailing = { StatusLabel(ch.status) },
-            onLongClick = onLongClick,
-            onClick = onClick,
-        )
-        OverlayListPopup(show = showMenu, alignment = PopupPositionProvider.Align.End, onDismissRequest = onDismissMenu) {
-            PaperMenu {
-                ListPopupColumn {
-                    MenuAction("改名", c.label) { onDismissMenu(); onRename() }
-                    MenuAction("状态：${ch.status.label}", c.label) { onDismissMenu(); onStatus() }
-                    MenuAction("细纲卡", c.label) { onDismissMenu(); onCard() }
-                    MenuAction("上移", c.label) { onDismissMenu(); onMove(-1) }
-                    MenuAction("下移", c.label) { onDismissMenu(); onMove(1) }
-                    MenuAction("删除", c.destructive) { onDismissMenu(); onDelete() }
-                }
-            }
-        }
-    }
 }
 
 /** 一个名字的输入框（新建卷、改名）。 */
@@ -1112,12 +1000,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
         if (pointsOpen == null) deskPoints?.let { p -> pointsOpen = p.points.none { it.text.isNotBlank() } }
     }
     LaunchedEffect(workId, chapterId) { vm.desk.open(workId, chapterId) }
-    val locked = chapter?.locked == true
-    // 定稿锁定时正文只读：快捷标点、撤销重做也不能改。
-    val readOnly = locked
-    var statusDialog by remember { mutableStateOf(false) }
-    // 标为定稿以后问一句“要不要顺手整理进设定包”。
-    var syncTip by remember { mutableStateOf(false) }
     // 问题面板：本章的检查规则、AI 腔、本书高频、事实问题没处理的都列在这里；从检查规则页点进来时直接打开、看规则。
     var problemsOpen by remember(workId, chapterId) { mutableStateOf(check) }
     var problemFilter by remember(workId, chapterId) { mutableStateOf(if (check) ProblemFilter.RULE else ProblemFilter.ALL) }
@@ -1134,9 +1016,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     val formatSettings = assists[workId]?.format ?: FormatSettings()
     var formatOpen by remember(workId, chapterId) { mutableStateOf(false) }
     var formatSkip by remember(workId, chapterId) { mutableStateOf(emptySet<FormatKind>()) }
-    // 定稿了：收起排版预览（这时不能排）。
-    LaunchedEffect(locked) { if (locked) formatOpen = false }
-
     LaunchedEffect(workId, chapterId) {
         val text = vm.writing.open(workId, chapterId)
         savedText = text
@@ -1197,12 +1076,11 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     var problems by remember(workId, chapterId) { mutableStateOf<List<Problem>>(emptyList()) }
     val problemsFor = remember(workId, chapterId) { arrayOfNulls<String>(1) }
     // 本书高频说法、句式单调：最近十章的叙述，在后台算（别的章按修改时间记着，只重算这一章）；停笔一会儿再算。
-    // 点了“不再提”、黑名单变了也重算。定稿的章不查（反正不能改）。
+    // 点了“不再提”、黑名单变了也重算。
     var repeats by remember(workId, chapterId) { mutableStateOf<com.xycs.lingyuereader.data.RepeatReport?>(null) }
     var repeatTick by remember(workId, chapterId) { mutableStateOf(0) }
     val bannedNow = assists[workId]?.banned
-    LaunchedEffect(problemText, repeatTick, bannedNow, locked) {
-        if (locked) { repeats = null; return@LaunchedEffect }
+    LaunchedEffect(problemText, repeatTick, bannedNow) {
         delay(REPEAT_DEBOUNCE_MS)
         repeats = try {
             vm.writing.repeatScan(workId, chapterId, problemText)
@@ -1253,56 +1131,9 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     /** 预览、听稿、整理要使用这一刻的编辑框，而不是等 800ms 自动保存。 */
     fun saveNow() { current?.text?.toString()?.let { vm.writing.save(workId, chapterId, it) } }
 
-    /** 整理本章进设定包：用编辑框里现在的正文；同一份正文刚整理好（单章或批量里的）、还没写进去的，直接看结果。 */
-    fun startSync() {
-        val text = current?.text?.toString() ?: return
-        if (text.isBlank()) {
-            vm.showMessage("这一章还没有内容")
-            return
-        }
-        vm.writingAi.syncBlocked?.let {
-            vm.showMessage(it)
-            return
-        }
-        if (!locked) vm.writing.save(workId, chapterId, text)
-        val s = vm.writingAi.sync.value
-        val done = s != null && s.workId == workId && s.running == null &&
-            s.results.any { it.chapterId == chapterId && it.hash == ChapterSyncs.hash(text) && it.error == null }
-        if (!done) vm.writingAi.syncChapter(workId, chapterId, text)
-        vm.open(Screen.ChapterSync(workId))
-    }
-
-    /**
-     * 这章写完了：先把编辑框里的正文存下，存好再进收尾页（收尾页按存盘的正文整理、写摘要）。
-     * 定稿的章没有这个入口。
-     */
-    fun openFinish() {
-        val text = current?.text?.toString() ?: return
-        when {
-            locked -> vm.showMessage("这一章已经定稿了")
-            text.isBlank() -> vm.showMessage("这一章还没有内容")
-            else -> vm.writing.save(workId, chapterId, text, onSaved = { vm.open(Screen.ChapterFinish(workId, chapterId)) })
-        }
-    }
-
-    /** 标为定稿时要不要问：作品里没关提示、AI 能整理、这一章有正文且还没整理过。 */
-    fun wantsSyncTip(): Boolean {
-        val text = current?.text?.toString().orEmpty()
-        val assist = assists[workId]
-        return assist?.syncTip != false && vm.writingAi.syncBlocked == null && text.isNotBlank() &&
-            !ChapterSyncs.isSynced(assist?.synced?.get(chapterId), text)
-    }
-
     // 采纳的改法换进正文以后，新字铺一层淡强调色再慢慢褪掉，看得出改在哪（同阅读页的跳转落点）。
     val landingScope = rememberCoroutineScope()
     val fixLanding = remember(workId, chapterId) { FixLanding(landingScope) }
-
-    /** 写作台能不能改正文：定稿了不能，说一声。 */
-    fun deskBlocked(): Boolean {
-        if (!locked) return false
-        vm.showMessage("这一章已定稿：要改先解锁并登记原因")
-        return true
-    }
 
     /** 看某次请求“AI 收到了什么”：还没组装好（刚发起）就说一声。 */
     fun inspect(id: String) {
@@ -1335,6 +1166,8 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
             if (saved.added > 0) add("新记 ${saved.added} 条状态")
             if (saved.changed > 0) add("更新 ${saved.changed} 条")
             add("摘要进了细纲卡")
+            saved.pack.forEach { (doc, n) -> add("《$doc》写进 $n 条") }
+            if (saved.learned > 0) add("学到 ${saved.learned} 条改法")
             saved.nextTitle?.let { add("要点存进「$it」") }
         }
         val text = "收好了：" + parts.joinToString("，")
@@ -1345,6 +1178,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
         wrapScope.launch {
             if (snackbar.showSnackbar(text, actionLabel = "撤销") == SnackbarResult.ActionPerformed) {
                 vm.writingAi.revertChapterSync(workId, chapterId) {
+                    vm.writing.reopen(workId, chapterId)
                     vm.deskWrap.refreshStale(workId, chapterId, current?.text?.toString().orEmpty())
                     vm.showMessage("这一章收尾写进状态的撤回了（摘要、要点留着）")
                 }
@@ -1355,7 +1189,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     /** 底栏“写”：点一下写下一个要点，长按写完本章剩下的要点；从光标处，编辑框里现在的正文（可能还没存盘）。 */
     fun deskWrite(rest: Boolean) {
         val st = current ?: return
-        if (deskBlocked()) return
         val text = st.text.toString()
         if (rest) vm.desk.writeRest(workId, chapterId, text, st.selection.max)
         else vm.desk.writeNext(workId, chapterId, text, st.selection.max)
@@ -1367,7 +1200,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
      */
     fun deskAccept(block: com.xycs.lingyuereader.data.PendingBlock, caret: Int? = null) {
         val st = current ?: return
-        if (deskBlocked()) return
         if (block.id in deskWriting) {
             vm.showMessage("这一块还在写")
             return
@@ -1390,7 +1222,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
      */
     fun deskTakeHunks(rev: com.xycs.lingyuereader.DeskRevision, indices: List<Int>) {
         val st = current ?: return
-        if (deskBlocked()) return
         val before = st.text.toString()
         val rs = rev.locate(before)
         if (rs == null) {
@@ -1418,9 +1249,9 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
 
     val chapters = work?.chapters.orEmpty()
     val index = chapters.indexOfFirst { it.id == chapterId }
-    // 推荐“这章写完了”：本章要点都写过了，或字数到了检查规则里写的下限（按汉字算的按汉字数）。
+    // 推荐“收尾”：本章要点都写过了，或字数到了检查规则里写的下限（按汉字算的按汉字数）。
     val lengthRule = ruleSet?.rules?.filterIsInstance<CheckRule.Length>()?.firstOrNull { it.min != null }
-    // 字数接近目标（九成以上）也算：✦ 只在章末给“这章写完了”。
+    // 字数接近目标（九成以上）也算：✦ 只在章末给“收尾”。
     val words = report?.stats?.let { if (lengthRule?.han == true) it.han else it.words } ?: 0
     val shownPoints = deskPoints?.points.orEmpty().filter { it.text.isNotBlank() }
     val finished = finishHint(
@@ -1434,7 +1265,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     val spark = sparkActions(
         text = current?.text ?: "",
         selection = picked,
-        status = if (locked) ChapterStatus.FINAL else chapter?.status,
         aiReady = aiConfig.ready,
         finished = finished,
     )
@@ -1452,27 +1282,21 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
             EditorEntry.CHECKUP -> openCheck()
             EditorEntry.WRAP -> openWrap()
             EditorEntry.LEDGER -> vm.open(Screen.WorkLedger(workId, chapterId))
-            EditorEntry.FINISH -> openFinish()
-            EditorEntry.FORMAT -> when {
-                locked -> vm.showMessage("这一章已定稿：要排版先解锁")
-                else -> {
-                    formatOpen = true
-                    problemsOpen = false
-                    checkOpen = false
-                }
+            EditorEntry.FORMAT -> {
+                formatOpen = true
+                problemsOpen = false
+                checkOpen = false
             }
             // 先把现在的正文存成一版，历史列表里就有“刚才”这一版。
             EditorEntry.HISTORY -> {
                 vm.writing.save(workId, chapterId, st.text.toString(), closing = true)
                 vm.open(Screen.WorkHistory(workId, chapterId))
             }
-            EditorEntry.STATUS -> statusDialog = true
             EditorEntry.RENAME -> renaming = true
             // 预览、听稿要用刚打的字：不等自动保存，先存一次（排在预览前面落盘）。
             EditorEntry.PREVIEW -> { saveNow(); vm.previewWork(workId, chapterId) }
             EditorEntry.LISTEN -> { saveNow(); vm.previewWork(workId, chapterId, listen = true) }
             EditorEntry.NEW_CHAPTER -> work?.volumeOf(chapterId)?.let { volume -> vm.writing.addChapter(workId, volume.id) { goTo(it.id) } }
-            EditorEntry.SYNC -> startSync()
             EditorEntry.PACK -> vm.open(Screen.WorkPack(workId))
             EditorEntry.WORK_AI -> vm.open(Screen.WorkAi(workId))
             EditorEntry.PREV_CHAPTER -> chapters.getOrNull(index - 1)?.let { goTo(it.id) }
@@ -1483,21 +1307,18 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     /** 做 ✦ 推荐的一项：都是到现有流程的入口，AI 写的、改的照样先看再收。 */
     fun runSpark(r: EditorRecommendation) {
         when (r.kind) {
-            EditorRecommendationKind.UNLOCK -> statusDialog = true
             EditorRecommendationKind.CONFIGURE_AI -> vm.open(Screen.Ai)
             // 写作台按下一个要点写一段（同写作台的“写”），写的先放在待收块里。
             EditorRecommendationKind.WRITE -> deskWrite(rest = false)
             // 选中改：挑怎么改，结果在正文里原地出差异。
             EditorRecommendationKind.REVISE_SELECTION -> current?.selection?.takeIf { !it.collapsed }?.let { sel ->
-                if (!deskBlocked()) {
-                    vm.desk.closeRevision()
-                    reviseRange = sel
-                    problemsOpen = false
-                    checkOpen = false
-                    formatOpen = false
-                }
+                vm.desk.closeRevision()
+                reviseRange = sel
+                problemsOpen = false
+                checkOpen = false
+                formatOpen = false
             }
-            EditorRecommendationKind.FINISH_CHAPTER -> openFinish()
+            EditorRecommendationKind.WRAP_CHAPTER -> openWrap()
         }
     }
     val scheme = MiuixTheme.colorScheme
@@ -1524,7 +1345,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                         val text = current?.text
                         val count = remember(text) { text?.let { WordCount.of(it.toString()) } ?: 0 }
                         val state = chapter?.status?.label.orEmpty()
-                        val saving = if (locked) "已锁定" else if (text == null) "载入中" else if (text.toString() == savedText) "已保存" else "编辑中"
+                        val saving = if (text == null) "载入中" else if (text.toString() == savedText) "已保存" else "编辑中"
                         // 规则、AI 腔这些没处理的合成一个数，挂在底栏“查”的角标上，这一行不再写（小屏上会和别的字一起被截掉）；
                         // 读屏照旧念一整行，带着问题数，点这一行也照旧打开问题面板。
                         val issues = if (problems.isNotEmpty()) "${problems.size} 处问题" else ""
@@ -1550,10 +1371,10 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                         }
                     }
                     StepIconButton(LingYueIcons.ChevronForward, "下一章", enabled = index >= 0 && index < chapters.lastIndex, onClick = { onEntry(EditorEntry.NEXT_CHAPTER) })
-                    IconButton(onClick = { if (!readOnly) current?.undoState?.undo() }, enabled = !readOnly && current?.undoState?.canUndo == true) {
+                    IconButton(onClick = { current?.undoState?.undo() }, enabled = current?.undoState?.canUndo == true) {
                         Icon(LingYueIcons.Undo, contentDescription = "撤销")
                     }
-                    IconButton(onClick = { if (!readOnly) current?.undoState?.redo() }, enabled = !readOnly && current?.undoState?.canRedo == true) {
+                    IconButton(onClick = { current?.undoState?.redo() }, enabled = current?.undoState?.canRedo == true) {
                         Icon(LingYueIcons.Redo, contentDescription = "重做")
                     }
                     // 常用的都在底栏四个标签里；右上“⋯”只留不常用的几样。
@@ -1563,7 +1384,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                             PaperMenu {
                                 ListPopupColumn {
                                     EDITOR_OVERFLOW.forEach { entry ->
-                                        LingYueMenuItem(entryLabel(entry, locked), selected = false) {
+                                        LingYueMenuItem(entry.label, selected = false) {
                                             menu = false
                                             onEntry(entry)
                                         }
@@ -1607,7 +1428,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                                 current.edit { selection = TextRange(at, end) }
                                 runCatching { focus.requestFocus() }
                                 // “按这条改”：选中的这句交给写作台的选中改按意见改，结果在正文里原地出差异，一处处收。
-                                j.instruction?.let { ask -> if (!deskBlocked()) vm.desk.revise(workId, chapterId, text, at, end, com.xycs.lingyuereader.ai.WritingTask.EditMode.CUSTOM, ask) }
+                                j.instruction?.let { ask -> vm.desk.revise(workId, chapterId, text, at, end, com.xycs.lingyuereader.ai.WritingTask.EditMode.CUSTOM, ask) }
                             }
                         }
                     }
@@ -1640,8 +1461,8 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                 val formatResult by androidx.compose.runtime.produceState<FormatResult?>(null, formatOpen, textNow, formatSettings) {
                     if (formatOpen) value = withContext(Dispatchers.Default) { TextFormat.format(textNow, formatSettings) }
                 }
-                // 输入时自动排版：定稿、只读时不换。
-                val formatNow by rememberUpdatedState(formatSettings.takeIf { !readOnly })
+                // 输入时自动排版。
+                val formatNow by rememberUpdatedState(formatSettings)
                 val typing = remember(current) { current?.let { st -> TypingFormatInput(st, effects) { formatNow } } }
                 // 待收块、选中改的差异：只在显示时插进正文（正文里没有它们）。按编辑框这一刻的字算（打字时比组合快一步），
                 // 算好的记在 deskShown 里，画底、画标记、摆按钮都用同一份。
@@ -1704,8 +1525,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                         LaunchedEffect(current) { if (current.text.isEmpty()) runCatching { focus.requestFocus() } }
                         BasicTextField(
                             state = current,
-                            // 定稿的正文锁定：只能看、能选中复制，不能改。
-                            readOnly = readOnly,
                             inputTransformation = typing,
                             outputTransformation = output,
                             modifier = Modifier
@@ -1714,16 +1533,14 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                                 // 选中文字后，系统的剪切、复制、粘贴后面加上写作台的“选中改”。定稿的时候正文只读，不加。
                                 .appendTextContextMenuComponents {
                                     val sel = latest?.selection
-                                    if (sel != null && !sel.collapsed && !readOnly) {
+                                    if (sel != null && !sel.collapsed) {
                                         separator()
                                         // 写作台的选中改：结果在正文里原地显示差异，逐处收。
                                         item(key = DESK_REVISE, label = DESK_REVISE) {
                                             close()
                                             latest?.selection?.takeIf { !it.collapsed }?.let { picked ->
-                                                if (!deskBlocked()) {
-                                                    vm.desk.closeRevision()
-                                                    reviseRange = picked
-                                                }
+                                                vm.desk.closeRevision()
+                                                reviseRange = picked
                                             }
                                         }
                                     }
@@ -1809,17 +1626,8 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                         )
                     }
                 }
-                // 键盘上方的几样（定稿锁定条、写作台和问题的面板、伏笔提醒）出现、收起都平滑：高矮慢慢变，正文框跟着慢慢变高变矮，
+                // 键盘上方的几样（写作台和问题的面板、伏笔提醒）出现、收起都平滑：高矮慢慢变，正文框跟着慢慢变高变矮，
                 // 正在写的那一行不猛跳；只淡入、升起，不横着动。减少动效时直接出现、直接消失。
-                AnimatedVisibility(locked, enter = barEnter(), exit = barExit()) {
-                    Row(
-                        Modifier.fillMaxWidth().background(c.background).padding(start = 18.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("已定稿，正文锁定。要改先登记原因。", color = c.secondary, fontSize = TypeScale.Caption, modifier = Modifier.weight(1f))
-                        TextButton(text = "解锁修改", onClick = { statusDialog = true })
-                    }
-                }
                 // 写作台、问题、排版的面板都在键盘上方，不挡正在写的地方。一次放一样，按优先次序挑。
                 val panel: EditorPanel = when {
                     current == null -> EditorPanel.None
@@ -1866,7 +1674,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                             // AI 改这句：那一句交给选中改，按这一条的问题改；结果在正文里原地出差异，一处处收。
                             onFix = fix@{ s ->
                                 val r = s.at ?: return@fix
-                                if (deskBlocked()) return@fix
                                 val text = st.text.toString()
                                 val sen = DeskChecks.sentence(text, r).takeIf { !it.isEmpty() } ?: r
                                 vm.desk.revise(workId, chapterId, text, sen.first, sen.last + 1, com.xycs.lingyuereader.ai.WritingTask.EditMode.CUSTOM, s.item.ask)
@@ -1882,7 +1689,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                             selected = reviseRange?.length ?: 0,
                             onRun = run@{ mode, ask ->
                                 val r = reviseRange ?: return@run
-                                if (deskBlocked()) return@run
                                 vm.desk.revise(workId, chapterId, st.text.toString(), r.min, r.max, mode, ask)
                                 reviseRange = null
                             },
@@ -1901,32 +1707,27 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                             skip = formatSkip,
                             onToggle = { k -> formatSkip = if (k in formatSkip) formatSkip - k else formatSkip + k },
                             onApply = apply@{
-                                when {
-                                    locked -> vm.showMessage("这一章已定稿：要排版先解锁")
-                                    else -> {
-                                        val before = st.text.toString()
-                                        val kinds = formatSettings.kinds - formatSkip
-                                        val r = TextFormat.format(before, formatSettings, kinds)
-                                        formatOpen = false
-                                        if (!r.changed) return@apply
-                                        // 一次编辑换掉改了的那一截（撤销一下整步回去），光标跟着挪到排好的位置。
-                                        val sel = st.selection
-                                        var head = 0
-                                        val after = r.text
-                                        while (head < before.length && head < after.length && before[head] == after[head]) head++
-                                        var tail = 0
-                                        while (tail < before.length - head && tail < after.length - head && before[before.length - 1 - tail] == after[after.length - 1 - tail]) tail++
-                                        // 规则的标记按位置画：先收掉旧的，等按新正文重算，不错位。
-                                        markFades.reset()
-                                        report = null
-                                        st.edit {
-                                            replace(head, before.length - tail, after.substring(head, after.length - tail))
-                                            selection = TextRange(r.map(sel.start), r.map(sel.end))
-                                        }
-                                        vm.writing.applyFormat(workId, chapterId, before, after)
-                                        vm.showMessage("排好了 ${r.changes.size} 处；撤销一下能回到排版前")
-                                    }
+                                val before = st.text.toString()
+                                val kinds = formatSettings.kinds - formatSkip
+                                val r = TextFormat.format(before, formatSettings, kinds)
+                                formatOpen = false
+                                if (!r.changed) return@apply
+                                // 一次编辑换掉改了的那一截（撤销一下整步回去），光标跟着挪到排好的位置。
+                                val sel = st.selection
+                                var head = 0
+                                val after = r.text
+                                while (head < before.length && head < after.length && before[head] == after[head]) head++
+                                var tail = 0
+                                while (tail < before.length - head && tail < after.length - head && before[before.length - 1 - tail] == after[after.length - 1 - tail]) tail++
+                                // 规则的标记按位置画：先收掉旧的，等按新正文重算，不错位。
+                                markFades.reset()
+                                report = null
+                                st.edit {
+                                    replace(head, before.length - tail, after.substring(head, after.length - tail))
+                                    selection = TextRange(r.map(sel.start), r.map(sel.end))
                                 }
+                                vm.writing.applyFormat(workId, chapterId, before, after)
+                                vm.showMessage("排好了 ${r.changes.size} 处；撤销一下能回到排版前")
                             },
                             onSettings = { vm.open(Screen.WorkFormatSettings(workId)) },
                             onClose = { formatOpen = false },
@@ -2042,13 +1843,12 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                             EditorChipRow {
                                 QUICK_INSERTS.forEach { mark ->
                                     EditorChip(mark, description = "插入$mark", fontSize = 17) {
-                                        if (locked) vm.showMessage("这一章已定稿：要改先解锁并登记原因")
-                                        else current?.let { insert(it, mark) }
+                                        current?.let { insert(it, mark) }
                                     }
                                 }
                             }
                         r is EditorRow.Tab -> EditorTiles(
-                            editorTabEntries(r.group, locked, lastChapter).map { e -> ToolTile(entryLabel(e, locked), entryIcon(e)) { onEntry(e) } },
+                            editorTabEntries(r.group, lastChapter).map { e -> ToolTile(e.label, entryIcon(e)) { onEntry(e) } },
                             compact = compact,
                         )
                         else -> EditorTiles(
@@ -2064,27 +1864,6 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                     renaming = false
                     vm.writing.renameChapter(workId, chapterId, it)
                 }
-            }
-            if (statusDialog && chapter != null) {
-                StatusDialog(chapter, ruleHits = report?.hits?.count { !AiCliche.isVoice(it) }, onDismiss = { statusDialog = false }) { st, reason, canon ->
-                    statusDialog = false
-                    vm.writing.setStatus(workId, chapterId, st, reason, canon, currentText = current?.text?.toString()) {
-                        if (st == ChapterStatus.FINAL && wantsSyncTip()) syncTip = true
-                    }
-                }
-            }
-            if (syncTip) {
-                SyncTipDialog(
-                    onDismiss = { never ->
-                        syncTip = false
-                        if (never) vm.writingAi.updateAssist(workId) { it.copy(syncTip = false) }
-                    },
-                    onSync = { never ->
-                        syncTip = false
-                        if (never) vm.writingAi.updateAssist(workId) { it.copy(syncTip = false) }
-                        startSync()
-                    },
-                )
             }
             rewriting?.let { id ->
                 DeskRewriteDialog(onDismiss = { rewriting = null }) { ask ->

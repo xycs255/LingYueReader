@@ -132,7 +132,7 @@ class WritingPackUseTest {
         assertEquals(3, work.chapters.size)
         val six = work.chapters.first { it.title == "第六章 雪夜" }
         assertEquals("他推开门，雪很大。", s.text(w.id, six.id))
-        assertTrue(six.locked)
+        assertEquals(ChapterStatus.FINAL, six.status)
         assertTrue(s.changes(w.id).any { it.kind == ChangeKind.UNLOCK && "重新导入" in it.reason })
     }
 

@@ -4,6 +4,10 @@ import com.xycs.lingyuereader.data.BriefPrep
 import com.xycs.lingyuereader.data.ChapterLedgerOps
 import com.xycs.lingyuereader.data.ChapterRefs
 import com.xycs.lingyuereader.data.ChapterPoint
+import com.xycs.lingyuereader.data.DigestJob
+import com.xycs.lingyuereader.data.EditLearning
+import com.xycs.lingyuereader.data.LearnCandidate
+import com.xycs.lingyuereader.data.StoryDigests
 import com.xycs.lingyuereader.data.KnowStance
 import com.xycs.lingyuereader.data.LedgerEntry
 import com.xycs.lingyuereader.data.LedgerKind
@@ -612,6 +616,8 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
         val summary: String,
         val updates: List<StateUpdate>,
         val next: List<String>,
+        /** 这一章新出场的人物、新出现的设定：作者勾了才写进设定包（见 [com.xycs.lingyuereader.WrapSettings]）。 */
+        val settings: List<SettingNote> = emptyList(),
     ) {
         /** 作者勾了的几条（[updates] 里的下标）变成的账本改动，次序同 [updates]。 */
         fun ops(chosen: Collection<Int>): List<LedgerOp> = updates.filterIndexed { i, _ -> i in chosen }.map { it.op(chapterId, chapterNo) }
@@ -625,7 +631,15 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
     }
 
     /**
-     * 收尾提议：读完这一章，给本章摘要、状态更新、下一章要点草稿。
+     * 收尾提议里的一条新设定：[character] 为真是新人物（[name] 是名字，[text] 是身份、和谁什么关系），否则是新的地点、物件、势力、规矩。
+     * [quote] 是正文里的原句（找不到为空）。
+     */
+    data class SettingNote(val character: Boolean, val name: String, val text: String, val quote: String = "") {
+        val label: String get() = (if (character) "新人物" else "新设定") + "：" + (if (name.isNotBlank()) "$name——" else "") + text
+    }
+
+    /**
+     * 收尾提议：读完这一章，给本章摘要、状态更新、下一章要点草稿，和这一章新出现的人物、设定。
      * 输出：JSON
      * `{"summary":"约150字","updates":[{"op":"add","kind":"人物状态","subject":"","aspect":"","text":"","quote":""},`
      * `{"op":"close|advance|end","ref":"状3","quote":""}],"next":["",""]}`。
@@ -647,8 +661,10 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
                     "close（某条伏笔在这一章收了）、advance（某条伏笔有了实质推进）、end（某条状态从这一章起不再成立）；" +
                     "close、advance、end 用 ref 写状态编号（如 状3）。每条都带 quote：正文里能证明它的原句，一字不差。只列正文里写到了的，没把握的不列。\n" +
                     "3. next：下一章的要点草稿，2 到 4 条，每条一句，接着这一章的结尾和没收的伏笔往下走。\n" +
+                    "4. settings：这一章新出场的人物、新出现的设定（地点、物件、势力、规矩），【设定】里还没有的才列，最多 $SETTINGS_MAX 条：" +
+                    "kind 是 人物 或 设定，name 名字，text 一两句（人物写身份、和谁什么关系；设定写它是什么），quote 正文里的原句。没有就给空数组。\n" +
                     "- 只输出 JSON：{\"summary\":\"\",\"updates\":[{\"op\":\"add\",\"kind\":\"人物状态\",\"subject\":\"\",\"aspect\":\"\",\"text\":\"\",\"quote\":\"\"}," +
-                    "{\"op\":\"close\",\"ref\":\"状1\",\"quote\":\"\"}],\"next\":[\"\"]}",
+                    "{\"op\":\"close\",\"ref\":\"状1\",\"quote\":\"\"}],\"next\":[\"\"],\"settings\":[{\"kind\":\"人物\",\"name\":\"\",\"text\":\"\",\"quote\":\"\"}]}",
                 text = listOf(TextBlock("本章正文：", src.text.take(CHAPTER_CHARS), TextBlock.Cut.BACK, 2_000)),
                 reserve = 9_000,
             )
@@ -701,18 +717,92 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
             val nextRaw = o.optJSONArray("next")
             val next = (0 until (nextRaw?.length() ?: 0)).map { nextRaw!!.optString(it).trim() }.filter { it.isNotEmpty() && it != "null" }
             if (nextRaw == null) problems += "没有下一章要点"
-            if (summary.isEmpty() && updates.isEmpty() && next.isEmpty()) return TaskResult(null, problems)
-            return TaskResult(WrapProposal(sent.chapterId, sent.chapterNo, summary, updates, next), problems)
+            // 新人物、新设定：旧的回答没有这一项，不算问题。
+            val settings = mutableListOf<SettingNote>()
+            o.optJSONArray("settings")?.let { a ->
+                for (i in 0 until a.length()) {
+                    val n = i + 1
+                    val x = a.optJSONObject(i)
+                    if (x == null) { problems += "第 $n 条新设定格式不对，没要"; continue }
+                    val name = x.text("name")
+                    val text = x.text("text")
+                    if (name.isEmpty() && text.isEmpty()) { problems += "第 $n 条新设定是空的，没要"; continue }
+                    val character = x.text("kind").let { it == "人物" || it.equals("character", true) || it == "角色" }
+                    if (character && name.isEmpty()) { problems += "第 $n 条新人物没写名字，没要"; continue }
+                    val raw = quote(x.text("quote"))
+                    val range = raw.takeIf { it.length >= 2 }?.let { QuoteMatch.range(sent.chapterText, it) }
+                    if (raw.isNotEmpty() && range == null) problems += "第 $n 条新设定引的原句在正文里找不到，原句没记"
+                    settings += SettingNote(character, name, text, range?.let { sent.chapterText.substring(it) }.orEmpty())
+                }
+            }
+            if (settings.size > SETTINGS_MAX) problems += "新设定列多了，只留前 $SETTINGS_MAX 条"
+            if (summary.isEmpty() && updates.isEmpty() && next.isEmpty() && settings.isEmpty()) return TaskResult(null, problems)
+            return TaskResult(WrapProposal(sent.chapterId, sent.chapterNo, summary, updates, next, settings.take(SETTINGS_MAX)), problems)
         }
 
         companion object {
             /** 摘要超过这么多字提醒一声（约 150 字，给一倍的余地）。 */
             const val SUMMARY_MAX = 300
 
+            /** 新人物、新设定一次最多列几条。 */
+            const val SETTINGS_MAX = 8
+
             fun kindOf(raw: String): LedgerKind? = raw.trim().let { k ->
                 LedgerKind.entries.firstOrNull { it.name.equals(k, ignoreCase = true) || it.label == k }
                     ?: when (k) { "伏笔", "新伏笔" -> LedgerKind.PROMISE; "时间" -> LedgerKind.TIME; "现状", "状态" -> LedgerKind.STATE; "事件" -> LedgerKind.EVENT; else -> null }
             }
+        }
+    }
+
+    /**
+     * 从改稿学（收尾时，作品开着“学我的改法”才做）：几对“AI 原来写的 → 作者改成的”（[pairs]），归纳作者反复的改法，
+     * [known] 是已经记下的（黑名单、学到的），不再重复。输出同旧收尾：`{"rules":[{"kind":"rule|ban","text":"","p":1}]}`，
+     * 读法见 [EditLearning.parseAi]（指不到那一对的、黑名单词在原段里找不到的、规则抄了正文的都不要）。
+     */
+    class LearnRules(val pairs: List<Pair<String, String>>, val known: List<String> = emptyList()) :
+        WritingTask<List<LearnCandidate>>("从改稿学", AiFeature.SYNC) {
+        override val output: Int get() = 600
+        override val whole: Boolean get() = true
+
+        override fun frame(src: ContextSource): TaskFrame {
+            if (pairs.isEmpty()) throw AiException("这一章没有能比对的 AI 原稿")
+            return TaskFrame(
+                label = label,
+                instruction = "【${ContextPart.TASK.title}】从改稿学：" + WritePrompts.learnRules(pairs, known),
+                reserve = 500,
+                points = false,
+            )
+        }
+
+        override fun parse(answer: String, sent: ContextRecord): TaskResult<List<LearnCandidate>> = try {
+            TaskResult(EditLearning.parseAi(answer, pairs))
+        } catch (e: EditLearning.ParseError) {
+            TaskResult.fail(e.message ?: "AI 没有按格式回答")
+        }
+    }
+
+    /**
+     * 整理前情（收尾收好以后）：按 [StoryDigests.plan] 定下的 [job] 更新故事至今、汇总卷摘要。只给章摘要和旧梗概（[WritePrompts.digest]），
+     * 输出 `{"story":["一句"],"volume":"卷摘要"}`，读法见 [StoryDigests.parse]（要了的那项读不出就算没读出）。
+     */
+    class Digest(val job: DigestJob) : WritingTask<Pair<String?, String?>>("整理前情", AiFeature.SYNC) {
+        override val output: Int get() = 1_500
+        override val whole: Boolean get() = true
+
+        override fun frame(src: ContextSource): TaskFrame {
+            if (job.isEmpty) throw AiException("这次不用整理前情")
+            return TaskFrame(
+                label = label,
+                instruction = "【${ContextPart.TASK.title}】整理前情：\n" + WritePrompts.digest(job),
+                reserve = 500,
+                points = false,
+            )
+        }
+
+        override fun parse(answer: String, sent: ContextRecord): TaskResult<Pair<String?, String?>> = try {
+            TaskResult(StoryDigests.parse(answer, job.story, job.volumeId != null))
+        } catch (e: StoryDigests.ParseError) {
+            TaskResult.fail(e.message ?: "AI 没有按格式回答")
         }
     }
 
