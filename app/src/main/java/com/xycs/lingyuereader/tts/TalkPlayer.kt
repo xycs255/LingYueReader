@@ -1,30 +1,27 @@
 package com.xycs.lingyuereader.tts
 
 import android.content.Context
-import android.media.AudioAttributes
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.util.Locale
 
 /** 讲书播放的状态：放到第几句、在不在放、出错。 */
 data class TalkPlayback(val line: Int = 0, val playing: Boolean = false, val error: String? = null)
 
 /**
- * 讲书的播放器：一句句读讲书稿。设了离线语音或 AI 朗读就用它们（两人对谈时各用一个声音），
+ * 讲书的播放器：一句句读讲书稿，和听书共用 [SpeechEngine]。设了离线语音或 AI 朗读就用它们（两人对谈时各用一个声音），
  * 否则用系统的文字转语音（搭档的音调高一点，听得出是两个人）。
  */
 class TalkPlayer(
     private val context: Context,
-    /** AI 语音：主讲、搭档的声音和合成函数；为空用系统语音。 */
+    /** AI 或离线语音：合成用的设置和主讲、搭档的声音；为空用系统语音。 */
     private val ai: Ai?,
+    /** 建引擎的地方：测试换成假的。 */
+    private val engines: SpeechEngines = SpeechEngines.Default,
 ) {
-    class Ai(val voices: List<String>, val fingerprint: String, val fetch: suspend (text: String, voice: String?) -> ByteArray, val cacheName: String = "tts-ai")
+    class Ai(val voice: AiVoice, val speakers: List<String>)
 
     private val _state = MutableStateFlow(TalkPlayback())
     val state: StateFlow<TalkPlayback> = _state.asStateFlow()
@@ -32,9 +29,20 @@ class TalkPlayer(
     private val main = Handler(Looper.getMainLooper())
     private var lines: List<Pair<Int, String>> = emptyList()
     private var generation = 0
-    private var speaker: AiSpeaker? = null
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
+    private var engine: SpeechEngine? = null
+
+    private val listener = object : SpeechListener {
+        override fun onStart(id: String) = started(id)
+
+        override fun onDone(id: String) = done(id)
+
+        override fun onError(id: String, message: String?) = failed(id, message ?: "语音引擎朗读失败")
+    }
+
+    /** 讲书的播放器没有唤醒锁（和以前一样）：讲书面板开着、屏幕亮着时才放。 */
+    private fun engine(): SpeechEngine = engine ?: (
+        if (ai != null) AiSpeechEngine(context.cacheDir, ai.voice, listener, perItemVoices = true) else engines.system(context, listener)
+        ).also { engine = it }
 
     /** 换一篇稿子（不自动播放）。 */
     fun load(lines: List<Pair<Int, String>>) {
@@ -51,87 +59,67 @@ class TalkPlayer(
         generation++
         val start = from.coerceIn(0, lines.lastIndex)
         _state.value = TalkPlayback(start, playing = true)
-        if (ai != null) playAi(start) else playSystem(start)
+        speakFrom(start)
     }
 
     fun pause() {
         generation++
-        speaker?.stop()
-        tts?.stop()
+        engine?.stop()
         _state.value = _state.value.copy(playing = false)
     }
 
     fun release() {
         pause()
-        speaker?.release()
-        speaker = null
-        tts?.shutdown()
-        tts = null
+        engine?.release()
+        engine = null
+    }
+
+    private fun speakFrom(from: Int) {
+        val e = engine()
+        if (!e.ready) {
+            e.prepare { result ->
+                when (result) {
+                    is SpeechReady.Failed -> _state.value = _state.value.copy(playing = false, error = "没有可用的语音引擎")
+                    is SpeechReady.Ok -> if (_state.value.playing) speakFrom(_state.value.line)
+                }
+            }
+            return
+        }
+        e.speak(
+            (from..lines.lastIndex).map { i ->
+                val (speaker, text) = lines[i]
+                if (ai != null) {
+                    SpeechItem(id(i), text, voice = ai.speakers.getOrNull(speaker) ?: ai.speakers.firstOrNull())
+                } else {
+                    // 搭档的音调高一点，听得出是两个人。
+                    SpeechItem(id(i), text, pitch = if (speaker == 1) 1.25f else 1f)
+                }
+            },
+        )
     }
 
     private fun id(i: Int) = "$generation:$i"
 
     private fun parse(id: String): Int? = id.split(':').takeIf { it.size == 2 && it[0].toIntOrNull() == generation }?.get(1)?.toIntOrNull()
 
-    private fun started(id: String) = main.post { parse(id)?.let { _state.value = _state.value.copy(line = it) } }
-
-    private fun done(id: String) = main.post {
-        val i = parse(id) ?: return@post
-        if (i >= lines.lastIndex) _state.value = TalkPlayback(0, playing = false)
+    private fun started(id: String) {
+        main.post { parse(id)?.let { _state.value = _state.value.copy(line = it) } }
     }
 
-    private fun failed(id: String, message: String) = main.post {
-        val i = parse(id) ?: return@post
-        generation++
-        speaker?.stop()
-        _state.value = TalkPlayback(i, playing = false, error = message)
-    }
-
-    private fun playAi(from: Int) {
-        val a = ai ?: return
-        val sp = speaker ?: AiSpeaker(java.io.File(context.cacheDir, a.cacheName), a.fetch, a.fingerprint, ::started, ::done, ::failed).also { speaker = it }
-        sp.playItems((from..lines.lastIndex).map { i -> AiSpeaker.Item(id(i), lines[i].second, a.voices.getOrNull(lines[i].first) ?: a.voices.firstOrNull()) })
-    }
-
-    private fun playSystem(from: Int) {
-        val engine = tts
-        if (engine == null || !ttsReady) {
-            if (engine == null) {
-                tts = TextToSpeech(context.applicationContext) { status ->
-                    main.post {
-                        if (status != TextToSpeech.SUCCESS) {
-                            _state.value = _state.value.copy(playing = false, error = "没有可用的语音引擎")
-                            return@post
-                        }
-                        val e = tts ?: return@post
-                        e.setLanguage(Locale.SIMPLIFIED_CHINESE)
-                        e.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                        e.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                            override fun onStart(utteranceId: String) {
-                                started(utteranceId)
-                            }
-
-                            override fun onDone(utteranceId: String) {
-                                done(utteranceId)
-                            }
-
-                            @Deprecated("Deprecated in Java")
-                            override fun onError(utteranceId: String) {
-                                failed(utteranceId, "语音引擎朗读失败")
-                            }
-                        })
-                        ttsReady = true
-                        if (_state.value.playing) playSystem(_state.value.line)
-                    }
-                }
-            }
-            return
+    private fun done(id: String) {
+        main.post {
+            val i = parse(id) ?: return@post
+            if (i >= lines.lastIndex) _state.value = TalkPlayback(0, playing = false)
         }
-        engine.stop()
-        for (i in from..lines.lastIndex) {
-            // 搭档的音调高一点，听得出是两个人。
-            engine.setPitch(if (lines[i].first == 1) 1.25f else 1f)
-            engine.speak(lines[i].second, TextToSpeech.QUEUE_ADD, Bundle(), id(i))
+    }
+
+    /** 一句没读成：停在这句并说明。系统语音也要停下，不然队列里后面的句子还会接着读，界面上却已经停了。 */
+    private fun failed(id: String, message: String) {
+        main.post {
+            val i = parse(id) ?: return@post
+            generation++
+            engine?.stop()
+            _state.value = TalkPlayback(i, playing = false, error = message)
         }
     }
 }

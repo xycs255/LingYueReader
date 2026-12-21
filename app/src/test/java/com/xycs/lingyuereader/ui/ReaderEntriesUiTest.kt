@@ -160,7 +160,7 @@ class ReaderEntriesUiTest {
         waitForText("确定")
     }
 
-    /** 我的页：阅读 / AI 与语音 / 备份 / 关于；全局 AI 设置叫“AI 服务”，进去的页标题也是。 */
+    /** 我的页：阅读 / AI 与语音 / 备份 / 关于；全局 AI 设置叫“AI 服务”，进去的页标题也是；听书只有“听书声音”一行。 */
     @Test
     fun mePageGroupsAndTheAiServiceName() {
         waitForText("测试书")
@@ -173,6 +173,9 @@ class ReaderEntriesUiTest {
         waitForText("AI 与语音")
         listOf("阅读", "备份", "关于").forEach { waitForText(it) }
         assertFalse(has("AI 助手"))
+        // 听书的设置只有“听书声音”一个入口（以前的“离线语音”并进去了）。
+        waitForText("听书声音")
+        assertFalse(has("离线语音"))
         compose.onNodeWithText("AI 服务").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitUntil(10_000) { vm.stack.value.last() == Screen.Ai }
         waitForText("启用 AI 服务")

@@ -35,7 +35,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xycs.lingyuereader.tts.ReadAloud
-import com.xycs.lingyuereader.tts.ReadAloudEngine
 import com.xycs.lingyuereader.tts.ReadAloudState
 import com.xycs.lingyuereader.tts.SleepTimer
 import top.yukonga.miuix.kmp.basic.Icon
@@ -124,22 +123,18 @@ private fun timerLabel(timer: SleepTimer): String? = when (timer) {
 }
 
 /**
- * 听书设置，苹果分组面板的样子：顶上是进度和大号的上一句 / 播放 / 下一句，
- * 下面是语速滑块、语音和定时关闭两个单选列表。
+ * 听书面板，苹果分组面板的样子：顶上是进度和大号的上一句 / 播放 / 下一句，下面是语速滑块、定时关闭，
+ * 最后一行“听书声音 ›”去“我的 → 听书声音”（用哪种声音、选声音、离线模型、AI 朗读都在那一页设）。
  */
 @Composable
 internal fun ReadAloudSheet(
     state: ReadAloudState,
     palette: ReaderPalette,
     onRate: (Float) -> Unit,
-    onVoice: (String?) -> Unit = {},
     onTimer: (Int?) -> Unit = ReadAloud::setTimer,
     tint: Color = palette.accent,
-    /** 能用的朗读引擎和说明（系统语音总在；离线语音装了模型才有；AI 语音设好了才有）。 */
-    engines: List<Pair<ReadAloudEngine, String>> = emptyList(),
-    onEngine: (ReadAloudEngine) -> Unit = {},
-    /** 还没下载离线语音模型时，去下载的入口；为空不显示。 */
-    onOfflineSetup: (() -> Unit)? = null,
+    /** 去听书声音页；为空不显示。 */
+    onVoiceSettings: (() -> Unit)? = null,
 ) {
     ProvideReaderColors(palette, tint) {
         val c = LocalGroupedColors.current
@@ -191,33 +186,6 @@ internal fun ReadAloudSheet(
                 }
             }
             state.error?.let { ErrorText(it, Modifier.padding(horizontal = 28.dp, vertical = 4.dp)) }
-            if (engines.size > 1 || onOfflineSetup != null) {
-                val engine = when {
-                    state.offline -> ReadAloudEngine.OFFLINE
-                    state.aiLabel != null -> ReadAloudEngine.ONLINE
-                    else -> ReadAloudEngine.SYSTEM
-                }
-                GroupedSection(
-                    header = "朗读引擎",
-                    footer = when (engine) {
-                        ReadAloudEngine.OFFLINE -> "在手机上合成，不联网、不花钱。每句先合成再读，较慢的手机句与句之间可能停顿。"
-                        ReadAloudEngine.ONLINE -> "用「${state.aiLabel}」合成语音，按服务商的价格计费；读过的句子缓存在本机，重听、往回跳不再花钱。"
-                        ReadAloudEngine.SYSTEM -> if (onOfflineSetup != null) "离线语音在手机上用 AI 模型合成，比系统语音自然，不联网；先下载一个模型（约 150 MB）。" else null
-                    },
-                ) {
-                    engines.forEach { (e, label) -> row { CheckRow(label, e == engine) { if (e != engine) onEngine(e) } } }
-                    onOfflineSetup?.let { row { NavRow("离线语音", value = "下载模型", onClick = it) } }
-                }
-            }
-            if (state.voices.size > 1) {
-                GroupedSection(header = if (state.aiLabel != null) "声音" else "语音") {
-                    val options = if (state.aiLabel != null) state.voices.map { it.name to it.label } else listOf(null to "默认") + state.voices.map { it.name to it.label }
-                    options.forEach { (name, label) ->
-                        val on = name == state.voice || (name == null && state.voices.none { it.name == state.voice })
-                        row { CheckRow(label, on) { onVoice(name) } }
-                    }
-                }
-            }
             val selected = when (val t = state.timer) {
                 SleepTimer.Off -> null
                 SleepTimer.EndOfChapter -> 0
@@ -235,6 +203,14 @@ internal fun ReadAloudSheet(
                     row { CheckRow(label, minutes == selected) { onTimer(minutes) } }
                 }
             }
+            onVoiceSettings?.let { open ->
+                GroupedSection(footer = "用哪种声音（系统、离线、AI）、选声音、下载离线模型，都在这里设。") {
+                    row { NavRow("听书声音", value = voiceSummary(state), onClick = open) }
+                }
+            }
         }
     }
 }
+
+/** 听书面板上“听书声音”右边的灰字：正在用的离线模型、AI 服务商，或“系统语音”。 */
+internal fun voiceSummary(state: ReadAloudState): String = state.aiLabel ?: "系统语音"

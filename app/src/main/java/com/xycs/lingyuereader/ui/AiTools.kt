@@ -487,7 +487,9 @@ private fun TalkSheet(vm: AppViewModel, chapter: Int, block: Int, char: Int) {
         row { SegmentedRow(TalkScope.entries.map { it to it.label }, scope) { scope = it } }
         row { SegmentedRow(TalkStyle.entries.map { it to it.label }, style) { style = it } }
     }
-    val voice = if (config.enabled && config.speech.complete) "AI 语音 · ${config.speech.label}" else "系统语音（在“我的 → AI 服务”里可以换成 AI 语音）"
+    val offline by vm.offlineVoiceState.collectAsStateWithLifecycle()
+    // 和讲书真正用的一样（离线语音优先，其次开着的 AI 朗读，否则系统语音）。
+    val voice = com.xycs.lingyuereader.tts.ReadAloudVoices.talkLabel(offline.config, offline.installed, config)
     Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         when {
             state.loading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

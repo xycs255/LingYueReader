@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.AppViewModel
+import com.xycs.lingyuereader.tts.ReadAloudVoices
 import com.xycs.lingyuereader.Screen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -62,7 +63,7 @@ internal object RowIconColors {
     val Folder: Color @Composable get() = rowIconTone(CategoryTone.SUCCESS)
     /** AI（Sparkle）：AI 服务、写作 AI 的服务商、用 AI 整理。 */
     val Ai: Color @Composable get() = rowIconTone(CategoryTone.PURPLE)
-    /** 声音（VolumeUp）：离线语音、AI 朗读。 */
+    /** 声音（VolumeUp）：听书声音。 */
     val Voice: Color @Composable get() = rowIconTone(CategoryTone.CYAN)
     /** 备份、上传（Upload）。 */
     val Upload: Color @Composable get() = rowIconTone(CategoryTone.SUCCESS)
@@ -166,7 +167,7 @@ fun MeScreen(vm: AppViewModel) {
                                 ) { vm.open(Screen.Catalogs) }
                             }
                         }
-                        // AI 服务读书、写作都用，离线语音是听书用的声音：单独一组，不挂在“阅读”下面。
+                        // AI 服务读书、写作都用，听书声音（系统、离线、AI 朗读）是听书、讲书用的：单独一组，不挂在“阅读”下面。
                         GroupedSection(header = "AI 与语音") {
                             iconRow {
                                 NavRow(
@@ -182,11 +183,11 @@ fun MeScreen(vm: AppViewModel) {
                             }
                             iconRow {
                                 NavRow(
-                                    "离线语音",
-                                    value = offline.config.current.takeIf { it.id in offline.installed }?.let { m -> if (offline.config.enabled) m.label else "未开启" } ?: "未下载",
+                                    "听书声音",
+                                    value = ReadAloudVoices.summary(ReadAloudVoices.engine(offline.config, offline.installed, ai), offline.config, ai),
                                     icon = LingYueIcons.VolumeUp,
                                     iconBackground = RowIconColors.Voice,
-                                ) { vm.open(Screen.OfflineVoice) }
+                                ) { vm.open(Screen.ReadAloudVoice) }
                             }
                         }
                         val stamp = remember { java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.ROOT) }
