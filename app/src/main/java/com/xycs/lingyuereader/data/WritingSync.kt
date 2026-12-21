@@ -926,7 +926,7 @@ object PackSync {
  * 所以重试、几章提了同一件事都只记一次。整次一批写进去（[WorkStore.applyLedgerByChapter]，每章另记一笔能撤回的整理记录），只存一个历史版本：
  * 批量整理几十章也只留“整理前”那一版，不会把更早的版本挤掉。账本有自己的历史版本，不再记变更登记。
  */
-fun WorkStore.applySync(workId: String, items: List<SyncItem>, sourceResults: List<com.xycs.lingyuereader.ChapterSyncResult>): Map<String, Int> = withProcessLock {
+fun WorkStore.applySync(workId: String, items: List<SyncItem>, sourceResults: List<ChapterSyncResult>): Map<String, Int> = withProcessLock {
     if (items.isEmpty()) return@withProcessLock emptyMap()
     check(sourceResults.isNotEmpty()) { "整理提议缺少原文快照，请重新整理后核对" }
     val work = requireNotNull(get(workId)) { "作品不在了" }
@@ -1007,6 +1007,55 @@ fun WorkStore.applySync(workId: String, items: List<SyncItem>, sourceResults: Li
         val numbers = written.associate { it.chapterId to it.chapter }
         applyLedgerByChapter(workId, groups.map { (id, ops) -> ChapterLedgerOps(id, numbers.getValue(id), "整理第 ${numbers.getValue(id)} 章", ops) }, label)
         counts[PackSync.LEDGER] = written.size
+    }
+    counts
+}
+
+/**
+ * 收尾时作者勾了的新人物、新设定（写作模式 v2）写进设定包：[items] 是 [PackSync.plan] 定好位置的几条（新设定一组）。
+ * 同一份文档的几条依次写进去（[PackSync.apply] 写的时候再找一次位置，已经写过的不再写），写之前把原来的文字存一个历史版本；
+ * 没有对应文档的新建一份。每写一条在变更登记里记一笔“收尾第 N 章：……”。返回写进了哪几份文档、各几条。
+ */
+fun WorkStore.addPackNotes(workId: String, items: List<SyncItem>): Map<String, Int> = withProcessLock {
+    val writable = items.filter { it.writable && it.place != SyncPlace.LEDGER }
+    if (writable.isEmpty()) return@withProcessLock emptyMap()
+    val work = requireNotNull(get(workId)) { "作品不在了" }
+    val docs = pack(workId)
+    val changed = LinkedHashMap<String, String>()
+    val created = LinkedHashMap<Pair<PackKind, String>, String>()
+    val counts = LinkedHashMap<String, Int>()
+    val done = mutableListOf<Pair<SyncItem, String>>()
+    writable.forEach { item ->
+        val fallback = item.docTitle.ifBlank { item.kind.label }
+        // 定位置以后那份文档删了：照新建算（写进同名的、没有就新建）。
+        val id = item.docId?.takeIf { d -> docs.any { it.id == d } } ?: docs.firstOrNull { it.kind == item.kind && it.title == fallback }?.id
+        val title = if (id != null) docs.first { it.id == id }.title else fallback
+        if (id != null) {
+            val before = changed[id] ?: packText(workId, id)
+            val after = PackSync.apply(before, item)
+            if (after == before) return@forEach
+            changed[id] = after
+        } else {
+            val key = item.kind to title
+            val before = created[key].orEmpty()
+            val after = PackSync.apply(before, item)
+            if (after == before) return@forEach
+            created[key] = after
+        }
+        counts[title] = (counts[title] ?: 0) + 1
+        done += item to title
+    }
+    changed.forEach { (id, text) ->
+        val old = packText(workId, id)
+        if (old == text) return@forEach
+        if (old.isNotBlank()) snapshot(workId, docKey(id), old)
+        savePackText(workId, id, text)
+    }
+    created.forEach { (key, text) -> addPackDoc(workId, key.first, key.second, text) }
+    done.forEach { (item, title) ->
+        val chapterTitle = work.chapter(item.chapterId)?.title.orEmpty()
+        addChange(workId, ChangeEntry(WorkStore.newId(), System.currentTimeMillis(), ChangeKind.CANON, item.chapterId, chapterTitle,
+            "收尾第${item.chapter}章：${item.title}（《$title》）", canon = true, synced = true))
     }
     counts
 }

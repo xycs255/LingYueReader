@@ -13,7 +13,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 作品页色块带和规划树拖动的纯计算：坐标点中哪章、每卷的读屏说明、落点、字数小条。 */
+/** 作品页色块带和章纲拖动的纯计算：坐标点中哪章、每卷的读屏说明、落点、字数小条。 */
 class WritingTreeMapTest {
     private fun ch(id: String, title: String, status: ChapterStatus = ChapterStatus.DRAFT) = WorkChapter(id, title, status = status)
 
@@ -48,11 +48,11 @@ class WritingTreeMapTest {
             List(3) { ch("r$it", "修$it", ChapterStatus.REVISION) } +
             List(15) { ch("d$it", "草$it", ChapterStatus.DRAFT) }
         val volume = Volume("v1", "第一卷", chapters)
-        assertEquals("第一卷 30 章：定稿 12、修订 3、草稿 15，2 章没整理", volumeMapSummary(volume, setOf("d0", "d1", "nope")))
-        assertEquals("第一卷 30 章：定稿 12、修订 3、草稿 15", volumeMapSummary(volume, emptySet()))
+        assertEquals("第一卷 30 章：已收尾 12、修订 3、草稿 15，2 章没收尾", volumeMapSummary(volume, setOf("d0", "d1", "nope")))
+        assertEquals("第一卷 30 章：已收尾 12、修订 3、草稿 15", volumeMapSummary(volume, emptySet()))
         assertEquals("第二卷：还没有章", volumeMapSummary(Volume("v2", "第二卷"), emptySet()))
-        assertEquals("打开第3章 夜渡，草稿，没整理", chapterTileLabel(ch("x", "第3章 夜渡"), unsynced = true))
-        assertEquals("打开雪夜，定稿（锁定）", chapterTileLabel(ch("y", "雪夜", ChapterStatus.FINAL), unsynced = false))
+        assertEquals("打开第3章 夜渡，草稿，没收尾", chapterTileLabel(ch("x", "第3章 夜渡"), unsynced = true))
+        assertEquals("打开雪夜，已收尾", chapterTileLabel(ch("y", "雪夜", ChapterStatus.FINAL), unsynced = false))
     }
 
     private val work = Work(
@@ -63,7 +63,7 @@ class WritingTreeMapTest {
         ),
     )
 
-    /** 列表里排着的行：每行 50 高，顺序和规划树一样。 */
+    /** 列表里排着的行：每行 50 高，顺序和章纲一样。 */
     private fun slots(vararg keys: String) = keys.mapIndexed { i, k -> TreeSlot(k, i * 50f, i * 50f + 50f) }
 
     private val expanded = slots("tree:heading", "tree:outline", "volume:v1", "a", "b", "c", "add:v1", "volume:v2", "d", "add:v2", "tree:hint")

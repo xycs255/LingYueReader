@@ -3,7 +3,6 @@ package com.xycs.lingyuereader.data
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -162,18 +161,20 @@ class PendingBlocksTest {
         assertTrue(moved.spans.any { typed.substring(it.start, it.end) == b.text })
     }
 
+    /** 定稿锁去掉了（第 7 步之四）：已收尾的章照样能收下待收块，状态不变。 */
     @Test
-    fun acceptingIntoAFinalChapterIsRefusedAndChangesNothing() {
+    fun aWrappedChapterStillTakesABlock() {
         val s = WorkStore(tmp.newFolder())
         val w = s.create("渡灯记")
         val c = w.chapters.single().id
         s.saveText(w.id, c, text, count = false)
         s.saveBlocks(w.id, c, listOf(block(text, 3)))
         s.setStatus(w.id, c, ChapterStatus.FINAL)
-        assertTrue(runCatching { s.acceptBlock(w.id, c, "b1") }.isFailure)
-        assertEquals(text, s.text(w.id, c))
-        assertEquals(1, s.blocks(w.id, c).size)
-        assertNull(s.marks(w.id, c))
+        s.acceptBlock(w.id, c, "b1")
+        assertTrue("雾里有一盏灯慢慢近了。" in s.text(w.id, c))
+        assertTrue(s.blocks(w.id, c).isEmpty())
+        assertEquals(1, s.marks(w.id, c)!!.spans.size)
+        assertEquals(ChapterStatus.FINAL, s.get(w.id)!!.chapter(c)!!.status)
     }
 
     @Test

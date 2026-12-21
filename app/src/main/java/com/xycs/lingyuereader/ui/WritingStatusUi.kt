@@ -36,10 +36,10 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
-// 章节状态（颜色、小标签、改状态的对话框）和变更登记。原来和细纲卡页同在 WritingPlanUi.kt，细纲卡页删了以后挪到这里。
+// 章节状态的颜色（作品页色块带用）和变更登记。改状态的对话框跟着定稿锁一起删了（写作模式 v2 第 7 步）：状态由收尾记成“已收尾”。
 
 /**
- * 各状态的颜色：细纲用次要色，草稿用强调色，修订用提醒色（赭），定稿用墨色——都从配色里取，深浅色、自选强调色下都读得清。
+ * 各状态的颜色：细纲用次要色，草稿用强调色，修订用提醒色（赭），已收尾用墨色——都从配色里取，深浅色、自选强调色下都读得清。
  * 小标签的字画在它自己的淡色底上，按卡片底和淡色底一起调到够对比度（强调色很浅时压深一点）。
  */
 internal fun statusColor(status: ChapterStatus, c: GroupedColors): Color {
@@ -47,7 +47,7 @@ internal fun statusColor(status: ChapterStatus, c: GroupedColors): Color {
         ChapterStatus.OUTLINE -> c.secondary
         ChapterStatus.DRAFT -> c.tint
         ChapterStatus.REVISION -> c.warning
-        // 定稿是墨色：写完、定下来的字和正文一个颜色，不再用绿。
+        // 已收尾（以前叫定稿）是墨色：写完、定下来的字和正文一个颜色。
         ChapterStatus.FINAL -> c.label
     }
     // 字压深（或提亮）了，它的淡色底也跟着变：多调两遍，直到在卡片和淡色底上都够。
@@ -59,66 +59,8 @@ internal fun statusColor(status: ChapterStatus, c: GroupedColors): Color {
 /** [Tag] 的淡色底用的透明度（和 Grouped.kt 里一致）。 */
 private const val TAG_FILL_ALPHA = 0.14f
 
-/** 状态小标签。 */
-@Composable
-internal fun StatusLabel(status: ChapterStatus) {
-    val c = LocalGroupedColors.current
-    Tag(status.label, statusColor(status, c))
-}
-
 /**
- * 改章节状态。定稿后正文锁定；从定稿改出去要写原因，并说明改动涉不涉及设定（涉及的话登记里会提醒同步设定包）。
- */
-@Composable
-internal fun StatusDialog(chapter: WorkChapter, ruleHits: Int? = null, onDismiss: () -> Unit, onConfirm: (ChapterStatus, String, Boolean) -> Unit) {
-    // 定稿的章打开这里多半是要解锁：先选好“修订”。
-    var status by remember { mutableStateOf(if (chapter.locked) ChapterStatus.REVISION else chapter.status) }
-    var reason by remember { mutableStateOf("") }
-    var canon by remember { mutableStateOf(false) }
-    val unlocking = chapter.locked && status != ChapterStatus.FINAL
-    GlassDialog(show = true, title = "“${chapter.title}”的状态", onDismissRequest = onDismiss) {
-        // 配色在对话框里面读（对话框把调用处的配色带进来了）。
-        val c = LocalGroupedColors.current
-        Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // 四个互斥的短选项：分段控件。
-            SegmentedControl(ChapterStatus.entries.map { it to it.label }, status) { status = it }
-            Text(
-                when {
-                    unlocking -> "这一章已定稿。改之前写下为什么要改，会记进变更登记。"
-                    status == ChapterStatus.FINAL && !chapter.locked -> "定稿后正文锁定，AI 改稿也不能动它；要改得先解锁并登记原因。定稿时会存一个历史版本。"
-                    else -> "细纲：只有细纲卡；草稿：在写；修订：改稿中；定稿：锁定。"
-                },
-                color = c.secondary,
-                fontSize = TypeScale.Caption,
-                lineHeight = TypeScale.CaptionLine,
-            )
-            // 定稿前提醒一句检查规则的结果，不拦着。
-            if (status == ChapterStatus.FINAL && !chapter.locked && (ruleHits ?: 0) > 0) {
-                Text("按检查规则，这一章还有 $ruleHits 条不合。仍然可以定稿。", color = c.warning, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
-            }
-            if (unlocking) {
-                GroupedTextField(value = reason, onValueChange = { reason = it }, label = "为什么要改（必填）", modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp, max = 140.dp))
-                // 只改写法 / 涉及设定：一个开关（关着就是只改写法）。
-                Box(Modifier.clip(RoundedCornerShape(Radius.Medium))) {
-                    ToggleRow(
-                        "涉及设定，要同步设定包",
-                        checked = canon,
-                        subtitle = "改动会动到不变量、细纲、人物档案或察觉表里的事实时打开。登记里会一直提醒，直到你把设定包改好、标为已同步。",
-                    ) { canon = it }
-                }
-            }
-        }
-        DialogButtons(
-            onDismiss = onDismiss,
-            onConfirm = { onConfirm(status, reason, canon) },
-            confirmText = if (unlocking) "解锁" else "好",
-            confirmEnabled = !unlocking || reason.isNotBlank(),
-        )
-    }
-}
-
-/**
- * 变更登记：定稿、解锁修改和设定变更的记录，新的在前。涉及设定的会一直标“待同步”，直到把设定包改好、标为已同步。
+ * 变更登记：收尾（以前的定稿）、改回修订（以前的解锁修改）和设定变更的记录，新的在前。涉及设定的会一直标“待同步”，直到把设定包改好、标为已同步。
  */
 @Composable
 fun WorkChangesScreen(vm: AppViewModel, workId: String) {
@@ -149,7 +91,7 @@ fun WorkChangesScreen(vm: AppViewModel, workId: String) {
                     list.isEmpty() -> EmptyState(
                         LingYueIcons.History,
                         "还没有登记",
-                        "定稿、解锁修改会自动登记；改了设定（比如人数、生死、谁知道什么）也可以手动登记一条。",
+                        "收尾、改回修订会自动登记；改了设定（比如人数、生死、谁知道什么）也可以手动登记一条。",
                         action = "登记设定变更" to { adding = true },
                     )
                     else -> {
@@ -161,7 +103,7 @@ fun WorkChangesScreen(vm: AppViewModel, workId: String) {
                         }
                         GroupedSection(
                             header = "全部",
-                            footer = "定稿、解锁修改会自动登记；改了设定（比如人数、生死、谁知道什么）也可以点右上角手动登记一条。",
+                            footer = "收尾、改回修订会自动登记；改了设定（比如人数、生死、谁知道什么）也可以点右上角手动登记一条。",
                         ) {
                             list.forEach { e -> row { ChangeRow(e) { open = e } } }
                         }

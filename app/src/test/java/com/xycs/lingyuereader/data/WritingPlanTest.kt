@@ -51,29 +51,27 @@ class WritingPlanTest {
     }
 
     @Test
-    fun finalChaptersAreLockedAndUnlockingIsLogged() {
+    fun wrappedChaptersStayEditableAndReopeningIsLogged() {
         val s = WorkStore(tmp.newFolder())
         val w = s.create("长夜")
         val c = w.chapters[0].id
         s.saveText(w.id, c, "定稿的正文。")
         s.setStatus(w.id, c, ChapterStatus.FINAL)
-        assertTrue(s.get(w.id)!!.chapter(c)!!.locked)
-        // 定稿时存了一版。
+        assertEquals("已收尾", s.get(w.id)!!.chapter(c)!!.status.label)
+        // 收尾时存了一版。
         assertEquals("定稿的正文。", s.snapshotText(w.id, c, s.history(w.id, c).first().at))
-        // 锁定后不能改正文；内容没变的保存（离开编辑器时）照常放过。
-        assertTrue(runCatching { s.saveText(w.id, c, "偷偷改一句。") }.isFailure)
-        assertEquals("定稿的正文。", s.text(w.id, c))
-        s.saveText(w.id, c, "定稿的正文。")
-        // 换回历史版本也不行。
+        // 不再锁正文：收尾以后照样能改、能换回历史版本。
+        s.saveText(w.id, c, "又改了一句。")
+        assertEquals("又改了一句。", s.text(w.id, c))
         s.snapshot(w.id, c, "更早的稿")
         val early = s.history(w.id, c).first { s.snapshotText(w.id, c, it.at) == "更早的稿" }.at
-        assertTrue(runCatching { s.restore(w.id, c, early) }.isFailure)
-        assertEquals("定稿的正文。", s.text(w.id, c))
+        s.restore(w.id, c, early)
+        assertEquals("更早的稿", s.text(w.id, c))
+        s.saveText(w.id, c, "定稿的正文。")
 
-        // 解锁必须写原因。
-        assertTrue(runCatching { s.setStatus(w.id, c, ChapterStatus.REVISION) }.isFailure)
+        // 改回修订不用写原因；写了的照样记下。
         s.setStatus(w.id, c, ChapterStatus.REVISION, "老周改为第九章战死", canon = true)
-        assertFalse(s.get(w.id)!!.chapter(c)!!.locked)
+        assertEquals(ChapterStatus.REVISION, s.get(w.id)!!.chapter(c)!!.status)
         s.saveText(w.id, c, "改过的正文。")
 
         val log = s.changes(w.id)

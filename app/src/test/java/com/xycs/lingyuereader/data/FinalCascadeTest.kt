@@ -1,26 +1,22 @@
 package com.xycs.lingyuereader.data
 
-import com.xycs.lingyuereader.WritingModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.util.Collections
 
 /**
- * 定稿章解锁改完、重新定稿时的级联核对（本机，不发请求）：原句找不到的账本条目标“待复核”；摘要、故事至今、卷摘要标过期，
- * 下次收尾重新整理；后面各章牵扯到这一章条目的挂进变更登记“待同步”。文字自造、人名虚构。
+ * 改过的章和账本对一对（[FinalCascade.check]，本机，不发请求）：原句找不到的账本条目、后面各章牵扯到这一章条目的；
+ * 以前标下的过期（故事至今、卷摘要）下次收尾从头整理。定稿锁时代的 `cascadeFinal` 随定稿锁删了（第 7 步之四）。文字自造、人名虚构。
  */
 class FinalCascadeTest {
     @get:Rule
@@ -71,65 +67,23 @@ class FinalCascadeTest {
         store.saveText(workId, ids[1], text, count = false)
     }
 
+    /** 原句不在了的算要复核，还在的不算、别的章的不碰；后面牵扯到这一章的列出来（第 4 章林月的位置、在第 3 章推进过的账册），不相干的不列。 */
     @Test
-    fun onlyAChangedRefinalIsChecked() {
-        // 刚定稿、没解锁：不做。
-        assertFalse(store.refinalPending(workId, ids[1]))
-        // 解锁了没改字：不做。
-        store.setStatus(workId, ids[1], ChapterStatus.DRAFT, "看一眼")
-        assertFalse(store.refinalPending(workId, ids[1]))
-        // 改了（编辑器里还没存的也算）：做。
-        assertTrue(store.refinalPending(workId, ids[1], edited))
-        // 旧登记没有指纹：照样做。
-        store.addChange(workId, ChangeEntry(WorkStore.newId(), System.currentTimeMillis() + 10_000, ChangeKind.UNLOCK, ids[1], "第2章 灯", "旧登记"))
-        assertNull(store.changes(workId).first().textHash)
-        assertTrue(store.refinalPending(workId, ids[1]))
-    }
-
-    @Test
-    fun aMissingQuoteIsMarkedAndEverythingElseGoesStaleOrPending() {
+    fun aMissingQuoteNeedsARecheckAndLaterLinkedEntriesAreListed() {
         unlockAndEdit()
-        assertTrue(store.refinalPending(workId, ids[1]))
-        store.setStatus(workId, ids[1], ChapterStatus.FINAL)
-        val report = store.cascadeFinal(workId, ids[1])
-
-        // 1. 原句不在了的标待复核，内容不动；还在的不标；别的章的不碰。
-        val ledger = store.ledger(workId).associateBy { it.id }
-        assertTrue(ledger.getValue("hide").recheck)
-        assertEquals("躲在旧仓", ledger.getValue("hide").text)
-        assertFalse(ledger.getValue("blow").recheck)
-        assertFalse(ledger.getValue("book").recheck)
-        assertFalse(ledger.getValue("later").recheck)
-        assertEquals(1, report.recheck)
-
-        // 2. 摘要、故事至今（写到第 3 章）、卷摘要标过期；摘要的字还留着，整理好之前照旧用。
-        assertTrue(store.card(workId, ids[1]).summaryStale)
-        assertEquals("第2章的摘要。", store.card(workId, ids[1]).summary)
-        val digests = store.digests(workId)
-        assertTrue(digests.story!!.stale)
-        assertTrue(digests.volumes.values.single().stale)
-        assertTrue(report.summary && report.story && report.volume)
-
-        // 3. 后面的：第 4 章林月的位置接的是这一章的；这一章埋的账册在第 3 章推进过。杜娘那条不相干。
-        assertEquals(2, report.affected)
-        val cascade = store.changes(workId).filter { it.kind == ChangeKind.CASCADE }
-        assertTrue(cascade.all { it.pending })
-        assertTrue(cascade.any { it.chapterId == ids[3] && it.reason.contains("从旧仓出来") && it.reason.contains("可能要跟着改") })
-        assertTrue(cascade.any { it.reason.contains("老周藏起的半本账册") && it.reason.contains("推进或收了") })
-        assertTrue(cascade.any { it.reason.contains("标“待复核”") && it.reason.contains("躲在旧仓") })
-        assertTrue(cascade.none { it.reason.contains("杜娘") })
-        assertTrue(report.message("第2章 灯").contains("1 条账本依据找不到了"))
-
-        // 改摘要就不再过期；作者核过账本那一条（存一下）就不再待复核。
-        store.updateCard(workId, ids[1]) { it.copy(summary = "林月跑去了渡口。") }
-        assertFalse(store.card(workId, ids[1]).summaryStale)
+        val found = FinalCascade.check(edited, ids[1], 2, store.ledger(workId))
+        assertEquals(listOf("hide"), found.recheck.map { it.id })
+        assertEquals(listOf("book", "later"), found.affected.map { it.first.id }.sorted())
+        assertEquals("hide", found.affected.single { it.first.id == "later" }.second.id)
+        // 账本没被它改动：只是查。
+        assertTrue(store.ledger(workId).none { it.recheck })
     }
 
     @Test
     fun aStaleStoryIsRebuiltFromTheStartOnTheNextFinish() {
         unlockAndEdit()
-        store.setStatus(workId, ids[1], ChapterStatus.FINAL)
-        store.cascadeFinal(workId, ids[1])
+        // 以前定稿锁时代改过定稿章、重新定稿时标下的过期（那一套随定稿锁删了，存着的标记照读）。
+        store.updateDigests(workId) { d -> d.copy(story = d.story!!.copy(stale = true), volumes = d.volumes.mapValues { it.value.copy(stale = true) }) }
         val work = store.get(workId)!!
         val summaries = ids.associateWith { store.card(workId, it).summary }
         val job = StoryDigests.plan(work, ids[1], "林月跑去了渡口。", summaries, store.digests(workId))
@@ -143,30 +97,5 @@ class FinalCascadeTest {
         // 存档读回来：过期标记还在，旧数据没有这一项读成没过期。
         assertTrue(StoryDigests.fromJson(JSONObject(StoryDigests.toJson(store.digests(workId)).toString())).story!!.stale)
         assertFalse(StoryDigests.fromJson(JSONObject().put("story", JSONObject().put("text", "旧的").put("throughId", ids[0]))).story!!.stale)
-    }
-
-    @Test
-    fun theModelRunsItInTheBackgroundAfterRefinalizing() {
-        val messages = Collections.synchronizedList(mutableListOf<String>())
-        val model = WritingModel(store, scope) { messages += it }
-        unlockAndEdit()
-        runBlocking { model.setStatusNow(workId, ids[1], ChapterStatus.FINAL, currentText = edited) }
-        val until = System.currentTimeMillis() + 15_000
-        while (store.changes(workId).none { it.kind == ChangeKind.CASCADE }) {
-            check(System.currentTimeMillis() < until) { "等不到级联核对" }
-            Thread.sleep(20)
-        }
-        while (messages.none { "改过了" in it }) {
-            check(System.currentTimeMillis() < until) { "等不到提示" }
-            Thread.sleep(20)
-        }
-        assertTrue(store.ledger(workId).single { it.id == "hide" }.recheck)
-        assertTrue(messages.any { "标了待复核" in it && "待同步" in it })
-        // 正文没改、只是解锁又定稿：不做。
-        val before = store.changes(workId).count { it.kind == ChangeKind.CASCADE }
-        store.setStatus(workId, ids[1], ChapterStatus.DRAFT, "再看一眼")
-        runBlocking { model.setStatusNow(workId, ids[1], ChapterStatus.FINAL) }
-        Thread.sleep(300)
-        assertEquals(before, store.changes(workId).count { it.kind == ChangeKind.CASCADE })
     }
 }

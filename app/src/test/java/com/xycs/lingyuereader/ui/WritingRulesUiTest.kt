@@ -1,8 +1,6 @@
 package com.xycs.lingyuereader.ui
 
 import android.content.Context
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -123,13 +121,6 @@ class WritingRulesUiTest {
         waitFor { selection() == TextRange(1, 5) }
         compose.onNodeWithText("跳到位置").performClick()
         waitFor { selection() == TextRange(8, 12) }
-
-        // 定稿前提醒还有几条不合规则（不拦着）。
-        compose.onNodeWithContentDescription("更多工具").performClick()
-        compose.onNodeWithText("章节状态").performClick()
-        compose.onNode(hasText("定稿") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).performClick()
-        waitForText("这一章还有 2 条不合")
-        compose.onNodeWithText("取消").performClick()
 
         // 改掉一处，这一条就没了。
         compose.onNodeWithContentDescription("正文").performTextReplacement("他点了点头。老周没接话。\n她看了他一眼。")

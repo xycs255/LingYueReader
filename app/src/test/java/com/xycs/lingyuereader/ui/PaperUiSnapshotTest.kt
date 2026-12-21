@@ -129,9 +129,10 @@ class PaperUiSnapshotTest {
         capture("paper-ledger")
         compose.onNodeWithContentDescription("返回").performClick()
         waitFor("第二章 天亮")
-        // “继续写”也可能指向第一章；列表里的章节行始终在它后面。
-        val chapterRows = compose.onAllNodesWithText("第一章 雪夜")
-        chapterRows[chapterRows.fetchSemanticsNodes().lastIndex].performClick()
+        // “继续写”也可能指向第一章；章纲上的章节行能长按，在它后面，可能还在屏幕外：先滚过去。
+        val firstRow = hasText("第一章 雪夜") and SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)
+        compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("作品进度"))).performScrollToNode(firstRow)
+        compose.onNode(firstRow).performClick()
         waitFor("他推开门")
         capture("paper-editor")
         compose.onNodeWithText("查").performClick()

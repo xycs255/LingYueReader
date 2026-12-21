@@ -52,7 +52,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import com.xycs.lingyuereader.data.ChapterStatus
 
 /**
  * 编辑器底栏的四个标签。[description] 是读屏念的（“标点”念“快捷标点”，“更多”和右上角“⋯”分开叫“更多工具”），
@@ -64,12 +63,13 @@ internal enum class EditorToolGroup(val label: String, val description: String? 
 }
 
 internal enum class EditorRecommendationKind {
-    UNLOCK, CONFIGURE_AI,
+    CONFIGURE_AI,
     /** 写作台的“写”：按下一个要点写一段，先放在待收块里。 */
     WRITE,
     /** 写作台的选中改：选中的那段挑怎么改，结果在正文里原地出差异。 */
     REVISE_SELECTION,
-    FINISH_CHAPTER,
+    /** 看着写完了：收尾（写作台的收尾，摘要、状态更新、下一章要点）。 */
+    WRAP_CHAPTER,
 }
 
 internal data class EditorRecommendation(
@@ -83,12 +83,10 @@ internal data class EditorRecommendation(
 internal fun editorRecommendation(
     text: CharSequence,
     selection: TextRange,
-    status: ChapterStatus?,
     aiReady: Boolean,
     /** 看着像写完了（本章要点都写过了，或字数到了目标篇幅的下限）：为什么这么看，见 [finishHint]；不像为空。 */
     finished: String? = null,
 ): EditorRecommendation {
-    if (status == ChapterStatus.FINAL) return EditorRecommendation(EditorRecommendationKind.UNLOCK, "解锁修改", "定稿正文已锁定")
     if (!aiReady) return EditorRecommendation(EditorRecommendationKind.CONFIGURE_AI, "设置 AI 服务", "连接后才会发送请求")
     val start = selection.min.coerceIn(0, text.length)
     val end = selection.max.coerceIn(start, text.length)
@@ -97,14 +95,14 @@ internal fun editorRecommendation(
     }
     // 空章：写作台按要点写一段（和写作台的“写”一样），写的先放在待收块里。
     if (text.isBlank()) return EditorRecommendation(EditorRecommendationKind.WRITE, "写", "按要点写一段，先放在待收块里")
-    // 看着写完了：一点进收尾页（定稿、整理入账、写摘要一起做）。
-    if (finished != null) return EditorRecommendation(EditorRecommendationKind.FINISH_CHAPTER, "这章写完了", finished)
+    // 看着写完了：一点就收尾（摘要、状态更新、下一章要点，作者勾了“收好”才写）。
+    if (finished != null) return EditorRecommendation(EditorRecommendationKind.WRAP_CHAPTER, "收尾", finished)
     return EditorRecommendation(EditorRecommendationKind.WRITE, "写", "按下一个要点写一段")
 }
 
 /**
- * 这一章看着写完了没有（推荐“这章写完了”用）：本章要点有几条且都写过了，或字数到了目标篇幅的下限
- * （检查规则里写的“字数”；按汉字算的按汉字数）。都不满足为空。正文空的、已定稿的由 [editorRecommendation] 先挡掉。
+ * 这一章看着写完了没有（推荐“收尾”用）：本章要点有几条且都写过了，或字数到了目标篇幅的下限
+ * （检查规则里写的“字数”；按汉字算的按汉字数）。都不满足为空。正文空的由 [editorRecommendation] 先挡掉。
  */
 internal fun finishHint(pointCount: Int, pointsLeft: Boolean, words: Int, minWords: Int?): String? = when {
     pointCount > 0 && !pointsLeft -> "本章 $pointCount 条要点都写完了"
@@ -117,24 +115,21 @@ internal fun finishHint(pointCount: Int, pointsLeft: Boolean, words: Int, minWor
 
 /**
  * 编辑器里能点到的每一样（盘点里的每一项）。[label] 是新位置上显示的名字，[legacy] 是旧菜单、旧工具条里的叫法，
- * 用来核对旧入口都有了去处（删掉的旧 AI 写作、灵感、写作范本、本章资料不在这里）。
+ * 用来核对旧入口都有了去处（删掉的旧 AI 写作、灵感、写作范本、本章资料，旧的“这章写完了”、整理进设定包、章节状态不在这里）。
  */
 internal enum class EditorEntry(val label: String, val legacy: List<String> = listOf(label)) {
     PROBLEMS("问题"),
     /** 写作台的体检（写作模式 v2）：本机检查、对照状态、读者快检，一条条定位、让 AI 改、不改。 */
     CHECKUP("体检"),
     LEDGER("故事账本"),
-    FINISH("这章写完了"),
-    /** 写作台的收尾（写作模式 v2）：摘要、状态更新清单、下一章要点，“收好”一次写进去。旧的“这章写完了”先留着（第 7 步删）。 */
-    WRAP("收尾"),
+    /** 写作台的收尾（写作模式 v2）：摘要、状态更新清单、新人物和设定、下一章要点、学我的改法，“收好”一次写进去。 */
+    WRAP("收尾", listOf("收尾", "这章写完了", "整理进设定包", "整理入账")),
     FORMAT("自动排版"),
     HISTORY("历史版本"),
-    STATUS("章节状态", listOf("章节状态", "解锁修改")),
     RENAME("改章名"),
     PREVIEW("预览本章"),
     LISTEN("听本章"),
     NEW_CHAPTER("写下一章"),
-    SYNC("整理进设定包", listOf("整理进设定包", "整理本章进设定包", "整理入账")),
     PACK("设定包"),
     /** 这部书的写作 AI 设置（作品级：模型、温度、每次写多少……）；全局的服务商、密钥在“我的 → AI 服务”。 */
     WORK_AI("写作 AI 设置"),
@@ -143,29 +138,26 @@ internal enum class EditorEntry(val label: String, val legacy: List<String> = li
 }
 
 /**
- * 一个标签展开后的那排大图标。[locked]：定稿章没有“这章写完了”，“章节状态”叫“解锁修改”（名字见 [entryLabel]）；
- * [lastChapter]：最后一章才有“写下一章”。一排三到五个，360dp 宽的屏上也排得下一行。“标点”没有大图标，展开是一排标点。
+ * 一个标签展开后的那排大图标。[lastChapter]：最后一章才有“写下一章”。一排三到五个，360dp 宽的屏上也排得下一行。
+ * “标点”没有大图标，展开是一排标点。
  */
-internal fun editorTabEntries(group: EditorToolGroup, locked: Boolean, lastChapter: Boolean): List<EditorEntry> = when (group) {
+internal fun editorTabEntries(group: EditorToolGroup, lastChapter: Boolean): List<EditorEntry> = when (group) {
     EditorToolGroup.PUNCTUATION -> emptyList()
     EditorToolGroup.CHECK -> listOf(EditorEntry.CHECKUP, EditorEntry.PROBLEMS, EditorEntry.LEDGER)
-    EditorToolGroup.ORGANIZE -> listOfNotNull(EditorEntry.WRAP, EditorEntry.FINISH.takeIf { !locked }, EditorEntry.FORMAT, EditorEntry.HISTORY)
-    EditorToolGroup.MORE -> listOfNotNull(EditorEntry.STATUS, EditorEntry.RENAME, EditorEntry.PREVIEW, EditorEntry.LISTEN, EditorEntry.NEW_CHAPTER.takeIf { lastChapter })
+    EditorToolGroup.ORGANIZE -> listOf(EditorEntry.WRAP, EditorEntry.FORMAT, EditorEntry.HISTORY)
+    EditorToolGroup.MORE -> listOfNotNull(EditorEntry.RENAME, EditorEntry.PREVIEW, EditorEntry.LISTEN, EditorEntry.NEW_CHAPTER.takeIf { lastChapter })
 }
 
 /**
  * 右上“⋯”里只留不常用的几样；
  * “写作 AI 设置”进的是这部书的设置，不用先退回作品页。
  */
-internal val EDITOR_OVERFLOW = listOf(EditorEntry.SYNC, EditorEntry.PACK, EditorEntry.WORK_AI)
+internal val EDITOR_OVERFLOW = listOf(EditorEntry.PACK, EditorEntry.WORK_AI)
 
 /** 顶栏章名左右的箭头。 */
 internal val EDITOR_TOP_BAR = listOf(EditorEntry.PREV_CHAPTER, EditorEntry.NEXT_CHAPTER)
 
-internal fun entryLabel(entry: EditorEntry, locked: Boolean): String =
-    if (entry == EditorEntry.STATUS && locked) "解锁修改" else entry.label
-
-/** 推荐“这章写完了”的另一种情况：字数到了目标篇幅下限的九成、还差一点（到了下限由 [finishHint] 说）。 */
+/** 推荐“收尾”的另一种情况：字数到了目标篇幅下限的九成、还差一点（到了下限由 [finishHint] 说）。 */
 internal fun nearFinishHint(words: Int, minWords: Int?): String? =
     if (minWords != null && minWords > 0 && words < minWords && words * 10 >= minWords * 9) "已写 $words 字，接近目标 $minWords 字" else null
 
@@ -196,24 +188,23 @@ internal fun caretSpot(text: CharSequence, selection: TextRange): CaretSpot {
 /**
  * ✦ 按光标所在的位置给 1–2 个推荐，第一个就是底栏 ✦ 上显示、一点就做的那个。只看正文和光标，不发请求、不算重的东西。
  * 旧的 AI 写、润色、扩写、缩写、去 AI 腔、写第 N 拍删了（写作模式 v2 第 7 步），剩下的都走写作台：
- * - 定稿、还没设置 AI：只有一项状态（同 [editorRecommendation]）。
+ * - 还没设置 AI：只有“设置 AI 服务”一项（同 [editorRecommendation]）。
  * - 选中了文字：选中改。
- * - 章末：看着写完了（[finished]：要点都写过、字数到了或接近目标）时这章写完了，再是写。
+ * - 章末：看着写完了（[finished]：要点都写过、字数到了或接近目标）时先是收尾，再是写。
  * - 别处：写（按下一个要点写一段）。
  */
 internal fun sparkActions(
     text: CharSequence,
     selection: TextRange,
-    status: ChapterStatus?,
     aiReady: Boolean,
     finished: String? = null,
 ): List<EditorRecommendation> {
-    val base = editorRecommendation(text, selection, status, aiReady, finished)
-    if (base.kind == EditorRecommendationKind.UNLOCK || base.kind == EditorRecommendationKind.CONFIGURE_AI) return listOf(base)
+    val base = editorRecommendation(text, selection, aiReady, finished)
+    if (base.kind == EditorRecommendationKind.CONFIGURE_AI) return listOf(base)
     val write = EditorRecommendation(EditorRecommendationKind.WRITE, "写", "按下一个要点写一段")
     return when (caretSpot(text, selection)) {
         CaretSpot.SELECTION, CaretSpot.EMPTY_CHAPTER -> listOf(base)
-        CaretSpot.CHAPTER_END -> listOfNotNull(finished?.let { EditorRecommendation(EditorRecommendationKind.FINISH_CHAPTER, "这章写完了", it) }, write)
+        CaretSpot.CHAPTER_END -> listOfNotNull(finished?.let { EditorRecommendation(EditorRecommendationKind.WRAP_CHAPTER, "收尾", it) }, write)
         else -> listOf(write)
     }
 }
@@ -229,16 +220,13 @@ internal fun entryIcon(entry: EditorEntry): ImageVector = when (entry) {
     EditorEntry.PROBLEMS -> LingYueIcons.Highlight
     EditorEntry.CHECKUP -> LingYueIcons.Check
     EditorEntry.LEDGER -> LingYueIcons.Book
-    EditorEntry.FINISH -> LingYueIcons.Check
     EditorEntry.WRAP -> LingYueIcons.Threads
     EditorEntry.FORMAT -> LingYueIcons.Format
     EditorEntry.HISTORY -> LingYueIcons.History
-    EditorEntry.STATUS -> LingYueIcons.Flag
     EditorEntry.RENAME -> LingYueIcons.Rename
     EditorEntry.PREVIEW -> LingYueIcons.Preview
     EditorEntry.LISTEN -> LingYueIcons.VolumeUp
     EditorEntry.NEW_CHAPTER -> LingYueIcons.Add
-    EditorEntry.SYNC -> LingYueIcons.Download
     EditorEntry.PACK -> LingYueIcons.Folder
     EditorEntry.WORK_AI -> LingYueIcons.Tune
     EditorEntry.PREV_CHAPTER -> LingYueIcons.ChevronBackward
@@ -248,8 +236,7 @@ internal fun entryIcon(entry: EditorEntry): ImageVector = when (entry) {
 internal fun sparkIcon(kind: EditorRecommendationKind): ImageVector = when (kind) {
     EditorRecommendationKind.REVISE_SELECTION -> LingYueIcons.Polish
     EditorRecommendationKind.WRITE -> LingYueIcons.Write
-    EditorRecommendationKind.FINISH_CHAPTER -> LingYueIcons.Check
-    EditorRecommendationKind.UNLOCK -> LingYueIcons.Flag
+    EditorRecommendationKind.WRAP_CHAPTER -> LingYueIcons.Threads
     EditorRecommendationKind.CONFIGURE_AI -> LingYueIcons.Sparkle
 }
 

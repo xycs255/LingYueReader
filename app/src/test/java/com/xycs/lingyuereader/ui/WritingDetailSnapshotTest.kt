@@ -54,13 +54,11 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
 import java.io.File
 import java.net.InetSocketAddress
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 /**
- * 写作细节页的实测截图：编辑器四组工具、底栏、故事账本四个标签与对话框、规划树调整顺序、
- * 设定包、生词本，以及作品 AI 设置与“写法”、排版设置、“这章写完了”收尾页、
+ * 写作细节页的实测截图：编辑器四组工具、底栏、故事账本四个标签与对话框、章纲调整顺序、
+ * 设定包、生词本，以及作品 AI 设置与“写法”、排版设置、
  * 编辑器的“问题”面板（状态行的“N 处问题”、全部和各个筛选）。只截图供设计复核，不做像素断言；
  * 每张截图前都断言关键文字，确认真的点到了那个状态。
  */
@@ -117,12 +115,8 @@ class WritingDetailSnapshotTest {
                 // 照 WritingRound2UiTest：本地假服务器，只回一句话；截图过程中并不真的发请求。
                 server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
                     createContext("/v1/chat/completions") { ex ->
-                        val asked = ex.requestBody.readBytes().decodeToString()
-                        // 收尾截图：整理请求先挂着（截“进行中”），放行后回整理结果和摘要；别的请求照旧回一句话。
-                        val answer = if (FINISH_SYNC in asked) {
-                            finishGate.await(20, TimeUnit.SECONDS)
-                            FINISH_ANSWER
-                        } else "1. 让门外有脚步声。"
+                        ex.requestBody.readBytes()
+                        val answer = "1. 让门外有脚步声。"
                         val bytes = JSONObject().put("choices", JSONArray().put(JSONObject()
                             .put("message", JSONObject().put("content", answer)).put("finish_reason", "stop")))
                             .toString().toByteArray()
@@ -142,13 +136,10 @@ class WritingDetailSnapshotTest {
         }
 
         override fun after() {
-            finishGate.countDown()
             server?.stop(0)
             server = null
         }
     }
-    /** 收尾截图里挂住整理请求的闸：截完“进行中”再放行。 */
-    private val finishGate = CountDownLatch(1)
     private val compose = createAndroidComposeRule<MainActivity>()
     private val vm get() = ViewModelProvider(compose.activity)[AppViewModel::class.java]
     private var workId = ""
@@ -280,11 +271,11 @@ class WritingDetailSnapshotTest {
         waitForText("作品进度")
     }
 
-    /** 在作品页的规划树里点第 3 章，进编辑器。 */
+    /** 在作品页的章纲里点第 3 章，进编辑器。 */
     private fun openChapterThree() {
         openWork()
         val row = hasText("第3章 夜渡") and SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)
-        // 规划树是异步读出来的：机器忙时列表里可能还没有这一章，或者滚到以后列表又重读了一次、这一行暂时不在；
+        // 章纲是异步读出来的：机器忙时列表里可能还没有这一章，或者滚到以后列表又重读了一次、这一行暂时不在；
         // 滚不到、滚到了却找不着，都等一等再滚。
         val deadline = System.nanoTime() + 15_000_000_000L
         while (runCatching { scrollWorkListTo(row); compose.onNode(row).performScrollTo() }.isFailure) {
@@ -324,7 +315,7 @@ class WritingDetailSnapshotTest {
         pickGroup("整理", "收尾")
         waitForDescription("历史版本")
         capture("detail-editor-tools-tidy")
-        pickGroup("更多", "章节状态")
+        pickGroup("更多", "改章名")
         waitForDescription("预览本章")
         capture("detail-editor-tools-more")
 
@@ -414,7 +405,7 @@ class WritingDetailSnapshotTest {
         capture("detail-work-tree-reorder")
     }
 
-    /** 深色（暖墨）下再拍一遍这次改过的几处：规划树调整顺序、账本人物与知情、编辑对话框、生词本。 */
+    /** 深色（暖墨）下再拍一遍这次改过的几处：章纲调整顺序、账本人物与知情、编辑对话框、生词本。 */
     @Test
     fun inkLedgerTreeAndVocabulary() {
         openWork()
@@ -490,38 +481,6 @@ class WritingDetailSnapshotTest {
     }
 
     /**
-     * “这章写完了”收尾页：开始前（勾选项、本机检查的提醒）、进行中（整理和摘要合成的那次请求还挂着）、确认（摘要、整理结果、完成收尾）。
-     * 加一条检查规则，让“还有 N 条不合规则”的提醒露出来。
-     */
-    private fun finishChapter(prefix: String) {
-        WorkStore(File(context.filesDir, "writing")).addPackDoc(workId, PackKind.RULES, "检查规则", "禁用：没抬头\n")
-        openChapterThree()
-        compose.onNodeWithText("整理").performClick()
-        compose.onNodeWithText("这章写完了").performClick()
-        waitForText("收尾要做的")
-        waitForText("条不合规则")
-        capture("$prefix-finish-setup")
-        compose.onNodeWithText("开始收尾").performClick()
-        waitForDescription("整理进设定包和账本：在做")
-        waitForDescription("写本章摘要：在做")
-        capture("$prefix-finish-running")
-        finishGate.countDown()
-        waitForText("完成收尾")
-        waitForText("本章摘要")
-        waitForText("新规矩：夜里封航")
-        capture("$prefix-finish-confirm")
-    }
-
-    @Test
-    fun finishChapterAiPages() = finishChapter("finish")
-
-    @Test
-    fun inkFinishChapterAiPages() = finishChapter("ink-finish")
-
-    @Test
-    fun einkFinishChapterAiPages() = finishChapter("eink-finish")
-
-    /**
      * 编辑器的“问题”面板：第 3 章有一条检查规则的命中、一处 AI 腔（写作建议删了，写作模式 v2 第 7 步）。
      * 拍状态行的“N 处问题”，再拍面板的全部和两个筛选。
      */
@@ -557,19 +516,4 @@ class WritingDetailSnapshotTest {
     @Test
     fun inkProblemsPanelAi() = problemsPanel("ink-after")
 
-    private companion object {
-        /** 认出整理请求的一句（见 WritePrompts.sync）。 */
-        const val FINISH_SYNC = "作者写完了这一章，请整理它"
-
-        /** 第 3 章的整理结果和摘要：依据都是第 3 章正文里的原句。 */
-        val FINISH_ANSWER: String = JSONObject()
-            .put("new", JSONArray().put(JSONObject().put("type", "规矩").put("name", "夜里封航").put("kind", "硬性设定")
-                .put("text", "渡口入夜封航，船家不渡人").put("quote", "封航了，明天也未必有。")))
-            .put("conflicts", JSONArray())
-            .put("states", JSONArray().put(JSONObject().put("who", "林月").put("aspect", "随身").put("now", "攥着半块玉佩").put("quote", "林月把半块玉佩攥在手心。")))
-            .put("events", JSONArray().put(JSONObject().put("what", "渡口封航，今晚没有船").put("quote", "封航了，明天也未必有。")))
-            .put("threads_opened", JSONArray().put(JSONObject().put("what", "林月非过河不可的缘由").put("quote", "“今晚还有船吗？”她问。")))
-            .put("summary", "夜里林月攥着半块玉佩来到渡口，求老周今晚渡她过河。老周说已经封航，明天也未必有船。林月必须在天亮前过河，章末仍没找到船。")
-            .toString()
-    }
 }

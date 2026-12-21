@@ -15,7 +15,7 @@ class WritingSafetyTest {
     val tmp = TemporaryFolder()
 
     @Test
-    fun finalizeSavesTheEditorBufferBeforeLockingAndSnapshotsThatText() {
+    fun finalizeSavesTheEditorBufferFirstAndSnapshotsThatText() {
         val store = WorkStore(tmp.newFolder())
         val work = store.create("长夜")
         val chapter = work.chapters.single().id
@@ -27,16 +27,16 @@ class WritingSafetyTest {
         assertEquals(current, store.text(work.id, chapter))
         assertEquals(WordCount.of(current), finalized.chapter(chapter)!!.words)
         assertEquals(WordCount.of(current), store.stats().on(LocalDate.now()))
-        assertTrue(finalized.chapter(chapter)!!.locked)
+        assertEquals(ChapterStatus.FINAL, finalized.chapter(chapter)!!.status)
         assertEquals(current, store.snapshotText(work.id, chapter, store.history(work.id, chapter).first().at))
         assertEquals(ChangeKind.FINALIZE, store.changes(work.id).single().kind)
-        // 稍后到达的自动保存、退出保存是同一份正文，不能因已锁定而丢失。
+        // 稍后到达的自动保存、退出保存是同一份正文，照常存下。
         store.saveText(work.id, chapter, current)
         assertEquals(current, store.text(work.id, chapter))
     }
 
     @Test
-    fun failedEditorSaveDoesNotLockTheOldTextOrRecordAFinalization() {
+    fun failedEditorSaveDoesNotFinalizeTheOldTextOrRecordAFinalization() {
         val root = tmp.newFolder()
         val store = WorkStore(root)
         val work = store.create("长夜")
@@ -50,7 +50,7 @@ class WritingSafetyTest {
         }.isFailure)
 
         assertEquals("盘上的旧稿。", store.text(work.id, chapter))
-        assertFalse(store.get(work.id)!!.chapter(chapter)!!.locked)
+        assertTrue(store.get(work.id)!!.chapter(chapter)!!.status != ChapterStatus.FINAL)
         assertTrue(store.changes(work.id).isEmpty())
         assertTrue(store.history(work.id, chapter).isEmpty())
     }
@@ -66,19 +66,20 @@ class WritingSafetyTest {
 
         assertEquals("", store.text(work.id, chapter))
         assertEquals(0, store.get(work.id)!!.chapter(chapter)!!.words)
-        assertTrue(store.get(work.id)!!.chapter(chapter)!!.locked)
+        assertEquals(ChapterStatus.FINAL, store.get(work.id)!!.chapter(chapter)!!.status)
     }
 
     @Test
-    fun currentTextCannotBypassAnAlreadyFinalizedChapter() {
+    fun aWrappedChapterStillTakesTheEditorTextWithoutLoggingAgain() {
         val store = WorkStore(tmp.newFolder())
         val work = store.create("长夜")
         val chapter = work.chapters.single().id
-        store.setStatus(work.id, chapter, ChapterStatus.FINAL, currentText = "已定稿。")
+        store.setStatus(work.id, chapter, ChapterStatus.FINAL, currentText = "已收尾。")
 
-        store.setStatus(work.id, chapter, ChapterStatus.FINAL, currentText = "偷偷改掉。")
+        // 收尾不再锁正文：再收一次带着编辑器里的新稿，存下新稿，状态没变不再登记。
+        store.setStatus(work.id, chapter, ChapterStatus.FINAL, currentText = "收尾以后又改了一句。")
 
-        assertEquals("已定稿。", store.text(work.id, chapter))
+        assertEquals("收尾以后又改了一句。", store.text(work.id, chapter))
         assertEquals(1, store.changes(work.id).size)
     }
 

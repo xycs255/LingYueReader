@@ -98,19 +98,19 @@ class WritingEntriesUiTest {
 
     private fun openWork() {
         compose.runOnUiThread { vm.open(Screen.Work(workId)) }
-        waitForText("定稿 0 / 共 2 章")
+        waitForText("已收尾 0 / 共 2 章")
         // 等页面进场、量完再点：换页动画还在量的时候注入点击，Robolectric 偶尔报“在测量中又调了测量”。
         compose.waitForIdle()
     }
 
-    /** 作品页“⋯”：分作品 / 导出 / 删除三节；当书预览、整理没整理的章节、两项排版不在这里，各有别处。 */
+    /** 作品页“⋯”：分作品 / 导出 / 删除三节；当书预览、补摘要、两项排版不在这里，各有别处（旧的“整理没整理的章节”删了）。 */
     @Test
     fun workPageMenuIsTrimmedAndEveryRemovedItemStillHasAHome() {
         openWork()
         compose.onNodeWithContentDescription("更多").performClick()
         waitForText("删除作品")
-        listOf("新建一卷", "作品信息", "补写章节摘要", "排版…", "导出…", "删除作品").forEach { assertTrue(it, has(it)) }
-        listOf("当书预览", "整理没整理的章节", "全书排版", "排版设置").forEach { assertFalse("$it 不该在作品页“⋯”里", has(it)) }
+        listOf("新建一卷", "作品信息", "排版…", "导出…", "删除作品").forEach { assertTrue(it, has(it)) }
+        listOf("当书预览", "补写章节摘要", "整理没整理的章节", "全书排版", "排版设置").forEach { assertFalse("$it 不该在作品页“⋯”里", has(it)) }
         // 导出…：点了再选格式（菜单不用滚就看得到最后的“删除作品”）。
         compose.onNodeWithText("导出…").performClick()
         waitForText("导出《长夜》")
@@ -135,14 +135,13 @@ class WritingEntriesUiTest {
         waitForText("当书预览")
         assertFalse("伏笔并进了故事账本", has("伏笔"))
 
-        // 整理没整理的章节：进度卡上的“N 章待整理”能点，直接问要不要整理。
-        list().performScrollToNode(hasText("2 章待整理 ›"))
-        compose.onNodeWithText("2 章待整理 ›").performClick()
-        waitForText("有 2 章还没整理")
-        compose.onNodeWithText("取消").performClick()
+        // 补摘要：在章纲标题下面（有正文、没收尾、没摘要的章才有）；旧的“N 章待整理”去掉了。
+        assertTrue(compose.onAllNodesWithText("章待整理", substring = true).fetchSemanticsNodes().isEmpty())
+        list().performScrollToNode(hasText("补摘要"))
+        assertTrue(has("2 章没收尾、没摘要"))
     }
 
-    /** 规划树的“总纲”打开总纲那份文档（没有就新建一份）；伏笔记号去账本的“伏笔”标签。 */
+    /** 章纲的“总纲”打开总纲那份文档（没有就新建一份）；伏笔记号去账本的“伏笔”标签。 */
     @Test
     fun outlineRowOpensTheOutlineDocAndForeshadowMarkOpensThePromisesTab() {
         openWork()
@@ -218,14 +217,15 @@ class WritingEntriesUiTest {
         waitFor { top() == Screen.WorkPack(workId) }
     }
 
-    /** 编辑器“⋯”：没有三道审稿、写作范本，有整理进设定包、设定包、写作 AI 设置（这部书的）。 */
+    /** 编辑器“⋯”：没有三道审稿、写作范本、整理进设定包，有设定包、写作 AI 设置（这部书的）。 */
     @Test
     fun editorOverflow() {
         compose.runOnUiThread { vm.open(Screen.Editor(workId, chapterId)) }
         waitFor { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("更多").performClick()
         waitForText("写作 AI 设置")
-        listOf("整理进设定包", "设定包", "写作 AI 设置").forEach { assertTrue(it, has(it)) }
+        listOf("设定包", "写作 AI 设置").forEach { assertTrue(it, has(it)) }
+        assertFalse(has("整理进设定包"))
         assertFalse(has("三道审稿"))
         assertFalse(has("写作范本…"))
         compose.onNodeWithText("写作 AI 设置").performClick()
@@ -238,7 +238,7 @@ class WritingEntriesUiTest {
     @Test
     fun movedEntriesAreStillReachable() {
         openWork()
-        // 调整章节顺序：规划树标题右边的小“排序”钮（总纲上面那一整行没了）。
+        // 调整章节顺序：章纲标题右边的小“排序”钮（总纲上面那一整行没了）。
         list().performScrollToNode(androidx.compose.ui.test.hasContentDescription("调整章节顺序"))
         compose.onNodeWithContentDescription("调整章节顺序").performClick()
         waitFor { compose.onAllNodesWithContentDescription("完成调整").fetchSemanticsNodes().isNotEmpty() }
@@ -246,8 +246,8 @@ class WritingEntriesUiTest {
         waitFor { compose.onAllNodesWithContentDescription("调整章节顺序").fetchSemanticsNodes().isNotEmpty() }
 
         // 作品信息：点进度卡的标题区（“⋯”里也还有）。
-        list().performScrollToNode(hasText("定稿 0 / 共 2 章"))
-        compose.onNodeWithText("定稿 0 / 共 2 章").performClick()
+        list().performScrollToNode(hasText("已收尾 0 / 共 2 章"))
+        compose.onNodeWithText("已收尾 0 / 共 2 章").performClick()
         waitFor { compose.onAllNodesWithText("作品信息").fetchSemanticsNodes().isNotEmpty() && has("保存") }
         compose.onNodeWithText("取消").performClick()
         compose.waitForIdle()

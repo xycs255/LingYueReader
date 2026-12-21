@@ -31,6 +31,9 @@ import com.xycs.lingyuereader.CheckKind
 import com.xycs.lingyuereader.DeskCheck
 import com.xycs.lingyuereader.DeskWrap
 import com.xycs.lingyuereader.WrapLine
+import com.xycs.lingyuereader.WrapSetting
+import com.xycs.lingyuereader.data.EditLearning
+import com.xycs.lingyuereader.data.LearnKind
 import com.xycs.lingyuereader.WritingDeskWrap
 import com.xycs.lingyuereader.ai.SuggestKind
 import com.xycs.lingyuereader.ai.WritingTask
@@ -197,7 +200,8 @@ private fun addPrefix(u: WritingTask.StateUpdate.Add): String = when {
 
 /**
  * 收尾（一屏）：上面一行体检（打开收尾时自动跑了一次，点“看体检”去正文上看），本章摘要（约 150 字，能改），
- * 状态更新清单（一条一行，勾了的写进状态；新加的能改字），下一章要点草稿（能改、能加），“收好”一次写进去。
+ * 状态更新清单（一条一行，勾了的写进状态；新加的能改字），新人物和新设定（勾了的写进设定包），学我的改法（开着才有，勾了的记进写法），
+ * 下一章要点草稿（能改、能加），“收好”一次写进去。
  * 上次收尾以后改过这一章时说一声“可能过时”；账本在 AI 整理以后被改过、没写成时说清楚，什么都没写，点“重新整理”。
  * 往下拉、点外面只是暂时收起（改的都留着），“不收了”才丢掉。
  */
@@ -248,6 +252,37 @@ internal fun DeskWrapSheet(
             SectionHeader("状态更新（勾了的写进状态）", Modifier.padding(top = 8.dp))
             if (!w.loading && w.lines.isEmpty()) Text("这一章没有要更新的状态。", color = c.secondary, fontSize = TypeScale.Footnote)
             w.lines.forEachIndexed { i, line -> key(i) { WrapLineRow(i + 1, line) { next -> onEdit { it.copy(lines = it.lines.mapIndexed { j, l -> if (j == i) next else l }) } } } }
+
+            // 新人物、新设定：勾了的“收好”时写进设定包对应的文档（人物进人物档案，别的进设定），已经有了的不列。
+            if (w.settings.isNotEmpty()) {
+                SectionHeader("新人物、新设定（勾了的写进设定包）", Modifier.padding(top = 8.dp))
+                w.settings.forEachIndexed { i, st ->
+                    key("set$i") {
+                        WrapSettingRow(i + 1, st) { next -> onEdit { it.copy(settings = it.settings.mapIndexed { j, x -> if (j == i) next else x }) } }
+                    }
+                }
+            }
+
+            // 学我的改法：作品开着这个开关、这一章收下过 AI 写的段落才有。勾了的记进写法（黑名单、学到的规则）。
+            w.learn?.let { l ->
+                SectionHeader("学我的改法（勾了的记进写法）", Modifier.padding(top = 8.dp))
+                if (l.loading) LoadingRow("在比这一章 AI 写的和你改后的……")
+                l.note?.let { Text(it, color = c.warning, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine) }
+                if (!l.loading && l.candidates.isEmpty() && l.note == null) Text("这一章没看出新的改法。", color = c.secondary, fontSize = TypeScale.Footnote)
+                l.candidates.forEachIndexed { i, cand ->
+                    key("learn$i") {
+                        CheckboxRow(
+                            title = (if (cand.kind == LearnKind.BAN) "不再用：" else "写法：") + cand.text,
+                            checked = cand.key in l.picked,
+                            subtitle = listOfNotNull(
+                                if (cand.source == EditLearning.FROM_AI) "AI 归纳的" else cand.source,
+                                cand.before.takeIf { it.isNotBlank() }?.let { "「$it」→「${cand.after}」" },
+                            ).joinToString(" · ").ifEmpty { null },
+                            dimChecked = false,
+                        ) { v -> onEdit { cur -> cur.copy(learn = cur.learn?.toggle(cand.key, v)) } }
+                    }
+                }
+            }
 
             val target = w.target
             SectionHeader("下一章要点" + (target?.let { "（${it.title}）" }.orEmpty()), Modifier.padding(top = 8.dp))
@@ -313,6 +348,31 @@ private fun WrapLineRow(number: Int, line: WrapLine, onChange: (WrapLine) -> Uni
                     modifier = Modifier.padding(top = 8.dp))
             }
             if (u.quote.isNotEmpty()) Text("原句：「${u.quote}」", color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** 新人物、新设定的一行：左边勾，右边那一句（能改）、写进哪儿、原句。 */
+@Composable
+private fun WrapSettingRow(number: Int, setting: WrapSetting, onChange: (WrapSetting) -> Unit) {
+    val c = LocalGroupedColors.current
+    val note = setting.note
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.Top) {
+        Box(
+            Modifier.size(48.dp)
+                .toggleable(value = setting.chosen, role = Role.Checkbox) { onChange(setting.copy(chosen = it)) }
+                .semantics { contentDescription = "第 $number 条新设定：${note.label}" },
+            contentAlignment = Alignment.Center,
+        ) { LingYueCheckbox(setting.chosen, onClick = null) }
+        Column(Modifier.weight(1f).padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            GroupedTextField(
+                value = setting.text, onValueChange = { v -> onChange(setting.copy(text = v.replace("\n", ""))) },
+                label = (if (note.character) "新人物" else "新设定") + note.name.takeIf { it.isNotBlank() }?.let { "：$it" }.orEmpty(),
+                singleLine = true, modifier = Modifier.fillMaxWidth(),
+            )
+            if (setting.where.isNotEmpty()) Text(setting.where, color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
+            if (note.quote.isNotEmpty()) Text("原句：「${note.quote}」", color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }

@@ -36,6 +36,7 @@ import com.xycs.lingyuereader.data.BlockState
 import com.xycs.lingyuereader.data.ChapterCard
 import com.xycs.lingyuereader.data.ChapterPoint
 import com.xycs.lingyuereader.data.PackKind
+import com.xycs.lingyuereader.data.SourceMarks
 import com.xycs.lingyuereader.data.WorkStore
 import com.xycs.lingyuereader.testing.AppIdling
 import com.xycs.lingyuereader.testing.ComposeUi
@@ -194,6 +195,33 @@ class WritingDeskUiTest {
         assertEquals(answer.length, store.marks(workId, chapterId)?.aiChars)
     }
 
+    /**
+     * 来源标记的现场（等“你改过 x%”超时时带上）：盘上存的标记（AI 字数、改过的字数、指纹，和盘上正文的指纹对不对得上）、
+     * 写作台内存里的标记、盘上的正文。
+     */
+    private fun marksScene(): String {
+        val s = store
+        val saved = s.text(workId, chapterId)
+        val file = File(writingDir, "works/$workId/$chapterId.marks.json")
+        val stored = if (!file.isFile) "没有标记文件" else runCatching { SourceMarks.parse(file.readText()) }.fold(
+            { m -> "aiChars=${m.aiChars} editedChars=${m.editedChars} textHash=${m.textHash} 对上盘上正文=${m.textHash == SourceMarks.hash(saved)}" },
+            { e -> "读不出：${e.message}" },
+        )
+        val current = runCatching { s.marks(workId, chapterId) }.getOrNull()
+        val desk = vm.desk.marks.value[key]
+        return "盘上存的标记：$stored；对上正文以后：aiChars=${current?.aiChars} editedChars=${current?.editedChars}；" +
+            "写作台内存里（desk.marks）：aiChars=${desk?.aiChars} editedChars=${desk?.editedChars} textHash=${desk?.textHash}；盘上正文：「$saved」"
+    }
+
+    /** 做 [block]（里面在等）；等超时了，把来源标记的现场（[marksScene]）连同原来的错一起报出来。 */
+    private fun withMarksScene(what: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Throwable) {
+            throw AssertionError("等不到：$what。${marksScene()}", e)
+        }
+    }
+
     @Test
     fun typingInsideABlockAcceptsItAndCountsAsEdited() {
         val answer = "沈默撑着伞过来，伞沿滴着水。他说老周昨夜就没回来。"
@@ -211,9 +239,10 @@ class WritingDeskUiTest {
             val now = store.text(workId, chapterId)
             now.length == text.length + 1 + answer.length + 1 && now.startsWith("$text\n") && now.substring(text.length + 1) != answer
         }
-        // AI 写的字里改了一个：你改过 1 /（字数 + 1）。
+        // AI 写的字里改了一个：你改过 1 /（字数 + 1）。先等盘上的标记记下改过的那个字，再等界面。
+        withMarksScene("盘上的来源标记记下改过 1 个字") { ui.waitFor(what = "盘上的来源标记记下改过 1 个字") { store.marks(workId, chapterId)?.editedChars == 1 } }
         val share = (100.0 / (answer.length + 1)).roundToInt()
-        ui.waitForText("你改过 $share%")
+        withMarksScene("界面显示“你改过 $share%”") { ui.waitForText("你改过 $share%") }
         val marks = store.marks(workId, chapterId)!!
         assertEquals(answer.length, marks.aiChars)
         assertEquals(1, marks.editedChars)

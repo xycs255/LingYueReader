@@ -207,12 +207,6 @@ sealed interface Screen {
     /** 作品的文风范例：看看挑了哪几段，换一段、不用这段。 */
     data class WorkStyleSamples(val workId: String) : Screen
 
-    /** 整理进设定包的结果：新设定、冲突、察觉，勾选后写进设定包。 */
-    data class ChapterSync(val workId: String) : Screen
-
-    /** “这章写完了”：一页里收尾（审稿、整理入账、写摘要、定稿），确认后一次写完。 */
-    data class ChapterFinish(val workId: String, val chapterId: String) : Screen
-
     /** 一部作品的排版设置：各条规则、引号风格、输入时自动排版。 */
     data class WorkFormatSettings(val workId: String) : Screen
 
@@ -222,14 +216,11 @@ sealed interface Screen {
     /** 一部作品“从改稿学到的”写法规则：能看、能删、能手动加。 */
     data class WorkLearned(val workId: String) : Screen
 
-    /** 全书排版：先看各章要改几处，再按章排（跳过定稿的章）。 */
+    /** 全书排版：先看各章要改几处，再按章排。 */
     data class WorkFormat(val workId: String) : Screen
 
     /** 开书向导（写作模式 v2）：书名和卖点 → 设定 → 第一卷章纲，一屏一步，状态在 [AppViewModel.newBook]。 */
     data object NewBook : Screen
-
-    /** 章纲页（写作模式 v2）：目录即章纲，每章一行要点、状态点、挂的伏笔，“接下来 10 章”。 */
-    data class WorkOutline(val workId: String) : Screen
 
     /** 闪退记录：最近几次闪退、接住的意外，能看能复制。 */
     data object CrashLog : Screen
@@ -1463,7 +1454,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val assistant = AiAssistant(viewModelScope, AiStore(app), AiClient(container.aiTransport), bookFile = { id, name -> library.bookFile(id, name) })
 
-    /** 写作的旧 AI：作品 AI 设置、设定包的 AI、整理、旧收尾（写作台不走这里）。 */
+    /** 写作的旧 AI：作品 AI 设置、设定包的 AI、文风范例、补摘要、撤回收尾（写作台不走这里）。 */
     val writingAi = WritingAi(workStore, assistant, viewModelScope) { showMessage(it) }
         .also { it.ledgerChanged = writing::loadLedger }
     /** 写作台（写作模式 v2）：要点、待收块、选中改；请求都走 [com.xycs.lingyuereader.ai.WritingTaskRunner]。 */

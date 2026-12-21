@@ -1,7 +1,5 @@
 package com.xycs.lingyuereader.data
 
-import com.xycs.lingyuereader.ChapterSyncResult
-import com.xycs.lingyuereader.SyncSession
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,8 +11,8 @@ import java.io.File
 import java.security.MessageDigest
 
 /**
- * 还没写进去的整理结果（sync-pending.json）：进程被杀以后还在、按正文指纹认、走写作保存日志、删章时去掉、不进备份、恢复备份时清掉；
- * 写进去时没要的条目记下来，正文没改又整理一次时默认不勾。人名虚构。
+ * 旧“整理”没写进去的结果（sync-pending.json）：旧的“整理”删掉以后（第 7 步之四）文件留在盘上不动，打开作品时说一次是哪几章、
+ * 要补的在写作台再收一次尾；照旧走写作保存日志、删章时去掉、不进备份、恢复备份时清掉。人名虚构。
  */
 class SyncPendingTest {
     @get:Rule val tmp = TemporaryFolder()
@@ -42,37 +40,52 @@ class SyncPendingTest {
     private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     @Test
-    fun aPendingResultSurvivesARestartUntilTheTextChanges() {
+    fun leftoverResultsAreAnnouncedOnceAndKeptOnDisk() {
         val root = tmp.newFolder()
         val store = WorkStore(root)
         val w = store.create("渡灯")
         val c = w.chapters.single().id
-        // 整理结果记的是第 2 章（[result]）：章名照它起，章号对得上。
         store.renameChapter(w.id, c, "第2章 渡口")
-        // 旧作品没有这个文件：读成空的。
+        // 旧作品没有这个文件：读成空的，什么也不说。
         assertTrue(store.syncPending(w.id).isEmpty)
+        assertTrue(store.syncPendingNotice(w.id).isEmpty())
         store.saveText(w.id, c, body, count = false)
         val r = result(c)
-        val session = SyncSession(w.id, total = 1, done = 1).with(r)
-            .let { it.copy(picked = it.picked - r.items[0].key, edits = mapOf(r.items[1].key to "记号又露出来了"), payoffs = mapOf("别的章|x" to 3)) }
-        store.keepSyncPending(w.id, session.pending(100L))
+        val kept = PendingSync(r, picked = setOf(r.items[1].key), edits = mapOf(r.items[1].key to "记号又露出来了"), at = 100L)
+        store.updateSyncPending(w.id) { it.copy(pending = listOf(kept)) }
 
-        // 进程被杀：重新打开，结果、勾选、改动都在，别的章的改动不带过来。
-        val (list, declined) = WorkStore(root).restorableSyncPending(w.id)
-        val back = list.single()
-        assertEquals(r, back.result)
-        assertEquals(session.picked, back.picked)
-        assertEquals(mapOf(r.items[1].key to "记号又露出来了"), back.edits)
-        assertTrue(back.payoffs.isEmpty())
-        assertTrue(declined.isEmpty())
-        val restored = SyncSession.restored(w.id, list)
-        assertEquals(session.picked, restored.picked)
-        assertEquals(session.edits, restored.edits)
-
-        // 正文改过：对不上，不恢复，顺手清掉。
+        // 进程被杀：重新打开，结果、勾选、改动都在。
+        val reopened = WorkStore(root)
+        assertEquals(kept, reopened.syncPending(w.id).pending.single())
+        // 打开作品时说一次：哪几章、怎么补。说过记下来，下次不再说；存着的结果一条不动、文件不删。
+        val titles = reopened.syncPendingNotice(w.id)
+        assertEquals(listOf("第2章 渡口"), titles)
+        assertEquals("旧的“整理”已经去掉：《第2章 渡口》当时整理的结果还没写进设定包，存着没删。要补上，在写作台对这几章再收一次尾", syncPendingMessage(titles))
+        assertTrue(WorkStore(root).syncPendingNotice(w.id).isEmpty())
+        val after = WorkStore(root).syncPending(w.id)
+        assertTrue(after.noticed)
+        assertEquals(kept, after.pending.single())
+        assertTrue(File(root, "works/${w.id}/sync-pending.json").isFile)
+        // 正文改过也不删（不再有恢复整理的流程，没有对不上要清的）。
         store.saveText(w.id, c, body + "\n雾散了。", count = false)
-        assertTrue(store.restorableSyncPending(w.id).first.isEmpty())
-        assertTrue(store.syncPending(w.id).pending.isEmpty())
+        assertEquals(1, WorkStore(root).syncPending(w.id).pending.size)
+        assertEquals(null, syncPendingMessage(emptyList()))
+    }
+
+    @Test
+    fun moreThanThreeChaptersAreShortenedAndDeletedChaptersAreLeftOut() {
+        val store = WorkStore(tmp.newFolder())
+        val w = store.create("渡灯")
+        val v = w.volumes.single().id
+        val ids = listOf(w.chapters.single().id) + listOf("渡口", "夜渡", "客栈", "旧账").map { store.addChapter(w.id, v, it)!!.second.id }
+        store.renameChapter(w.id, ids[0], "雪夜")
+        store.updateSyncPending(w.id) { it.copy(pending = ids.map { id -> PendingSync(result(id), at = 1L) } + PendingSync(result("gone"), at = 1L)) }
+        val titles = store.syncPendingNotice(w.id)
+        assertEquals(listOf("雪夜", "渡口", "夜渡", "客栈", "旧账"), titles)
+        assertTrue(syncPendingMessage(titles)!!.startsWith("旧的“整理”已经去掉：《雪夜》、《渡口》、《夜渡》等 5 章当时整理的结果"))
+        // 记下说过了：存档读回来还在。
+        assertTrue(SyncPendings.parse(SyncPendings.toJson(store.syncPending(w.id)).toString()).noticed)
+        assertFalse(SyncPendings.parse(SyncPendings.toJson(SyncPendingState(pending = listOf(PendingSync(result("x"))))).toString()).noticed)
     }
 
     @Test
@@ -83,7 +96,7 @@ class SyncPendingTest {
         val c = w.chapters.single().id
         store.saveText(w.id, c, body, count = false)
         val before = store.get(w.id)!!.updatedAt
-        store.keepSyncPending(w.id, SyncSession(w.id).with(result(c)).pending(1L))
+        store.updateSyncPending(w.id) { it.copy(pending = listOf(PendingSync(result(c), at = 1L))) }
         // 只是本机的暂存：不改作品的修改时间（不该让本机的作品看起来比备份新）。
         assertEquals(before, store.get(w.id)!!.updatedAt)
         assertFalse(File(root, "works/${w.id}/.pending-save.json").exists())
@@ -100,7 +113,7 @@ class SyncPendingTest {
         // 修好暂存不算改了作品：修改时间不动，也不留“修复过”的标记（恢复备份时不该因此当本机较新、保留本机草稿）。
         assertEquals(before, reopened.get(w.id)!!.updatedAt)
         assertFalse(File(root, "works/${w.id}/.recovered-save.json").exists())
-        reopened.forgetSyncPending(w.id, listOf(c))
+        reopened.updateSyncPending(w.id) { it.without(listOf(c)) }
         assertFalse(file.exists())
 
         // 读不出：另存坏文件，当作没有。
@@ -117,9 +130,13 @@ class SyncPendingTest {
         val first = w.chapters.single().id
         val second = a.addChapter(w.id, w.volumes.single().id)!!.second.id
         listOf(first, second).forEach { a.saveText(w.id, it, body, count = false) }
-        // 上次写进去时两章各有没要的，这次又整理了两章还没写。
-        a.forgetSyncPending(w.id, emptyList(), mapOf(first to SyncDeclined(ChapterSyncs.hash(body), setOf("k1")), second to SyncDeclined(ChapterSyncs.hash(body), setOf("k2"))))
-        a.keepSyncPending(w.id, SyncSession(w.id).with(result(first)).with(result(second)).pending(1L))
+        // 上次写进去时两章各有没要的，又整理了两章还没写。
+        a.updateSyncPending(w.id) {
+            SyncPendingState(
+                pending = listOf(PendingSync(result(first), at = 1L), PendingSync(result(second), at = 1L)),
+                declined = mapOf(first to SyncDeclined(ChapterSyncs.hash(body), setOf("k1")), second to SyncDeclined(ChapterSyncs.hash(body), setOf("k2"))),
+            )
+        }
         assertEquals(2, a.syncPending(w.id).pending.size)
 
         // 删章：这一章的暂存和上次没要的一起去掉，别的章不动。
@@ -127,10 +144,9 @@ class SyncPendingTest {
         val left = a.syncPending(w.id)
         assertEquals(listOf(first), left.pending.map { it.result.chapterId })
         assertEquals(setOf(first), left.declined.keys)
-        // 写进去了：这一章的暂存去掉，“上次没要”换成这次没要的。
-        val written = a.forgetSyncPending(w.id, listOf(first), mapOf(first to SyncDeclined(ChapterSyncs.hash(body), setOf("k3"))))
-        assertTrue(written.pending.isEmpty())
-        assertEquals(setOf("k3"), written.declinedOf(first, ChapterSyncs.hash(body)))
+        assertEquals(setOf("k1"), left.declinedOf(first, ChapterSyncs.hash(body)))
+        // 正文哈希对不上：不算上次没要。
+        assertTrue(left.declinedOf(first, ChapterSyncs.hash(body) + 1).isEmpty())
 
         // 不进备份；恢复备份时本机暂存的清掉。
         val backup = String(a.backup()!!)
@@ -144,35 +160,17 @@ class SyncPendingTest {
     }
 
     @Test
-    fun itemsLeftOutLastTimeStartUncheckedWhenTheTextIsTheSame() {
-        val r = result("c")
-        val key = r.items[0].key
-        val fresh = SyncSession("w").with(r)
-        assertTrue(key in fresh.picked)
-        val again = SyncSession("w").with(r, declined = setOf(key))
-        assertFalse(key in again.picked)
-        assertTrue(key in again.declined)
-        assertTrue(r.items[1].key in again.picked)
-        // 同一章再整理一次：换掉这一章原来的“上次没要”。
-        assertTrue(again.with(r).declined.isEmpty())
-        // 正文哈希对不上：不算上次没要。
-        val state = SyncPendingState(declined = mapOf("c" to SyncDeclined(r.hash, setOf(key))))
-        assertEquals(setOf(key), state.declinedOf("c", r.hash))
-        assertTrue(state.declinedOf("c", r.hash + 1).isEmpty())
-    }
-
-    @Test
     fun savingAPendingResultTakesTheLocksInTheSameOrderAsOtherWrites() {
         val store = WorkStore(tmp.newFolder())
         val w = store.create("渡灯")
         val c = w.chapters.single().id
         store.saveText(w.id, c, body, count = false)
         val r = result(c)
-        // 一边像正文自动保存那样先拿着本对象、再要同目录的锁；一边暂存整理结果。顺序反了两边会互相等死。
+        // 一边像正文自动保存那样先拿着本对象、再要同目录的锁；一边改暂存。顺序反了两边会互相等死。
         var saver: Thread? = null
         val holder = Thread {
             synchronized(store) {
-                saver = Thread { store.keepSyncPending(w.id, listOf(PendingSync(r, at = 1L))) }.apply { isDaemon = true; start() }
+                saver = Thread { store.updateSyncPending(w.id) { it.copy(pending = listOf(PendingSync(r, at = 1L))) } }.apply { isDaemon = true; start() }
                 val until = System.currentTimeMillis() + 2_000
                 while (saver!!.state != Thread.State.BLOCKED && saver!!.isAlive && System.currentTimeMillis() < until) Thread.sleep(5)
                 store.withProcessLock { }
@@ -181,35 +179,7 @@ class SyncPendingTest {
         holder.join(5_000)
         saver?.join(5_000)
         assertFalse("拿着本对象的一边卡住了", holder.isAlive)
-        assertFalse("暂存整理结果的一边卡住了", saver!!.isAlive)
+        assertFalse("改暂存的一边卡住了", saver!!.isAlive)
         assertEquals(r, store.syncPending(w.id).pending.single().result)
-    }
-
-    /** 存下以后前面删了一章、这一章挪了：章号对不上了，不恢复（条目会按旧章号记进账本），顺手清掉。 */
-    @Test
-    fun aPendingResultIsDroppedWhenTheChapterNumberChanged() {
-        val store = WorkStore(tmp.newFolder())
-        val w = store.create("渡灯")
-        val first = w.chapters.single().id
-        store.renameChapter(w.id, first, "楔子")
-        val second = store.addChapter(w.id, w.volumes.single().id, "渡口")!!.second.id
-        store.saveText(w.id, second, body, count = false)
-        store.keepSyncPending(w.id, SyncSession(w.id).with(result(second)).pending(1L))
-        assertEquals(listOf(second), store.restorableSyncPending(w.id).first.map { it.result.chapterId })
-
-        // 删了前面那一章：这一章成了第 1 章，正文没变也不恢复。
-        store.deleteChapter(w.id, first)
-        assertTrue(store.restorableSyncPending(w.id).first.isEmpty())
-        assertTrue(store.syncPending(w.id).pending.isEmpty())
-
-        // 挪到第二卷：章号没变、卷号变了，也不恢复。
-        val third = store.addChapter(w.id, w.volumes.single().id, "茶馆")!!.second.id
-        store.saveText(w.id, third, body, count = false)
-        store.keepSyncPending(w.id, SyncSession(w.id).with(result(third)).pending(1L))
-        assertEquals(listOf(third), store.restorableSyncPending(w.id).first.map { it.result.chapterId })
-        val v2 = store.addVolume(w.id, "第二卷")!!.volumes.last().id
-        store.moveChapterTo(w.id, third, v2, 0)
-        assertEquals(2, store.chapterNo(store.get(w.id)!!, third))
-        assertTrue(store.restorableSyncPending(w.id).first.isEmpty())
     }
 }

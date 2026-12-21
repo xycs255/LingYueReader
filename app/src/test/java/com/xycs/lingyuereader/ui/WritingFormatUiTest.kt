@@ -146,14 +146,20 @@ class WritingFormatUiTest {
         assertEquals(counted, today())
     }
 
+    /** 定稿锁去掉了（写作 v2 第 7 步之四）：已收尾的章照样能排版。 */
     @Test
-    fun finalChapterCannotBeFormatted() {
+    fun aWrappedChapterCanBeFormattedToo() {
         open(lockedId)
         waitFor { body() == "杜娘说:\"船不来了.\"" }
         menu("自动排版")
-        waitForText("要排版先解锁")
-        assertFalse(shown("排版设置"))
-        assertEquals("杜娘说:\"船不来了.\"", store.text(workId, lockedId))
+        val apply = androidx.compose.ui.test.SemanticsMatcher("“排版 N 处”按钮") { n ->
+            n.config.getOrElseNullable(SemanticsProperties.Text) { null }?.any { Regex("排版 \\d+ 处").matches(it.text) } == true
+        }
+        waitFor { compose.onAllNodes(apply).fetchSemanticsNodes().isNotEmpty() }
+        assertFalse(shown("先解锁"))
+        compose.onNode(apply).performClick()
+        waitFor { store.text(workId, lockedId) != "杜娘说:\"船不来了.\"" }
+        assertEquals("杜娘说：“船不来了。”", store.text(workId, lockedId))
     }
 
     @Test
@@ -213,17 +219,18 @@ class WritingFormatUiTest {
         assertEquals("林月，“”……好...", body())
     }
 
+    /** 全书排版不再跳过已收尾的章（定稿锁去掉了）。 */
     @Test
-    fun wholeBookSkipsFinalChapters() {
+    fun wholeBookFormatsWrappedChaptersToo() {
         val counted = today()
         compose.runOnUiThread { vm.open(Screen.WorkFormat(workId)) }
-        waitForText("定稿的 1 章不排：第二章 杜娘")
-        waitForText("排版 1 章")
-        compose.onNodeWithText("排版 1 章").performScrollTo().performClick()
+        waitForText("排版 2 章")
+        assertFalse(shown("章不排"))
+        compose.onNodeWithText("排版 2 章").performScrollTo().performClick()
         waitFor { store.text(workId, chapterId) == "林月说：“老周，你来了……”\n沈默没说话。" }
         waitForText("排好了")
-        waitForText("改了 1 章、5 处")
-        assertEquals("杜娘说:\"船不来了.\"", store.text(workId, lockedId))
+        waitForText("改了 2 章")
+        assertEquals("杜娘说：“船不来了。”", store.text(workId, lockedId))
         assertEquals(counted, today())
     }
 }

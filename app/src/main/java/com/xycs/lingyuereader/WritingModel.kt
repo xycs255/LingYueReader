@@ -2,15 +2,11 @@ package com.xycs.lingyuereader
 
 import com.xycs.lingyuereader.ai.saveDocFromAi
 import com.xycs.lingyuereader.data.ChangeEntry
-import com.xycs.lingyuereader.data.CascadeReport
 import com.xycs.lingyuereader.data.HoldIssue
 import com.xycs.lingyuereader.data.Holdings
-import com.xycs.lingyuereader.data.advanceFromCard
 import com.xycs.lingyuereader.data.LedgerOnDelete
 import com.xycs.lingyuereader.data.chapterLedgerCount
 import com.xycs.lingyuereader.data.revertableChapters
-import com.xycs.lingyuereader.data.cascadeFinal
-import com.xycs.lingyuereader.data.refinalPending
 import com.xycs.lingyuereader.data.Digests
 import com.xycs.lingyuereader.data.ChapterPoints
 import com.xycs.lingyuereader.WritingDesk.Companion.deskPoints
@@ -24,12 +20,13 @@ import com.xycs.lingyuereader.data.StoryDigest
 import com.xycs.lingyuereader.data.StoryPulse
 import com.xycs.lingyuereader.data.VolumeDigest
 import com.xycs.lingyuereader.data.syncNames
+import com.xycs.lingyuereader.data.syncPendingMessage
+import com.xycs.lingyuereader.data.syncPendingNotice
 import com.xycs.lingyuereader.data.ChangeKind
 import com.xycs.lingyuereader.data.ChapterBrief
 import com.xycs.lingyuereader.data.ChapterBriefs
 import com.xycs.lingyuereader.data.ChapterCard
 import com.xycs.lingyuereader.data.ChapterMove
-import com.xycs.lingyuereader.data.ChapterTreeMarks
 import com.xycs.lingyuereader.data.ChapterStatus
 import com.xycs.lingyuereader.data.CheckRules
 import com.xycs.lingyuereader.data.Foreshadow
@@ -207,7 +204,16 @@ class WritingModel(
     fun moveChapter(workId: String, chapterId: String, delta: Int) = change("移动失败", { store.moveChapter(workId, chapterId, delta) })
 
     /**
-     * 拖动规划树：把一章移到 [volumeId] 卷的第 [index] 个（见 [WorkStore.moveChapterTo]）。真的动了才调 [then]，
+     * 撤回收尾以后：已收尾的章改回“修订”（不用写原因），作品页、文风范例、卷写完了没有都跟着不再算它收好了。
+     * 不是已收尾的不动。
+     */
+    fun reopen(workId: String, chapterId: String) = change("改状态失败", {
+        store.get(workId)?.chapter(chapterId)?.takeIf { it.status == ChapterStatus.FINAL }
+            ?.let { store.setStatus(workId, chapterId, ChapterStatus.REVISION, "撤回收尾") }
+    })
+
+    /**
+     * 拖动章纲：把一章移到 [volumeId] 卷的第 [index] 个（见 [WorkStore.moveChapterTo]）。真的动了才调 [then]，
      * 带着撤销用的记录；拖回原位什么都不写，也不调。
      */
     fun moveChapterTo(workId: String, chapterId: String, volumeId: String, index: Int, then: (ChapterMove) -> Unit = {}) {
@@ -387,16 +393,6 @@ class WritingModel(
         }
     }
 
-    suspend fun treeMarks(workId: String): Map<String, ChapterTreeMarks> = withContext(disk) {
-        val work = store.get(workId) ?: return@withContext emptyMap()
-        val ledger = runCatching { store.ledger(workId) }.getOrDefault(emptyList())
-        work.chapters.associate { c ->
-            ensureActive()
-            val card = store.card(workId, c.id)
-            c.id to ChapterTreeMarks.of(card, work.chapterNo(c.id, card), ledger)
-        }
-    }
-
     // ---------- 正文 ----------
 
     /** 打开一章来写：先把现在的正文存一个历史版本，这次写坏了能回到开写前。 */
@@ -469,17 +465,14 @@ class WritingModel(
         }
     }
 
-    /** 全书排版前先看看：各章排出来的样子（存盘的正文），定稿的章单列（不排）。 */
+    /** 全书排版前先看看：各章排出来的样子（存盘的正文）。没有定稿锁了，已收尾的章也排。 */
     suspend fun previewFormat(workId: String, settings: FormatSettings, kinds: Set<FormatKind> = settings.kinds): BookFormat {
         val (chapters, texts) = withContext(disk) {
             val work = store.get(workId) ?: return@withContext emptyList<WorkChapter>() to emptyMap()
-            work.chapters to work.chapters.filter { !it.locked }.associate { it.id to store.text(workId, it.id) }
+            work.chapters to work.chapters.associate { it.id to store.text(workId, it.id) }
         }
         return withContext(Dispatchers.Default) {
-            BookFormat(
-                chapters.filter { !it.locked }.map { c -> ChapterFormat(c, TextFormat.format(texts[c.id].orEmpty(), settings, kinds)) },
-                chapters.filter { it.locked },
-            )
+            BookFormat(chapters.map { c -> ChapterFormat(c, TextFormat.format(texts[c.id].orEmpty(), settings, kinds)) })
         }
     }
 
@@ -489,21 +482,20 @@ class WritingModel(
     private var formatJob: kotlinx.coroutines.Job? = null
 
     /**
-     * 全书排版：按目录顺序一章章排（读存盘的正文，排之前存一个历史版本，排版改的不算码字数），跳过定稿的章；中途可以停（[stopFormat]）。
+     * 全书排版：按目录顺序一章章排（读存盘的正文，排之前存一个历史版本，排版改的不算码字数）；中途可以停（[stopFormat]）。
      */
     fun formatAll(workId: String, settings: FormatSettings, kinds: Set<FormatKind> = settings.kinds) {
         if (formatJob?.isActive == true) return
         val work = work(workId) ?: return
-        val todo = work.chapters.filter { !it.locked }
-        _formatRun.value = FormatRun(workId, total = todo.size, skipped = work.chapters.filter { it.locked }.map { it.title })
+        val todo = work.chapters
+        _formatRun.value = FormatRun(workId, total = todo.size)
         formatJob = scope.launch {
             try {
                 todo.forEachIndexed { i, c ->
                     _formatRun.update { it?.copy(done = i, current = c.title) }
                     val result = withContext(disk) {
-                        val now = store.get(workId)?.chapter(c.id)
-                        // 排到这一章时刚好被定稿了：也跳过。
-                        if (now == null || now.locked) return@withContext null
+                        // 排到这一章时它已经删了：跳过。
+                        if (store.get(workId)?.chapter(c.id) == null) return@withContext null
                         val old = store.text(workId, c.id)
                         val r = TextFormat.format(old, settings, kinds)
                         if (!r.changed) return@withContext r to null
@@ -587,65 +579,6 @@ class WritingModel(
     private fun refreshChanges(workId: String) {
         _changes.update { it + (workId to store.changes(workId)) }
     }
-
-    /** 改章节状态。从定稿改出去要写 [reason]；[canon] 为真表示改动涉及设定，登记里会提醒同步设定包。 */
-    fun setStatus(workId: String, chapterId: String, status: ChapterStatus, reason: String = "", canon: Boolean = false, currentText: String? = null, then: () -> Unit = {}) {
-        scope.launch {
-            try {
-                setStatusNow(workId, chapterId, status, reason, canon, currentText)
-                then()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                message("改状态失败：${e.message ?: "写入出错"}")
-            }
-        }
-    }
-
-    /**
-     * 同 [setStatus]，但等它写完、失败时抛出来（不另提示）：“这章写完了”收尾要知道定稿这一步成没成，没成可以重试。
-     */
-    suspend fun setStatusNow(workId: String, chapterId: String, status: ChapterStatus, reason: String = "", canon: Boolean = false, currentText: String? = null) {
-        val (work, stats, refinal) = withContext(disk) {
-            // 解锁改过的定稿章重新定稿：定稿以后做一次级联核对（[cascade]）。看的是定稿前的登记，所以先判断再改状态。
-            val refinal = status == ChapterStatus.FINAL && store.get(workId)?.chapter(chapterId)?.locked == false &&
-                runCatching { store.refinalPending(workId, chapterId, currentText) }.getOrDefault(false)
-            val updated = requireNotNull(store.setStatus(workId, chapterId, status, reason, canon, currentText)) { "章节不在了" }
-            refreshChanges(workId)
-            // 定稿：细纲卡里写了“推进”的伏笔记成账本里的最近推进（写不进去不挡定稿）。
-            if (status == ChapterStatus.FINAL && runCatching { store.advanceFromCard(workId, chapterId) }.getOrDefault(0) > 0 &&
-                _ledgers.value.containsKey(workId)) _ledgers.update { it + (workId to store.ledger(workId)) }
-            Triple(updated, store.stats(), refinal)
-        }
-        publish(work)
-        _stats.value = stats
-        // 等级联核对做完再返回：收尾接着用定稿后的摘要整理前情，要在它标完过期之后做，不然刚整理好的又被标成过期。
-        // 核对本身没成不往外抛（[cascade] 自己报），不挡定稿。
-        if (refinal) cascade(workId, chapterId).join()
-    }
-
-    /**
-     * 定稿章改过、重新定稿以后的级联核对（[cascadeFinal]）：本机做，不发请求，在写盘队列里跑，不挡定稿。
-     * 账本、变更登记、前情有人在看就刷新；做完说一句标了什么。[then] 给测试等结果用。
-     */
-    fun cascade(workId: String, chapterId: String, then: (CascadeReport) -> Unit = {}): Job =
-        scope.launch {
-            try {
-                val (report, title) = withContext(disk) {
-                    val r = store.cascadeFinal(workId, chapterId)
-                    refreshChanges(workId)
-                    if (_ledgers.value.containsKey(workId)) _ledgers.update { it + (workId to store.ledger(workId)) }
-                    if (_digests.value.containsKey(workId)) _digests.update { it + (workId to store.digests(workId)) }
-                    r to store.get(workId)?.chapter(chapterId)?.title.orEmpty()
-                }
-                if (!report.isEmpty) message(report.message(title))
-                then(report)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                message("改定稿后的核对没做成：${e.message ?: "读写出错"}")
-            }
-        }
 
     /**
      * 数值与持有的本机对账（[Holdings.check]）：牵涉到 [chapterId] 这一章的那几处（问题面板“事实”一组）。
@@ -907,6 +840,11 @@ class WritingModel(
         // 旧草稿转成历史版本（[WorkStore.migrateDrafts]）：每次打开都看一眼（每章看有没有草稿文件，转过的按指纹跳过），
         // 这样同一次启动里恢复了带草稿的旧备份，再打开也会转。转不成不挡打开，下次再试。
         scope.launch { withContext(disk) { runCatching { store.migrateDrafts(workId) }.onFailure { if (it is CancellationException) throw it } } }
+        // 旧“整理”删掉以后：sync-pending.json 里还有没写进去的整理结果，说一次是哪几章（结果留在盘上不动，见 [syncPendingNotice]）。
+        scope.launch {
+            val titles = withContext(disk) { runCatching { store.syncPendingNotice(workId) }.getOrDefault(emptyList()) }
+            syncPendingMessage(titles)?.let(message)
+        }
         if (!ledgerIdsFilled.add(workId)) return
         scope.launch {
             val filled = withContext(disk) { runCatching { store.fillLedgerIds(workId) }.getOrDefault(0) }
@@ -1025,13 +963,6 @@ class WritingModel(
     private fun readRules(workId: String): RuleSet =
         CheckRules.parseDocs(store.pack(workId).filter { it.kind == PackKind.RULES }.map { d -> d.title to store.packText(workId, d.id) })
 
-    /** 按规则检查一章（存盘的正文）。没有规则时返回 null。 */
-    suspend fun checkChapter(workId: String, chapterId: String): RuleReport? {
-        val (rules, text) = withContext(disk) { readRules(workId) to store.text(workId, chapterId) }
-        if (rules.isEmpty) return null
-        return withContext(Dispatchers.Default) { CheckRules.check(text, rules) }
-    }
-
     /** 按规则检查全书（存盘的正文），按目录顺序。正文在写盘队列里读，检查放到后台算，不耽误保存。 */
     suspend fun checkAll(workId: String): List<Pair<WorkChapter, RuleReport>> {
         val (rules, texts) = withContext(disk) {
@@ -1102,15 +1033,15 @@ class WritingModel(
     }
 }
 
-/** 全书排版前的预览：要排的各章、定稿不排的章。 */
-data class BookFormat(val chapters: List<ChapterFormat>, val locked: List<WorkChapter>)
+/** 全书排版前的预览：要排的各章。 */
+data class BookFormat(val chapters: List<ChapterFormat>)
 
 /** 一章排出来的样子。 */
 data class ChapterFormat(val chapter: WorkChapter, val result: FormatResult)
 
 /**
  * 全书排版的进度：排到第 [done] 章（共 [total] 章），正在排 [current]；改了 [changed] 章、[edits] 处；
- * [skipped] 是定稿没排的章；[stopped] 为真表示中途停了。[current] 为空且没停时表示排完了。
+ * [stopped] 为真表示中途停了。[current] 为空且没停时表示排完了。
  */
 data class FormatRun(
     val workId: String,
@@ -1119,7 +1050,6 @@ data class FormatRun(
     val current: String? = null,
     val changed: Int = 0,
     val edits: Int = 0,
-    val skipped: List<String> = emptyList(),
     val stopped: Boolean = false,
 ) {
     val running: Boolean get() = current != null || (done < total && !stopped)

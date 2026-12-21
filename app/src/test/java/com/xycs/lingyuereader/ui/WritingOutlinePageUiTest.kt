@@ -50,7 +50,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 /**
- * 章纲页（docs/writing-v2.md 第五节：目录即章纲），虚构作品《渡灯记》两卷六章：
+ * 作品页上的章纲（docs/writing-v2.md 第五节：目录即章纲；第 7 步之四换下了规划树和单独的章纲页），虚构作品《渡灯记》两卷六章：
  * 每章一行要点、状态点（未写 / 在写 / 已收尾）、挂的伏笔、“可能过时”；就地改要点存进细纲卡；
  * “接下来 10 章”只收勾了的，已有要点的章不勾“替换”不动。
  */
@@ -121,14 +121,13 @@ class WritingOutlinePageUiTest {
         }
         compose.runOnUiThread { vm.open(Screen.Work(workId)) }
         ui.waitForText("作品进度")
-        // 作品页规划树标题右边的“章纲”进章纲页。
-        scrollTo(hasContentDescription("打开章纲"))
-        ui.clickDescription("打开章纲", scroll = true)
-        ui.waitFor(hasContentDescription("第1章「第1章」，已收尾，去写作台"))
+        // 章纲就在作品页上（占了原来规划树的位置）。
+        scrollTo(row(1, "已收尾"))
         return vm
     }
 
-    private fun row(n: Int, status: String) = hasContentDescription("第${n}章「第${n}章」，$status，去写作台")
+    /** 章纲上一章的那一行：读屏念章号、章名、状态、字数、“去写”。 */
+    private fun row(n: Int, status: String) = hasContentDescription("第${n}章「第${n}章」，$status，", substring = true)
 
     /** 章纲是懒加载的列表：屏幕外的行还没画，先滚过去。 */
     /** 页面上的列表：不是底部面板里的，也不是提示条那一列（倒着排的）。 */
@@ -143,17 +142,17 @@ class WritingOutlinePageUiTest {
     @Test
     fun rowsShowPointsStatusPromisesAndPossiblyStale() {
         open()
-        listOf(1 to "已收尾", 2 to "在写", 3 to "在写").forEach { (n, s) -> ui.waitFor(row(n, s)) }
+        listOf(1 to "已收尾", 2 to "在写", 3 to "在写").forEach { (n, s) -> scrollTo(row(n, s)) }
         // 要点：第一条，还有几条写在后面。
-        ui.waitForText("林月在渡口等船，遇见沈默（还有 3 条）")
+        scrollTo(hasText("林月在渡口等船，遇见沈默（还有 3 条）"))
         // 伏笔：账本里计划在这一章埋、收的。
-        ui.waitFor(hasContentDescription("第1章伏笔：埋「玉佩的来历」"))
-        ui.waitFor(hasContentDescription("第2章伏笔：埋「杜娘是灯主的女儿」"))
-        ui.waitFor(hasContentDescription("第3章伏笔：收「玉佩的来历」"))
+        scrollTo(hasContentDescription("第1章伏笔：埋「玉佩的来历」", substring = true))
+        scrollTo(hasContentDescription("第2章伏笔：埋「杜娘是灯主的女儿」", substring = true))
+        scrollTo(hasContentDescription("第3章伏笔：收「玉佩的来历」", substring = true))
         assertFalse("第 3 章的要点在总纲改了以后又存过", ui.exists(hasContentDescription("第3章要点可能过时", substring = true)))
         capture("paper-outline")
         listOf(4 to "未写", 5 to "在写", 6 to "未写").forEach { (n, s) -> scrollTo(row(n, s)) }
-        scrollTo(hasContentDescription("第5章伏笔：收「杜娘是灯主的女儿」"))
+        scrollTo(hasContentDescription("第5章伏笔：收「杜娘是灯主的女儿」", substring = true))
         // 可能过时：第 6 章的要点在总纲改之前存的。
         scrollTo(hasText("林月过河去染坊找杜娘（还有 1 条）"))
         scrollTo(hasContentDescription("第6章要点可能过时：设定《总纲》在要点存下以后改过"))
@@ -162,6 +161,7 @@ class WritingOutlinePageUiTest {
     @Test
     fun editingAPointInlineSavesItToTheCardAndTheTitleOpensTheDesk() {
         open()
+        scrollTo(hasContentDescription("第4章要点：还没有，点开改"))
         ui.clickDescription("第4章要点：还没有，点开改", scroll = true)
         compose.onNodeWithContentDescription("加一条要点").performTextReplacement("林月去对岸找杜娘")
         ui.waitFor(what = "要点存进细纲卡") { store.card(workId, book.ch[3]).points.orEmpty().map { it.text } == listOf("林月去对岸找杜娘") }
@@ -181,7 +181,8 @@ class WritingOutlinePageUiTest {
     @Test
     fun theNextTenChaptersWriteOnlyTheTickedLinesAndNeverOverwriteWithoutReplace() {
         val vm = open()
-        ui.click("接下来 10 章")
+        scrollTo(hasText("接下来 10 章"))
+        ui.click("接下来 10 章", scroll = true)
         // 从第 4 章（第一章没正文也没要点的）起：第 4 到第 6 章在目录里，第 7 到第 13 章新建。
         ui.inDialog { waitFor(hasContentDescription("第13章：收下")) }
         val ask = fake.requests.single { it.feature == AiFeature.PLAN }.body

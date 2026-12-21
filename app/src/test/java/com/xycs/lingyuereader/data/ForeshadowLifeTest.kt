@@ -1,6 +1,5 @@
 package com.xycs.lingyuereader.data
 
-import com.xycs.lingyuereader.ai.WritePrompts
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,7 +11,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * 伏笔生命周期：最近一次实质推进只认细纲卡的“推进”和整理时 AI 引用编号、附了原句的“推进”，只提一句不算；
+ * 伏笔生命周期：最近一次实质推进只认细纲卡的“推进”和收尾时记下的“推进”；
  * 状态（埋下、推进中、暂缓、已收）；拟细纲挑超期、停滞的旧伏笔（防剧透）；线索体检按最近推进判断冷不冷。人名虚构。
  */
 class ForeshadowLifeTest {
@@ -22,55 +21,23 @@ class ForeshadowLifeTest {
     private val lamp = LedgerEntry(id = "lamp", kind = LedgerKind.PROMISE, text = "铜灯底座的记号", from = 3, payoff = 20)
     private val book = LedgerEntry(id = "book", kind = LedgerKind.PROMISE, text = "老周藏起的半本账册", from = 5)
 
-    private val chapter = "林月又想起铜灯底座的记号。\n杜娘把半本账册摊开，第一页写着顾长风的名字。\n沈默说：“明早去渡口。”"
-
     @Test
-    fun onlyAQuotedAdvanceWithAnIdMovesTheForeshadow() {
+    fun anAdvanceMovesTheForeshadowAndKeepsItsText() {
         val ledger = ChapterSyncs.ledgerView(listOf(lamp, book.copy(lastAdvanced = 9)), 30)
         // 列出的伏笔带编号，推进过的写最近推进。
         val bookCode = ledger.codes.entries.single { it.value.id == "book" }.key
-        val lampCode = ledger.codes.entries.single { it.value.id == "lamp" }.key
         assertTrue("$bookCode：老周藏起的半本账册（第 5 章埋）（最近推进：第 9 章）" in ledger.text)
-        val p = WritePrompts.sync("第三十章 渡口", 30, chapter, ledger = ledger.text)
-        assertTrue("threads_advanced" in p && "只是又提了一句" in p && "不算推进" in p)
-        assertTrue("已有的不要在这里另开一条" in p)
-
-        val answer = """{"threads_advanced":[
-            {"id":"$bookCode","how":"账册上出现了顾长风的名字","quote":"杜娘把半本账册摊开，第一页写着顾长风的名字。"},
-            {"id":"P9","how":"编出来的编号","quote":"沈默说：“明早去渡口。”"},
-            {"id":"$lampCode","how":"只是想起来","quote":"正文里没有这一句"}
-        ],"time":{"when":""}}"""
-        val parsed = WritePrompts.parseSync(answer, chapter, "c30", 30, ledger.codes)
-        // 认不出的编号丢掉，原句找不到的丢掉：只剩引用了账册编号、附了原句的那一条。
-        val item = parsed.items.single()
-        assertEquals(SyncGroup.PROMISE, item.group)
-        assertEquals("book", item.advances?.id)
-        assertEquals("账册上出现了顾长风的名字", item.text)
-        assertTrue(item.writable && item.defaultOn)
 
         // 写进账本：记下第 30 章推进，原来的内容不动。
-        val ops = PackSync.ledgerOps(item, listOf(lamp, book.copy(lastAdvanced = 9)))
-        assertEquals(listOf(LedgerOp.Advance("book", 30, item.quote)), ops)
-        val (after, _) = StoryLedger.apply(listOf(lamp, book.copy(lastAdvanced = 9)), ops, 100L)
+        val quote = "杜娘把半本账册摊开，第一页写着顾长风的名字。"
+        val (after, _) = StoryLedger.apply(listOf(lamp, book.copy(lastAdvanced = 9)), listOf(LedgerOp.Advance("book", 30, quote)), 100L)
         val moved = after.single { it.id == "book" }
         assertEquals(30, moved.lastAdvanced)
         assertEquals("老周藏起的半本账册", moved.text)
         assertEquals(PromiseState.ADVANCING, Foreshadows.state(moved))
-        // 铜灯那条只在正文里被想起一次：不动。
+        // 铜灯那条没推进：不动。
         assertNull(after.single { it.id == "lamp" }.lastAdvanced)
         assertEquals(PromiseState.PLANTED, Foreshadows.state(after.single { it.id == "lamp" }))
-    }
-
-    @Test
-    fun aRepeatOfAnOldForeshadowWithoutAnIdIsMarkedMaybeDuplicate() {
-        // AI 没引用编号，把旧伏笔当成新埋的报上来：不新建了事，标“可能重复”、默认不勾。
-        val text = "杜娘又说起老周藏起的那半本账册。"
-        val answer = """{"threads_opened":[{"what":"老周藏起的那半本账册","payoff":null,"quote":"杜娘又说起老周藏起的那半本账册。"}]}"""
-        val items = WritePrompts.parseSync(answer, text, "c31", 31).items
-        val planned = PackSync.plan(items, emptyList(), listOf(lamp, book)).single()
-        assertEquals("book", planned.maybeSame?.id)
-        assertFalse(planned.defaultOn)
-        assertNull(planned.advances)
     }
 
     @Test

@@ -1,6 +1,5 @@
 package com.xycs.lingyuereader.data
 
-import com.xycs.lingyuereader.ai.WritePrompts
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -67,40 +66,6 @@ class HoldingsTest {
         // 当前值里只有沈默拿着。
         assertEquals(listOf("shen"), Holdings.current(listOf(lin, shen, gave)).map { it.id })
         assertEquals("沈默·青铜灯：在他手里（第 6 章）", Holdings.line(shen))
-    }
-
-    @Test
-    fun syncOnlyProposesHoldingsWhenTheSwitchIsOn() {
-        val text = "林月数出三十块灵石。\n她把青铜灯交给沈默。"
-        val answer = """{"holdings":[
-            {"who":"林月","item":"灵石","kind":"数值","before":"100","change":"花去 30","after":"70","quote":"林月数出三十块灵石。"},
-            {"who":"沈默","item":"青铜灯","kind":"物品","before":"没有","change":"林月给的","after":"持有","quote":"她把青铜灯交给沈默。"}
-        ],"time":{"when":""}}"""
-        // 开关关着：模型多回了也不认，提示词里也不要这一项。
-        assertTrue(WritePrompts.parseSync(answer, text, "c4", 4).items.none { it.group == SyncGroup.HOLD })
-        assertFalse("holdings" in WritePrompts.sync("第四章", 4, text))
-        val p = WritePrompts.sync("第四章", 4, text, holdings = true)
-        assertTrue("holdings（数值与持有）" in p && "before" in p && "after" in p)
-
-        val items = WritePrompts.parseSync(answer, text, "c4", 4, holdings = true).items
-        assertEquals(2, items.size)
-        val money = items.first { it.entry?.aspect == "灵石" }
-        assertEquals("林月·灵石：100 → 花去 30 → 70", money.title)
-        assertEquals(Triple("100", "花去 30", "70"), Triple(money.entry!!.before, money.entry!!.delta, money.entry!!.text))
-        assertTrue(items.first { it.entry?.aspect == "青铜灯" }.entry!!.item)
-
-        // 账本里上一章记的期末是 90：期初 100 对不上，标出来、默认不勾，作者确认了才写。
-        val last = hold("a", "林月", "灵石", 3, "120", "90", quote = "林月数出三十块灵石。")
-        val planned = PackSync.plan(items, emptyList(), listOf(last))
-        val flagged = planned.first { it.entry?.aspect == "灵石" }
-        assertEquals("a", flagged.holdMismatch?.id)
-        assertFalse(flagged.defaultOn)
-        val fine = planned.first { it.entry?.aspect == "青铜灯" }
-        assertNull(fine.holdMismatch)
-        assertTrue(fine.defaultOn)
-        val op = PackSync.ledgerOp(fine, listOf(last)) as LedgerOp.Add
-        assertEquals(LedgerKind.HOLD, op.entry.kind)
-        assertTrue(op.entry.item)
     }
 
     @Test

@@ -91,7 +91,7 @@ class WritingDigestUiTest {
         compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("线$name，", substring = true)).fetchSemanticsNodes().isNotEmpty()
     }
 
-    /** 规划树懒加载：先滚到那一行（找有大小的那个列表，标题栏下面还有别的空列表）。 */
+    /** 章纲懒加载：先滚到那一行（找有大小的那个列表，标题栏下面还有别的空列表）。 */
     private fun scrollTo(t: String) {
         val list = hasScrollToIndexAction() and SemanticsMatcher("non-empty scroll viewport") { it.boundsInRoot.width > 0f && it.boundsInRoot.height > 0f }
         waitFor { compose.onAllNodes(list).fetchSemanticsNodes().isNotEmpty() }
@@ -101,7 +101,7 @@ class WritingDigestUiTest {
     private fun openWork(): WorkStore {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         compose.runOnUiThread { vm.open(Screen.Work(workId)) }
-        waitForText("规划树")
+        waitForText("章纲")
         return WorkStore(writingDir)
     }
 
@@ -181,28 +181,5 @@ class WritingDigestUiTest {
         ShadowLooper.idleMainLooper()
         assertEquals(1, points().count { "推进「暗线」" in it })
         assertFalse(points().any { "明线" in it })
-    }
-
-    /** 收尾页“前情”一组的说明照着实际的位置写：故事至今在作品页的“更多功能”里，不在规划树下面。 */
-    @Test
-    fun theFinishPagePointsToWhereTheStorySoFarActuallyLives() {
-        val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
-        // 直接摆出“整理前情”做完、等确认的那一步（不跑 AI）。
-        val field = vm.writingAi.javaClass.getDeclaredField("_finish").apply { isAccessible = true }
-        @Suppress("UNCHECKED_CAST")
-        val finish = field.get(vm.writingAi) as kotlinx.coroutines.flow.MutableStateFlow<com.xycs.lingyuereader.FinishRun?>
-        finish.value = com.xycs.lingyuereader.FinishRun(
-            workId, ids[11],
-            stage = com.xycs.lingyuereader.FinishStage.CONFIRM,
-            sync = com.xycs.lingyuereader.StepState.SKIPPED,
-            summary = com.xycs.lingyuereader.StepState.SKIPPED,
-            digest = com.xycs.lingyuereader.StepState.DONE,
-            digestNote = "故事至今已按第 12 章更新",
-        )
-        compose.runOnUiThread { vm.open(Screen.ChapterFinish(workId, ids[11])) }
-        waitForText("收尾")
-        scrollTo("故事至今已按第 12 章更新")
-        waitForText("故事至今在作品页的“更多功能”里")
-        assertEquals(0, compose.onAllNodesWithText("规划树下面", substring = true).fetchSemanticsNodes().size)
     }
 }

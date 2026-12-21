@@ -1,6 +1,5 @@
 package com.xycs.lingyuereader.data
 
-import com.xycs.lingyuereader.ChapterSyncResult
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

@@ -1,14 +1,36 @@
 package com.xycs.lingyuereader.data
 
-import com.xycs.lingyuereader.ChapterSyncResult
 import org.json.JSONArray
 import org.json.JSONObject
 import java.math.BigDecimal
 
 /**
- * 一章还没写进去的整理结果（存在 sync-pending.json，见 [WorkStore.syncPending]）：AI 整理完、作者还没点写入时进程被杀，
- * 回到整理页、收尾确认页还在，不用再花一次钱。按章、按整理时正文的指纹（[ChapterSyncResult.sourceDigest]）认：
- * 正文改过就对不上，不再恢复。[picked]、[edits]、[aspects]、[payoffs] 是作者在这一章的条目上勾的、改的。
+ * 旧“整理进设定包”一章的整理结果：[hash] 是整理时正文的哈希（[ChapterSyncs.hash]）；[dropped] 是正文里找不到原句丢掉的，
+ * [known] 是设定包里已有、没再列的；[parts] 是分了几段整理。旧整理已经删了，这里只为读回 sync-pending.json 里存着的
+ * （见 [PendingSync]），格式一个字段不动。
+ */
+data class ChapterSyncResult(
+    val chapterId: String,
+    val title: String,
+    val number: Int,
+    val hash: Int,
+    val items: List<SyncItem> = emptyList(),
+    val dropped: Int = 0,
+    val known: Int = 0,
+    val error: String? = null,
+    val parts: Int = 1,
+    /** 整理时正文的 SHA-256（[ChapterSyncs.digest]）。 */
+    val sourceDigest: String = "",
+    /** 那次没带工具整理。 */
+    val noTools: Boolean = false,
+    /** 顺带写的本章摘要。 */
+    val summary: String = "",
+)
+
+/**
+ * 一章还没写进去的整理结果（存在 sync-pending.json，见 [WorkStore.syncPending]）：旧“整理”批量整理完、作者还没点写入的。
+ * 旧整理删掉以后不再产生新的，存着的照读照存（只在本机，不进备份），打开作品时说一次（[syncPendingNotice]）。
+ * [picked]、[edits]、[aspects]、[payoffs] 是作者当时在这一章的条目上勾的、改的。
  */
 data class PendingSync(
     val result: ChapterSyncResult,
@@ -22,10 +44,14 @@ data class PendingSync(
 /** 上次整理这一章时作者没要的条目（[SyncItem.key]）和那时正文的哈希（[SyncMark.hash]）：正文没改又整理一次时，这几条默认不勾。 */
 data class SyncDeclined(val hash: Int, val keys: Set<String>)
 
-/** sync-pending.json 的全部：还没写进去的各章（[pending]），各章上次没要的（[declined]，章 id →）。 */
+/**
+ * sync-pending.json 的全部：还没写进去的各章（[pending]），各章上次没要的（[declined]，章 id →）。
+ * [noticed] 为真：旧整理删掉以后已经跟作者说过这里还有没写进去的（[syncPendingNotice]），不再说。
+ */
 data class SyncPendingState(
     val pending: List<PendingSync> = emptyList(),
     val declined: Map<String, SyncDeclined> = emptyMap(),
+    val noticed: Boolean = false,
 ) {
     val isEmpty: Boolean get() = pending.isEmpty() && declined.isEmpty()
 
@@ -148,6 +174,7 @@ object SyncPendings {
         .put("declined", JSONObject().apply {
             state.declined.forEach { (id, d) -> put(id, JSONObject().put("hash", d.hash).put("keys", JSONArray(d.keys.sorted()))) }
         })
+        .apply { if (state.noticed) put("noticed", true) }
 
     /** 读回来；读不出整份报错（由调用方另存原文件、当作没有）。 */
     fun parse(raw: String): SyncPendingState {
@@ -172,43 +199,27 @@ object SyncPendings {
         val declined = o.optJSONObject("declined")?.let { d ->
             d.keys().asSequence().associateWith { id -> d.getJSONObject(id).let { SyncDeclined(it.getInt("hash"), strings(it.optJSONArray("keys")).toSet()) } }
         }.orEmpty()
-        return SyncPendingState(pending, declined)
+        return SyncPendingState(pending, declined, noticed = o.optBoolean("noticed"))
     }
 }
 
-/** 存下这几章的整理结果（同一章换掉原来的，别的章不动）。 */
-fun WorkStore.keepSyncPending(workId: String, list: List<PendingSync>): SyncPendingState = updateSyncPending(workId) { st ->
-    val ids = list.map { it.result.chapterId }.toSet()
-    st.copy(pending = st.pending.filter { it.result.chapterId !in ids } + list)
-}
-
 /**
- * 写进去了（或者作者说不要了）：去掉这几章暂存的整理结果；[declined] 是写进去时各章没要的（章 id →），换掉这几章原来记的。
+ * 旧“整理”删掉以后的迁移：sync-pending.json 里还有没写进去的整理结果、还没跟作者说过的，返回这些章（还在的）的章名，
+ * 并记下说过了（[SyncPendingState.noticed]），下次打开不再说。存着的结果一条不动、文件不删（只在本机，不进备份）；
+ * 要把这些章的人物、设定、账本补上，在写作台对这几章再收一次尾。没有、说过了、读不出都是空的。
  */
-fun WorkStore.forgetSyncPending(workId: String, chapterIds: Collection<String>, declined: Map<String, SyncDeclined>? = null): SyncPendingState =
-    updateSyncPending(workId) { st ->
-        if (declined == null) st.without(chapterIds)
-        else st.without(chapterIds + declined.keys, declinedToo = true).let { it.copy(declined = it.declined + declined.filterValues { d -> d.keys.isNotEmpty() }) }
-    }
-
-/**
- * 能恢复的整理结果（[chapterId] 不空时只要这一章）：章还在、正文没改过（指纹对得上）、章号卷号没变、存下以后没再写进去过（已整理的记号比它晚、
- * 哈希一样的不要）。对不上的顺手清掉。另外给这几章上次没要的条目（[SyncPendingState.declinedOf]）。
- */
-fun WorkStore.restorableSyncPending(workId: String, chapterId: String? = null): Pair<List<PendingSync>, Set<String>> {
-    val work = get(workId) ?: return emptyList<PendingSync>() to emptySet()
+fun WorkStore.syncPendingNotice(workId: String): List<String> {
     val state = syncPending(workId)
-    if (state.pending.isEmpty()) return emptyList<PendingSync>() to emptySet()
-    val marks = assist(workId).synced
-    val (ok, stale) = state.pending.partition { p ->
-        val id = p.result.chapterId
-        work.chapter(id) != null && ChapterSyncs.digest(text(workId, id)) == p.result.sourceDigest &&
-            marks[id]?.let { it.hash == p.result.hash && it.at >= p.at } != true &&
-            // 章号、卷号也得和整理时一样：之间删了前面的章、挪了这一章，条目会按旧章号记进账本。
-            (chapterNo(work, id) ?: (work.chapters.indexOfFirst { it.id == id } + 1)) == p.result.number &&
-            work.volumeNumber(id).let { v -> p.result.items.all { it.volume == null || it.volume == v } }
-    }
-    if (stale.isNotEmpty()) runCatching { forgetSyncPending(workId, stale.map { it.result.chapterId }) }
-    val wanted = ok.filter { chapterId == null || it.result.chapterId == chapterId }
-    return wanted to wanted.flatMap { state.declinedOf(it.result.chapterId, it.result.hash) }.toSet()
+    if (state.noticed || state.pending.isEmpty()) return emptyList()
+    val work = get(workId) ?: return emptyList()
+    val titles = state.pending.mapNotNull { p -> work.chapter(p.result.chapterId)?.let { c -> c.title.ifBlank { "第${p.result.number}章" } } }.distinct()
+    updateSyncPending(workId) { it.copy(noticed = true) }
+    return titles
+}
+
+/** 打开作品时那一句：[titles] 是 [syncPendingNotice] 给的章名，空的不说。 */
+fun syncPendingMessage(titles: List<String>): String? {
+    if (titles.isEmpty()) return null
+    val shown = titles.take(3).joinToString("、") { "《$it》" } + if (titles.size > 3) "等 ${titles.size} 章" else ""
+    return "旧的“整理”已经去掉：${shown}当时整理的结果还没写进设定包，存着没删。要补上，在写作台对这几章再收一次尾"
 }

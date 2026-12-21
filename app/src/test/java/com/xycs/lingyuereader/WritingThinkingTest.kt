@@ -16,7 +16,6 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -118,17 +117,12 @@ class WritingThinkingTest {
     }
 
     /**
-     * 整理入账、写摘要：要完整的 JSON 或一段短答，用不着先想。V4 默认开着思考，思考的 token 也算进上限，
-     * 收尾那次整理加摘要的上限只有 5120，以前会被思考吃光、报“回答太长”。作品开着“写正文时先思考”也一样关；不带温度。
+     * 写摘要：要一段短答，用不着先想。V4 默认开着思考，思考的 token 也算进上限，
+     * 以前会被思考吃光、报“回答太长”。作品开着“写正文时先思考”也一样关；不带温度。
      */
     @Test
-    fun summariesAndSyncNeverThink() {
+    fun summariesNeverThink() {
         store.updateAssist(workId) { it.copy(thinking = true, temperature = 1.1f) }
-        val sync = requestsOf("整理本章", { writing.syncChapter(workId, chapterId) }) {
-            writing.sync.value?.let { it.running == null && it.results.isNotEmpty() } == true
-        }
-        assertTrue(sync.isNotEmpty())
-        assertTrue(sync.all { it.thinking == "disabled" && !it.body.has("temperature") })
         var summarized = false
         val summary = requestsOf("章节摘要", { runBlocking { writing.summarize(workId, chapterId) }; summarized = true }) { summarized }.single()
         assertEquals("disabled", summary.thinking)

@@ -151,7 +151,7 @@ class LedgerRoutesUiTest {
         // 回作品页再点卡片：重新进来按入口的默认，不带上一回的筛选。
         compose.runOnUiThread { vm.back() }
         waitFor { vm.stack.value.last() is Screen.Work }
-        waitFor { count("故事账本") > 0 && count("规划树", substring = true) > 0 }
+        waitFor { count("故事账本") > 0 && count("章纲", substring = true) > 0 }
         compose.onNodeWithText("故事账本").performClick()
         waitFor { described("只看谁：全部人物") }
         assertEquals(true, described("看到第几章：全部章节"))
