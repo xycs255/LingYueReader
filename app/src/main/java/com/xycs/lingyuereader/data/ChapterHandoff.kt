@@ -157,3 +157,46 @@ object Handoffs {
     fun fromJsonAll(o: JSONObject): Map<String, ChapterHandoff> =
         o.keys().asSequence().mapNotNull { id -> o.optJSONObject(id)?.let { id to fromJson(it) } }.toMap()
 }
+
+/**
+ * 章纲上一章的交接卡（这一章结尾的场面、在场人物、情绪、没了结的、章末钩子，给下一章开头接住）：[card] 是现在的那份——
+ * 存着的（作者改过的，或正文没改过的），不然本机从结尾抽一份（不存）。[stored] 为真是存过；[outdated] 为真是作者改过的那份照用，
+ * 但这一章正文之后又改过。没正文、也没存过的为空。
+ */
+data class HandoffEdit(val chapterId: String, val title: String, val card: ChapterHandoff, val stored: Boolean, val outdated: Boolean = false)
+
+/** 读一章的交接卡（在写盘队列里调）。 */
+fun WorkStore.handoffEdit(workId: String, chapterId: String): HandoffEdit? {
+    val work = get(workId) ?: return null
+    val c = work.chapter(chapterId) ?: return null
+    val stored = handoff(workId, chapterId)
+    var body: String? = null
+    fun text() = body ?: text(workId, chapterId).also { body = it }
+    val fresh = stored != null && Handoffs.fresh(stored, c.updatedAt, ::text)
+    if (stored != null && (fresh || stored.edited)) return HandoffEdit(c.id, c.title, stored, stored = true, outdated = !fresh)
+    if (text().isBlank()) return null
+    // 账本里记过的地点（人物状态里“位置”那一方面、短的）：本机抽“场景”用。
+    val places = runCatching { ledger(workId) }.getOrDefault(emptyList())
+        .filter { it.kind == LedgerKind.STATE && it.aspect == "位置" && it.text.trim().length in 2..12 }.map { it.text.trim().trimEnd('。') }
+    val hook = runCatching { plannedCard(workId, chapterId).card.hook }.getOrDefault("")
+    return HandoffEdit(c.id, c.title, Handoffs.local(text(), syncNames(workId), places, hook), stored = false)
+}
+
+/**
+ * 存作者改过的交接卡：记成“你改过的”（[HandoffOrigin.AUTHOR]，不会被自动重新整理盖掉），连同现在正文的指纹和章的修改时间。
+ * [card] 为空是不要存着的那份了（以后本机从结尾抽）。
+ */
+fun WorkStore.saveHandoffEdit(workId: String, chapterId: String, card: ChapterHandoff?, now: Long = System.currentTimeMillis()) {
+    val c = get(workId)?.chapter(chapterId) ?: throw IllegalStateException("章节不在了")
+    if (card == null) {
+        saveHandoff(workId, chapterId, null)
+        return
+    }
+    val clean = card.copy(
+        scene = card.scene.trim(), mood = card.mood.trim(), hook = card.hook.trim(),
+        people = card.people.filter { it.name.isNotBlank() },
+        open = card.open.map { it.trim() }.filter { it.isNotEmpty() }.take(Handoffs.MAX_OPEN),
+        origin = HandoffOrigin.AUTHOR, hash = Handoffs.hash(text(workId, chapterId)), textAt = c.updatedAt, at = now,
+    )
+    saveHandoff(workId, chapterId, clean)
+}

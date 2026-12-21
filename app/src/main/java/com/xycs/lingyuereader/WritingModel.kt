@@ -12,7 +12,7 @@ import com.xycs.lingyuereader.data.ChapterPoints
 import com.xycs.lingyuereader.WritingDesk.Companion.deskPoints
 import com.xycs.lingyuereader.data.EditLearning
 import com.xycs.lingyuereader.data.LedgerKind
-import com.xycs.lingyuereader.data.PulseChapter
+import com.xycs.lingyuereader.data.pulseChapter
 import com.xycs.lingyuereader.data.PulseRow
 import com.xycs.lingyuereader.data.RepeatReport
 import com.xycs.lingyuereader.data.RepeatScan
@@ -64,7 +64,7 @@ import com.xycs.lingyuereader.data.WritingStats
 import com.xycs.lingyuereader.data.brief
 import com.xycs.lingyuereader.data.chapterNo
 import com.xycs.lingyuereader.data.SyncMark
-import com.xycs.lingyuereader.data.unsynced
+import com.xycs.lingyuereader.data.flagged
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -355,7 +355,7 @@ class WritingModel(
         val chapters = shown.map { c ->
             ensureActive()
             val card = store.plannedCard(workId, c.id, entries).card
-            PulseChapter(c.id, work.chapterNo(c.id, card) ?: 0, c.title, card.threads, card.change, card.moves)
+            pulseChapter(c.id, work.chapterNo(c.id, card) ?: 0, c.title, card)
         }
         val rows = withContext(Dispatchers.Default) { StoryPulse.check(chapters, ledger, cold) }
         pulseCache[workId] = stamp to rows
@@ -374,7 +374,7 @@ class WritingModel(
                 val next = withContext(disk) {
                     val work = store.get(workId) ?: error("作品不在了")
                     val last = work.chapters.indexOfLast { it.words > 0 }
-                    val next = work.chapters.getOrNull(last + 1) ?: error("后面还没有下一章：先在规划树里加一章")
+                    val next = work.chapters.getOrNull(last + 1) ?: error("后面还没有下一章：先在章纲上加一章（每卷末尾“新的一章”）")
                     val line = row.request()
                     val points = store.deskPoints(workId, next.id).points
                     if (points.none { it.text.trim() == line }) {
@@ -931,8 +931,11 @@ class WritingModel(
     /** 存盘的正文（排在还没写完的保存后面读）。 */
     suspend fun savedText(workId: String, chapterId: String): String = withContext(disk) { store.text(workId, chapterId) }
 
-    /** 有正文、还没整理进设定包（或整理以后正文改过）的章的 id。[marks] 是界面上看到的 AI 设置里记的（可能还没落盘）。 */
-    suspend fun unsynced(workId: String, marks: Map<String, SyncMark>): Set<String> = withContext(disk) { store.unsynced(workId, marks).map { it.id }.toSet() }
+    /**
+     * 色块上标小红点的章的 id：有正文、还没收尾，或收好以后又改过（[com.xycs.lingyuereader.data.ChapterSyncs.flagged]）。
+     * [marks] 是界面上看到的 AI 设置里记的（可能还没落盘）。
+     */
+    suspend fun unsynced(workId: String, marks: Map<String, SyncMark>): Set<String> = withContext(disk) { store.flagged(workId, marks).map { it.id }.toSet() }
 
     /** 从收尾页、整理页、问题面板点了一处：回到编辑器，选中原文里的这一句；带了 [Jump.instruction] 时接着按它让 AI 改。编辑器用掉后清空。 */
     val jump = MutableStateFlow<Jump?>(null)

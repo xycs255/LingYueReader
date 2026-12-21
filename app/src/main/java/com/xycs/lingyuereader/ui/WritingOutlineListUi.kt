@@ -81,6 +81,7 @@ import com.xycs.lingyuereader.data.Volume
 import com.xycs.lingyuereader.data.Digests
 import com.xycs.lingyuereader.data.Work
 import com.xycs.lingyuereader.data.WorkChapter
+import com.xycs.lingyuereader.data.wrapped
 import com.xycs.lingyuereader.ui.glass.PaperMenu
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -323,11 +324,19 @@ private fun Modifier.dropIndicator(drop: TreeDrop?, color: Color): Modifier = if
     drawCircle(color, 3.dp.toPx(), Offset(16.dp.toPx(), y))
 }
 
-/** 还没读出章纲行（刚加的章、正在读）时这一章先这样显示：没正文是未写，有正文是在写，没有要点。 */
+/** 还没读出章纲行（刚加的章、正在读）时这一章先这样显示：没正文是未写，已收尾的是已收尾，其余在写，没有要点。 */
 internal fun placeholderRow(work: Work, chapter: WorkChapter): OutlineRow = OutlineRow(
     chapter.id, chapter.title, work.volumeOf(chapter.id)?.title.orEmpty(), work.chapters.indexOfFirst { it.id == chapter.id } + 1,
-    points = emptyList(), saved = false, status = if (chapter.words == 0) OutlineStatus.UNWRITTEN else OutlineStatus.WRITING,
+    points = emptyList(), saved = false,
+    status = when {
+        chapter.words == 0 -> OutlineStatus.UNWRITTEN
+        chapter.wrapped -> OutlineStatus.WRAPPED
+        else -> OutlineStatus.WRITING
+    },
 )
+
+/** 章行上的状态：未写、在写、已收尾；收好以后又改过正文的写“已收尾 · 收尾后改过”。 */
+internal fun outlineStatusLabel(row: OutlineRow): String = row.status.label + if (row.editedAfterWrap) " · 收尾后改过" else ""
 
 /**
  * 作品页的章纲（目录即章纲）：标题“章纲”和右边的“排序”，“总纲”一行，然后按卷——卷行、各章、“新的一章”。
@@ -364,7 +373,7 @@ internal fun LazyListScope.writingOutlineItems(
             GroupedListCell(first = false, last = lastVolume && !expanded, modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
                 OutlineVolumeRow(
                     volume = volume,
-                    wrapped = volume.chapters.count { rows[it.id]?.status == OutlineStatus.WRAPPED },
+                    wrapped = volume.chapters.count { it.wrapped },
                     expanded = expanded,
                     menuOpen = volumeMenuId == volume.id,
                     canDelete = work.volumes.size > 1,
@@ -488,7 +497,7 @@ private fun OutlineChapterRow(
                     .clickable(role = Role.Button) { actions.onOpenChapter(chapter) }
                     .chapterGestures(chapter, drag, actions)
                     .semantics(mergeDescendants = true) {
-                        contentDescription = "第${row.number}章「${chapter.title}」，${row.status.label}，${treeWords(chapter.words)}，去写"
+                        contentDescription = "第${row.number}章「${chapter.title}」，${outlineStatusLabel(row)}，${treeWords(chapter.words)}，去写"
                         onLongClick("菜单") { actions.onOpenChapterMenu(chapter); true }
                     }
                     .padding(start = 16.dp, end = if (reorderMode) 4.dp else 16.dp, top = 6.dp, bottom = 2.dp),
@@ -498,7 +507,8 @@ private fun OutlineChapterRow(
                 Column(Modifier.weight(1f).padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(chapter.title, color = c.label, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("${row.status.label} · ${treeWords(chapter.words)}", color = c.secondary, fontSize = TypeScale.Footnote, maxLines = 1)
+                        Text("${outlineStatusLabel(row)} · ${treeWords(chapter.words)}", color = if (row.editedAfterWrap) c.warning else c.secondary,
+                            fontSize = TypeScale.Footnote, maxLines = 1)
                         lengthFraction(chapter.words, length)?.let { (fraction, over) ->
                             FillBar(fraction, Modifier.width(36.dp), color = if (over) c.warning else c.tint, animate = false)
                         }

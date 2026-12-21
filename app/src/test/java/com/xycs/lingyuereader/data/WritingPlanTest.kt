@@ -1,10 +1,8 @@
 package com.xycs.lingyuereader.data
 
-import com.xycs.lingyuereader.ai.WritePrompts
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -128,20 +126,5 @@ class WritingPlanTest {
         // 新建作品自带的空白“第1章”导入正文后删掉。
         assertEquals(listOf(ChapterStatus.FINAL, ChapterStatus.DRAFT), chapters.map { it.status })
         assertEquals(ChangeKind.FINALIZE, s.changes(w.id).single().kind)
-    }
-
-    @Test
-    fun cardPromptHasFactsAndThePreviousHook() {
-        val text = WritePrompts.card(
-            ChapterCard(facts = "护送队到石桥", hook = "门外有人"),
-            "第一章 雪夜",
-            ChapterCard(hook = "灯灭了", boundary = "老周还活着"),
-        )!!
-        assertTrue("本章细纲卡（事实边界" in text)
-        assertTrue("- 本章事实与结果：护送队到石桥" in text)
-        assertTrue("- 章末钩子：门外有人" in text)
-        assertTrue("上一章「第一章 雪夜」留下的：\n- 钩子：灯灭了\n- 承接边界：老周还活着" in text)
-        assertFalse("视角人物" in text)
-        assertNull(WritePrompts.card(ChapterCard(), null, null))
     }
 }

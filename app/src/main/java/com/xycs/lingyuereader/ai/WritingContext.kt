@@ -4,6 +4,7 @@ import com.xycs.lingyuereader.data.AiCliche
 import com.xycs.lingyuereader.data.BriefPrep
 import com.xycs.lingyuereader.data.ChapterBriefs
 import com.xycs.lingyuereader.data.ChapterCard
+import com.xycs.lingyuereader.data.ChapterHandoff
 import com.xycs.lingyuereader.data.ChapterPoint
 import com.xycs.lingyuereader.data.ChapterPoints
 import com.xycs.lingyuereader.data.CharacterEntry
@@ -31,6 +32,7 @@ import com.xycs.lingyuereader.data.WorkAssist
 import com.xycs.lingyuereader.data.WorkChapter
 import com.xycs.lingyuereader.data.WorkStore
 import com.xycs.lingyuereader.data.chapterNo
+import com.xycs.lingyuereader.data.handoffEdit
 import com.xycs.lingyuereader.data.plannedCard
 import com.xycs.lingyuereader.data.stylePick
 import com.xycs.lingyuereader.data.volumeNumber
@@ -252,6 +254,13 @@ class ContextSource(
     val previousTitle: String,
     val previousEnding: String,
     val text: String,
+    /**
+     * 上一章交给这一章的交接卡（章纲长按“交接卡”看、改的那一份：作者改过的优先，不然本机从上一章结尾抽的，见 [handoffEdit]）。
+     * 第一章、上一章没正文也没存过、抽不出东西的为空。
+     */
+    val handoff: ChapterHandoff? = null,
+    /** 上一章“视角与伏笔”里的事实边界（接着写不能和它冲突）。 */
+    val previousBoundary: String = "",
 )
 
 /**
@@ -353,6 +362,9 @@ object WritingContext {
         }
         val prior = work.chapters.getOrNull(index - 1)
         val previous = prior?.let { WritePrompts.ending(store.text(workId, it.id)) }.orEmpty()
+        // 交接卡、上一章的卡读不出（文件坏了）不耽误写：这次不带，照常组装。
+        val handoff = prior?.let { runCatching { store.handoffEdit(workId, it.id)?.card }.getOrNull() }?.takeIf { !it.isEmpty }
+        val priorBoundary = prior?.let { runCatching { store.plannedCard(workId, it.id).card.boundary }.getOrNull() }.orEmpty()
         val samples = if (assist.samples.isNotEmpty()) emptyList() else runCatching {
             val limit = if (local) StyleSamples.localLimit(assist.sampleLimit) else assist.sampleLimit
             store.stylePick(workId, chapterId, assist, limit, scene = true).samples
@@ -363,6 +375,7 @@ object WritingContext {
             card = planned, points = ChapterPoints.derive(card, planned),
             story = layers?.story.orEmpty(), volumes = layers?.volumes.orEmpty(), summaries = summaries,
             previousTitle = prior?.title.orEmpty(), previousEnding = previous, text = text ?: store.text(workId, chapterId),
+            handoff = handoff, previousBoundary = priorBoundary.trim(),
         )
     }
 
@@ -398,8 +411,8 @@ object WritingContext {
      * 6. 第二、三段样章；
      * 7. 学到的偏好（最早的先）；上一章结尾从 1500 字缩到 800 字；
      * 8. 设定里沾边多的小节、不变量；
-     * 9. 状态里本章人物的现状、本章要埋要收的伏笔；第一段样章。
-     * 从不省：禁用套话、口味、本章要点、任务说明、这次要写的那一条、作者的要求。正文那几块另算：前四层按“预算减去给正文留的”
+     * 9. 状态里本章人物的现状、本章要埋要收的伏笔；第一段样章；上一章的交接卡。
+     * 从不省：禁用套话、口味、本章要点（连同视角、伏笔动作、事实边界）、任务说明、这次要写的那一条、作者的要求。正文那几块另算：前四层按“预算减去给正文留的”
      * 挑定，再把正文截到放得下（从远离光标的一头截，最少留 [TextBlock.min] 字）。都省完了还放不下，[ContextRecord.over] 为真。
      */
     fun assemble(src: ContextSource, budget: ContextBudget, frame: TaskFrame): ContextRecord {
@@ -473,14 +486,27 @@ object WritingContext {
         )
     }
 
-    /** 本章要点一节（用户消息开头）：要点，加上细纲卡里这一章的伏笔动作。同一章每次一样。 */
+    /**
+     * 本章要点一节（用户消息开头）：要点，加上“视角与伏笔”里这一章的视角人物、伏笔动作、事实边界，和上一章的事实边界。
+     * 同一章每次一样，不省。
+     */
     fun pointsText(src: ContextSource): String = buildString {
         append("【").append(ContextPart.POINTS.title).append("】第 ").append(src.number).append(" 章「").append(src.chapter.title.trim()).append("」\n")
         if (src.points.isEmpty()) append("（作者还没写要点）\n")
         src.points.forEachIndexed { i, p -> append(i + 1).append(". ").append(oneLine(p.text)).append(if (p.done) "（已写）" else "").append('\n') }
         if (src.card.pov.isNotBlank()) append("视角人物：").append(oneLine(src.card.pov)).append('\n')
         if (src.card.moves.isNotEmpty()) append("本章的伏笔动作：").append(ForeshadowMoves.format(src.card.moves).replace("\n", "；")).append('\n')
+        if (src.card.boundary.isNotBlank()) append(BOUNDARY).append(oneLine(src.card.boundary)).append('\n')
+        if (src.previousBoundary.isNotBlank()) {
+            append("上一章「").append(src.previousTitle.trim()).append("」的事实边界（接着写不能和它冲突）：").append(oneLine(src.previousBoundary)).append('\n')
+        }
     }.trim()
+
+    /** 本章事实边界那一行的开头。 */
+    const val BOUNDARY = "本章的事实边界（这一章写的不能越过这些、不能和它冲突，没到的不要提前写出来）："
+
+    /** 前情里交接卡那一段的开头（后面跟上一章的章名）。 */
+    const val HANDOFF = "上一章交给这一章的（交接卡，这一章开头先接住这里）"
 
     private fun oneLine(text: String): String = text.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
 
@@ -754,6 +780,10 @@ object WritingContext {
             val shorter = WritePrompts.ending(src.previousEnding, WritePrompts.ENDING_MIN, WritePrompts.ENDING_MIN / 2)
             out += Piece(part, "", "上一章「${src.previousTitle}」的结尾", "上一章「${src.previousTitle.trim()}」的结尾：\n" + src.previousEnding.trim(),
                 prio = 7, shrink = ("上一章「${src.previousTitle.trim()}」的结尾：\n" + shorter).takeIf { shorter.length < src.previousEnding.length }, never = true)
+        }
+        src.handoff?.let { h ->
+            out += Piece(part, "", "上一章「${src.previousTitle}」的交接卡",
+                "$HANDOFF「${src.previousTitle.trim()}」：\n" + h.lines().joinToString("\n"), prio = 9)
         }
     }
 

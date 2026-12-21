@@ -27,7 +27,10 @@ data class PulseRow(
     } + if (state == PulseState.STALLED) "，写出实在的变化（已经连着几章只是带了一笔）" else if (idle > 0) "（已经 $idle 章没动）" else ""
 }
 
-/** 体检要用的一章：按目录先后，只到现在写到的那一章（有正文的最后一章）为止。 */
+/**
+ * 体检要用的一章：按目录先后，只到现在写到的那一章（有正文的最后一章）为止。[threads] 是细纲里写的“推进的线”
+ * （设定包卷纲细纲里这一章的那一栏）；[change] 是这一章写出了什么变化：旧细纲卡上的“本章改变了什么”，没写过的用收尾写下的本章摘要。
+ */
 data class PulseChapter(
     val id: String,
     val number: Int,
@@ -38,14 +41,21 @@ data class PulseChapter(
 )
 
 /**
- * 线索与节奏体检（本机算，不花钱）：用细纲卡的“推进的线”“本章改变了什么”“伏笔动作”和故事账本，
+ * 按一章的卡（设定包细纲合进来的那张，见 [plannedCard]）拼体检要用的一章。“本章改变了什么”已经没有地方填了（细纲卡页删了），
+ * 旧卡上写过的照用；没写过的用收尾写下的本章摘要。
+ */
+fun pulseChapter(id: String, number: Int, title: String, card: ChapterCard): PulseChapter =
+    PulseChapter(id, number, title, card.threads, card.change.ifBlank { card.summary }, card.moves)
+
+/**
+ * 线索与节奏体检（本机算，不花钱）：用细纲的“推进的线”、各章的变化（[PulseChapter.change]）、“伏笔动作”和故事账本，
  * 算每条线、每条没收的伏笔、每个主要人物最近一次推进是在哪一章，标出“冷了”和“原地踏步”。只是提醒，不拦什么。
  *
  * 怎么算“推进”：
- * - 线：那一章的细纲卡把它写进了“推进的线”，或者“本章改变了什么”里写到了它；
+ * - 线：那一章的细纲卡把它写进了“推进的线”，或者这一章的变化（[PulseChapter.change]）里写到了它；
  * - 伏笔：账本里它埋下的那一章、记下的最近一次实质推进（[LedgerEntry.lastAdvanced]，正文里只提一句不算），以及细纲卡伏笔动作里
  *   对它“埋 / 推进 / 回收”的章（“暂缓”不算推进，最近一次是暂缓的、账本里标了暂缓的标“暂缓”，不催）；
- * - 人物：账本里以他为主语、从那一章起记下的状态、事件、知情，或者“本章改变了什么”里写到了他。
+ * - 人物：账本里以他为主语、从那一章起记下的状态、事件、知情，或者这一章的变化里写到了他。
  */
 object StoryPulse {
     /**
@@ -63,8 +73,8 @@ object StoryPulse {
     const val COLD_PERSON = 15
 
     /**
-     * 连着几章挂在“推进的线”里，而这几章的“本章改变了什么”都写了、却一句没写到它，算“原地踏步”：挂名不等于推进。
-     * “本章改变了什么”空着的章不算数（没写不等于没变，旧章多半没有这一栏），宁可少报。
+     * 连着几章挂在“推进的线”里，而这几章的变化都写了、却一句没写到它，算“原地踏步”：挂名不等于推进。
+     * 变化空着的章（没收尾、也没写过的）不算数（没写不等于没变），宁可少报。
      */
     const val STALL_RUN = 3
 
@@ -103,7 +113,7 @@ object StoryPulse {
             val details = listed.map { it.second }.filter { it.isNotEmpty() }
             val advanced = chapters.indices.filter { i -> listed.any { it.first == i } || mentions(chapters[i].change, name) }
             val last = advanced.lastOrNull()
-            // 原地踏步：最近 STALL_RUN 章都挂着它，都写了“本章改变了什么”，却都没写到它。
+            // 原地踏步：最近 STALL_RUN 章都挂着它，都写了变化，却都没写到它。
             val tail = (now - STALL_RUN + 1..now).toList()
             val stalled = tail.first() >= 0 && tail.all { i -> listed.any { it.first == i } } && tail.all { i ->
                 val ch = chapters[i].change
@@ -116,7 +126,7 @@ object StoryPulse {
                 else -> PulseState.OK
             }
             val note = when (state) {
-                PulseState.STALLED -> "最近 $STALL_RUN 章都挂在“推进的线”里，“本章改变了什么”却都没写到它"
+                PulseState.STALLED -> "最近 $STALL_RUN 章都挂在“推进的线”里，这几章的摘要却都没写到它"
                 PulseState.COLD -> "已经 $idle 章没推进（超过 $COLD_THREAD 章算冷了）"
                 else -> ""
             }

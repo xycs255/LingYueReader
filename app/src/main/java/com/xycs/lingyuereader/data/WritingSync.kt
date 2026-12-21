@@ -148,6 +148,17 @@ object ChapterSyncs {
     fun unsynced(chapters: List<WorkChapter>, marks: Map<String, SyncMark>, text: (String) -> String): List<WorkChapter> =
         chapters.filter { c -> c.words > 0 && marks[c.id]?.let { isSynced(it, text(c.id)) } != true }
 
+    /**
+     * 收好以后又改过正文：已收尾（[wrapped]），收尾时记的正文指纹对不上。导入的已定正文、以前手动定稿的没记过指纹，不算。
+     * 没收尾的不读正文。
+     */
+    fun editedAfterWrap(chapter: WorkChapter, mark: SyncMark?, text: () -> String): Boolean =
+        chapter.wrapped && mark != null && !isSynced(mark, text())
+
+    /** 色块上标小红点的章：有正文，还没收尾，或收好以后又改过（[editedAfterWrap]）。按目录顺序。 */
+    fun flagged(chapters: List<WorkChapter>, marks: Map<String, SyncMark>, text: (String) -> String): List<WorkChapter> =
+        chapters.filter { c -> c.words > 0 && (!c.wrapped || editedAfterWrap(c, marks[c.id]) { text(c.id) }) }
+
     /** 整理一章时带给 AI 的账本现状最多多少字。 */
     const val LEDGER_CHARS = 3_000
 
@@ -215,6 +226,10 @@ object ChapterSyncs {
 
 /** 整理一章时带给 AI 的账本现状：[text] 是拼好的文字（没有可给的为空），[codes] 是开着的伏笔的短编号（P1、P2……）各是哪一条。 */
 data class SyncLedger(val text: String, val codes: Map<String, LedgerEntry>)
+
+/** 这部作品里色块上标小红点的章（[ChapterSyncs.flagged]）。[marks] 不给就按存盘的 AI 设置。 */
+fun WorkStore.flagged(workId: String, marks: Map<String, SyncMark>? = null): List<WorkChapter> =
+    ChapterSyncs.flagged(get(workId)?.chapters.orEmpty(), marks ?: assist(workId).synced) { text(workId, it) }
 
 /** 这部作品里有正文、还没整理的章。[marks] 不给就按存盘的 AI 设置。 */
 fun WorkStore.unsynced(workId: String, marks: Map<String, SyncMark>? = null): List<WorkChapter> =

@@ -126,25 +126,27 @@ class WritingPackGridUiTest {
 
     @Test
     fun theBudgetBarOpensItsDetailsAndShowsWhatDoesNotFit() {
-        // 一份大的常用设定、知识库上限 3 万字：放不下。
+        // 一份大的常用设定、资料上限 3 万字：它只带得上一部分，挤得两份小的整份没带（和写作台同一套省法）。
         val store = WorkStore(writingDir)
         store.addPackDoc(workId, PackKind.CANON, "北岸地理", "林月记得北岸有一间茶棚。".repeat(4_000))
         store.updateAssist(workId) { it.copy(knowledgeLimit = 30_000) }
         openPack()
-        waitFor { described("份放不下或被截掉") }
-        // 读屏把整根条念成一句：总数、按哪章算、各类、两个上限。
+        waitFor { described("份设定放不下") }
+        // 读屏把整根条念成一句：总数、按哪章算、各块、整个请求和资料上限。
         compose.onNodeWithContentDescription("写正文每次带", substring = true).assertExists()
         assertTrue(described("按「第1章 渡口」算"))
-        assertTrue(described("知识库") && described("上限 3.0 万字"))
-        // 列表里那份挂着删除色的“放不下”。
+        assertTrue(described("整个请求约") && described("资料上限 3.0 万字"))
+        // 列表里那份挂着删除色的“截短”，整份没带的挂“放不下”。
         compose.onNodeWithText("北岸地理").performScrollTo()
+        assertTrue(shown("截短", substring = false))
         assertTrue(shown("放不下", substring = false))
 
         compose.onNodeWithContentDescription("写正文每次带", substring = true).performScrollTo().performClick()
-        waitFor { shown("放不下、被截掉的") }
-        assertTrue(shown("整份没带 · 北岸地理"))
-        assertTrue(shown("知识库上限 3.0 万字 放不下"))
-        assertTrue(shown("写正文带上的"))
+        waitFor { shown("放不下、省掉了一部分的") }
+        assertTrue(shown("省掉一部分 · 北岸地理"))
+        assertTrue(shown("整份没带 · 写作规范"))
+        assertTrue(shown("资料上限：3.0 万字"))
+        assertTrue(shown("发出去的，约"))
         // “去调上限”进写作 AI 设置（资料上限在那一页；高级设置删了）。
         compose.onNodeWithText("去调上限").performClick()
         waitFor { shown("资料上限") && shown("学我的改法") }

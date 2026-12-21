@@ -85,7 +85,7 @@ class WritingPackGridSnapshotTest {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(seed).around(compose)
 
     /**
-     * 作品《长夜》：两章、第 2 章的细纲卡，设定包七类文档；[overflow] 时再加两份大设定、知识库上限调到 3 万字。
+     * 作品《长夜》：两章、第 2 章的细纲卡，设定包七类文档；[overflow] 时再加两份大设定、资料上限调到 3 万字。
      */
     private fun seedWork(store: WorkStore, overflow: Boolean) {
         val w = store.create("长夜", "沈青禾")
@@ -156,14 +156,14 @@ class WritingPackGridSnapshotTest {
     @Test
     fun packOverflow() {
         openPack()
-        waitForDescription("份放不下或被截掉")
+        waitForDescription("份设定放不下")
         capture("overflow-pack")
         compose.onNodeWithContentDescription("写正文每次带", substring = true).performClick()
-        waitForText("放不下、被截掉的")
+        waitForText("放不下、省掉了一部分的")
         capture("overflow-pack-detail")
-        waitForText("整份没带 · 北岸地理")
+        waitForText("省掉一部分 · 北岸地理")
         compose.onNodeWithText("好").performClick()
-        // 列表里那几份挂着红色的“放不下”。
+        // 列表里那几份挂着红色的“截短”“放不下”。
         compose.onNodeWithText("北岸地理").performScrollTo()
         capture("overflow-pack-list")
     }

@@ -1,6 +1,9 @@
 package com.xycs.lingyuereader.ai
 
+import com.xycs.lingyuereader.data.ChapterHandoff
 import com.xycs.lingyuereader.data.ChapterPoint
+import com.xycs.lingyuereader.data.HandoffPerson
+import com.xycs.lingyuereader.data.saveHandoffEdit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -10,7 +13,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** 写作模式 v2 的上下文组装：固定顺序、前缀一字不差、隐藏不发、按本章挑、预算和省略次序。虚构作品《渡灯记》。 */
+/**
+ * 写作模式 v2 的上下文组装：固定顺序、前缀一字不差、隐藏不发、按本章挑、预算和省略次序，上一章的交接卡、事实边界。
+ * 虚构作品《渡灯记》。
+ */
 class WritingContextTest {
     @get:Rule
     val tmp = TemporaryFolder()
@@ -226,6 +232,68 @@ class WritingContextTest {
         val off = WritingTask.WritePoint(book.source(2).points[0]).build(book.source(2), book.config)
         assertFalse("嘴角勾起" in off.user)
         assertTrue("冷笑一声" in off.user)
+    }
+
+    @Test
+    fun thePreviousChaptersHandoffIsInThePastAndTheAuthorsVersionWins() {
+        val head = WritingContext.HANDOFF + "「第2章」："
+        // 第 3 章：上一章（第 2 章）没存过交接卡，带本机从它结尾抽的（在场的老周），排在上一章结尾后面。
+        val auto = write(2, 0, "")
+        val past = auto.sections.first { it.part == ContextPart.PAST }.text
+        assertTrue(past, head + "\n在场人物：老周" in past)
+        assertTrue(past, past.indexOf("上一章「第2章」的结尾") in 0 until past.indexOf(head))
+        // 作者在章纲“交接卡”里改过的那份优先。
+        book.store.saveHandoffEdit(book.workId, book.ch[1], ChapterHandoff(
+            scene = "茶馆后门", people = listOf(HandoffPerson("老周", "插门闩")), mood = "压着火", open = listOf("今晚谁来过"), hook = "门外有人敲门",
+        ))
+        val edited = write(2, 0, "")
+        val text = edited.sections.first { it.part == ContextPart.PAST }.text
+        assertEquals(head + "\n场景：茶馆后门\n在场人物：老周：插门闩\n情绪基调：压着火\n没了结的：今晚谁来过\n章末钩子：门外有人敲门",
+            text.substring(text.indexOf(head)))
+        // 在系统消息里：同一章换一条要点、换一句要求，一字不差（前缀照样能缓存）。
+        assertEquals(edited.system, write(2, 1, "多写对白").system)
+        // 第 1 章没有上一章；第 5 章的上一章（第 4 章）没正文、也没存过：都不带。
+        assertFalse(WritingContext.HANDOFF in book.sent(WritingTask.ThreeDirections().build(book.source(0), book.config)))
+        assertFalse(WritingContext.HANDOFF in book.sent(WritingTask.ThreeDirections().build(book.source(4, "林月推开门。"), book.config)))
+    }
+
+    @Test
+    fun theHandoffIsTrimmedOnlyInTheLastRoundLikeTheCastsState() {
+        // 第 6 章：上一章（第 5 章）结尾在染坊，本机抽出在场的杜娘。
+        val src = book.source(5)
+        assertEquals(listOf("杜娘"), src.handoff!!.people.map { it.name })
+        val frame = WritingTask.WritePoint(src.points[0]).frame(src)
+        assertTrue(WritingContext.HANDOFF in WritingContext.assemble(src, ContextBudget(100_000), frame).system)
+        // 放不下时最后一档才省它：卷摘要、章摘要、设定、全书梗概、上一章结尾缩短都在它前面。
+        val tiny = WritingContext.assemble(src, ContextBudget(500), frame)
+        val what = tiny.trimmed.map { it.what }
+        val at = what.indexOf("上一章「第5章」的交接卡")
+        assertTrue(what.toString(), at >= 0)
+        listOf("卷摘要", "全书梗概", "的结尾（缩短）", "《硬性设定》").forEach { l ->
+            assertTrue("$l 在交接卡前面省：$what", what.indexOfFirst { l in it } in 0 until at)
+        }
+        assertFalse(WritingContext.HANDOFF in tiny.system)
+    }
+
+    @Test
+    fun theFactBoundaryGoesWithThePointsAndIsNeverTrimmed() {
+        book.store.updateCard(book.workId, book.ch[1]) { it.copy(boundary = "老周不知道暗道") }
+        book.store.updateCard(book.workId, book.ch[2]) { it.copy(boundary = "这一章不过河\n沈默不说出师父的名字") }
+        val r = write(2, 0, "")
+        val points = r.sections.first { it.part == ContextPart.POINTS }.text
+        assertTrue(points, WritingContext.BOUNDARY + "这一章不过河 沈默不说出师父的名字" in points)
+        assertTrue(points, "上一章「第2章」的事实边界（接着写不能和它冲突）：老周不知道暗道" in points)
+        // 体检、收尾这些写某一章的任务也带；排章纲这种不是写某一章的不带要点一节。
+        assertTrue("这一章不过河" in WritingTask.StateCheck().build(book.source(2), book.config).user)
+        // 本章要点一节不省：预算再紧也在。
+        val src = book.source(2)
+        val tiny = WritingContext.assemble(src, ContextBudget(500), WritingTask.WritePoint(src.points[0]).frame(src))
+        assertTrue(tiny.over)
+        assertTrue("这一章不过河" in tiny.user && "老周不知道暗道" in tiny.user)
+        // 空着就不写这一行。
+        book.store.updateCard(book.workId, book.ch[1]) { it.copy(boundary = "") }
+        book.store.updateCard(book.workId, book.ch[2]) { it.copy(boundary = " ") }
+        assertFalse("事实边界" in book.sent(write(2, 0, "")))
     }
 
     @Test

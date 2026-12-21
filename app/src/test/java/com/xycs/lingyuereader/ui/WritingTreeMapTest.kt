@@ -53,6 +53,9 @@ class WritingTreeMapTest {
         assertEquals("第二卷：还没有章", volumeMapSummary(Volume("v2", "第二卷"), emptySet()))
         assertEquals("打开第3章 夜渡，草稿，没收尾", chapterTileLabel(ch("x", "第3章 夜渡"), unsynced = true))
         assertEquals("打开雪夜，已收尾", chapterTileLabel(ch("y", "雪夜", ChapterStatus.FINAL), unsynced = false))
+        // 已收尾又标了小红点的是收好以后又改过，不说“没收尾”。
+        assertEquals("打开雪夜，已收尾，收尾后改过", chapterTileLabel(ch("y", "雪夜", ChapterStatus.FINAL), unsynced = true))
+        assertEquals("第一卷 30 章：已收尾 12、修订 3、草稿 15，2 章没收尾，1 章收尾后改过", volumeMapSummary(volume, setOf("d0", "d1", "f3")))
     }
 
     private val work = Work(

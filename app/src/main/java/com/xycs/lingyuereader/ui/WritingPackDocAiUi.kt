@@ -76,7 +76,7 @@ internal fun DocAiAskDialog(ask: DocAiAsk, words: Int, onDismiss: () -> Unit, on
         DocAiKind.CONDENSE -> "AI 精简"
     }
     val summary = when (ask.kind) {
-        DocAiKind.DRAFT -> "AI 会参考作品信息、同类和相关的设定、规划树和已写章节的摘要（不带正文全文），按这一类文档的格式写。先给你看，点“用这个”才写入。"
+        DocAiKind.DRAFT -> "AI 会参考作品信息、同类和相关的设定、章纲和已写章节的摘要（不带正文全文），按这一类文档的格式写。先给你看，点“用这个”才写入。"
         DocAiKind.REVISE -> "改完先给你看对比，采纳才写入；写入前的一版存进历史版本。"
         DocAiKind.CONDENSE -> "设定事实一个不丢（人名、数值、关系、规则），只删重复和描写性的话。精简后在本机核对专名和数字，丢了的会列出来。"
     }

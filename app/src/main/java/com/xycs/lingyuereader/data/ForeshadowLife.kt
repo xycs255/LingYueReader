@@ -158,7 +158,7 @@ fun WorkStore.advanceFromCard(workId: String, chapterId: String): Int {
     val todo = ids.filter { id -> ledger.any { it.id == id && it.kind == LedgerKind.PROMISE && !it.done && (it.lastAdvanced ?: Int.MIN_VALUE) < number } }
     if (todo.isEmpty()) return 0
     // 不记成整理记录：这不是整理，撤回这一章的整理不动它（重新整理也不会再记一遍）。
-    applyLedger(workId, todo.map { LedgerOp.Advance(it, number) }, "定稿第 $number 章：记下细纲卡里的伏笔推进")
+    applyLedger(workId, todo.map { LedgerOp.Advance(it, number) }, "定稿第 $number 章：记下伏笔动作里的推进")
     return todo.size
 }
 

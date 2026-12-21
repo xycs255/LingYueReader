@@ -67,9 +67,10 @@ class WritingDigestUiTest {
             ids += w.chapters.single().id
             repeat(12) { ids += store.addChapter(workId, volumeId)!!.second.id }
             // 前 12 章有正文；“暗线”只在第 1 章推进过，到第 12 章已经冷了。第 13 章是下一章。
+            // 体检看“这一章写到了什么”用收尾写下的摘要：每章摘要都写到明线，明线不算原地踏步。
             ids.take(12).forEachIndexed { i, id ->
                 store.saveText(workId, id, "林月在渡灯镇的第${i + 1}天。", count = false)
-                store.saveCard(workId, id, ChapterCard(threads = if (i == 0) "明线；暗线" else "明线", summary = "第${i + 1}章的事。"))
+                store.saveCard(workId, id, ChapterCard(threads = if (i == 0) "明线；暗线" else "明线", summary = "第${i + 1}章明线的事。"))
             }
             store.updateDigests(workId) { Digests(StoryDigest("林月到了渡灯镇。\n沈默替她挡了一刀。", ids[11], 12), mapOf(volumeId to VolumeDigest("第一卷里林月查出了铜灯的记号。"))) }
         }

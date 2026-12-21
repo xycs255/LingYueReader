@@ -33,6 +33,7 @@ import com.xycs.lingyuereader.data.ChapterStatus
 import com.xycs.lingyuereader.data.StoryDigest
 import com.xycs.lingyuereader.data.Work
 import com.xycs.lingyuereader.data.WorkChapter
+import com.xycs.lingyuereader.data.wrapped
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 
@@ -92,7 +93,7 @@ internal fun WritingWorkOverview(
     val chapters = work.chapters
     // 和 WritingAi.packBudget 同一个“最近写的一章”：同一毫秒存的按书里靠后的那章算。
     val lastChapter = chapters.withIndex().maxWithOrNull(compareBy({ it.value.updatedAt }, { it.index }))?.value
-    val finalized = chapters.count { it.status == ChapterStatus.FINAL }
+    val finalized = chapters.count { it.wrapped }
     val progress = if (chapters.isEmpty()) 0f else finalized.toFloat() / chapters.size
     val statusSummary = ChapterStatus.entries.reversed().mapNotNull { status ->
         chapters.count { it.status == status }.takeIf { it > 0 }?.let { "${status.label} $it" }

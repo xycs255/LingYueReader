@@ -464,7 +464,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
     var expandedPoints by rememberSaveable(workId) { mutableStateOf<String?>(null) }
     var inspect by remember { mutableStateOf<String?>(null) }
     // 交接卡面板（章菜单里的“交接卡”）、“移到别卷”选卷。
-    var handoff by remember { mutableStateOf<com.xycs.lingyuereader.HandoffEdit?>(null) }
+    var handoff by remember { mutableStateOf<com.xycs.lingyuereader.data.HandoffEdit?>(null) }
     var movingChapter by remember { mutableStateOf<WorkChapter?>(null) }
     val stats by vm.writing.stats.collectAsStateWithLifecycle()
     val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
@@ -1165,7 +1165,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
         val parts = buildList {
             if (saved.added > 0) add("新记 ${saved.added} 条状态")
             if (saved.changed > 0) add("更新 ${saved.changed} 条")
-            add("摘要进了细纲卡")
+            add("写好了本章摘要")
             saved.pack.forEach { (doc, n) -> add("《$doc》写进 $n 条") }
             if (saved.learned > 0) add("学到 ${saved.learned} 条改法")
             saved.nextTitle?.let { add("要点存进「$it」") }

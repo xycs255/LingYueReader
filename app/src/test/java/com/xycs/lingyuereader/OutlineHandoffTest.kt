@@ -3,6 +3,8 @@ package com.xycs.lingyuereader
 import com.xycs.lingyuereader.data.ChapterHandoff
 import com.xycs.lingyuereader.data.HandoffOrigin
 import com.xycs.lingyuereader.data.Handoffs
+import com.xycs.lingyuereader.data.handoffEdit
+import com.xycs.lingyuereader.data.saveHandoffEdit
 import com.xycs.lingyuereader.data.PackKind
 import com.xycs.lingyuereader.data.WorkStore
 import org.junit.Assert.assertEquals

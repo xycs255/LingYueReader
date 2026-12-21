@@ -15,75 +15,29 @@ import com.xycs.lingyuereader.ai.DocAiKind
 import com.xycs.lingyuereader.ai.PackDocAi
 import com.xycs.lingyuereader.ai.ProseSampling
 import com.xycs.lingyuereader.ai.WritePrompts
-import com.xycs.lingyuereader.data.ChapterBrief
-import com.xycs.lingyuereader.data.ChapterBriefs
-import com.xycs.lingyuereader.data.StoryDigest
-import com.xycs.lingyuereader.data.StoryDigests
-import com.xycs.lingyuereader.data.VolumeDigest
-import com.xycs.lingyuereader.data.ChapterStatus
-import com.xycs.lingyuereader.data.Foreshadows
-import com.xycs.lingyuereader.data.PromiseState
-import com.xycs.lingyuereader.data.VolumeForeshadowReview
-import com.xycs.lingyuereader.data.applyVolumeReview
-import com.xycs.lingyuereader.data.PendingSync
-import com.xycs.lingyuereader.data.SyncDeclined
-import com.xycs.lingyuereader.data.volumeNumber
-import com.xycs.lingyuereader.data.plannedCard
+import com.xycs.lingyuereader.ai.WritingContext
+import com.xycs.lingyuereader.ai.WritingTask
+import com.xycs.lingyuereader.data.ChapterPoint
 import com.xycs.lingyuereader.ai.AiProtocol
 import com.xycs.lingyuereader.data.PackBudget
-import com.xycs.lingyuereader.data.PackBudgets
 import com.xycs.lingyuereader.data.PackKnowledge
 import com.xycs.lingyuereader.data.PackImport
-import com.xycs.lingyuereader.data.ProseLengths
-import com.xycs.lingyuereader.data.ProsePack
-import com.xycs.lingyuereader.data.PackTools
-import com.xycs.lingyuereader.data.aiPack
-import com.xycs.lingyuereader.data.chapterHints
-import com.xycs.lingyuereader.data.packTools
 import com.xycs.lingyuereader.data.PackKind
 import com.xycs.lingyuereader.data.stylePick
 import com.xycs.lingyuereader.data.SamplePick
 import com.xycs.lingyuereader.data.StyleSample
 import com.xycs.lingyuereader.data.StyleSamples
 import com.xycs.lingyuereader.data.sampleChoices
-import com.xycs.lingyuereader.data.FinishOptions
-import com.xycs.lingyuereader.data.ChapterHandoff
-import com.xycs.lingyuereader.data.HandoffOrigin
-import com.xycs.lingyuereader.data.Handoffs
-import com.xycs.lingyuereader.data.LedgerKind
-import com.xycs.lingyuereader.data.EditLearning
-import com.xycs.lingyuereader.data.LearnCandidate
-import com.xycs.lingyuereader.data.LearnKind
 import com.xycs.lingyuereader.data.Work
 import com.xycs.lingyuereader.data.WorkAssist
 import com.xycs.lingyuereader.data.WorkStore
 import com.xycs.lingyuereader.data.WriteRecord
-import com.xycs.lingyuereader.data.brief
 import com.xycs.lingyuereader.data.ChapterSyncs
-import com.xycs.lingyuereader.data.PackSync
-import com.xycs.lingyuereader.data.SyncItem
-import com.xycs.lingyuereader.data.SyncMark
-import com.xycs.lingyuereader.data.SyncPlace
-import com.xycs.lingyuereader.data.applySync
-import com.xycs.lingyuereader.data.chapterNo
-import com.xycs.lingyuereader.data.syncLedger
-import com.xycs.lingyuereader.data.syncNames
-import com.xycs.lingyuereader.data.unsynced
-import com.xycs.lingyuereader.data.WritingPhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -228,7 +182,7 @@ class WritingAi(
 
     /**
      * 起草、改一份设定文档要带的资料：作品信息；按知识库上限挑的常用设定（和审稿、整理同一个预算，见 [PackKnowledge]），
-     * 不含这份文档自己；同类的其余文档（知识库里没整份放进去的，按 [DOC_SAME_KIND_CHARS] 截）；规划树和已写章节的摘要。
+     * 不含这份文档自己；同类的其余文档（知识库里没整份放进去的，按 [DOC_SAME_KIND_CHARS] 截）；章纲和已写章节的摘要。
      * 设定是全书范围的，不按章防剧透；正文全文一概不带。[related] 为假时（精简）只要作品信息。
      */
     private suspend fun docMaterial(workId: String, docId: String, related: Boolean): DocMaterial {
@@ -254,7 +208,7 @@ class WritingAi(
     }
 
     /**
-     * 规划树和已写章节的摘要：按卷列每一章的章名、写了多少，跟着本章摘要（没有摘要用细纲卡里“发生了什么”）。
+     * 章纲和已写章节的摘要：按卷列每一章的章名、写了多少，跟着本章摘要（没有摘要用细纲卡里“发生了什么”）。
      * 只取细纲卡，不读正文；超过 [DOC_PLAN_CHARS] 时后面的章只列章名。
      */
     private fun planDigest(work: Work): String = buildString {
@@ -404,63 +358,19 @@ class WritingAi(
     }
 
     /**
-     * 写正文时随系统提示带上的设定资料：作者的说明（[author]）、写作规范与检查规则（[normPieces] 连起来是 [norms]）、
-     * 按章挑的本章资料（[brief]，拼成 [material]）。设定包页的“AI 每次带多少”（[packBudget]）从这里取（旧写正文删了，按它当时带的算）。
+     * 设定包页顶上“AI 每次带多少”：按作者最近写的那一章（作品页“继续写”的那章）组装一次写作台“写下一个要点”
+     * （光标在章末、写下一条没写的要点）的请求，和写作台真发的是同一套读原料、预算、省略（[WritingContext.gather]、
+     * [WritingTask.build]），只是不发出去。读盘、组装都在后台线程上做；作品还没有章时 [PackBudget.record] 为空。
      */
-    internal class ProseMaterial(
-        val author: String,
-        val normPieces: List<Pair<String, String>>,
-        val brief: ChapterBrief?,
-        val briefLimit: Int,
-    ) {
-        val norms: String = ProsePack.tidy(ProseLengths.strip(normPieces.joinToString("\n\n") { it.second }))
-        val material: String = brief?.render(prose = true, waitingMax = ChapterBrief.WAITING).orEmpty()
-    }
-
-    /** 写正文时本章资料的上限：作品设的本章资料上限的一半（本机模型另有上限）。 */
-    private fun proseBriefLimit(assist: WorkAssist): Int =
-        if (localModel) LOCAL_BRIEF_LIMIT else (assist.briefLimit / 2).coerceIn(PROSE_BRIEF_MIN, PROSE_BRIEF_MAX)
-
-    /** 读盘、挑资料，在调用方的线程上做。 */
-    private fun proseMaterial(workId: String, chapterId: String, text: String, assist: WorkAssist, phase: WritingPhase): ProseMaterial {
-        val limit = proseBriefLimit(assist)
-        val brief = store.brief(workId, chapterId, text, limit, prose = true, proseStyle = proseStyleLimit())
-        // 作者的写作规范、称谓与语气、检查规则：只放这一份，去掉整章字数（篇幅只在任务卡里说）。
-        return ProseMaterial(ProsePack.instructions(store.packSources(workId).raw, phase), writingRulePieces(workId), brief, limit)
-    }
-
-    /** 上一次算的“AI 每次带多少”和它的输入：设定包版本、章、上限都没变就直接用（设定包几十万字时挑一次资料要几百毫秒）。 */
-    @Volatile private var budgetMemo: Pair<List<Any?>, PackBudget>? = null
-
-    /**
-     * 设定包页顶上“AI 每次带多少”：按作者最近写的那一章（作品页“继续写”的那章）算写正文时带上的资料，
-     * 用 [proseMaterial]；知识库用审稿、整理时的同一份 [aiPack] 和上限。在后台线程算，
-     * 结果按设定包版本、章和正文的修改时间、两个上限、服务商记住，设定包一改就重算。
-     */
-    suspend fun packBudget(workId: String): PackBudget {
-        val assist = assistOf(workId)
-        val knowledgeLimit = knowledgeBudget(workId)
-        return withContext(Dispatchers.Default) {
-            val work = store.get(workId) ?: throw IllegalStateException("作品不在了")
-            // 最近写的一章；同一毫秒存的（快手机上连着存两章就会撞上）按书里靠后的那章算，不看列表先后碰运气。
-            val chapter = work.chapters.withIndex().maxWithOrNull(compareBy({ it.value.updatedAt }, { it.index }))?.value
-            val sources = store.packSources(workId)
-            val key = listOf(workId, sources.version, chapter?.id, chapter?.updatedAt, chapter?.words, assist.briefLimit, knowledgeLimit, localModel)
-            budgetMemo?.takeIf { it.first == key }?.let { return@withContext it.second }
-            val m = chapter?.let { proseMaterial(workId, it.id, store.text(workId, it.id), assist, WritingPhase.CREATE) }
-            val docs = sources.raw.map { it.first }
-            val pieces = m?.normPieces.orEmpty().map { (id, text) ->
-                if (id == "style") PackBudgets.splitStyle(text, docs) else listOf(PackKind.RULES to text)
-            }
-            val author = m?.author ?: ProsePack.instructions(sources.raw, WritingPhase.CREATE)
-            val budget = PackBudgets.build(
-                chapter?.title, author, m?.norms.orEmpty(), pieces, m?.brief, m?.material.orEmpty(),
-                m?.briefLimit ?: if (localModel) LOCAL_BRIEF_LIMIT else (assist.briefLimit / 2).coerceIn(PROSE_BRIEF_MIN, PROSE_BRIEF_MAX),
-                assist.briefLimit, store.aiPack(workId, knowledgeLimit), sources.raw,
-            )
-            budgetMemo = key to budget
-            budget
-        }
+    suspend fun packBudget(workId: String): PackBudget = withContext(Dispatchers.IO) {
+        val work = store.get(workId) ?: throw IllegalStateException("作品不在了")
+        // 最近写的一章；同一毫秒存的（快手机上连着存两章就会撞上）按书里靠后的那章算，不看列表先后碰运气。
+        val chapter = work.chapters.withIndex().maxWithOrNull(compareBy({ it.value.updatedAt }, { it.index }))?.value
+            ?: return@withContext PackBudget(null, null)
+        val config = ai.currentConfig
+        val src = WritingContext.gather(store, workId, chapter.id, local = config.onDevice)
+        val point = src.points.firstOrNull { !it.done } ?: src.points.firstOrNull() ?: ChapterPoint("", "")
+        PackBudget(chapter.title, WritingTask.WritePoint(point).build(src, config))
     }
 
     // ---------- 文风范例 ----------
@@ -555,8 +465,9 @@ class WritingAi(
     private var summaryJob: Job? = null
 
     /**
-     * 给有正文、没收过尾、还没有摘要的章依次写摘要，写一章存一章（导入的长书一下子几十章，一章章收尾太慢）。
-     * 中途能停（[stopSummaries]）；再点一次接着来：写好的章有了摘要，自然跳过。收过尾的章摘要由收尾写，这里不碰。
+     * 给有正文、还没有摘要的章依次写摘要，写一章存一章（导入的长书一下子几十章，一章章收尾太慢；标着“已定”导进来的也补）。
+     * 中途能停（[stopSummaries]）；再点一次接着来：写好的章有了摘要，自然跳过。正文还是收尾时那份的章摘要由收尾写，这里不碰
+     * （和章纲上的 [OutlinePlan.needSummary] 同一批）。
      */
     fun summarizeAll(workId: String) {
         if (!ready) {
@@ -574,7 +485,7 @@ class WritingAi(
                 }
             }
             if (todo.isEmpty()) {
-                message("没收尾的章都已经有摘要了")
+                message("有正文的章都已经有摘要了")
                 return@launch
             }
             var failed = 0
@@ -618,30 +529,6 @@ class WritingAi(
     fun stopSummaries() {
         summaryJob?.cancel()
         _summaries.value = null
-    }
-
-    /**
-     * 写作规范、称谓与语气（太长时按小节先后节选）。设定包页“AI 每次带多少”算写正文的系统提示开头时用这份，
-     * 每章一样；写到出场人物的小节随本章资料带（[proseStyleLimit]）。
-     */
-    private fun styleRules(workId: String): String {
-        val docs = store.packSources(workId).raw.filter { it.first.kind == PackKind.STYLE || it.first.kind == PackKind.VOICE }
-        if (docs.none { it.second.isNotBlank() }) return ""
-        return ChapterBriefs.styleFor(docs, emptyList(), proseStyleLimit())
-    }
-
-    /** 写作规范最多带多少字（本机模型另有上限）：写正文系统提示开头那份按它挑，本章资料补写到出场人物的小节时按它对照。 */
-    private fun proseStyleLimit(): Int = if (localModel) LOCAL_STYLE_LIMIT else ChapterBriefs.STYLE_LIMIT
-
-    /**
-     * [writingRules] 的各段：（"style" 是写作规范与称谓语气的节选，其余是检查规则的文档 id，这一段的文字），空的不算。
-     * 规范节选不看出场人物（[styleRules]）：写正文时它在系统提示开头，每章一样。
-     */
-    private fun writingRulePieces(workId: String): List<Pair<String, String>> {
-        val rules = store.pack(workId).filter { it.kind == PackKind.RULES }
-            .map { it.id to "【${it.title}】\n" + store.packText(workId, it.id).trim() }
-            .filter { it.second.substringAfter('\n').isNotBlank() }
-        return (listOf("style" to styleRules(workId)) + rules).filter { it.second.isNotBlank() }
     }
 
     /** 把勾选的建议写进设定包的人物档案（没有就新建一份）。旧的文字先存一个历史版本。 */
@@ -713,13 +600,8 @@ class WritingAi(
         /** 整理检查规则时最多带多少字的规范。 */
         const val RULE_SOURCE_CHARS = 30_000
 
-        /** 本机模型上下文短：写作规范、本章资料各只带这么多字（放不下的再由 [com.xycs.lingyuereader.ai.DevicePrompt] 截短）。 */
-        const val LOCAL_STYLE_LIMIT = 1_200
+        /** 本机模型上下文短：起草、改设定文档时常用设定只带这么多字。 */
         const val LOCAL_BRIEF_LIMIT = 1_500
-
-        /** 写正文时本章资料的上下限（作品设的本章资料上限的一半，落在这中间）：其余的让模型需要时自己查。 */
-        const val PROSE_BRIEF_MIN = 3_000
-        const val PROSE_BRIEF_MAX = 16_000
     }
 }
 

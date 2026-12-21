@@ -345,7 +345,7 @@ fun WorkLedgerScreen(vm: AppViewModel, screen: Screen.WorkLedger) {
                                         LingYueIcons.ListView,
                                         "账本还是空的",
                                         "账本记随章推进、会变的东西：人物在哪、发生了什么、谁知道了什么、埋了哪些伏笔、故事里过了多久。" +
-                                            "可以从设定包的察觉表、伏笔表导入，也可以自己一条条加；写完一章整理时也会记进来。",
+                                            "可以从设定包的察觉表、伏笔表导入，也可以自己一条条加；写作台收尾时也会记进来。",
                                         action = "从设定包导入" to { startImport() },
                                     )
                                     PillButton("手动添加", onClick = { startAdding() })
@@ -572,7 +572,7 @@ private fun aspectOrder(e: LedgerEntry) = LEDGER_ASPECTS.indexOf(e.aspect).let {
 private fun LazyListScope.allEntries(entries: List<LedgerEntry>, person: String?, onOpen: ((LedgerEntry) -> Unit)?, stale: Set<String> = emptySet()) {
     val shown = if (person == null) entries else entries.filter { it.subject == person }
     // 改定稿后核对标了“待复核”的先单列在最上面：变更登记点“去看账本”就落在这里，几百条里不用一条条找。历史版本里只看不改，不单列。
-    if (onOpen != null) ledgerGroup("recheck", "待复核", "定稿后又改了正文，这些条目的原句在正文里找不到了：点开核对，改好了点保存就不再标待复核。",
+    if (onOpen != null) ledgerGroup("recheck", "待复核", "收尾后又改了正文，这些条目的原句在正文里找不到了：点开核对，改好了点保存就不再标待复核。",
         shown.filter { it.recheck }.sortedBy { it.from ?: -1 }, onOpen)
     // 收尾以后又改过那一章：那一章记的几条可能过时了，也单列在上面；再收尾一次那一章就不标了。
     if (onOpen != null) ledgerGroup("stale", "可能过时", "收尾以后又改过这几条所在的章：核对一下还对不对；回到那一章再收尾一次就不再标。",
@@ -806,7 +806,7 @@ private fun LedgerEntryDialog(
                 Choices(LEDGER_ASPECTS.filter { it != aspect.trim() }) { aspect = it }
             }
             GroupedTextField(value = text, onValueChange = { text = it }, label = if (kind == LedgerKind.HOLD) "期末（这一章结束时）" else "内容", modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp, max = 160.dp))
-            if (initial.recheck) Text("这一章定稿后改过，这一条的原句在正文里找不到了：核对过、改好了点保存，就不再标待复核。", fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, color = c.warning)
+            if (initial.recheck) Text("这一章收尾后改过，这一条的原句在正文里找不到了：核对过、改好了点保存，就不再标待复核。", fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, color = c.warning)
             // 章号用步进器：－ ＋ 一章章调，点数字直接输入；空着是“不填”。计划收章、写到哪章止可以超过现有的章。
             Column {
                 val fromTitle = when (kind) {

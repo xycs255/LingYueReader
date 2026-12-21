@@ -1,11 +1,16 @@
 package com.xycs.lingyuereader.data
 
+import com.xycs.lingyuereader.ai.ContextBudget
+import com.xycs.lingyuereader.ai.ContextPart
+import com.xycs.lingyuereader.ai.ContextRecord
+import com.xycs.lingyuereader.ai.SentSection
+import com.xycs.lingyuereader.ai.Trimmed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 设定包页的九宫格统计和“AI 每次带多少”的拼法（虚构作品，人名都是编的）。 */
+/** 设定包页的九宫格统计和“AI 每次带多少”从组装好的请求里读出来的数（虚构作品，人名都是编的）。 */
 class PackBudgetsTest {
     private fun doc(id: String, kind: PackKind, title: String, words: Int, always: Boolean = kind.always) =
         PackDoc(id, kind, title, always = always, words = words)
@@ -39,74 +44,46 @@ class PackBudgetsTest {
         assertEquals(docs.size, stats.sumOf { it.docs })
     }
 
-    @Test
-    fun styleExcerptsSplitByDocumentAndJoinBack() {
-        val docs = listOf(doc("s", PackKind.STYLE, "写作规范", 0), doc("v", PackKind.VOICE, "称谓与语气", 0))
-        val text = "【写作规范】\n对白要短。\n\n【称谓与语气（节选）】\n## 林月\n叫老周“周伯”。"
-        val parts = PackBudgets.splitStyle(text, docs)
-        assertEquals(text, parts.joinToString("") { it.second })
-        assertEquals(listOf(PackKind.STYLE, PackKind.VOICE), parts.map { it.first })
-        // 对不上标题的整段记在写作规范上。
-        assertEquals(listOf(PackKind.STYLE to "随便写"), PackBudgets.splitStyle("随便写", docs))
-    }
+    private fun record(system: String, sections: List<SentSection>, trimmed: List<Trimmed>, material: Int? = null) = ContextRecord(
+        task = "写下一个要点", workId = "w", chapterId = "c", chapterTitle = "第3章 空船", system = system, user = "", sections = sections,
+        hidden = emptyList(), skipped = emptyList(), trimmed = trimmed, refs = emptyList(), budget = ContextBudget(8_000, material),
+        inputTokens = 100, prefix = 0, chapterText = "", ask = "",
+    )
 
     @Test
-    fun theSlicesAddUpToWhatIsSentAndCutItemsAreListed() {
-        val cut = "沈默在渡口等了一夜，".repeat(50).take(400) + "……（后面省略）"
-        val brief = ChapterBrief(
-            chapter = 3, volume = 1, present = listOf("林月", "沈默"),
-            items = listOf(
-                BriefItem("前情", "第 2 章 茶钱", "杜娘交出提杆。", "最近几章"),
-                BriefItem("人物", "林月", "想要真相，怕连累旁人。", "本章出场"),
-                BriefItem("硬性设定", "世界设定 › 渡口", cut, "写到林月"),
+    fun theBarReadsTheAssembledRequest() {
+        val r = record(
+            system = "【写法】……\n【设定】（……）\n《世界设定》\n〔渡口〕渡口在城南。",
+            sections = listOf(
+                SentSection(ContextPart.METHOD, "写法写法", 3), SentSection(ContextPart.SETTING, "设定设定设定", 4),
+                SentSection(ContextPart.PAST, "前情", 2), SentSection(ContextPart.POINTS, "本章要点", 3), SentSection(ContextPart.TEXT, "正文正文", 3),
             ),
-            notYet = listOf("林月还不知道：老周是船主"),
-            open = listOf(Foreshadow("半块玉佩", planted = 1, payoff = 12)),
-            due = emptyList(),
+            trimmed = listOf(
+                Trimmed(ContextPart.SETTING, "《世界设定》·城北", 120), Trimmed(ContextPart.SETTING, "《世界设定》·城南", 80),
+                Trimmed(ContextPart.SETTING, "《旧报》", 300), Trimmed(ContextPart.METHOD, "《写作规范》·对白", 40),
+                // 不是设定包文档的不算：章摘要、学到的偏好、正文。
+                Trimmed(ContextPart.PAST, "「第1章」的摘要", 50), Trimmed(ContextPart.METHOD, "学到的偏好：对白短", 10), Trimmed(ContextPart.TEXT, "光标前的正文", 900),
+            ),
+            material = 30_000,
         )
-        val material = brief.render(prose = true, waitingMax = ChapterBrief.WAITING)!!
-        val author = "【工作说明】\n先读细纲。\n"
-        val pieces = listOf(
-            listOf(PackKind.STYLE to "【写作规范】\n对白要短。", PackKind.VOICE to "\n\n【称谓与语气】\n叫老周“周伯”。"),
-            listOf(PackKind.RULES to "【检查规则】\n禁用：不由得"),
+        val b = PackBudget("第3章 空船", r)
+        // 资料是系统消息里那四层（写法、设定、状态、前情），本章要点、正文另算。
+        assertEquals(4 + 6 + 2, b.materialChars)
+        assertEquals(30_000, b.materialLimit)
+        assertEquals(100 to 8_000, b.inputTokens to b.budgetTokens)
+        // 放不下的按文档归：省了几节、多少字；一节都没发出去的是整份没带。
+        assertEquals(
+            listOf(BudgetMiss("世界设定", 200, 2, whole = false), BudgetMiss("旧报", 300, 1, whole = true), BudgetMiss("写作规范", 40, 1, whole = true)),
+            b.misses,
         )
-        val norms = ProsePack.tidy(ProseLengths.strip(pieces.joinToString("\n\n") { p -> p.joinToString("") { it.second } }))
-        val knowledge = PackKnowledge.build(
-            listOf(doc("k1", PackKind.CANON, "世界设定", 0) to "渡口在城南。".repeat(50), doc("k2", PackKind.CHARACTER, "人物档案", 0) to "林月。"),
-            budget = 100,
-        )
-        val b = PackBudgets.build("第3章 空船", author, norms, pieces, brief, material, 6_000, 12_000, knowledge,
-            listOf(doc("k1", PackKind.CANON, "世界设定", 0) to "渡口在城南。".repeat(50), doc("k2", PackKind.CHARACTER, "人物档案", 0) to "林月。"))
-
-        assertEquals(author.trim().length + norms.trim().length + material.length, b.proseChars)
-        assertEquals(material.length, b.briefChars)
-        // 分段：工作说明、写作规范、称谓与语气、检查规则、人物（人物卡）、硬性设定（切块）、察觉、伏笔、前情账本这些。
-        val kinds = b.slices.map { it.kind }.toSet()
-        listOf(PackKind.INSTRUCTION, PackKind.STYLE, PackKind.VOICE, PackKind.RULES, PackKind.CHARACTER, PackKind.CANON, PackKind.AWARENESS, PackKind.FORESHADOW, null)
-            .forEach { assertTrue("$it", it in kinds) }
-        assertEquals(b.slices.sortedByDescending { it.chars }, b.slices)
-        assertEquals(PackBudgets.OTHER, b.slices.single { it.kind == null }.label)
-
-        // 截掉的那段标出来，说明只带了多少；知识库放不下的那份整份没带。
-        val partial = b.misses.single { !it.whole }
-        assertEquals("世界设定 › 渡口", partial.title)
-        assertEquals(400, partial.chars)
-        assertTrue(partial.reason, "本章资料" in partial.reason && "6000 字" in partial.reason)
-        val whole = b.misses.single { it.whole }
-        assertEquals("世界设定", whole.title)
-        assertEquals(300, whole.chars)
-        assertTrue(whole.reason, "知识库上限 100 字" in whole.reason)
-        assertTrue(b.knowledgeChars <= b.knowledgeLimit)
-        assertEquals(100, b.knowledgeLimit)
     }
 
     @Test
-    fun anEmptyWorkHasOnlyTheAuthorNotes() {
-        val b = PackBudgets.build(null, "", "", emptyList(), null, "", 6_000, 12_000, null, emptyList())
-        assertEquals(0, b.proseChars)
-        assertTrue(b.slices.isEmpty())
+    fun anEmptyWorkHasNothingToCount() {
+        val b = PackBudget(null, null)
+        assertEquals(0, b.materialChars)
+        assertTrue(b.sections.isEmpty())
         assertFalse(b.misses.any())
-        assertEquals("1.2 万字", PackBudgets.words(12_000))
-        assertEquals("800 字", PackBudgets.words(800))
+        assertEquals(null, b.materialLimit)
     }
 }

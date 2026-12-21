@@ -19,6 +19,14 @@ import java.util.zip.ZipOutputStream
  */
 enum class ChapterStatus(val label: String) { OUTLINE("细纲"), DRAFT("草稿"), REVISION("修订"), FINAL("已收尾") }
 
+/**
+ * 一章算不算“已收尾”：全书只按这一个判断（作品页进度环和“已收尾 N / 共 M 章”、色块、章纲的状态点和卷上的计数、
+ * 文风范例、“卷写完了没有”）。就是状态记成 [ChapterStatus.FINAL]：写作台“收尾 → 收好”记上，撤回收尾改回修订；
+ * 导入时文件名写着“已定”的、以前手动定稿的也是。收好以后又改过正文的仍算已收尾，另用小红点、“收尾后改过”提示
+ * （[ChapterSyncs.editedAfterWrap]）。
+ */
+val WorkChapter.wrapped: Boolean get() = status == ChapterStatus.FINAL
+
 /** 作品里的一章。正文另存一个文件，这里只记章名、字数、最后修改时间和状态。 */
 data class WorkChapter(
     val id: String,
@@ -394,7 +402,7 @@ data class Snapshot(val at: Long, val words: Int)
  * [file] 是作品文件夹里的哪个文件（恢复时整部跳过为空），[reason] 是为什么。
  */
 data class WritingSkip(val work: String, val file: String, val reason: String) {
-    /** 给人看的一句：“《长夜》abc.card.json：「第3章」的细纲卡读不出，没有放进备份”。 */
+    /** 给人看的一句：“《长夜》abc.card.json：「第3章」的要点卡读不出，没有放进备份”。 */
     val label: String get() = listOf(if (work.isEmpty()) "" else "《$work》", file).joinToString("").let { if (it.isEmpty()) reason else "$it：$reason" }
 }
 
@@ -1541,7 +1549,7 @@ class WorkStore(
         if (card.points != old.points) card.points?.let(ChapterPoints::check)
         val next = linkMoves(workId, card).let { if (it.summary != old.summary) it.copy(summaryStale = false) else it }
             .copy(updatedAt = maxOf(clock(), old.updatedAt + 1))
-        check(DurableFiles.write(cardFile(workId, chapterId), next.toJson().toString().toByteArray())) { "无法保存细纲卡" }
+        check(DurableFiles.write(cardFile(workId, chapterId), next.toJson().toString().toByteArray())) { "无法保存本章要点" }
         update(workId) { it }
     }
 
@@ -1566,7 +1574,7 @@ class WorkStore(
         if (changed.copy(updatedAt = old.updatedAt) == old) return old
         if (changed.points != old.points) changed.points?.let(ChapterPoints::check)
         val next = changed.copy(updatedAt = maxOf(clock(), old.updatedAt + 1))
-        check(DurableFiles.write(cardFile(workId, chapterId), next.toJson().toString().toByteArray())) { "无法保存细纲卡" }
+        check(DurableFiles.write(cardFile(workId, chapterId), next.toJson().toString().toByteArray())) { "无法保存本章要点" }
         update(workId) { it }
         return next
     }
@@ -1643,7 +1651,7 @@ class WorkStore(
     private fun writeCardPlan(workId: String, chapterId: String, plan: String) {
         val old = card(workId, chapterId)
         val next = old.copy(plan = plan, updatedAt = maxOf(clock(), old.updatedAt + 1))
-        check(DurableFiles.write(cardFile(workId, chapterId), next.toJson().toString().toByteArray())) { "无法保存细纲卡" }
+        check(DurableFiles.write(cardFile(workId, chapterId), next.toJson().toString().toByteArray())) { "无法保存本章要点" }
     }
 
     /** 按 [order]（每卷的章 id 顺序）重排目录；章名、字数、状态用现在的。 */
@@ -2526,7 +2534,7 @@ class WorkStore(
             } }
             val cards = JSONObject().apply { w.chapters.forEach { c ->
                 val source = cardFile(w.id, c.id)
-                val card = if (source.isFile) component(source, "「${c.title}」的细纲卡读不出，没有放进备份") { JSONObject(it).toCard() } else ChapterCard()
+                val card = if (source.isFile) component(source, "「${c.title}」的要点卡读不出，没有放进备份") { JSONObject(it).toCard() } else ChapterCard()
                 // 除了修改时间以外有任何一项不是默认值就放进去：以前只看六项、节拍、摘要、细纲章号、指纹和已写的拍，
                 // 只写了“本章改变了什么”、伏笔动作、AI 拟的标记、摘要过期标记的卡会被漏掉；要点也要带上。
                 card?.takeIf { it.copy(updatedAt = 0) != ChapterCard() }
@@ -2711,22 +2719,22 @@ class WorkStore(
         val cards = if (o.has("cards")) {
             val raw = o.getJSONObject("cards")
             raw.keys().asSequence().associateWith { id ->
-                require(id in chapterIds) { "备份细纲卡引用未知章节" }
+                require(id in chapterIds) { "备份要点卡引用未知章节" }
                 val cardJson = raw.getJSONObject(id)
                 listOf("facts", "boundary", "pov", "countdown", "hook", "threads", "summary", "plan", "beats", "change").forEach { key ->
-                    require(!cardJson.has(key) || cardJson.opt(key) is String) { "备份细纲卡结构损坏" }
+                    require(!cardJson.has(key) || cardJson.opt(key) is String) { "备份要点卡结构损坏" }
                 }
                 if (cardJson.has("beatsDone")) {
                     val done = cardJson.opt("beatsDone")
-                    require(done is JSONArray && (0 until done.length()).all { (done.opt(it) as? Number)?.toLong() in 1L..Beats.MAX.toLong() }) { "备份细纲卡节拍损坏" }
+                    require(done is JSONArray && (0 until done.length()).all { (done.opt(it) as? Number)?.toLong() in 1L..Beats.MAX.toLong() }) { "备份要点卡节拍损坏" }
                 }
                 listOf("aiOutline", "aiBeats", "summaryStale").forEach { key ->
-                    require(!cardJson.has(key) || cardJson.opt(key) is Boolean) { "备份细纲卡标记损坏" }
+                    require(!cardJson.has(key) || cardJson.opt(key) is Boolean) { "备份要点卡标记损坏" }
                 }
-                require(!cardJson.has("moves") || cardJson.opt("moves") is JSONArray) { "备份细纲卡伏笔动作损坏" }
-                require(!cardJson.has("checkSkips") || cardJson.opt("checkSkips") is JSONArray) { "备份细纲卡体检记录损坏" }
-                cardJson.checkedInteger("auto", Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong(), "备份细纲卡指纹损坏")
-                cardJson.checkedInteger("updatedAt", 0, Long.MAX_VALUE, "备份细纲卡时间损坏")
+                require(!cardJson.has("moves") || cardJson.opt("moves") is JSONArray) { "备份要点卡伏笔动作损坏" }
+                require(!cardJson.has("checkSkips") || cardJson.opt("checkSkips") is JSONArray) { "备份要点卡体检记录损坏" }
+                cardJson.checkedInteger("auto", Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong(), "备份要点卡指纹损坏")
+                cardJson.checkedInteger("updatedAt", 0, Long.MAX_VALUE, "备份要点卡时间损坏")
                 cardJson.toCard()
             }
         } else null
@@ -2862,7 +2870,7 @@ class WorkStore(
                     }
                 }
                 if (hasUnresolvedCard) {
-                    skipped += WritingSkip(local.title, "", "本机有细纲卡比备份里的新，保留本机的")
+                    skipped += WritingSkip(local.title, "", "本机的要点卡比备份里的新，保留本机的")
                     return null
                 }
             }
@@ -2988,7 +2996,7 @@ class WorkStore(
             }
         }
         plan.cards?.forEach { (id, card) ->
-            check(DurableFiles.write(File(destination, id + ".card.json"), card.toJson().toString().toByteArray())) { "无法暂存细纲卡" }
+            check(DurableFiles.write(File(destination, id + ".card.json"), card.toJson().toString().toByteArray())) { "无法暂存要点卡" }
         }
         // 待收块、来源标记：备份里有这一章的就用备份的（空的、null 是没有，删掉本机的），没有的章保留本机的。
         plan.blocks?.forEach { (id, list) ->

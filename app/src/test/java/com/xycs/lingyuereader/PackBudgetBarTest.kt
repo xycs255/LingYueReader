@@ -6,6 +6,11 @@ import com.xycs.lingyuereader.ai.AiConfig
 import com.xycs.lingyuereader.ai.AiPresets
 import com.xycs.lingyuereader.ai.AiProtocol
 import com.xycs.lingyuereader.data.ChapterCard
+import com.xycs.lingyuereader.ai.ContextPart
+import com.xycs.lingyuereader.ai.ContextRecord
+import com.xycs.lingyuereader.ai.WritingContext
+import com.xycs.lingyuereader.ai.WritingTask
+import com.xycs.lingyuereader.ai.WritingTaskRunner
 import com.xycs.lingyuereader.data.PackBudget
 import com.xycs.lingyuereader.data.PackKind
 import com.xycs.lingyuereader.data.WorkStore
@@ -16,6 +21,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -24,9 +30,8 @@ import org.junit.rules.TemporaryFolder
 
 /**
  * 设定包页“AI 每次带多少”（[WritingAi.packBudget]）：用虚构作品《渡灯》的设定包，再加几十万字的大设定，
- * 看按哪一章算、知识库放不下的标出来、几十万字也算得快、同一版直接用记着的、设定包一改就重算。不发请求。
- * 以前还拿编辑器里旧的“AI 写”真正发出去的系统提示逐段核对（PackBudgetRequestTest）；旧写正文删了（写作模式 v2 第 7 步），
- * 这个数怎么对上写作台要等设定包页重做（第 7 步最后一个 PR）。
+ * 看按哪一章算、和写作台在这一章点“写”时组装出来的请求一字不差、放不下省掉的设定按文档列出来、几十万字也算得快、
+ * 作者设了资料上限就跟着省。不发请求。
  */
 class PackBudgetBarTest {
     @get:Rule
@@ -88,50 +93,63 @@ class PackBudgetBarTest {
 
     private fun budget(): PackBudget = runBlocking { writing.packBudget(workId) }
 
+    /** 写作台在这一章点“写”（光标在章末、写下一条没写的要点）时会发的那一份。 */
+    private fun deskSends(): ContextRecord {
+        val src = WritingContext.gather(store, workId, chapterId)
+        val point = src.points.first { !it.done }
+        return runBlocking { WritingTaskRunner(store, ai).prepare(WritingTask.WritePoint(point), workId, chapterId) }
+    }
+
     @Test
-    fun theBarCountsTheLatestChapterAndTheFixturePackFits() {
+    fun theBarIsTheRequestTheDeskWouldSend() {
         val b = budget()
         assertEquals("按最近写的这一章算", "第3章 空船", b.chapterTitle)
-        assertTrue(b.briefChars > 0 && b.proseChars >= b.briefChars)
-        assertTrue(b.slices.single { it.kind == PackKind.INSTRUCTION }.chars > 0)
-        // 小设定包：知识库放得下，没有截掉的。
-        assertTrue(b.knowledgeChars in 1..b.knowledgeLimit)
-        assertTrue(b.misses.toString(), b.misses.none { it.whole })
+        // 和写作台真发的是同一份：系统消息、用户消息、各块一字不差。
+        val sent = deskSends()
+        assertEquals(sent.system, b.record!!.system)
+        assertEquals(sent.user, b.record!!.user)
+        assertEquals(sent.sections, b.sections)
+        assertEquals(sent.inputTokens, b.inputTokens)
+        assertEquals(sent.budget.input, b.budgetTokens)
+        // 条上的“资料”是写法、设定、状态、前情四层，就是系统消息里那几块。
+        assertEquals(sent.sections.filter { it.part.system }.sumOf { it.chars }, b.materialChars)
+        assertTrue(b.sections.map { it.part }.containsAll(listOf(ContextPart.SETTING, ContextPart.PAST, ContextPart.POINTS, ContextPart.TASK)))
+        // 小设定包：没有省掉的设定；资料上限是自动。
+        assertTrue(b.misses.toString(), b.misses.isEmpty())
+        assertNull(b.materialLimit)
     }
 
     @Test
     fun aBigPackShowsWhatDoesNotFitAndIsQuickToCount() {
-        // 两份大设定，一共三十多万字，都标常用：知识库放不下。
+        // 两份大设定，一共三十多万字，每节都写到林月、渡口：和本章沾边，挑得上，放不下。
         store.addPackDoc(workId, PackKind.CANON, "北岸地理", bigCanon(260))
         store.addPackDoc(workId, PackKind.REFERENCE, "渡口旧事", bigCanon(200), always = true)
         val total = store.pack(workId).sumOf { store.packText(workId, it.id).length }
         assertTrue("设定包 $total 字", total >= 300_000)
 
-        // 量的是真正从头算的一次：放掉记着的设定包（切块、二元组、挑好的资料），换一个没算过的实例。
+        // 量的是真正从头算的一次：放掉记着的设定包（切块、二元组），换一个没算过的实例。
         store.trimMemory()
         writing = WritingAi(store, ai, scope) { }
         val started = System.nanoTime()
         val b = budget()
         val cold = (System.nanoTime() - started) / 1_000_000
 
-        // 放不下的：大的常用文档改成按需查，标出来、说明为什么；本章资料里截短的段落也列出来。
-        val whole = b.misses.filter { it.whole }
-        assertTrue(b.misses.toString(), whole.any { it.title == "北岸地理" } || whole.any { it.title == "渡口旧事" })
-        whole.forEach { assertTrue(it.reason, "知识库上限" in it.reason && it.chars > 100_000) }
-        assertTrue(b.knowledgeChars <= b.knowledgeLimit)
-        b.misses.filter { !it.whole }.forEach { m -> assertTrue(m.reason, "本章资料上限" in m.reason) }
+        // 放不下的：按文档归，省了几节、多少字，和写作台那一次“放不下，省掉的”是同一批。
+        assertTrue(b.misses.toString(), b.misses.any { it.title == "北岸地理" })
+        b.misses.forEach { assertTrue(it.toString(), it.sections > 0 && it.chars > 0) }
+        val sent = deskSends()
+        assertEquals(sent.trimmed, b.record!!.trimmed)
+        assertTrue(b.inputTokens <= b.budgetTokens)
 
-        // 设定包刚读进来、挑资料都要算的一次，几十万字也在 3 秒内（这台机器上实测几百毫秒）；同一版再算直接用记着的。
+        // 设定包刚读进来、切块都要算的一次，几十万字也在 3 秒内。
         println("设定包 $total 字，从头算一次 $cold 毫秒")
         assertTrue("算一次 $cold 毫秒", cold < 3_000)
-        val again = System.nanoTime()
-        assertEquals(b, budget())
-        assertTrue("再算一次", (System.nanoTime() - again) / 1_000_000 < 50)
 
-        // 设定包一改就重算：新加一份写作规范，写作规范那段变长。
-        val before = b.slices.firstOrNull { it.kind == PackKind.STYLE }?.chars ?: 0
-        store.addPackDoc(workId, PackKind.STYLE, "补充规范", "对白里不用“不由得”。")
+        // 设定包一改就跟着变：作者设了资料上限，省得更多。
+        store.updateAssist(workId) { it.copy(knowledgeLimit = 30_000) }
         val after = budget()
-        assertTrue((after.slices.firstOrNull { it.kind == PackKind.STYLE }?.chars ?: 0) > before)
+        assertEquals(30_000, after.materialLimit)
+        assertTrue("${after.materialChars} < ${b.materialChars}", after.materialChars < b.materialChars)
+        assertTrue(after.record!!.trimmed.size > b.record!!.trimmed.size)
     }
 }

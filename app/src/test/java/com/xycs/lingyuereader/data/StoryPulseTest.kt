@@ -58,6 +58,22 @@ class StoryPulseTest {
         assertEquals(PulseState.OK, StoryPulse.check(two, emptyList()).single { it.name == "灯会旧案" }.state)
     }
 
+    /** “本章改变了什么”已经没人写：没写的章用收尾写下的摘要看写没写到这条线；旧卡上写过的照用。 */
+    @Test
+    fun theWrapSummaryStandsInForTheChangeNobodyWritesAnyMore() {
+        val wrapped = pulseChapter("c1", 1, "第1章", ChapterCard(threads = "灯会旧案", summary = "林月在渡口查到灯会旧案的账"))
+        assertEquals("林月在渡口查到灯会旧案的账", wrapped.change)
+        assertEquals("灯会旧案", wrapped.threads)
+        val old = pulseChapter("c2", 2, "第2章", ChapterCard(change = "沈默认出了老周", summary = "老周进镇"))
+        assertEquals("沈默认出了老周", old.change)
+        // 连着三章挂着线、摘要都没写到它：原地踏步；摘要写到了就不算。
+        fun run(summary: (Int) -> String) = (1..6).map { n -> pulseChapter("c$n", n, "第${n}章", ChapterCard(threads = "灯会旧案", summary = summary(n))) }
+        assertEquals(PulseState.STALLED, StoryPulse.check(run { "杜娘和顾长风吵翻了" }, emptyList()).single().state)
+        assertEquals(PulseState.OK, StoryPulse.check(run { "林月又翻出灯会旧案的一页" }, emptyList()).single().state)
+        // 没摘要、没写变化的章还是不知道变没变，不报。
+        assertEquals(PulseState.OK, StoryPulse.check(run { "" }, emptyList()).single().state)
+    }
+
     @Test
     fun foreshadowsGoColdUnlessDeferredAndCountTheirMoves() {
         val ledger = listOf(

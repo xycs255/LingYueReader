@@ -1,7 +1,6 @@
 package com.xycs.lingyuereader.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -34,6 +33,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.xycs.lingyuereader.ai.ContextPart
 import com.xycs.lingyuereader.data.BudgetMiss
 import com.xycs.lingyuereader.data.PackBudget
 import com.xycs.lingyuereader.data.PackKind
@@ -139,9 +139,28 @@ internal fun PackKindGrid(
     }
 }
 
+/** “AI 每次带多少”条上一块的颜色：按发出去的那一块分（写法、设定、状态、前情各一色，任务、正文这些用次要色）。 */
+internal fun contextPartColor(part: ContextPart, c: GroupedColors): Color = when (part) {
+    ContextPart.METHOD -> categoryColor(CategoryTone.SUCCESS, c)
+    ContextPart.SETTING -> categoryColor(CategoryTone.WARNING, c)
+    ContextPart.STATE -> categoryColor(CategoryTone.CYAN, c)
+    ContextPart.PAST -> categoryColor(CategoryTone.BLUE, c)
+    ContextPart.POINTS, ContextPart.POINT, ContextPart.ASK -> categoryColor(CategoryTone.TINT, c)
+    ContextPart.TASK, ContextPart.TEXT -> c.tertiary
+}
+
+/** “资料上限”的说法：自动是按模型的上下文算。 */
+internal fun materialLimitLabel(limit: Int?): String = limit?.let { packWords(it) } ?: "自动（按模型）"
+
+/** 省掉的一份文档给人看的一句。 */
+internal fun missReason(m: BudgetMiss): String =
+    (if (m.whole) "一节都没带上" else "省掉了 ${m.sections} 节") + "（${packWords(m.chars)}）：放不下，按轻重先省了和本章沾边少的。" +
+        "要多带，调大“资料上限”，或把这份精简、拆细（一节一个标题）。"
+
 /**
- * 顶上“AI 每次带多少”：写正文时随请求带上的资料一共多少字，按类分段的一根条（[SegmentBar]）和图例；
- * 本章资料、知识库各自用了多少、上限多少；放不下、被截掉的用删除色写一行。整张能点，点开看明细（[PackBudgetDialog]）。
+ * 顶上“AI 每次带多少”：按最近写的一章组装一次写作台“写下一个要点”的请求（和写作台真发的同一套，见 [PackBudget]），
+ * 写法、设定、状态、前情一共多少字、约多少 token，按块分段的一根条（[SegmentBar]）和图例；放不下省掉了的设定包文档用删除色写一行。
+ * 整张能点，点开看明细（[PackBudgetDialog]）。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -153,16 +172,15 @@ internal fun PackBudgetRow(budget: PackBudget?, error: String?, onOpen: () -> Un
         if (error != null) ErrorText("算不出 AI 每次带多少：$error", Modifier.padding(16.dp)) else LoadingRow("正在算 AI 每次带多少……")
         return
     }
-    val slices = budget.slices
-    val legend = slices.take(LEGEND)
-    val rest = slices.drop(LEGEND).sumOf { it.chars }
+    val sections = budget.sections.filter { it.part.system }
+    val misses = budget.misses
     val describe = buildString {
-        append("写正文每次带 ${packWords(budget.proseChars)}")
+        append("写正文每次带资料 ${packWords(budget.materialChars)}")
         budget.chapterTitle?.let { append("，按「$it」算") }
-        append("：").append(slices.joinToString("，") { "${it.label} ${packWords(it.chars)}" })
-        append("。本章资料 ${packWords(budget.briefChars)}，上限 ${packWords(budget.briefLimit)}")
-        append("；知识库 ${packWords(budget.knowledgeChars)}，上限 ${packWords(budget.knowledgeLimit)}")
-        if (budget.misses.isNotEmpty()) append("。${budget.misses.size} 份放不下或被截掉")
+        if (sections.isNotEmpty()) append("：").append(sections.joinToString("，") { "${it.part.title} ${packWords(it.chars)}" })
+        if (budget.record != null) append("。整个请求约 ${budget.inputTokens} token，最多 ${budget.budgetTokens}")
+        budget.materialLimit?.let { append("，资料上限 ${packWords(it)}") }
+        if (misses.isNotEmpty()) append("。${misses.size} 份设定放不下，省掉了一部分")
         append("。点开看明细")
     }
     Column(
@@ -179,53 +197,55 @@ internal fun PackBudgetRow(budget: PackBudget?, error: String?, onOpen: () -> Un
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("写正文每次带 ${packWords(budget.proseChars)}", color = c.label, fontSize = TypeScale.Body, fontWeight = FontWeight.SemiBold)
-                Text(budget.chapterTitle?.let { "按「$it」算 · 文风范例、正文另算" } ?: "还没有章：只算作者说明", color = c.secondary, fontSize = TypeScale.Footnote,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("写正文每次带资料 ${packWords(budget.materialChars)}", color = c.label, fontSize = TypeScale.Body, fontWeight = FontWeight.SemiBold)
+                Text(budget.chapterTitle?.let { "按「$it」写下一个要点算 · 和写作台发的同一套" } ?: "还没有章：写了第一章再算", color = c.secondary,
+                    fontSize = TypeScale.Footnote, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Icon(LingYueIcons.ChevronForward, contentDescription = null, tint = c.tertiary, modifier = Modifier.padding(start = 4.dp).size(16.dp))
         }
-        SegmentBar(slices.map { it.chars to packKindColor(it.kind, c) }, description = "")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            legend.forEach { LegendDot(it.label, packWords(it.chars), packKindColor(it.kind, c)) }
-            if (rest > 0) LegendDot("其余", packWords(rest), c.tertiary, hollow = true)
+        if (sections.isNotEmpty()) {
+            SegmentBar(sections.map { it.chars to contextPartColor(it.part, c) }, description = "")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                sections.forEach { LegendDot(it.part.title, packWords(it.chars), contextPartColor(it.part, c)) }
+            }
         }
-        LimitLine("本章资料", budget.briefChars, budget.briefLimit)
-        LimitLine("知识库（审稿、整理用）", budget.knowledgeChars, budget.knowledgeLimit)
-        if (budget.misses.isNotEmpty()) {
-            Text("${budget.misses.size} 份放不下或被截掉 · 点开看是哪几份", color = c.destructive, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
+        if (budget.record != null) LimitLine("整个请求", "约 ${budget.inputTokens} / 最多 ${budget.budgetTokens} token", budget.inputTokens, budget.budgetTokens)
+        budget.materialLimit?.let { LimitLine("资料上限", "${packWords(budget.materialChars)} / ${packWords(it)}", budget.materialChars, it) }
+        if (misses.isNotEmpty()) {
+            Text("${misses.size} 份设定放不下，省掉了一部分 · 点开看是哪几份", color = c.destructive, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
         }
     }
 }
 
-/** 图例里的一项：分类色小圆点、名字、字数；“其余”（几类并在一起）用空心圈，不和哪一类的颜色混。 */
+/** 图例里的一项：分类色小圆点、名字、字数。 */
 @Composable
-private fun LegendDot(label: String, value: String, color: Color, hollow: Boolean = false) {
+private fun LegendDot(label: String, value: String, color: Color) {
     val c = LocalGroupedColors.current
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(8.dp).clip(CircleShape).then(if (hollow) Modifier.border(1.5.dp, color, CircleShape) else Modifier.background(color)))
+        Box(Modifier.size(8.dp).clip(CircleShape).background(color))
         Spacer(Modifier.width(4.dp))
         Text("$label $value", color = c.secondary, fontSize = TypeScale.Footnote, maxLines = 1)
     }
 }
 
-/** 一样东西用了多少、上限多少：名字和“用了 / 上限”一行，下面一根细条；到了上限的九成五用提醒色。 */
+/** 一样东西用了多少、上限多少：名字和 [value] 一行，下面一根细条；到了上限的九成五用提醒色。 */
 @Composable
-private fun LimitLine(label: String, used: Int, limit: Int) {
+private fun LimitLine(label: String, value: String, used: Int, limit: Int) {
     val c = LocalGroupedColors.current
     val fraction = if (limit <= 0) 0f else used.toFloat() / limit
     val full = fraction >= 0.95f
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row {
             Text(label, color = c.secondary, fontSize = TypeScale.Footnote, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${packWords(used)} / 上限 ${packWords(limit)}", color = if (full) c.warning else c.secondary, fontSize = TypeScale.Footnote, maxLines = 1)
+            Text(value, color = if (full) c.warning else c.secondary, fontSize = TypeScale.Footnote, maxLines = 1)
         }
         FillBar(fraction, Modifier.fillMaxWidth(), color = if (full) c.warning else c.tint, animate = false)
     }
 }
 
 /**
- * “AI 每次带多少”的明细：放不下、被截掉的一份份列在最前面（删除色）并说清为什么，然后是各类各带了多少字、两个上限分别是什么。
+ * “AI 每次带多少”的明细：放不下省掉的设定包文档列在最前面（删除色）并说清为什么；然后是发出去的各块各多少字、约多少 token
+ * （和写作台那次“AI 收到了什么”是同一套组装），对 AI 隐藏的、不沾边没带的各几样，最后是预算和资料上限是什么。
  * 左键“去调上限”进“写作 AI”（资料上限），右键“好”。
  */
 @Composable
@@ -233,35 +253,44 @@ internal fun PackBudgetDialog(budget: PackBudget, onDismiss: () -> Unit, onSetti
     GlassDialog(
         show = true,
         title = "AI 每次带多少",
-        summary = budget.chapterTitle?.let { "按「$it」算：写正文时随请求带上的设定资料" } ?: "作品还没有章，只算作者写给 AI 的说明",
+        summary = budget.chapterTitle?.let { "按「$it」写下一个要点算（光标在章末）：和写作台真发的是同一套组装，只是不发出去" }
+            ?: "作品还没有章，写了第一章再算",
         onDismissRequest = onDismiss,
     ) {
         val c = LocalGroupedColors.current
+        val r = budget.record
         Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             // 放不下的最要紧，放在最前面。
             if (budget.misses.isNotEmpty()) {
-                Text("放不下、被截掉的 ${budget.misses.size} 份", color = c.destructive, fontSize = TypeScale.Caption, fontWeight = FontWeight.Medium)
+                Text("放不下、省掉了一部分的 ${budget.misses.size} 份", color = c.destructive, fontSize = TypeScale.Caption, fontWeight = FontWeight.Medium)
                 budget.misses.forEach { m -> MissLine(m) }
             }
-            DialogSectionLabel("写正文带上的 ${packWords(budget.proseChars)}", if (budget.misses.isEmpty()) Modifier else Modifier.padding(top = 8.dp))
-            budget.slices.forEach { s ->
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 28.dp)) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(packKindColor(s.kind, c)))
-                    Text(s.label, color = c.label, fontSize = TypeScale.Caption, modifier = Modifier.weight(1f).padding(start = 8.dp))
-                    Text(packWords(s.chars), color = c.secondary, fontSize = TypeScale.Caption)
+            if (r != null) {
+                DialogSectionLabel("发出去的，约 ${r.inputTokens} token", if (budget.misses.isEmpty()) Modifier else Modifier.padding(top = 8.dp))
+                r.sections.forEach { s ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 28.dp)) {
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(contextPartColor(s.part, c)))
+                        Text(s.part.title, color = c.label, fontSize = TypeScale.Caption, modifier = Modifier.weight(1f).padding(start = 8.dp))
+                        Text("${packWords(s.chars)} · 约 ${s.tokens} token", color = c.secondary, fontSize = TypeScale.Caption)
+                    }
                 }
+                val left = listOfNotNull(
+                    "对 AI 隐藏的 ${r.hidden.size} 样".takeIf { r.hidden.isNotEmpty() },
+                    "和这一章不沾边、没带的 ${r.skipped.size} 样".takeIf { r.skipped.isNotEmpty() },
+                    "放不下省掉的 ${r.trimmed.size} 样".takeIf { r.trimmed.isNotEmpty() },
+                )
+                if (left.isNotEmpty()) {
+                    Text(left.joinToString("，") + "。写作台每一次的“AI 收到了什么”里能看是哪几样。", color = c.secondary,
+                        fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
+                }
+                DialogSectionLabel("上限", Modifier.padding(top = 8.dp))
+                Text(
+                    "整个请求最多约 ${r.budget.input} token（按模型的上下文算：四分之一，8000 到 40000；本机模型 3000）。" +
+                        "资料上限：${materialLimitLabel(budget.materialLimit)}，管写法、设定、状态、前情这四层，现在 ${packWords(budget.materialChars)}。" +
+                        "放不下时按轻重先省沾边少的；本章要点、任务、禁用套话不省。",
+                    color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine,
+                )
             }
-            if (budget.slices.isEmpty()) Text("还没有带上任何资料。", color = c.secondary, fontSize = TypeScale.Caption)
-            DialogSectionLabel("上限", Modifier.padding(top = 8.dp))
-            Text(
-                "本章资料：这一章挑了 ${packWords(budget.briefChars)}，写正文最多带 ${packWords(budget.briefLimit)}" +
-                    "（作品设的本章资料上限 ${packWords(budget.briefSetting)} 的一半，其余让 AI 需要时自己查）。",
-                color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine,
-            )
-            Text(
-                "知识库：审稿、整理时把标了“常用”的文档整份放进去，现在 ${packWords(budget.knowledgeChars)}，最多 ${packWords(budget.knowledgeLimit)}。",
-                color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine,
-            )
         }
         DialogButtons(onDismiss = onSettings, dismissText = "去调上限", onConfirm = onDismiss, confirmText = "好")
     }
@@ -272,20 +301,16 @@ private fun MissLine(m: BudgetMiss) {
     val c = LocalGroupedColors.current
     Column(Modifier.padding(vertical = 4.dp)) {
         Text(
-            (if (m.whole) "整份没带 · " else "截掉后面 · ") + m.title,
+            (if (m.whole) "整份没带 · " else "省掉一部分 · ") + m.title,
             color = c.destructive, fontSize = TypeScale.Caption, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
-        Text(m.reason, color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
+        Text(missReason(m), color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
     }
 }
 
-/** 放不下的文档在列表里挂的标签：整份没带的“放不下”，截短的“截短”（都用删除色）。按文档标题对：截短的那项标题是“文档 › 小节”。 */
+/** 放不下的文档在列表里挂的标签：一节都没带上的“放不下”，省掉一部分的“截短”（都用删除色）。按文档标题对。 */
 internal fun missTags(budget: PackBudget?): Map<String, String> = budget?.misses.orEmpty()
-    .groupBy { it.title.substringBefore(" › ") }
-    .mapValues { (_, list) -> if (list.any { it.whole }) "放不下" else "截短" }
-
-/** 图例最多列几类，其余并成“其余”。 */
-private const val LEGEND = 5
+    .associate { it.title to if (it.whole) "放不下" else "截短" }
 
 /** 分类格右上的小标记：有文档的类写“常用 / 按需”；空的类不挂（以前一屏十几个空格子都挂着“常用”）。 */
 internal fun packKindBadge(s: PackKindStat): String? = s.mode.takeIf { !s.empty }

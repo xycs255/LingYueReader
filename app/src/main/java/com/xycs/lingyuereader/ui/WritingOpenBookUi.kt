@@ -166,7 +166,7 @@ fun OpenBookScreen(vm: AppViewModel) {
                     item(key = "volumeTail") {
                         Column(Modifier.padding(top = 8.dp)) {
                             GroupedSection(
-                                footer = "点“建好”建出第一卷：一行一章，这一行存成那一章的第一条要点（写作台上、章纲页里都能改）。" +
+                                footer = "点“建好”建出第一卷：一行一章，这一行存成那一章的第一条要点（写作台上、作品页的章纲上都能改）。" +
                                     "空的行不算；一行都没有就只留下作品。",
                             ) {
                                 if (s.lines.size < WritingTask.MAX_CHAPTERS) row { ActionRow("加一章", enabled = !s.planning) { book.addLine() } }

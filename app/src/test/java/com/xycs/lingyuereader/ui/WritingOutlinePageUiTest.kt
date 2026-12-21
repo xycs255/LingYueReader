@@ -28,6 +28,7 @@ import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.ai.AiFeature
 import com.xycs.lingyuereader.ai.DuDengBook
 import com.xycs.lingyuereader.data.Appearance
+import com.xycs.lingyuereader.data.ChapterStatus
 import com.xycs.lingyuereader.data.ChapterSyncs
 import com.xycs.lingyuereader.data.Prefs
 import com.xycs.lingyuereader.data.SyncMark
@@ -92,7 +93,8 @@ class WritingOutlinePageUiTest {
             (context as LingYueApp).container = AppContainer(aiTransport = fake)
             book = DuDengBook(writingDir)
             val s = book.store
-            // 第 1 章收过尾。
+            // 第 1 章收过尾（标成已收尾，记了正文指纹）。
+            s.setStatus(workId, book.ch[0], ChapterStatus.FINAL, "收尾")
             s.updateAssist(workId) { it.copy(synced = it.synced + (book.ch[0] to SyncMark(ChapterSyncs.hash(s.text(workId, book.ch[0])), 1L))) }
             // 总纲在要点存下以后改过：第 6 章（存过要点、还没写）的要点可能过时；第 3 章的要点随后又存过一次，不算。
             val outline = s.pack(workId).first { it.title == "总纲" }
