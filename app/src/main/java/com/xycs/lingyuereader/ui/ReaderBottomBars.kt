@@ -50,7 +50,8 @@ internal fun BoxScope.ReaderBottomBars(
     val returnPoint by vm.reading.returnPoint.collectAsStateWithLifecycle()
     val back = returnPoint?.takeIf { it.bookId == bookId }
     val state = overlays.state
-    val bar = state.bottomBar(listening != null, back != null)
+    val review by vm.review.panel.collectAsStateWithLifecycle()
+    val bar = state.bottomBar(listening != null, back != null, review = review != null)
     AnimatedVisibility(
         visible = bar == ReaderBottomBar.RETURN,
         // 从页底升上来，轻轻弹一下。
@@ -67,7 +68,8 @@ internal fun BoxScope.ReaderBottomBars(
         modifier = Modifier.align(Alignment.BottomCenter),
     ) {
         listening?.let { l ->
-            ReadAloudBar(
+            if (l.review) ReviewListenPanel(l, palette, onSettings = { overlays.change { open(ReaderSheet.ReadAloud) } })
+            else ReadAloudBar(
                 l,
                 palette,
                 onSettings = { overlays.change { open(ReaderSheet.ReadAloud) } },

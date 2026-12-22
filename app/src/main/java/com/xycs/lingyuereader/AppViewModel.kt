@@ -248,11 +248,17 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
 
     val editorTips = EditorTips(app.getSharedPreferences("writing_editor", android.content.Context.MODE_PRIVATE))
 
-    /** 导出作品、设定包的导入导出、当书预览。 */
+    /** 导出作品、设定包的导入导出、把作品做成书来审稿。 */
     val writingFiles = WritingFiles(
         app, viewModelScope, dispatchers.io, library, registry, writes, writing, shelf, reading, voices, jumps,
         contentChanged = ::bookContentChanged, ::showMessage,
     )
+
+    /** 审稿：读稿、听稿时记待改，当场改一句，之后一处一处过。 */
+    val review = ReviewModel(
+        viewModelScope, container.appScope, dispatchers.io, container.clock::now, workStore, library, writing, reading, voices, words, writingFiles,
+        WritingTaskRunner(workStore, assistant, container.clock::now), assistant, navigator.stack, record = desk::record,
+    ) { showMessage(it) }
 
     /** 从备份恢复时，各块重读自己的那份，打开着的书重新加载。 */
     private val restoreSteps = object : RestoreSteps {
@@ -406,6 +412,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         navigator.removeIf { s ->
             when (s) {
                 is Screen.Editor -> gone(s.workId, s.chapterId)
+                is Screen.Review -> writing.work(s.workId) == null || s.chapterId?.let { gone(s.workId, it) } == true
                 is Screen.WorkHistory -> writing.work(s.workId) == null || (s.docId == null && gone(s.workId, s.chapterId))
                 else -> s.ofWork?.let { writing.work(it) == null } ?: false
             }

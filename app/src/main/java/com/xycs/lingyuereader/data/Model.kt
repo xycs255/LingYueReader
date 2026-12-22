@@ -87,6 +87,14 @@ data class BookContent(
     val notes: Map<String, String> = emptyMap(),
 ) {
     val charCount: Int get() = chapters.sumOf { it.charCount }
+
+    /** 哪一次读出来的：重新读的、整理过的（[copy]）是另一份，段号可能都变了；审稿只换掉一章的（[withChapter]）还是同一份。 */
+    var edition: Any = Any()
+        private set
+
+    /** 只换掉第 [index] 章，别的章原样；还算同一份（[edition]），读到的地方仍然算数。 */
+    fun withChapter(index: Int, chapter: Chapter): BookContent =
+        copy(chapters = chapters.toMutableList().also { it[index] = chapter }).also { it.edition = edition }
 }
 
 enum class BookFormat(val label: String) {

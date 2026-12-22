@@ -183,6 +183,12 @@ internal fun ReadAloudSheet(
                 }
             }
             state.error?.let { ErrorText(it, Modifier.padding(horizontal = 28.dp, vertical = 4.dp)) }
+            if (state.review) GroupedSection(
+                header = "听稿时，耳机这样按",
+                footer = "记上了会轻响一声，朗读不停。句子刚开头就按，算上一句的。平时听书，按两下仍是下一句。有的耳机不把“按两下”传给手机，那就用锁屏或页底的“记一处”。",
+            ) {
+                listOf("按一下" to "暂停、继续", "按两下" to "记一处", "按三下" to "上一句再听一遍").forEach { (press, does) -> row { ValueRow(press, does) } }
+            }
             val selected = when (val t = state.timer) {
                 SleepTimer.Off -> null
                 SleepTimer.EndOfChapter -> 0

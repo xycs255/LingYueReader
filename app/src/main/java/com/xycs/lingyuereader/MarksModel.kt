@@ -1,5 +1,6 @@
 package com.xycs.lingyuereader
 
+import com.xycs.lingyuereader.data.BookContent
 import com.xycs.lingyuereader.data.Bookmark
 import com.xycs.lingyuereader.data.Library
 import com.xycs.lingyuereader.data.MarkColor
@@ -33,6 +34,9 @@ class MarksModel(
         this.corruptBookId = corruptBookId
         _all.value = marks
     }
+
+    /** 打开着的书改了一句（审稿）：书签、批注按原文重新认位置，只是显示，存盘的照旧带着锚点。 */
+    fun follow(source: BookContent) = _all.update { it.resolve(source) }
 
     private fun updateMarks(transform: (Marks) -> Marks): Boolean {
         val book = current() ?: return false

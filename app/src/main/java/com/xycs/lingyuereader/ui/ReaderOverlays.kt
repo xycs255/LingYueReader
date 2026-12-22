@@ -16,12 +16,13 @@ import com.xycs.lingyuereader.data.TapZones
  *  3. 跳走（换章、目录、书签、进度条）、开始听书、开始自动滚动、长按选字时菜单收起。
  *  4. 点一下正文，按先后只做一件事：有划选先取消划选；自动滚动着（菜单没开）是暂停 / 继续；菜单开着就收起；
  *     没开“点按翻页”就叫出菜单；其余看点在九宫格的哪一格。
- *  5. 返回键先关盖在最上面的一层：查词 → AI 面板 → AI 工具 → 注释 → 面板 → 大图。
+ *  5. 返回键先关盖在最上面的一层：查词 → AI 面板 → AI 工具 → 注释 → 面板 → 审稿的那一层 → 大图。
  *     菜单、划选、自动滚动、页底的条都不拦返回键：直接离开这本书。
  *  6. 页底的条同时只出一条，菜单开着时一条都不出：听书的控制条最先，其次自动滚动的，最后“回到刚才”。
  *  7. 自动滚动在菜单、面板、注释开着和有划选时停住，关掉接着走。
  *  8. 音量键只在纯读书时翻页：开着任何面板，或者正在听书，音量键调音量。菜单开着时照样翻。
- *  9. 长按蓄力环在菜单、面板开着时不出现。
+ *  9. 审稿的那一层（记下了、就地改、AI 改）开着时页底的条都不出；点一下正文收起“记下了”，在改的不动，免得丢字。
+ * 10. 长按蓄力环在菜单、面板开着时不出现。
  */
 
 /** 阅读页自己的面板，同时只开一个。 */
@@ -38,7 +39,7 @@ internal sealed interface ReaderSheet {
 }
 
 /** 会盖住书页、接返回键的浮层，从上到下。 */
-internal enum class ReaderLayer { LOOKUP, AI, AI_TOOL, FOOTNOTE, SHEET, ZOOMED }
+internal enum class ReaderLayer { LOOKUP, AI, AI_TOOL, FOOTNOTE, SHEET, REVIEW, ZOOMED }
 
 /** 贴着页底的一条。 */
 internal enum class ReaderBottomBar { LISTENING, AUTO_SCROLL, RETURN }
@@ -46,6 +47,7 @@ internal enum class ReaderBottomBar { LISTENING, AUTO_SCROLL, RETURN }
 /** 点一下正文的结果。 */
 internal sealed interface ReaderTap {
     data object ClearSelection : ReaderTap
+    data object CloseReview : ReaderTap
     data class TurnPage(val forward: Boolean) : ReaderTap
     /** 浮层变成 [state]（菜单叫出来 / 收起、自动滚动暂停 / 继续）。 */
     data class Overlays(val state: ReaderOverlayState) : ReaderTap
@@ -86,9 +88,9 @@ internal data class ReaderOverlayState(
     /** 划选没了：给它写批注的面板没有对着的字，跟着关掉。 */
     fun selectionEnded() = if (sheet == ReaderSheet.MultiNote) copy(sheet = null) else this
 
-    /** 关掉一层；查词、AI 对话归应用管，不在这里关。 */
+    /** 关掉一层；查词、AI 对话、审稿归应用管，不在这里关。 */
     fun close(layer: ReaderLayer) = when (layer) {
-        ReaderLayer.LOOKUP, ReaderLayer.AI -> this
+        ReaderLayer.LOOKUP, ReaderLayer.AI, ReaderLayer.REVIEW -> this
         ReaderLayer.AI_TOOL -> copy(aiTool = null)
         ReaderLayer.FOOTNOTE -> copy(footnote = null)
         ReaderLayer.SHEET -> copy(sheet = null)
@@ -96,20 +98,22 @@ internal data class ReaderOverlayState(
     }
 
     /** 返回键关哪一层；为空时阅读页不拦，交给导航（离开这本书）。 */
-    fun backCloses(lookup: Boolean, ai: Boolean): ReaderLayer? = when {
+    fun backCloses(lookup: Boolean, ai: Boolean, review: Boolean = false): ReaderLayer? = when {
         lookup -> ReaderLayer.LOOKUP
         ai -> ReaderLayer.AI
         aiTool != null -> ReaderLayer.AI_TOOL
         footnote != null -> ReaderLayer.FOOTNOTE
         sheet != null -> ReaderLayer.SHEET
+        review -> ReaderLayer.REVIEW
         zoomed != null -> ReaderLayer.ZOOMED
         else -> null
     }
 
     /** 点一下正文；[action] 是点在的那一格做什么（见 [tapActionAt]）。 */
-    fun tap(selecting: Boolean, tapToTurn: Boolean, action: TapAction): ReaderTap = when {
+    fun tap(selecting: Boolean, tapToTurn: Boolean, action: TapAction, review: Boolean = false): ReaderTap = when {
         // 有划选时，点一下只是取消划选。
         selecting -> ReaderTap.ClearSelection
+        review -> ReaderTap.CloseReview
         autoScroll && !menu -> ReaderTap.Overlays(toggleAutoPause())
         menu -> ReaderTap.Overlays(closeMenu())
         !tapToTurn -> ReaderTap.Overlays(copy(menu = true))
@@ -122,19 +126,19 @@ internal data class ReaderOverlayState(
     }
 
     /** 自动滚动这会儿该不该走。 */
-    fun autoRuns(selecting: Boolean): Boolean =
-        autoScroll && !autoPaused && !menu && sheet == null && !selecting && footnote == null
+    fun autoRuns(selecting: Boolean, review: Boolean = false): Boolean =
+        !review && autoScroll && !autoPaused && !menu && sheet == null && !selecting && footnote == null
 
     /** 音量键这会儿翻不翻页（设置里开没开另算）。 */
-    fun volumeKeysTurn(lookup: Boolean, ai: Boolean, playing: Boolean): Boolean =
-        sheet == null && !lookup && !ai && footnote == null && aiTool == null && !playing
+    fun volumeKeysTurn(lookup: Boolean, ai: Boolean, playing: Boolean, review: Boolean = false): Boolean =
+        !review && sheet == null && !lookup && !ai && footnote == null && aiTool == null && !playing
 
     /** 长按正文时画不画蓄力环。 */
     val pressRing: Boolean get() = !menu && sheet == null
 
     /** 页底出哪一条；[canReturn] 是跳转过、可以“回到刚才”。 */
-    fun bottomBar(listening: Boolean, canReturn: Boolean): ReaderBottomBar? = when {
-        menu -> null
+    fun bottomBar(listening: Boolean, canReturn: Boolean, review: Boolean = false): ReaderBottomBar? = when {
+        menu || review -> null
         listening -> ReaderBottomBar.LISTENING
         autoScroll -> ReaderBottomBar.AUTO_SCROLL
         canReturn -> ReaderBottomBar.RETURN

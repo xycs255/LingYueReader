@@ -99,6 +99,10 @@ class ReadingSessionTest {
         // 原文换了（改了净化规则）：段号对不上，按打开书时重新定位过的进度来。
         next.moveTo(at(2, 0, 9))
         assertEquals(at(1, 1, 3), rebuilt(lamp.copy(), next).initial)
+        // 审稿改了这一章的一句：还是这一份，从眼前接着读。
+        next.moveTo(at(1, 1, 2))
+        val edited = lamp.withChapter(1, lamp.chapters[1].let { it.withBlocks(it.blocks) })
+        assertEquals(at(1, 1, 2), rebuilt(edited, next).initial)
         // 从章末翻进来、还没排好的：照旧停在章末。
         host.stack[0] = Screen.Reader("b1", 0, null, fromEnd = true)
         val end = openPage()

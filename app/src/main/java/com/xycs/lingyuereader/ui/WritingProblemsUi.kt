@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.AnnotatedString
@@ -24,15 +25,19 @@ import com.xycs.lingyuereader.data.Monotony
 import com.xycs.lingyuereader.data.RepeatPhrase
 import com.xycs.lingyuereader.data.RepeatReport
 import com.xycs.lingyuereader.data.RepeatScan
+import com.xycs.lingyuereader.data.ReviewMark
+import com.xycs.lingyuereader.data.ReviewMarks
 import com.xycs.lingyuereader.data.RuleHit
 import com.xycs.lingyuereader.data.RuleReport
 import top.yukonga.miuix.kmp.basic.Text
 
 // ---------- 编辑器里的“问题”面板 ----------
 
-/** 问题面板顶上的筛选：全部，和问题的四个来源。 */
+/** 问题面板顶上的筛选：全部，和问题的几个来源。 */
 internal enum class ProblemFilter(val label: String) {
     ALL("全部"),
+    /** 审稿时自己记下、还没改的。 */
+    REVIEW("待改"),
     /** 设定包里检查规则的命中（本机算）。 */
     RULE("规则"),
     /** 内置 AI 腔清单和我的黑名单的命中（本机算），一处算一条。 */
@@ -53,6 +58,13 @@ internal sealed interface Problem {
     val key: Any
     /** 排序用：在正文里的位置；整章的（字数不够这类）排最前，找不到原句的排最后。 */
     val order: Int
+
+    /** 审稿时记下的一处待改。 */
+    data class Review(val mark: ReviewMark, val range: IntRange) : Problem {
+        override val filter get() = ProblemFilter.REVIEW
+        override val key: Any get() = "review" to mark.id
+        override val order get() = range.first
+    }
 
     /** 一条检查规则：可能有几处，也可能没有位置（字数、对白占比这类整章的）。 */
     data class Rule(val hit: RuleHit) : Problem {
@@ -91,11 +103,12 @@ internal sealed interface Problem {
 }
 
 /**
- * 本章所有的问题，按在正文里的先后排（同一处按规则、AI 腔、事实、本书高频）。
+ * 本章所有的问题，按在正文里的先后排（同一处按待改、规则、AI 腔、事实、本书高频）。
  * [report] 是本机检查（检查规则加 AI 腔、黑名单）的结果。
  */
-internal fun collectProblems(text: String, report: RuleReport?, repeats: RepeatReport? = null, holds: List<HoldIssue> = emptyList()): List<Problem> {
+internal fun collectProblems(text: String, report: RuleReport?, repeats: RepeatReport? = null, holds: List<HoldIssue> = emptyList(), reviews: List<Pair<ReviewMark, IntRange>> = emptyList()): List<Problem> {
     val out = mutableListOf<Problem>()
+    reviews.forEach { (mark, range) -> out += Problem.Review(mark, range) }
     report?.hits.orEmpty().forEach { h ->
         if (AiCliche.isVoice(h)) h.ranges.forEachIndexed { i, r -> out += Problem.Cliche(h, r, i) }
         else out += Problem.Rule(h)
@@ -127,10 +140,14 @@ internal class ProblemActions(
     val jumpQuote: (String) -> Unit = {},
     /** 事实（对账）：去账本看那两条。 */
     val openLedger: () -> Unit = {},
+    /** 待改：选中那一句自己改，或（[byAi]）让 AI 改。 */
+    val fixReview: (mark: ReviewMark, byAi: Boolean) -> Unit = { _, _ -> },
+    /** 待改：这样就好，不改了。 */
+    val dropReview: (ReviewMark) -> Unit = {},
 )
 
 /**
- * 编辑器里的“问题”面板：本章本机查出来的问题都列在这里——检查规则、AI 腔、本书高频、对账查出来的事实问题。
+ * 编辑器里的“问题”面板：审稿时自己记的待改、本章本机查出来的问题都列在这里——检查规则、AI 腔、本书高频、对账查出来的事实问题。
  * 顶上按来源筛选（带条数，没有的类不显示），每条带类别标签、原文和说明，以及这一类原有的操作。
  * 正文里的标记和光标落上去时的规则条照旧，这里是汇总。
  */
@@ -211,18 +228,21 @@ internal fun ProblemsPanel(
 /** 问题面板的一条：类别标签和原文（或改法）一行，下面灰色的说明，再下面这一类的几个操作。 */
 @Composable
 private fun ProblemRow(p: Problem, text: String, actions: ProblemActions, modifier: Modifier = Modifier) {
+    if (p is Problem.Review) return ReviewProblemRow(p, text, actions, modifier)
     val c = LocalGroupedColors.current
     fun quote(r: IntRange?): String? = r?.takeIf { it.first >= 0 && it.last < text.length }?.let { text.substring(it.first, it.last + 1) }
     Column(modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             when (p) {
                 is Problem.Rule -> Tag("规则", c.warning)
+                is Problem.Review -> Unit
                 is Problem.Cliche -> Tag(if (AiCliche.isBanned(p.hit)) AiCliche.BANNED_DOC else "AI 腔", suggestColor(SuggestKind.CLICHE.name, c))
                 is Problem.Repeat -> Tag(ProblemFilter.REPEAT.label, categoryColor(CategoryTone.PURPLE, c))
                 is Problem.Mono -> Tag(p.mono.kind.label, categoryColor(CategoryTone.PURPLE, c))
                 is Problem.Hold -> Tag(ProblemFilter.FACT.label, suggestColor(SuggestKind.CANON.name, c))
             }
             val head: AnnotatedString = when (p) {
+                is Problem.Review -> AnnotatedString("")
                 is Problem.Rule -> AnnotatedString(p.hit.message)
                 is Problem.Cliche -> AnnotatedString(quote(p.range)?.let { "「$it」" } ?: p.hit.message)
                 is Problem.Repeat -> AnnotatedString("「${p.phrase.phrase}」近 ${RepeatScan.WINDOW} 章 ${p.phrase.total} 次")
@@ -232,6 +252,7 @@ private fun ProblemRow(p: Problem, text: String, actions: ProblemActions, modifi
             Text(head, color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp))
         }
         val detail = when (p) {
+            is Problem.Review -> null
             // 规则的说明里已经带着原文（“「没抬头」1 处，不用”）时不再重复。
             is Problem.Rule -> p.hit.ranges.firstOrNull()?.let(::quote)?.takeIf { "「$it」" !in p.hit.message }
                 ?.let { "「$it」" + if (p.hit.ranges.size > 1) " 等 ${p.hit.ranges.size} 处" else "" }
@@ -248,6 +269,7 @@ private fun ProblemRow(p: Problem, text: String, actions: ProblemActions, modifi
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             when (p) {
+                is Problem.Review -> Unit
                 is Problem.Rule -> if (p.hit.ranges.isNotEmpty()) PillButton("跳到位置", { actions.jump(p.hit, null) })
                 is Problem.Cliche -> {
                     PillButton("跳到位置", { actions.jump(p.hit, p.range) })
@@ -271,6 +293,26 @@ private fun ProblemRow(p: Problem, text: String, actions: ProblemActions, modifi
                     PillButton("去账本", { actions.openLedger() })
                 }
             }
+        }
+    }
+}
+
+/** 一处待改：那一句（宋体），哪儿不对、什么时候怎么记的，去改 / AI 改 / 不改。 */
+@Composable
+private fun ReviewProblemRow(p: Problem.Review, text: String, actions: ProblemActions, modifier: Modifier) {
+    val c = LocalGroupedColors.current
+    // 刚打了字、位置还没重算时用记下的原句。
+    val line = p.mark.quote.takeIf { p.range.last >= text.length } ?: text.substring(p.range)
+    Column(modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Text(line.replace("**", "").trim(), color = c.label, fontFamily = Fonts.Song, fontSize = TypeScale.Prose, lineHeight = TypeScale.HeadlineLine, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Text(
+            listOf(p.mark.why, remember(p.mark) { ReviewMarks.whenNoted(p.mark, System.currentTimeMillis()) }).filter { it.isNotBlank() }.joinToString(" · "),
+            color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, modifier = Modifier.padding(top = 2.dp),
+        )
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton("去改", { actions.fixReview(p.mark, false) }, style = PillStyle.Tinted)
+            PillButton("AI 改", { actions.fixReview(p.mark, true) })
+            PillButton("不改", { actions.dropReview(p.mark) })
         }
     }
 }

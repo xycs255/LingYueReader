@@ -127,8 +127,10 @@ internal enum class EditorEntry(val label: String, val legacy: List<String> = li
     FORMAT("自动排版"),
     HISTORY("历史版本"),
     RENAME("改章名"),
-    PREVIEW("预览本章"),
-    LISTEN("听本章"),
+    /** 把这一章当书读（阅读页的审稿）：划一句就能记、能改。 */
+    REVIEW("审稿", listOf("预览本章")),
+    /** 从这一章开头听，听到不对的按一下记住。 */
+    LISTEN("听稿", listOf("听本章")),
     NEW_CHAPTER("写下一章"),
     PACK("设定包"),
     /** 这部书的写作 AI 设置（作品级：模型、温度、每次写多少……）；全局的服务商、密钥在“我的 → AI 服务”。 */
@@ -145,7 +147,7 @@ internal fun editorTabEntries(group: EditorToolGroup, lastChapter: Boolean): Lis
     EditorToolGroup.PUNCTUATION -> emptyList()
     EditorToolGroup.CHECK -> listOf(EditorEntry.CHECKUP, EditorEntry.PROBLEMS, EditorEntry.LEDGER)
     EditorToolGroup.ORGANIZE -> listOf(EditorEntry.WRAP, EditorEntry.FORMAT, EditorEntry.HISTORY)
-    EditorToolGroup.MORE -> listOfNotNull(EditorEntry.RENAME, EditorEntry.PREVIEW, EditorEntry.LISTEN, EditorEntry.NEW_CHAPTER.takeIf { lastChapter })
+    EditorToolGroup.MORE -> listOfNotNull(EditorEntry.RENAME, EditorEntry.REVIEW, EditorEntry.LISTEN, EditorEntry.NEW_CHAPTER.takeIf { lastChapter })
 }
 
 /**
@@ -224,7 +226,7 @@ internal fun entryIcon(entry: EditorEntry): ImageVector = when (entry) {
     EditorEntry.FORMAT -> LingYueIcons.Format
     EditorEntry.HISTORY -> LingYueIcons.History
     EditorEntry.RENAME -> LingYueIcons.Rename
-    EditorEntry.PREVIEW -> LingYueIcons.Preview
+    EditorEntry.REVIEW -> LingYueIcons.Preview
     EditorEntry.LISTEN -> LingYueIcons.VolumeUp
     EditorEntry.NEW_CHAPTER -> LingYueIcons.Add
     EditorEntry.PACK -> LingYueIcons.Folder

@@ -75,11 +75,13 @@ class ReaderOverlaysTest {
         var state = all
         var lookup = true
         var ai = true
+        var review = true
         val order = generateSequence {
-            state.backCloses(lookup, ai)?.also { layer ->
+            state.backCloses(lookup, ai, review)?.also { layer ->
                 when (layer) {
                     ReaderLayer.LOOKUP -> lookup = false
                     ReaderLayer.AI -> ai = false
+                    ReaderLayer.REVIEW -> review = false
                     else -> state = state.close(layer)
                 }
             }
@@ -88,7 +90,8 @@ class ReaderOverlaysTest {
         // 剩下菜单和自动滚动：都不拦返回键，直接离开这本书。
         assertEquals(ReaderOverlayState(menu = true, autoScroll = true), state)
         assertNull(state.backCloses(lookup = false, ai = false))
-        // 查词、AI 对话归应用管，这里关不了。
+        // 查词、AI 对话、审稿归应用管，这里关不了。
+        assertSame(all, all.close(ReaderLayer.REVIEW))
         assertSame(all, all.close(ReaderLayer.LOOKUP))
         assertSame(all, all.close(ReaderLayer.AI))
     }
@@ -107,6 +110,17 @@ class ReaderOverlaysTest {
         assertEquals(ReaderTap.Nothing, none.tap(false, true, TapAction.NONE))
         // 没开点按翻页：点哪里都是叫出菜单。
         assertEquals(ReaderTap.Overlays(menu), none.tap(false, false, TapAction.NEXT))
+    }
+
+    @Test fun whileReviewingALineNothingElseMoves() {
+        val auto = none.startAutoScroll()
+        for (s in listOf(none, menu, auto)) {
+            assertEquals(ReaderTap.CloseReview, s.tap(false, true, TapAction.NEXT, review = true))
+            assertNull(s.bottomBar(listening = true, canReturn = true, review = true))
+            assertFalse(s.volumeKeysTurn(lookup = false, ai = false, playing = false, review = true))
+            assertFalse(s.autoRuns(selecting = false, review = true))
+        }
+        assertEquals("还划着字：先取消划选", ReaderTap.ClearSelection, none.tap(true, true, TapAction.NEXT, review = true))
     }
 
     @Test fun theMenuCanAlwaysBeCalledUp() {

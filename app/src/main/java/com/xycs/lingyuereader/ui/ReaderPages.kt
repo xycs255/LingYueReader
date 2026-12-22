@@ -42,16 +42,25 @@ import kotlinx.coroutines.withContext
 
 /** 正文的上下边距。不随状态栏显隐变化，否则一开菜单翻页模式就要重新分页。 */
 @Immutable
-internal data class ReaderInsets(val top: Dp, val bottom: Dp)
+internal data class ReaderInsets(
+    val top: Dp,
+    val bottom: Dp,
+    /** 审稿的页眉占了多高（不含状态栏）；平时为 0。 */
+    val header: Dp = 0.dp,
+    /** 听稿的面板盖住了页底多高：翻页时这一块不排字，滚动时让正在读的那句露在面板上面。 */
+    val covered: Dp = 0.dp,
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun readerInsets(fullscreen: Boolean): ReaderInsets {
+internal fun readerInsets(fullscreen: Boolean, reviewing: Boolean = false, listening: Boolean = false): ReaderInsets {
     val bars = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues()
     val navBars = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues()
     return ReaderInsets(
-        top = (if (fullscreen) 0.dp else bars.calculateTopPadding()) + 16.dp,
+        top = (if (fullscreen) 0.dp else bars.calculateTopPadding()) + if (reviewing) REVIEW_HEADER else 16.dp,
         bottom = navBars.calculateBottomPadding() + 28.dp,
+        header = if (reviewing) REVIEW_HEADER else 0.dp,
+        covered = if (listening) LISTEN_PANEL else 0.dp,
     )
 }
 
@@ -229,6 +238,7 @@ private fun ScrollPages(
                     first.forEach { measureImages(it.blocks, images) }
                 }
             }
+            feed.covered = with(LocalDensity.current) { insets.covered.roundToPx() }
             DisposableEffect(feed) {
                 turner.feed = feed
                 onDispose { if (turner.feed === feed) turner.feed = null }
@@ -300,7 +310,7 @@ private fun VerticalPages(
             typeface = typeface,
             marks = marks,
             topInset = insets.top,
-            bottomInset = insets.bottom,
+            bottomInset = insets.bottom + insets.covered,
             onTap = onTap,
             onLongPress = { block, char -> vm.words.lookupAt(chapterIndex, block, char) },
             onPosition = { block, char, fraction, label ->
@@ -349,8 +359,10 @@ private fun TurnedPages(
             mode = settings.pageMode,
             marks = marks,
             // 每页顶上留出页眉。
-            topInset = insets.top + PAGE_HEADER,
-            bottomInset = insets.bottom,
+            topInset = insets.top + if (insets.header > 0.dp) 0.dp else PAGE_HEADER,
+            // 审稿自己有页眉。
+            pageHeader = insets.header == 0.dp,
+            bottomInset = insets.bottom + insets.covered,
             onTap = onTap,
             selector = remember(tracker, chapterIndex) { tracker.inChapter(chapterIndex) },
             onFootnote = { overlays.change { copy(footnote = it) } },

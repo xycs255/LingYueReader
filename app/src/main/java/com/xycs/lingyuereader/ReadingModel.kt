@@ -1,6 +1,7 @@
 package com.xycs.lingyuereader
 
 import com.xycs.lingyuereader.ai.AiTranslate
+import com.xycs.lingyuereader.data.Block
 import com.xycs.lingyuereader.data.BookContent
 import com.xycs.lingyuereader.data.BookEntry
 import com.xycs.lingyuereader.data.ChineseConvert
@@ -127,6 +128,24 @@ class ReadingModel(
                 message("正文没能换过来：${error.message ?: "读取失败"}")
             }
         }
+    }
+
+    /**
+     * 审稿改了一句：打开着的这本书只换掉第 [index] 章，阅读页不拆、不转圈，还停在原来的地方。
+     * 这本没打开着就什么也不做（下次打开读的是重新生成的预览）。返回换好的原文，听书跟着用。
+     */
+    suspend fun replaceChapter(bookId: String, index: Int, blocks: List<Block>): OpenBook? {
+        viewJob?.join()
+        val open = _book.value?.takeIf { it.entry.id == bookId } ?: return null
+        val chapter = open.sourceContent.chapters.getOrNull(index) ?: return null
+        val source = open.sourceContent.withChapter(index, chapter.withBlocks(blocks))
+        val (content, chinese) = withContext(io) { shownAs(bookId, source, settings.reader.value.chineseConvert).also { (c, _) -> c.chapters[index].blocks } }
+        // 换的工夫又换了书、重新加载了：不要了。
+        val now = _book.value?.takeIf { it.sourceContent === open.sourceContent }?.copy(content = content, sourceContent = source, chinese = chinese) ?: return null
+        _book.value = now
+        // 这一章的划线、书签按原文重新认位置：改的那一段后面的字挪了。
+        marks.follow(source)
+        return now
     }
 
     /** 这本书的正文变了：打开着（或正在打开）就重新加载。 */

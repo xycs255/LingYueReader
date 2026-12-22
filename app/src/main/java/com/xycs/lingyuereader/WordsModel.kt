@@ -5,6 +5,7 @@ import com.xycs.lingyuereader.ai.AiPrompts
 import com.xycs.lingyuereader.ai.NoteRange
 import com.xycs.lingyuereader.data.BookContent
 import com.xycs.lingyuereader.data.MarkColor
+import com.xycs.lingyuereader.data.ReviewMarks
 import com.xycs.lingyuereader.data.Vocabulary
 import com.xycs.lingyuereader.data.displayText
 import com.xycs.lingyuereader.dict.Dictionaries
@@ -98,6 +99,9 @@ class WordsModel(
     private val _selection = MutableStateFlow<TextSelection?>(null)
     val selection: StateFlow<TextSelection?> = _selection.asStateFlow()
     private var pressJob: Job? = null
+
+    /** 审稿时长按不拖就划住整句（不是查那个词）；由 [ReviewModel] 接上。 */
+    var wholeSentence: () -> Boolean = { false }
 
     /** 各段切好的词（书、章、块 → 词的范围），划选按词伸缩时用；在后台切，没切好时按单字。 */
     private val segmented = HashMap<Triple<String, Int, Int>, List<IntRange>>()
@@ -204,7 +208,12 @@ class WordsModel(
             job?.join()
             val sel = _selection.value ?: return@launch
             if (!sel.dragging) return@launch
-            if (sel.start == sel.anchorStart && sel.end == sel.anchorEnd) {
+            if (sel.start == sel.anchorStart && sel.end == sel.anchorEnd && wholeSentence()) {
+                // 按住的词还记在锚点里：操作条“⋯”里的“查词”查的是它。
+                val text = blockText(sel.chapterIndex, sel.start.block).orEmpty()
+                val sentence = ReviewMarks.sentences(text).firstOrNull { sel.start.char in it } ?: sel.start.char..sel.end.char
+                _selection.value = sel.copy(start = TextPos(sel.start.block, sentence.first), end = TextPos(sel.start.block, maxOf(sentence.last, sel.end.char)), dragging = false)
+            } else if (sel.start == sel.anchorStart && sel.end == sel.anchorEnd) {
                 _selection.value = null
                 if (sel.anchorIsWord) lookupRange(sel.chapterIndex, sel.start.block, sel.start.char..sel.end.char)
             } else {
@@ -250,6 +259,14 @@ class WordsModel(
         if (!sel.singleBlock) return
         _selection.value = null
         lookupRange(sel.chapterIndex, sel.start.block, sel.start.char..sel.end.char)
+    }
+
+    /** 审稿的操作条上“查词”：划住整句时查长按的那个词，自己拖过的查划着的。 */
+    fun lookupPressed() {
+        val sel = _selection.value ?: return
+        if (!sel.anchorIsWord || sel.anchorStart.block != sel.anchorEnd.block) return lookupSelection()
+        _selection.value = null
+        lookupRange(sel.chapterIndex, sel.anchorStart.block, sel.anchorStart.char..sel.anchorEnd.char)
     }
 
     /** 跨段划线：每段一条划线，批注文字记在最后一段上。 */

@@ -53,6 +53,8 @@ sealed interface Screen {
     data class Work(val workId: String) : Screen
     /** 写一章。[check] 为真时打开就展开规则检查（从全书检查点进来）。 */
     data class Editor(val workId: String, val chapterId: String, val check: Boolean = false) : Screen
+    /** 审稿听完、读完以后，待改的一处一处过：[chapterId] 为空时过整部作品的。 */
+    data class Review(val workId: String, val chapterId: String? = null) : Screen
     /** 一章（或设定包里一份文档，[docId] 不为空时）的历史版本。 */
     data class WorkHistory(val workId: String, val chapterId: String, val docId: String? = null) : Screen
     /** 一部作品的“写作 AI”设置：服务商、先思考、温度、每次写多少、资料上限、学我的改法，和写法、AI 记录、AI 用量的入口。 */
@@ -136,6 +138,7 @@ val Screen.ofWork: String?
     get() = when (this) {
         is Screen.Work -> workId
         is Screen.Editor -> workId
+        is Screen.Review -> workId
         is Screen.WorkHistory -> workId
         is Screen.WorkAi -> workId
         is Screen.WorkCraft -> workId

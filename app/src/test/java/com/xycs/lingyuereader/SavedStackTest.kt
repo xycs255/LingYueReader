@@ -25,7 +25,7 @@ class SavedStackTest {
             Screen.Theme, Screen.Work("w"), Screen.Editor("w", "一"), Screen.WorkHistory("w", "一"), Screen.WorkHistory("w", "", "d"),
             Screen.WorkAi("w"), Screen.WorkCraft("w"), Screen.WorkPack("w"), Screen.WorkLedger("w"), Screen.WorkLedger("w", "一", promises = true, tab = "RECORDS"),
             Screen.PackDoc("w", "d"), Screen.WorkChanges("w"), Screen.WorkRules("w"), Screen.WorkAiLog("w"), Screen.AiUsage(null), Screen.AiUsage("w"),
-            Screen.WorkStyleSamples("w"), Screen.WorkFormatSettings("w"), Screen.WorkBanned("w"), Screen.WorkLearned("w"), Screen.WorkFormat("w"), Screen.CrashLog,
+            Screen.WorkStyleSamples("w"), Screen.WorkFormatSettings("w"), Screen.WorkBanned("w"), Screen.WorkLearned("w"), Screen.WorkFormat("w"), Screen.Review("w", null), Screen.Review("w", "一"), Screen.CrashLog,
         )
         assertEquals(SavedStack.Saved(all, HomeTab.Me), SavedStack.read(SavedStack.write(listOf(Navigator.HOME) + all, HomeTab.Me)))
     }

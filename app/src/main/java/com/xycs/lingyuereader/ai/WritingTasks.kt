@@ -377,6 +377,57 @@ sealed class WritingTask<T>(val label: String, val kind: AiJob) {
         }
     }
 
+    /** 审稿改一句的结果：换上去的话和一句理由（AI 没说就为空）。 */
+    data class LineEdit(val text: String, val reason: String)
+
+    /**
+     * 审稿改一句：正文里 [start] 到 [end] 这一句，按作者记的“哪儿不对”（[ask]，可空）改，并说一句为什么这么改。
+     * [avoid] 是这次已经给过、作者要“换个说法”的几种。输出两行：“理由：……”“改后：……”；没按格式写的整段算改后的话。
+     */
+    class ReviewLine(val start: Int, val end: Int, val ask: String = "", val avoid: List<String> = emptyList()) : WritingTask<LineEdit>("审稿改一句", AiJob.EDIT) {
+        private var size = 0
+        override val output: Int get() = size * 2 + 400
+        override val prose: Boolean get() = true
+
+        override fun frame(src: ContextSource): TaskFrame {
+            if (start < 0 || end > src.text.length || start >= end) throw AiException("这一句不在正文里了")
+            val line = src.text.substring(start, end)
+            size = line.length
+            val banned = WritingContext.banned(src.assist)
+            return TaskFrame(
+                label = label,
+                instruction = "【${ContextPart.TASK.title}】作者在审稿，觉得下面“要改的这一句”不对。只改这一句。\n" +
+                    "- 作者说了哪儿不对的，就改那一处；没说的，自己找出最别扭的一处改。能少动就少动，意思、情节、人称不变，长短差不多。\n" +
+                    "- 照【写法】写；人物、设定、状态以资料为准。前后文只用来看语境，不要改、不要重复。\n" +
+                    (if (banned.isEmpty()) "" else "- 禁用套话一个都不要用：${WritingContext.bannedLine(banned)}\n") +
+                    (if (avoid.isEmpty()) "" else "- 这几种说法作者看过了，换一种：" + avoid.joinToString("；") { it.replace('\n', ' ') } + "\n") +
+                    "- 只输出两行，第一行“理由：”后面用不到二十五个字说改了什么、为什么；第二行“改后：”后面是改好的这一句。",
+                text = listOfNotNull(
+                    src.text.substring(0, start).takeLast(1_000).takeIf { it.isNotBlank() }?.let { TextBlock("前文（不要改）：", it, TextBlock.Cut.FRONT, 200) },
+                    TextBlock("要改的这一句：", line),
+                    src.text.substring(end).take(AFTER_CHARS).takeIf { it.isNotBlank() }?.let { TextBlock("后文（不要改）：", it, TextBlock.Cut.BACK) },
+                ),
+                ask = ask,
+                reserve = 1_500,
+            )
+        }
+
+        override fun parse(answer: String, sent: ContextRecord): TaskResult<LineEdit> {
+            val reason = REASON.find(answer)?.groupValues?.get(1)?.trim()?.trim('*').orEmpty()
+            val at = AFTER.find(answer)
+            // 没写“改后：”的，去掉理由那一行，剩下的都算改好的话。
+            val body = if (at != null) answer.substring(at.range.last + 1).replace(REASON, "") else answer.replace(REASON, "")
+            val r = prose(body, sent.banned)
+            val text = r.value ?: return TaskResult.fail(if (answer.isBlank()) "AI 没有改出东西" else r.error!!)
+            return TaskResult(LineEdit(text.trim(), reason), r.problems)
+        }
+
+        private companion object {
+            val REASON = Regex("^[ \\t*]*(?:理由|原因)[ *]*[：:][ *]*(.*)$", RegexOption.MULTILINE)
+            val AFTER = Regex("^[ \\t*]*(?:改后|改好的|修改后)[ *]*[：:][ *]*", RegexOption.MULTILINE)
+        }
+    }
+
     /** 一个走向：几个字的名字、两三句发生什么、停在哪儿。 */
     data class Direction(val title: String, val what: String, val end: String)
 

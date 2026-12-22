@@ -69,7 +69,7 @@ internal fun RunAutoScroll(
     // 滚动模式滚过章界不停顿，不跟着眼前的章重来；翻页模式翻进下一章重新计时。
     val chapterIndex = if (settings.pageMode == PageMode.SCROLL) null else place.chapterIndex
     val lastChapter = place.content.chapters.lastIndex
-    val autoActive = overlays.state.autoRuns(selecting = textSelection != null)
+    val autoActive = overlays.state.autoRuns(selecting = textSelection != null, review = vm.review.panel.collectAsStateWithLifecycle().value != null)
     LaunchedEffect(autoActive, autoLines, settings.pageMode, chapterIndex) {
         if (!autoActive) return@LaunchedEffect
         if (settings.pageMode == PageMode.SCROLL) {

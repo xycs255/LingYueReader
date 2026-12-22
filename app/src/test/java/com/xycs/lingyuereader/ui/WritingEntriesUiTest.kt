@@ -103,7 +103,7 @@ class WritingEntriesUiTest {
         compose.waitForIdle()
     }
 
-    /** 作品页“⋯”：分作品 / 导出 / 删除三节；当书预览、补摘要、两项排版不在这里，各有别处（旧的“整理没整理的章节”删了）。 */
+    /** 作品页“⋯”：分作品 / 导出 / 删除三节；审稿、补摘要、两项排版不在这里，各有别处（旧的“整理没整理的章节”删了）。 */
     @Test
     fun workPageMenuIsTrimmedAndEveryRemovedItemStillHasAHome() {
         openWork()
@@ -111,6 +111,7 @@ class WritingEntriesUiTest {
         waitForText("删除作品")
         listOf("新建一卷", "作品信息", "排版…", "导出…", "删除作品").forEach { assertTrue(it, has(it)) }
         listOf("当书预览", "补写章节摘要", "整理没整理的章节", "全书排版", "排版设置").forEach { assertFalse("$it 不该在作品页“⋯”里", has(it)) }
+        assertEquals("审稿只在页面上，菜单里没有", 1, compose.onAllNodesWithText("审稿").fetchSemanticsNodes().size)
         // 导出…：点了再选格式（菜单不用滚就看得到最后的“删除作品”）。
         compose.onNodeWithText("导出…").performClick()
         waitForText("导出《长夜》")
@@ -129,10 +130,12 @@ class WritingEntriesUiTest {
         back()
         waitFor { top() == Screen.Work(workId) }
 
-        // 当书预览：作品页“更多功能”在本页展开。
+        // 当书预览换成了审稿：就在作品页上，不收在“更多功能”里。
         list().performScrollToNode(hasText("更多功能"))
+        assertTrue(has("开始读") && has("开始听"))
         compose.onNodeWithText("更多功能").performClick()
-        waitForText("当书预览")
+        waitForText("检查规则")
+        assertFalse(has("当书预览"))
         assertFalse("伏笔并进了故事账本", has("伏笔"))
 
         // 补摘要：在章纲标题下面（有正文、没摘要的章才有）；旧的“N 章待整理”去掉了。

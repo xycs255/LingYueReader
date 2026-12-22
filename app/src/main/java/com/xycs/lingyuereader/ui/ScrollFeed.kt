@@ -132,6 +132,9 @@ internal class ScrollFeed(
         listState.scrollToItem(start.item, start.offset)
     }
 
+    /** 页底被听稿面板盖住的高度（像素）：正在读的那段要露在它上面。 */
+    var covered = 0
+
     /** 这一章有没有露在屏幕上（或正读着它）。 */
     fun showing(chapter: Int): Boolean =
         chapter == eye || listState.layoutInfo.visibleItemsInfo.any { ItemAt.of(it.key)?.chapter == chapter }
@@ -140,7 +143,7 @@ internal class ScrollFeed(
     suspend fun show(chapter: Int, block: Int?): Boolean = arranging.withLock {
         val index = window.indexOf(ItemAt(chapter, block?.let { it + HEADER_ITEMS } ?: 0)) ?: return false
         val info = listState.layoutInfo
-        val shown = info.visibleItemsInfo.any { it.index == index && it.offset >= 0 && it.offset + it.size <= info.viewportEndOffset }
+        val shown = info.visibleItemsInfo.any { it.index == index && it.offset >= 0 && it.offset + it.size <= info.viewportEndOffset - covered }
         if (!shown) {
             if (Effects.noMotion) listState.scrollToItem(index) else listState.animateScrollToItem(index)
             // 阅读位置隔一会儿才报：先记下眼前换了章，别等它报来之前把这章放掉。

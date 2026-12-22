@@ -152,7 +152,7 @@ class WritingUiTest {
         chapterRow("第二章 天亮").performClick()
         compose.waitUntil(10_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("更多工具").performClick()
-        compose.onNodeWithText("预览本章").performClick()
+        compose.onNodeWithText("审稿").performClick()
         // 阅读页打开到第二章（编辑器里也有这句，等编辑框没了再找）。
         val indexFile = File(context.filesDir, "books/index.json")
         // 编辑框的光标一直在闪，界面不会“空闲”，测试框架就不替主线程处理消息：这里手动处理，预览的协程才能往下走。
@@ -176,7 +176,7 @@ class WritingUiTest {
         compose.waitUntil(10_000) { ShadowLooper.idleMainLooper(); compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("正文").performTextInput("鸡叫了三遍。")
         compose.onNodeWithContentDescription("更多工具").performClick()
-        compose.onNodeWithText("预览本章").performClick()
+        compose.onNodeWithText("审稿").performClick()
         compose.waitUntil(20_000) {
             ShadowLooper.idleMainLooper()
             compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty() &&
@@ -199,7 +199,7 @@ class WritingUiTest {
         compose.onNodeWithText("整理").performClick()
         waitForText("历史版本")
         compose.onNodeWithText("更多").performClick()
-        waitForText("预览本章")
+        waitForText("审稿")
         // 不常用的在右上“⋯”里。
         compose.onNodeWithContentDescription("更多").performClick()
         waitForText("写作 AI 设置")

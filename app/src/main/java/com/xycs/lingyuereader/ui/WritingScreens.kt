@@ -67,6 +67,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
@@ -102,6 +103,10 @@ import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.CrashLog
 import com.xycs.lingyuereader.ExportFormat
 import com.xycs.lingyuereader.Screen
+import com.xycs.lingyuereader.data.ReviewMark
+import com.xycs.lingyuereader.data.ReviewMarks
+import com.xycs.lingyuereader.data.ReviewSpot
+import com.xycs.lingyuereader.data.ReviewText
 import com.xycs.lingyuereader.data.StoryPulse
 import com.xycs.lingyuereader.data.ChapterMove
 import com.xycs.lingyuereader.data.ChapterRefs
@@ -311,7 +316,7 @@ fun WritingHomeScreen(vm: AppViewModel) {
                         EmptyState(
                             LingYueIcons.Write,
                             "还没有作品",
-                            "新建一部作品，按卷和章来写。写好的章节可以当书预览、听一遍，也能导出成 TXT 或 EPUB。",
+                            "新建一部作品，按卷和章来写。写好的章节可以像读者一样读一遍、听一遍，不对的地方随手记下，也能导出成 TXT 或 EPUB。",
                             modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()),
                             action = "新建作品" to create,
                         )
@@ -407,7 +412,7 @@ private fun BackButton(vm: AppViewModel) {
 
 /**
  * 一部作品：字数、继续写，按卷列出各章（点开写，长按弹出菜单：改名、状态、细纲卡、挪位置、删除），
- * 右上角菜单里预览、听稿、导出、加卷、改信息、删除。
+ * 右上角菜单里导出、加卷、改信息、删除。
  *
  * 章节一章一格懒加载（长篇几百章也不卡），同一卷的格子连成一张卡片；新建、删除、挪动时其余的平滑让位，新的淡入、删掉的淡出。
  */
@@ -445,6 +450,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
             null
         }
     }
+    val review = rememberReviewOverview(vm, work)
     val snackbar = rememberAppMessages(vm)
     var menu by remember { mutableStateOf(false) }
     var editingInfo by remember { mutableStateOf(false) }
@@ -604,7 +610,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
                 OverlayListPopup(show = menu, alignment = PopupPositionProvider.Align.End, onDismissRequest = { menu = false }) {
                     PaperMenu {
                         ListPopupColumn {
-                            // 分三节：作品、导出、删除（单独一节、红字、放最后）。当书预览、补摘要在页面上就有，这里不再重复；
+                            // 分三节：作品、导出、删除（单独一节、红字、放最后）。审稿、补摘要在页面上就有，这里不再重复；
                             // 全书排版和排版设置合成一项“排版…”，进全书排版页，那页右上角是“设置”。
                             // 导出的几种格式合成一项“导出…”、点了再选：菜单不用滚，360dp 的屏上也看得到最后的“删除作品”。
                             val sections = listOf<List<Pair<String, () -> Unit>>>(
@@ -677,6 +683,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
                         pulse = pulseRows?.let(::pulseNote) ?: "正在体检……",
                         pulseWarn = pulseAlerts > 0,
                         pulseAlerts = pulseAlerts,
+                        review = review,
                         actions = WritingWorkOverviewActions(
                             openChapter = { ch -> vm.open(Screen.Editor(workId, ch.id)) },
                             newChapter = {
@@ -688,7 +695,9 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
                             // 有该回收的伏笔时卡片上写着“N 条该回收”：点进去直接是“伏笔”标签，不落在人物上再自己找。
                             openLedger = { vm.open(Screen.WorkLedger(workId, promises = (promises?.due ?: 0) > 0)) },
                             openAi = { vm.open(Screen.WorkAi(workId)) },
-                            preview = { vm.writingFiles.preview(workId, null, page = here) },
+                            review = { vm.writingFiles.preview(workId, null, page = here) },
+                            listen = { vm.writingFiles.preview(workId, null, listen = true, page = here) },
+                            openTodo = { ch -> vm.open(Screen.Review(workId, ch?.id)) },
                             openChanges = { vm.open(Screen.WorkChanges(workId)) },
                             openRules = { vm.open(Screen.WorkRules(workId)) },
                             openChapterMenu = { mapMenu = it.id },
@@ -1105,11 +1114,20 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
             emptyList()
         }
     }
-    LaunchedEffect(problemText, report, repeats, holds) {
+    // 审稿时记的待改、改过的：正文里标出来，待改的列进问题面板。找不到原句的（已经改掉了）不标也不列。
+    LaunchedEffect(workId) { vm.review.load(workId) }
+    val reviewAll by vm.review.marks.collectAsStateWithLifecycle()
+    val reviews = remember(reviewAll, workId, chapterId) { reviewAll[workId].orEmpty().filter { it.chapterId == chapterId } }
+    var reviewAt by remember(workId, chapterId) { mutableStateOf<Pair<String, List<Pair<ReviewMark, IntRange>>>>("" to emptyList()) }
+    LaunchedEffect(problemText, report, repeats, holds, reviews) {
         if (problemsFor[0] != null && problemsFor[0] != problemText) delay(PROBLEMS_DEBOUNCE_MS)
         val found = repeats
         val holdFound = holds
-        problems = withContext(Dispatchers.Default) { collectProblems(problemText, report, found, holdFound) }
+        problems = withContext(Dispatchers.Default) {
+            val noted = if (reviews.isEmpty()) emptyList() else ReviewText(problemText).let { t -> reviews.mapNotNull { m -> t.find(m)?.let { m to it } } }
+            reviewAt = problemText to noted
+            collectProblems(problemText, report, found, holdFound, noted.filter { it.first.open })
+        }
         problemsFor[0] = problemText
     }
 
@@ -1295,8 +1313,8 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                 vm.open(Screen.WorkHistory(workId, chapterId))
             }
             EditorEntry.RENAME -> renaming = true
-            // 预览、听稿要用刚打的字：不等自动保存，先存一次（排在预览前面落盘）。
-            EditorEntry.PREVIEW -> { saveNow(); vm.writingFiles.preview(workId, chapterId, page = here) }
+            // 审稿、听稿要用刚打的字：不等自动保存，先存一次（排在前面落盘）。
+            EditorEntry.REVIEW -> { saveNow(); vm.writingFiles.preview(workId, chapterId, page = here) }
             EditorEntry.LISTEN -> { saveNow(); vm.writingFiles.preview(workId, chapterId, listen = true, page = here) }
             EditorEntry.NEW_CHAPTER -> work?.volumeOf(chapterId)?.let { volume -> vm.writing.addChapter(workId, volume.id) { goTo(it.id, "“${it.title}”建好了") } }
             EditorEntry.PACK -> vm.open(Screen.WorkPack(workId))
@@ -1474,6 +1492,13 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                 val deskLookNow by rememberUpdatedState(deskLook)
                 val deskCache = remember(current) { DeskCache() }
                 val deskPlan = deskCache.plan(textNow, deskBlocks, deskRevision)
+                // 正在打字、位置还没重算时，待改的线跟着前后的字挪，不一跳一跳。
+                val reviewSpots = remember(reviewAt, textNow) {
+                    val (from, at) = reviewAt
+                    at.mapNotNull { (m, r) -> followRange(from, textNow, r)?.let { ReviewSpot(m.id, 0, it.first, it.last + 1, m.open, first = true) } }
+                }
+                val sealMeasurer = rememberTextMeasurer(cacheSize = 1)
+                val reviewSeal = remember(c.tint) { reviewSeal(sealMeasurer, c.tint) }
                 val output = remember(current) {
                     OutputTransformation {
                         val real = asCharSequence().toString()
@@ -1599,6 +1624,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                                             desk?.let { drawDeskBlocks(it, textLayout, scroll, c.accentSoft, c.tint) }
                                             drawFixLanding(fixLanding, textLayout, scroll, scheme.primary, desk)
                                             drawMarkLines(markFades, textLayout, scroll, desk)
+                                            drawReviewInEditor(textLayout, reviewSpots, reviewSeal, c.secondary, scroll, desk)
                                         },
                                 ) {
                                     if (current.text.isEmpty()) {
@@ -1788,6 +1814,15 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                                 },
                                 jumpQuote = { q -> vm.writing.jump.value = com.xycs.lingyuereader.Jump(chapterId, q) },
                                 openLedger = { saveNow(); vm.open(Screen.WorkLedger(workId, chapterId)) },
+                                fixReview = fix@{ mark, byAi ->
+                                    val now = st.text.toString()
+                                    val r = ReviewMarks.locate(now, mark) ?: return@fix vm.showMessage("这句已经改过了")
+                                    st.edit { selection = TextRange(r.first, r.last + 1) }
+                                    runCatching { focus.requestFocus() }
+                                    // AI 改走写作台的选中改：结果在正文里原地出差异，一处处收。
+                                    if (byAi) vm.desk.revise(workId, chapterId, now, r.first, r.last + 1, com.xycs.lingyuereader.ai.WritingTask.EditMode.CUSTOM, mark.ask.ifBlank { "这句读着不对，把最别扭的地方改顺，别的不动" })
+                                },
+                                dropReview = { vm.review.drop(workId, it.id) },
                             ),
                             onClose = { problemsOpen = false },
                             onOpenRules = { vm.open(Screen.WorkRules(workId)) },
@@ -1986,6 +2021,17 @@ private fun DrawScope.drawMarkLines(fades: MarkFades, layout: TextLayoutResult?,
                 drawSuggestLine(line, color, minOf(x1, x2), maxOf(x1, x2), layout.getLineBaseline(l) - scroll + below)
             }
         }
+    }
+}
+
+/** 审稿的待改线、朱印、改过的小墨点，和阅读页上画的一样；字里插着待收块时按显示的位置画。 */
+private fun DrawScope.drawReviewInEditor(layout: TextLayoutResult?, spots: List<ReviewSpot>, seal: ReviewSeal, dot: Color, scroll: Float, desk: DeskPlan?) {
+    if (layout == null || spots.isEmpty()) return
+    val plan = desk?.takeIf { !it.empty }
+    if (plan != null && layout.layoutInput.text.length != plan.displayLength) return
+    // 上下裁到编辑框，右边留出页边的朱印。
+    clipRect(right = size.width + 22.dp.toPx()) {
+        translate(top = -scroll) { drawReview(layout, spots, { at -> plan?.display(at) ?: at }, seal, dot, margin = 22.dp.toPx(), visible = scroll..scroll + size.height) }
     }
 }
 

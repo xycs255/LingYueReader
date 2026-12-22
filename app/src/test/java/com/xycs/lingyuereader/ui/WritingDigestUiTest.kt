@@ -102,7 +102,7 @@ class WritingDigestUiTest {
     private fun openWork(): WorkStore {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         compose.runOnUiThread { vm.open(Screen.Work(workId)) }
-        waitForText("章纲")
+        waitForText("作品进度")
         return WorkStore(writingDir)
     }
 

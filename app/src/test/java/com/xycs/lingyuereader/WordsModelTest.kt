@@ -68,6 +68,20 @@ class WordsModelTest {
     }
 
     @Test
+    fun whileReviewingALongPressTakesTheWholeSentence() {
+        val words = model()
+        words.wholeSentence = { true }
+        words.pressText(0, history, at(history, "究"))
+        words.releaseText()
+        assertEquals("他喜欢研究历史。", words.selectionText()!!.trim('　'))
+        assertNull(words.lookup.value)
+        // “查词”查的还是按住的那个词。
+        words.lookupPressed()
+        assertEquals("研究", words.lookup.value!!.word)
+        assertNull(words.selection.value)
+    }
+
+    @Test
     fun draggingAcrossParagraphsKeepsTheSelectionAndMarksEachOne() {
         val words = model()
         words.pressText(0, history, at(history, "研"))
