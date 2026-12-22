@@ -4,6 +4,7 @@ import com.xycs.lingyuereader.ai.AiAssistant
 import com.xycs.lingyuereader.ai.AiCharacters
 import com.xycs.lingyuereader.ai.AiCompanion
 import com.xycs.lingyuereader.ai.AiException
+import com.xycs.lingyuereader.ai.AiFiles
 import com.xycs.lingyuereader.ai.AiJob
 import com.xycs.lingyuereader.ai.AiStudy
 import com.xycs.lingyuereader.ai.AiSummaries
@@ -128,8 +129,10 @@ class StudyModel(
                     _notes.update { if (it.bookId == book.entry.id) it.copy(text = it.text + piece) else it }
                 }
                 val file = library.bookFile(book.entry.id, AiStudy.NOTES_FILE)
-                withContext(io) { runCatching { file.writeText(text) } }
-                _notes.update { if (it.bookId == book.entry.id) it.copy(text = text, loading = false, at = clock.now()) else it }
+                // 存不下也先给读者看（已经花了钱），上次整理的原样留着，说一声。
+                val saveError = withContext(io) { runCatching { AiFiles.write(file, text) } }.exceptionOrNull()
+                    ?.let { "笔记没能保存（${it.message ?: it.javaClass.simpleName}），下次打开要重新整理" }
+                _notes.update { if (it.bookId == book.entry.id) it.copy(text = text, loading = false, at = clock.now(), error = listOfNotNull(it.error, saveError).joinToString("；").ifEmpty { null }) else it }
             } catch (e: CancellationException) {
                 _notes.update { if (it.bookId == book.entry.id) it.copy(loading = false) else it }
                 throw e
