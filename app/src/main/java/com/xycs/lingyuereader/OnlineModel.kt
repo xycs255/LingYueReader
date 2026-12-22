@@ -6,6 +6,7 @@ import com.xycs.lingyuereader.data.Library
 import com.xycs.lingyuereader.remote.RemoteException
 import com.xycs.lingyuereader.remote.RemoteFile
 import com.xycs.lingyuereader.remote.web.OnlineBook
+import com.xycs.lingyuereader.remote.web.NeedsReader
 import com.xycs.lingyuereader.remote.web.WebClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -29,6 +30,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+
+/** 一章没取成：原因；要读者亲自去网站上看一眼的，[page] 是哪一页。 */
+data class Missed(val why: String, val page: String? = null)
 
 /**
  * 边看边取：网页书源的书不用先下载，取了目录就能打开（[start]），读到哪章取哪章（[at]），
@@ -58,8 +62,8 @@ class OnlineModel(
         .flowOn(io).stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
     /** 没取成的章节（书的 id、第几章）和原因；再取时先拿掉。 */
-    private val _failed = MutableStateFlow<Map<Pair<String, Int>, String>>(emptyMap())
-    val failed: StateFlow<Map<Pair<String, Int>, String>> = _failed.asStateFlow()
+    private val _failed = MutableStateFlow<Map<Pair<String, Int>, Missed>>(emptyMap())
+    val failed: StateFlow<Map<Pair<String, Int>, Missed>> = _failed.asStateFlow()
 
     /** 每取来一章加一：书籍详情里的“已取几章”跟着变。 */
     private val arrivals = MutableStateFlow(0)
@@ -118,6 +122,12 @@ class OnlineModel(
         }
     }
 
+    /** 请读者亲自去网站上看一眼没取成的这一章；办完了再取一次。 */
+    fun verify(bookId: String, chapter: Int, page: String) {
+        val source = shelf.books.value.firstOrNull { it.id == bookId }?.sources?.singleOrNull()?.uri?.let { catalogs().webSource(it) } ?: return
+        scope.launch { if (catalogs().verify(source.id, page)) at(bookId, chapter) }
+    }
+
     /** 换了书源：原来那家正在取的、没取成的都不算了，按新目录从头看。 */
     fun switched(bookId: String) {
         ahead?.cancel()
@@ -150,7 +160,7 @@ class OnlineModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _failed.update { it + (key to (e.message ?: "没有取到")) }
+                _failed.update { it + (key to Missed(e.message ?: "没有取到", (e as? NeedsReader)?.page)) }
             } finally {
                 running -= key
             }

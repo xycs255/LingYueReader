@@ -251,6 +251,7 @@ fun App(vm: AppViewModel = viewModel()) {
             Screen.CrashLog -> CrashLogScreen(vm)
         } }
     } } }
+    WebAsks(vm)
     // 闪退记录：记下现在在哪个界面（只记名字，不带书名、章名）。
     SideEffect { com.xycs.lingyuereader.CrashLog.screen = top.screen.toString().substringBefore('(') }
 }

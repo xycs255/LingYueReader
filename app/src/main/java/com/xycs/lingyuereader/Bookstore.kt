@@ -4,6 +4,7 @@ import com.xycs.lingyuereader.remote.Catalog
 import com.xycs.lingyuereader.remote.CatalogKind
 import com.xycs.lingyuereader.remote.CatalogStore
 import com.xycs.lingyuereader.remote.RemoteItem
+import com.xycs.lingyuereader.remote.web.NeedsReader
 import com.xycs.lingyuereader.remote.web.WebCategory
 import com.xycs.lingyuereader.remote.web.WebClient
 import kotlinx.coroutines.CancellationException
@@ -26,6 +27,8 @@ data class Bookstore(
     val more: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
+    /** 要读者亲自去网站上看一眼才行：哪一页。 */
+    val verify: String? = null,
 )
 
 /** 书城里的书都来自读者自己导入的书源：书源写了哪些分类就显示哪些，灵阅不挑、不排。 */
@@ -57,7 +60,7 @@ class BookstoreModel(private val scope: CoroutineScope, private val web: WebClie
     }
 
     fun pick(category: WebCategory) {
-        _state.update { it?.copy(at = category, books = emptyList(), page = 0, more = false, loading = true, error = null) }
+        _state.update { it?.copy(at = category, books = emptyList(), page = 0, more = false, loading = true, error = null, verify = null) }
         load(::next)
     }
 
@@ -72,7 +75,7 @@ class BookstoreModel(private val scope: CoroutineScope, private val web: WebClie
     fun retry() {
         val now = _state.value ?: return
         if (now.at == null) return open(now.sourceId)
-        _state.value = now.copy(loading = true, error = null)
+        _state.value = now.copy(loading = true, error = null, verify = null)
         load(::next)
     }
 
@@ -100,7 +103,7 @@ class BookstoreModel(private val scope: CoroutineScope, private val web: WebClie
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it?.copy(loading = false, error = e.message ?: "打不开") }
+                _state.update { it?.copy(loading = false, error = e.message ?: "打不开", verify = (e as? NeedsReader)?.page) }
             }
         }
     }

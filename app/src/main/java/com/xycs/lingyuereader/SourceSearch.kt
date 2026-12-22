@@ -105,6 +105,8 @@ class SourceSearchModel(
     private val search: suspend (Catalog, String, Int) -> RemotePage,
     private val store: CatalogStore,
     private val limitMs: Long = 25_000L,
+    /** 只搜一个书源时：可以停下来请读者填验证码，所以不限时。 */
+    private val alone: suspend (Catalog, String, Int) -> RemotePage = search,
 ) {
     private val _state = MutableStateFlow<SourceSearch?>(null)
     val state: StateFlow<SourceSearch?> = _state.asStateFlow()
@@ -159,7 +161,7 @@ class SourceSearchModel(
             sources.forEach { source ->
                 launch {
                     val change: (SourceSearch) -> SourceSearch = try {
-                        val got = turns.withPermit { withTimeoutOrNull(limitMs) { search(source, word, page) } ?: throw RemoteException("等太久没有回应") };
+                        val got = turns.withPermit { if (this@SourceSearchModel.sources.size == 1) alone(source, word, page) else withTimeoutOrNull(limitMs) { search(source, word, page) } ?: throw RemoteException("等太久没有回应") };
                         { it.plus(source, got.items.filterIsInstance<RemoteItem.Book>(), more = got.next != null) }
                     } catch (e: CancellationException) {
                         throw e

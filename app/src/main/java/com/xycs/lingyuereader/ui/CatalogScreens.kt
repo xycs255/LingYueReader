@@ -184,8 +184,8 @@ fun CatalogEditScreen(vm: AppViewModel, catalogId: String?) {
                 }
                 if (saved != null) GroupedSection(
                     header = "账号",
-                    footer = "只给信得过的书源登录：规则是别人写的，会用你的账号去读这个网站。有的网站不许用程序读，账号可能被限制。\n" +
-                        "在网站自己的网页上登录，灵阅不经手密码，只记住登录状态：留在这台手机上，不进备份，只发给这家网站。",
+                    footer = "只给信得过的书源登录：规则是别人写的，会用你的账号去读这个网站，看得到登录后的网页。有的网站不许用程序读，账号可能被限制。\n" +
+                        "登录状态留在这台手机上，不进备份，只发给这家网站。在网站的网页上登录时，灵阅不经手密码，书源也看不到；书源自己写了登录页的，点进去会说明。",
                 ) {
                     if (saved.loginSite.isEmpty()) row { ActionRow("登录网站") { vm.open(Screen.CatalogLogin(saved.id)) } }
                     else {

@@ -9,7 +9,11 @@ import java.net.URLEncoder
 import java.nio.charset.Charset
 
 /** 要发的一个请求。 */
-data class WebRequest(val url: String, val post: String? = null, val charset: String? = null, val headers: Map<String, String> = emptyMap())
+data class WebRequest(
+    val url: String, val post: String? = null, val charset: String? = null, val headers: Map<String, String> = emptyMap(),
+    /** 用网页视图打开；[js]、[resource] 见 [WebLoad]。 */
+    val view: Boolean = false, val js: String = "", val resource: String = "",
+)
 
 /** 书源里的一个分类：[url] 是地址模板（可以带页码）；为空时只是一组分类的小标题。 */
 data class WebCategory(val title: String, val url: String)
@@ -17,8 +21,8 @@ data class WebCategory(val title: String, val url: String)
 /**
  * 一个“阅读”（Legado）格式的网页书源：一段 JSON，写着某个网站怎么搜索、目录和正文在网页的哪里。
  *
- * 书源里的脚本可以运行（见 [WebScript]）；验证码、网页视图和解密不支持，用到它们的书源在导入时就说明用不了（[problem]），
- * 不会试着绕过去。要登录的网站由读者在网站自己的网页上登录（[loginPage]），书源自带的登录脚本不用。
+ * 书源里的脚本可以运行（见 [WebScript]），网页视图可以用，验证码交给读者自己填（见 [WebBrowser]）；解密不支持，
+ * 用到它的书源在导入时就说明用不了（[problem]）。要登录的，书源自己写了登录页的用它的（[hasLoginForm]），其余在网站自己的网页上登录（[loginPage]）。
  */
 class WebSource internal constructor(private val json: JSONObject) {
     val name: String = json.optString("bookSourceName").trim().ifEmpty { "未命名书源" }
@@ -80,9 +84,12 @@ class WebSource internal constructor(private val json: JSONObject) {
     val body = content.rule("content")
     val nextBody = content.rule("nextContentUrl")
     val bodyReplace = content.rule("replaceRegex")
+    /** 正文要用网页视图打开：打开以后跑的脚本，或要等的资源地址。 */
+    val bodyJs = content.rule("webJs")
+    val bodyResource = content.rule("sourceRegex")
 
     /** 正文规则变了，以前存着的章节就不能再用。 */
-    val bodyKey: String get() = listOf(url, body, nextBody, bodyReplace, library).joinToString("\n")
+    val bodyKey: String get() = (listOf(url, body, nextBody, bodyReplace, library) + listOf(bodyJs, bodyResource).filter { it.isNotEmpty() }).joinToString("\n")
 
     val canSearch: Boolean get() = searchUrl.isNotEmpty() && searchRules.list.isNotEmpty() && WebUrls.unsupported(searchUrl) == null && searchRules.needed.none { WebRules.unsupported(it) != null }
 
@@ -107,6 +114,52 @@ class WebSource internal constructor(private val json: JSONObject) {
 
     private var headerMap: Map<String, String>? = null
 
+    /** 读者在这个书源自带的登录页里填过：它给的登录状态（Cookie、Authorization）照它的带。 */
+    internal var trusted = false
+
+    internal fun headersIn(o: JSONObject): Map<String, String> = plainHeaders(o, trusted)
+
+    /** 要读者动手（填验证码、过验证）的书源：网站得认得出前后是同一个人，所以要记 Cookie。 */
+    val asksReader: Boolean by lazy { json.toString().let { "getVerificationCode" in it || "startBrowser" in it } }
+
+    /** 每取来一页先给它看的脚本：登录过期了它会重新登录。用不了的不跑。 */
+    val loginCheck: String = text("loginCheckJs").takeIf { it.isNotEmpty() && WebScript.missing(it) == null }.orEmpty()
+
+    private val loginUi = text("loginUi")
+    /** `loginUrl` 写的是脚本（不是网址）时的那段脚本。 */
+    private val loginScript: String = text("loginUrl").let { s ->
+        when {
+            scripted(s) -> s.removePrefix("@js:").removePrefix("@JS:").replace(Regex("^<js>|</js>\\s*$", RegexOption.IGNORE_CASE), "")
+            s.startsWith("javascript:", true) -> s.drop("javascript:".length)
+            s.any { it == '(' || it == '{' || it == '\n' } -> s
+            else -> ""
+        }
+    }.takeIf { WebScript.missing(it) == null }.orEmpty()
+
+    /** 书源自己写了登录页（要填哪几项）。 */
+    val hasLoginForm: Boolean get() = loginUi.isNotEmpty()
+
+    /** 登录要跑的脚本；没有写时为空。 */
+    internal val loginCode: String? get() = loginScript.takeIf { it.isNotEmpty() }?.let { "$it\nif (typeof login === 'function') login();" }
+
+    /** 登录页上的一个按钮：先把登录脚本里的函数备好，再跑它写的那段。 */
+    internal fun buttonCode(action: String): String = "$loginScript\n$action"
+
+    /** 登录页上有哪几项。 */
+    internal fun loginForm(rules: WebRules): List<LoginField> {
+        val raw = if (scripted(loginUi)) rules.text("", loginUi, url) else loginUi
+        val a = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        return List(a.length()) { a.optJSONObject(it) }.filterNotNull().mapNotNull { o ->
+            val name = o.optString("name").trim().ifEmpty { return@mapNotNull null }
+            when (o.optString("type")) {
+                "", "text" -> LoginField(name)
+                "password" -> LoginField(name, secret = true)
+                "button" -> LoginField(name, action = o.optString("action"))
+                else -> null
+            }
+        }.distinctBy { it.name }
+    }
+
     /** 从哪一页登录：书源写了网址就用它，但得是同一家网站，不然书源能把读者带到假的登录页去；没写就从首页。 */
     val loginPage: String get() {
         val home = url.toHttpUrlOrNull() ?: return url
@@ -120,7 +173,7 @@ class WebSource internal constructor(private val json: JSONObject) {
         // 脚本里又取网页时，先不带这些头，免得绕回来。
         headerMap = emptyMap()
         val raw = text("header").let { if (scripted(it)) rules.text("", it, url) else it }
-        return runCatching { JSONObject(raw.ifEmpty { "{}" }) }.getOrDefault(JSONObject()).let(::plainHeaders).also { headerMap = it }
+        return runCatching { JSONObject(raw.ifEmpty { "{}" }) }.getOrDefault(JSONObject()).let(::headersIn).also { headerMap = it }
     }
 
     /** 书源要求的请求间隔（毫秒）：`1500`，或 `次数/毫秒`。 */
@@ -136,10 +189,10 @@ class WebSource internal constructor(private val json: JSONObject) {
             json.has("ruleSearchList") || json.has("ruleBookContent") -> "是旧版（2.0）格式"
             chapterList.isEmpty() || chapterUrl.isEmpty() || body.isEmpty() -> "没有写目录或正文的规则"
             library.isNotEmpty() && WebScript.missing(library) != null -> WebScript.missing(library)
+            WebScript.missing(bodyJs) != null -> WebScript.missing(bodyJs)
             else -> listOf(infoInit, tocUrl, chapterList, chapterName, chapterUrl, nextToc, paid, body, nextBody, bodyReplace)
                 .firstNotNullOfOrNull(WebRules::unsupported)
-                ?: if (listOf("webJs", "sourceRegex").any { content.rule(it).isNotEmpty() }) "要打开网页视图"
-                else if (!canSearch && !canExplore) (WebUrls.unsupported(searchUrl) ?: searchRules.needed.firstNotNullOfOrNull(WebRules::unsupported) ?: "没有能用的搜索或分类")
+                ?: if (!canSearch && !canExplore) (WebUrls.unsupported(searchUrl) ?: searchRules.needed.firstNotNullOfOrNull(WebRules::unsupported) ?: "没有能用的搜索或分类")
                 else null
         }
     }
@@ -183,8 +236,12 @@ class WebSource internal constructor(private val json: JSONObject) {
             return items.map { WebSource(it) }.map { Found(it.name, it.url, it.problem, it.toString(), it.origin, it.groups, it.updatedAt, it.enabled) }.distinctBy { it.origin }
         }
 
-        fun plainHeaders(o: JSONObject): Map<String, String> = o.keys().asSequence()
-            .filterNot { it.lowercase() in setOf("cookie", "authorization", "proxy-authorization", "host", "content-length") }
+        /** 说明“我是谁”的请求头。 */
+        internal val SECRET = setOf("cookie", "authorization", "proxy-authorization")
+
+        /** [secret]：连登录状态一起要。 */
+        fun plainHeaders(o: JSONObject, secret: Boolean = false): Map<String, String> = o.keys().asSequence()
+            .filterNot { h -> h.lowercase().let { it == "host" || it == "content-length" || !secret && it in SECRET } }
             .associateWith { o.optString(it) }
             .filterValues { v -> v.isNotBlank() && v.all { it in ' '..'~' } }
     }
@@ -196,10 +253,7 @@ internal object WebUrls {
     private val pages = Regex("""<([^<>]*)>""")
     private val options = Regex(""",\s*\{(?!\{)""")
 
-    fun unsupported(template: String): String? = when {
-        option(template)?.let { it.optBoolean("webView") || it.optString("webView") == "true" || it.has("webJs") } == true -> "要打开网页视图"
-        else -> WebScript.missing(template)
-    }
+    fun unsupported(template: String): String? = WebScript.missing(template)
 
     /** 地址后面那段请求方式（`,{…}`）从哪里开始；没有时为空。 */
     fun optionAt(url: String): Int? = options.find(url)?.range?.first?.takeIf { option(url) != null }
@@ -254,8 +308,10 @@ internal object WebUrls {
             // JSON 的正文里，关键字按 JSON 字符串转义；表单里按编码转义。
             if (body.trimStart().startsWith("{") || body.trimStart().startsWith("[")) fill(body, JSONObject.quote(key).drop(1).dropLast(1)) else escape(fill(body, encoded), charset)
         } else null
-        val headers = (o?.optJSONObject("headers") ?: o?.optString("headers")?.let { runCatching { JSONObject(it) }.getOrNull() })?.let(WebSource::plainHeaders).orEmpty()
-        return WebRequest(WebRules.absolute("$base/", url).ifEmpty { throw RemoteException("书源里的地址不对：$url") }, post, charset, headers)
+        val headers = (o?.optJSONObject("headers") ?: o?.optString("headers")?.let { runCatching { JSONObject(it) }.getOrNull() })?.let { h -> script?.source?.headersIn(h) ?: WebSource.plainHeaders(h) }.orEmpty()
+        val js = o?.optString("webJs").orEmpty()
+        val view = js.isNotEmpty() || o?.optString("webView").orEmpty().let { it.isNotEmpty() && it != "false" && it != "null" }
+        return WebRequest(WebRules.absolute("$base/", url).ifEmpty { throw RemoteException("书源里的地址不对：$url") }, post, charset, headers, view, js)
     }
 
     /** 页码的加减乘除：`page`、`page-1`、`(page-1)*20`。不是这样的式子给空。 */

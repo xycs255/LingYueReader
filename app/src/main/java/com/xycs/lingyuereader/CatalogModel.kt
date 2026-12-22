@@ -15,6 +15,8 @@ import com.xycs.lingyuereader.remote.RemoteFile
 import com.xycs.lingyuereader.remote.RemoteItem
 import com.xycs.lingyuereader.remote.RemotePage
 import com.xycs.lingyuereader.remote.web.LoginCookies
+import com.xycs.lingyuereader.remote.web.LoginField
+import com.xycs.lingyuereader.remote.web.WebAccount
 import com.xycs.lingyuereader.remote.web.WebClient
 import com.xycs.lingyuereader.remote.web.WebSource
 import com.xycs.lingyuereader.remote.web.siteOf
@@ -100,7 +102,7 @@ class CatalogModel(
         _list.value = if (now === list) kept else {
             val touched = items.mapNotNullTo(HashSet()) { it.old?.id }
             val ids = list.mapTo(HashSet()) { it.id }
-            store.save(kept.filter { it.id !in ids } + now.map { c -> kept.firstOrNull { it.id == c.id && c.id in touched }?.copy(loginSite = c.loginSite, loginAt = c.loginAt, skipped = c.skipped, groups = c.groups) ?: c })
+            store.save(kept.filter { it.id !in ids } + now.map { c -> kept.firstOrNull { it.id == c.id && c.id in touched }?.copy(loginSite = c.loginSite, loginAt = c.loginAt, account = c.account, skipped = c.skipped, groups = c.groups) ?: c })
         }
         synchronized(pages) { pages.clear() }
     }
@@ -115,7 +117,7 @@ class CatalogModel(
     }
 
     /** 首页的搜索；书城；书源体检。 */
-    val searching = SourceSearchModel(scope, web::search, store)
+    val searching = SourceSearchModel(scope, { c, q, page -> web.search(c, q, page) }, store, alone = { c, q, page -> web.search(c, q, page, alone = true) })
     val bookstore = BookstoreModel(scope, web, _list, store)
     val checking = SourceCheckModel(scope, web::check, keep = { found -> change(found.keys) { it.copy(health = found[it.id]) } }, message)
 
@@ -167,14 +169,68 @@ class CatalogModel(
             message("还没有登录状态：先在网页里登录，再点“完成”")
             return false
         }
-        save(catalog.copy(loginSite = siteOf(url), loginAt = now() / 1_000 * 1_000)) // 有的手机文件时间只记到秒
+        loggedInAt(id, siteOf(url))
         message("登录状态已记下")
         return true
     }
 
+    private fun loggedInAt(id: String, site: String) = change(setOf(id)) { it.copy(loginSite = site, loginAt = now() / 1_000 * 1_000) } // 有的手机文件时间只记到秒
+
+    /** 书源自己写的登录页上有哪几项；没有写、读不出来时为空（在网站的网页上登录）。 */
+    suspend fun loginForm(id: String): List<LoginField> {
+        val catalog = _list.value.firstOrNull { it.id == id } ?: return emptyList()
+        return try {
+            web.loginForm(catalog)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            message("书源的登录页读不出来：${e.message}")
+            emptyList()
+        }
+    }
+
+    private val _signingIn = MutableStateFlow(false)
+    val signingIn: StateFlow<Boolean> = _signingIn.asStateFlow()
+
+    /** 用读者在书源自带的登录页里填的 [info] 登录；[button] 是点了页上的哪个按钮（为空时是“登录”）。登录好了 [done]。 */
+    fun signIn(id: String, info: Map<String, String>, button: LoginField?, done: () -> Unit) {
+        if (_signingIn.value) return
+        change(setOf(id)) { it.copy(account = WebAccount.filled(it.account, info)) }
+        val catalog = _list.value.firstOrNull { it.id == id } ?: return
+        _signingIn.value = true
+        scope.launch {
+            try {
+                val said = web.login(catalog, button)
+                if (button == null) {
+                    loggedInAt(id, catalog.url.toHttpUrlOrNull()?.let(::siteOf).orEmpty())
+                    message(said ?: "登录好了")
+                    done()
+                } else message(said ?: "“${button.name}”办好了")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message(e.message ?: "没有登录成")
+            } finally {
+                _signingIn.value = false
+            }
+        }
+    }
+
+    /** 登录脚本后来改了它自己记的东西（换了令牌）：存下。读者已经退出登录的不存。 */
+    fun remember(id: String, account: String) {
+        scope.launch { change(setOf(id)) { if (it.account.isEmpty()) it else it.copy(account = account) } }
+    }
+
+    /** 请读者亲自去网站的 [page] 看一眼；办完了为真。 */
+    suspend fun verify(id: String, page: String): Boolean {
+        val catalog = _list.value.firstOrNull { it.id == id } ?: return false
+        return try { web.verify(catalog, page) } catch (e: CancellationException) { throw e } catch (e: Exception) { message(e.message); false }
+    }
+
     fun logout(id: String) {
         val catalog = _list.value.firstOrNull { it.id == id } ?: return
-        save(catalog.copy(loginSite = "", loginAt = 0L))
+        change(setOf(id)) { it.copy(loginSite = "", loginAt = 0L, account = "") }
+        web.signedOut(id)
         forgetLogin(catalog)
         message("已退出登录")
     }
@@ -203,6 +259,7 @@ class CatalogModel(
     fun remove(ids: Set<String>) {
         val gone = _list.value.filter { it.id in ids }
         put(_list.value.filterNot { it.id in ids })
+        gone.forEach { web.signedOut(it.id) }
         gone.filter { it.loginSite.isNotEmpty() }.forEach(::forgetLogin)
         val web = gone.filter { it.kind == CatalogKind.WEB }.map { it.id }
         if (web.isNotEmpty()) scope.launch {

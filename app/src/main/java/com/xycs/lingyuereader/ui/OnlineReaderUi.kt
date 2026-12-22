@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.AppViewModel
+import com.xycs.lingyuereader.Missed
 import com.xycs.lingyuereader.ReadingPlace
 import com.xycs.lingyuereader.ui.glass.readerSurface
 import kotlinx.coroutines.delay
@@ -49,7 +50,7 @@ internal fun OnlineChapterNotice(vm: AppViewModel, place: ReadingPlace, bookId: 
     val failed by vm.online.failed.collectAsStateWithLifecycle()
     val reason = failed[bookId to place.chapterIndex]
     // 收起时还是刚才那句，不在淡出的工夫变样。
-    var shown by remember { mutableStateOf<String?>(null) }
+    var shown by remember { mutableStateOf<Missed?>(null) }
     if (waiting) shown = reason
     AnimatedVisibility(
         visible = waiting,
@@ -57,8 +58,8 @@ internal fun OnlineChapterNotice(vm: AppViewModel, place: ReadingPlace, bookId: 
         exit = Effects.exit(fadeOut(Motion.exit(Motion.SHORT))),
         modifier = modifier,
     ) {
-        val text = shown
-        if (text == null) {
+        val missed = shown
+        if (missed == null) {
             Row(
                 Modifier.readerSurface(Radius.Full, palette).padding(horizontal = 20.dp, vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
                 verticalAlignment = Alignment.CenterVertically,
@@ -74,11 +75,12 @@ internal fun OnlineChapterNotice(vm: AppViewModel, place: ReadingPlace, bookId: 
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text("这一章没取成", color = palette.text, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium)
-                Text(text, color = palette.secondary, fontSize = TypeScale.Caption, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+                Text(missed.why, color = palette.secondary, fontSize = TypeScale.Caption, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
                 Row(Modifier.padding(top = 4.dp)) {
-                    listOf("重试" to { vm.online.at(bookId, place.chapterIndex) }, "换源" to onSwitch).forEach { (label, act) ->
+                    val verify = missed.page?.let { "去验证" to { vm.online.verify(bookId, place.chapterIndex, it) } }
+                    listOfNotNull(verify, "重试" to { vm.online.at(bookId, place.chapterIndex) }, "换源" to onSwitch).forEach { (label, act) ->
                         Row(
-                            Modifier.clip(Radius.Full).clickable(role = Role.Button, onClick = act).heightIn(min = 48.dp).padding(horizontal = 24.dp),
+                            Modifier.clip(Radius.Full).clickable(role = Role.Button, onClick = act).heightIn(min = 48.dp).padding(horizontal = if (verify == null) 24.dp else 16.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) { Text(label, color = palette.accent, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium) }
                     }

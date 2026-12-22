@@ -29,7 +29,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** 给读者看的出错说明（中文、不含密码）。 */
-class RemoteException(message: String) : IOException(message)
+open class RemoteException(message: String) : IOException(message)
 
 /** OPDS 的封面可能指向任意第三方；只自动加载读者已配置书源的同源图片。 */
 fun sameCatalogOrigin(catalogUrl: String, imageUrl: String): Boolean {

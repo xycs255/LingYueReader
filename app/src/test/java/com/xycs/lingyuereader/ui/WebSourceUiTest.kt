@@ -19,6 +19,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
@@ -30,10 +32,15 @@ import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.remote.Catalog
 import com.xycs.lingyuereader.remote.CatalogKind
 import com.xycs.lingyuereader.remote.CatalogStore
+import com.xycs.lingyuereader.remote.web.WebAccount
 import com.xycs.lingyuereader.remote.web.WebClient
+import com.xycs.lingyuereader.remote.web.WebLoad
 import com.xycs.lingyuereader.remote.web.WebRulesTest
 import com.xycs.lingyuereader.data.PageMode
 import com.xycs.lingyuereader.testing.ComposeUi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -46,6 +53,7 @@ import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.InetSocketAddress
 import java.util.concurrent.CountDownLatch
@@ -113,7 +121,7 @@ class WebSourceUiTest {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         val site = "http://127.0.0.1:${server.address.port}"
         val good = JSONObject(WebRulesTest.SOURCE).put("bookSourceUrl", site).put("exploreUrl", "")
-        val scripted = JSONObject(WebRulesTest.SOURCE).put("bookSourceName", "要网页视图的书站").put("bookSourceUrl", "https://script.example").put("searchUrl", "@js:java.webView(key)").put("exploreUrl", "")
+        val scripted = JSONObject(WebRulesTest.SOURCE).put("bookSourceName", "要解密的书站").put("bookSourceUrl", "https://script.example").put("searchUrl", "@js:java.aesDecode(key)").put("exploreUrl", "")
         (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("", JSONArray().put(good).put(scripted).toString()))
 
         ui.waitForText("书架还是空的")
@@ -134,7 +142,7 @@ class WebSourceUiTest {
         ui.click("从剪贴板粘贴")
         ui.waitForText("新的 1 个")
         ui.waitForText("用不了的 1 个")
-        ui.waitForText("要打开网页视图或填验证码 · script.example")
+        ui.waitForText("要用解密 · script.example")
         shot("import-found")
         ui.click("添加 1 个")
 
@@ -301,6 +309,50 @@ class WebSourceUiTest {
         ui.click("启用")
         ui.waitFor { vm.catalogs.list.value.none { it.skipped } }
         assertEquals(2, JSONArray(runBlocking { vm.catalogs.export(setOf("a", "b")) }).length())
+    }
+
+    /** 书源自带的登录页：说清楚填的给谁；密码不对说原因，对了记住。书源要的验证码盖在眼前的页面上，读者自己填。 */
+    @Test
+    fun fillsInTheSourcesLoginFormAndACaptcha() {
+        val ui = ComposeUi(compose)
+        val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
+        ui.waitForText("书架还是空的")
+        compose.runOnUiThread {
+            vm.catalogs.save(source("a", "河边书站") {
+                put("loginUi", """[{"name":"账号","type":"text"},{"name":"密码","type":"password"},{"name":"注册","type":"button","action":"/reg"}]""")
+                put("loginUrl", "function login() { if (result['密码'] != '灯') throw '密码不对'; source.putLoginHeader('{\"X-Token\":\"1\"}') }")
+            })
+            vm.open(Screen.CatalogLogin("a"))
+        }
+        ui.waitForText("会交给书源作者写的脚本")
+        compose.onNode(hasSetTextAction() and hasText("账号")).performTextInput("林月")
+        compose.onNode(hasSetTextAction() and hasText("密码")).performTextInput("船")
+        compose.onAllNodesWithText("登录").onLast().performClick()
+        ui.waitForText("密码不对")
+        shot("login-form")
+        compose.onNode(hasSetTextAction() and hasText("密码")).performTextInput("灯")
+        compose.runOnUiThread { vm.catalogs.signIn("a", mapOf("账号" to "林月", "密码" to "灯"), null) { vm.back() } }
+        ui.waitForText("登录好了")
+        val saved = vm.catalogs.list.value.single()
+        assertEquals("127.0.0.1", saved.loginSite)
+        assertEquals("林月", WebAccount.infoOf(CatalogStore(context).load().single().account)["账号"])
+        compose.runOnUiThread { vm.catalogs.logout("a") }
+        assertEquals("", CatalogStore(context).load().single().account)
+
+        val image = ByteArrayOutputStream().also { Bitmap.createBitmap(120, 40, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFDDCCAA.toInt()) }.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        val typed = CoroutineScope(Dispatchers.Default).async { vm.browser.code(image, "河边书站") }
+        ui.waitForText("填验证码")
+        ui.inDialog { compose.onNode(hasSetTextAction()).performTextInput("a7k2") }
+        shot("captcha")
+        ui.inDialog { click("填好了") }
+        assertEquals("a7k2", runBlocking { typed.await() })
+        val page = CoroutineScope(Dispatchers.Default).async { vm.browser.show(WebLoad("https://books.example/check"), "去网站上验证", "河边书站") }
+        ui.waitForText("要你亲自看一眼")
+        ui.waitForText("books.example")
+        shot("verify")
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        assertEquals(null, runBlocking { page.await() })
+        ui.waitForGone("要你亲自看一眼")
     }
 
     private fun source(id: String, name: String, change: JSONObject.() -> Unit = {}): Catalog {

@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,6 +39,7 @@ import com.xycs.lingyuereader.remote.CatalogKind
 import com.xycs.lingyuereader.remote.RemoteItem
 import com.xycs.lingyuereader.remote.web.WebCategory
 import com.xycs.lingyuereader.ui.glass.GlassSheet
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
@@ -58,6 +60,7 @@ fun BookstoreScreen(vm: AppViewModel) {
     var choosing by rememberSaveable { mutableStateOf(false) }
     var sorting by rememberSaveable { mutableStateOf(false) }
     var open by remember { mutableStateOf<RemoteItem.Book?>(null) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(sources.isEmpty()) { model.enter() }
 
     SubPageScaffold(
@@ -98,7 +101,9 @@ fun BookstoreScreen(vm: AppViewModel) {
                 )
             }
             now.books.isEmpty() && now.loading -> LoadingState("正在打开……", top)
-            now.books.isEmpty() && now.error != null -> EmptyState(LingYueIcons.Info, "没有取到", now.error, top, action = "重试" to model::retry)
+            now.books.isEmpty() && now.error != null -> EmptyState(LingYueIcons.Info, "没有取到", now.error, top,
+                action = now.verify?.let { page -> "去网站上验证" to { scope.launch { if (vm.catalogs.verify(now.sourceId, page)) model.retry() }; Unit } } ?: ("重试" to model::retry),
+            )
             now.books.isEmpty() -> EmptyState(LingYueIcons.Book, "这个分类里没有书", "换个分类，或换个书源看看。", top)
             else -> key(now.sourceId, now.at) {
                 val list = rememberLazyListState()

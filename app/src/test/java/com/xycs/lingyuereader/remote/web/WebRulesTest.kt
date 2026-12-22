@@ -80,9 +80,9 @@ class WebRulesTest {
 
     @Test
     fun rulesNeedingMoreThanLingYueGivesAreRefused() {
-        listOf("<js>java.webView(null, baseUrl, '')</js>", "tag.a@href@js:java.aesBase64DecodeToString(result, k, t, iv)", "{{Packages.java.io.File('/')}}", ":<a href=\"(.*?)\">")
+        listOf("tag.a@href@js:java.aesBase64DecodeToString(result, k, t, iv)", "{{Packages.java.io.File('/')}}", ":<a href=\"(.*?)\">")
             .forEach { assertNotNull(it, WebRules.unsupported(it)) }
-        listOf("class.a@text", "{{$.id}}/{{baseUrl}}", "@css:a:nth-child(2)@href", "", "<js>result</js>", "tag.a@href@js:result", "{{java.get('a')}}", "@get:{id}").forEach { assertNull(it, WebRules.unsupported(it)) }
+        listOf("<js>java.webView(null, baseUrl, '')</js>", "class.a@text", "{{$.id}}/{{baseUrl}}", "@css:a:nth-child(2)@href", "", "<js>result</js>", "tag.a@href@js:result", "{{java.get('a')}}", "@get:{id}").forEach { assertNull(it, WebRules.unsupported(it)) }
     }
 
     @Test
@@ -97,8 +97,8 @@ class WebRulesTest {
         assertEquals("gbk", gbk.charset)
         assertEquals(mapOf("Referer" to "https://books.example"), gbk.headers)
         assertEquals("""{"k":"渡 灯"}""", build("""/s,{"method":"POST","body":"{\"k\":\"{{key}}\"}"}""").post)
-        assertNotNull(WebUrls.unsupported("/s?k={{java.webView(key)}}"))
-        assertNotNull(WebUrls.unsupported("""/s,{"webView":true}"""))
+        assertNotNull(WebUrls.unsupported("/s?k={{java.aesDecode(key)}}"))
+        assertEquals(listOf(true to "", true to "f()", false to ""), listOf("""{"webView":true}""", """{"webJs":"f()"}""", """{"webView":"false"}""").map { build("/s,$it").let { r -> r.view to r.js } })
         assertTrue(WebUrls.hasPages("/l<,/2>"))
         assertFalse(WebUrls.hasPages("/s?q={{key}}"))
     }
@@ -109,15 +109,17 @@ class WebRulesTest {
         fun problem(change: JSONObject.() -> Unit) = WebSource.read(source(change).toString()).single().problem
         assertNull(problem {})
         assertEquals("要用解密", problem { getJSONObject("ruleContent").put("content", "@js:java.aesDecode(result)") })
-        assertEquals("要打开网页视图", problem { getJSONObject("ruleContent").put("webJs", "1") })
+        assertNull(problem { getJSONObject("ruleContent").put("webJs", "1") })
         assertTrue(problem { put("bookSourceType", 1) }!!.startsWith("不是文字书源"))
         assertTrue(problem { remove("ruleToc") }!!.startsWith("没有写目录"))
         // 封面、作者的规则用不了不要紧，当作没有。
-        assertNull(problem { getJSONObject("ruleSearch").put("coverUrl", "@js:java.webView(x)") })
+        assertNull(problem { getJSONObject("ruleSearch").put("coverUrl", "@js:java.aesDecode(x)") })
         // 规则对象存成字符串的导出也认。
         assertNull(problem { put("ruleToc", getJSONObject("ruleToc").toString()) })
 
-        assertEquals(2, WebSource.read("[${source()}, ${source { put("bookSourceName", "另一个") }}, {}]").size)
+        // 认书源看它写的地址：连备注都一样的是同一个，只留一个。
+        assertEquals(1, WebSource.read("[${source()}, ${source { put("bookSourceName", "改了名") }}, {}]").size)
+        assertEquals(2, WebSource.read("[${source()}, ${source { put("bookSourceUrl", "https://books.example#另一个") }}, {}]").size)
         assertThrows(RemoteException::class.java) { WebSource.read("https://example.com/all.json") }
         assertThrows(RemoteException::class.java) { WebSource.read("legado://import/bookSource?src=x") }
         assertThrows(RemoteException::class.java) { WebSource.read("随便一段字") }

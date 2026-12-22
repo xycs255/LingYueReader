@@ -33,6 +33,7 @@ import com.xycs.lingyuereader.reminder.GoalReminder
 import com.xycs.lingyuereader.remote.CatalogStore
 import com.xycs.lingyuereader.remote.web.WebClient
 import com.xycs.lingyuereader.remote.web.WebViewCookies
+import com.xycs.lingyuereader.remote.web.WebViews
 import com.xycs.lingyuereader.tts.OfflineModelFiles
 import com.xycs.lingyuereader.tts.OfflineVoiceStore
 import com.xycs.lingyuereader.tts.ReadAloud
@@ -162,7 +163,13 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     val imports = ImportModel(app, viewModelScope, dispatchers.io, clock, library, registry, shelf, jumps, ::showMessage)
 
     private val logins = WebViewCookies()
-    private val web = WebClient(File(app.cacheDir, "webbook"), most = { catalogs.threads.value }, cookies = logins, rulesOf = { catalogs.rulesOf(it) })
+    /** 书源要用的网页视图，和要读者亲自办的事（验证码、验证）。 */
+    val browser = WebViews(app, dispatchers.main)
+    private val web = WebClient(
+        File(app.cacheDir, "webbook"), most = { catalogs.threads.value }, cookies = logins, browser = browser,
+        loggedIn = { catalogs.list.value.mapNotNullTo(HashSet()) { c -> c.loginSite.takeIf { it.isNotEmpty() } } }, remember = { id, account -> catalogs.remember(id, account) },
+        rulesOf = { catalogs.rulesOf(it) },
+    )
 
     /** 网页书源的书边看边取。 */
     val online: OnlineModel = OnlineModel(viewModelScope, dispatchers.io, web, library, registry, shelf, reading, { catalogs }, jumps, ::showMessage)

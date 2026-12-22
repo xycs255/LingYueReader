@@ -31,6 +31,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import com.xycs.lingyuereader.remote.RemoteException
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -95,6 +98,9 @@ class WebClientTest {
         "/api/find" -> """{"books":[{"id":5,"name":"旧巷","by":"老周"},{"id":6,"name":"夜航","by":"沈默"}]}"""
         "/api/toc" -> """{"list":[{"cid":"x","t":"第一章"},{"cid":"y","t":"第二章"}]}"""
         "/api/key" -> "k"
+        "/login" -> if (query == "u=林月&p=灯") "ok" else "no"
+        "/code.png" -> "图"
+        "/w/1" -> "<p>空壳</p>"
         "/api/text" -> """{"text":"${query}"}"""
         "/c/4" -> """<div id="body"><p>天亮了。</p></div>"""
         // 一本长书：目录分四页，每页底下列着全部页码；正文分三页，也一次列全。
@@ -121,7 +127,7 @@ class WebClientTest {
                 if (slow > 0) Thread.sleep(slow)
                 inside.decrementAndGet()
                 cookies += ex.requestHeaders.getFirst("Cookie")
-                member = ex.requestHeaders.getFirst("Cookie") == "sid=1"
+                member = ex.requestHeaders.getFirst("Cookie").orEmpty().split("; ").contains("sid=1")
                 if (path == "/m/toc" && member) ex.responseHeaders.add("Set-Cookie", "sid=1; Path=/")
                 if (path == "/away") {
                     ex.responseHeaders.add("Location", "http://localhost:${server.address.port}/c/4")
@@ -381,6 +387,86 @@ class WebClientTest {
         assertTrue(runCatching { library.switchSource(moved, Library.Picked(Uri.parse("webbook://gone/?u=x&n=y"), "y.epub"), ready, ::ChapterMatch) }.isFailure)
         assertEquals(other, library.list().single().sources.single().uri)
         assertEquals(1, library.list().size)
+    }
+
+    /** 假的网页视图和读者：记下要看什么，照 [typed] 回答。 */
+    private class Person(var typed: String? = "灯火") : WebBrowser {
+        val opened = Collections.synchronizedList(mutableListOf<WebLoad>())
+        val asked = Collections.synchronizedList(mutableListOf<String>())
+        override val agent = "Browser/1"
+        override suspend fun load(page: WebLoad): WebAnswer {
+            opened += page
+            return WebAnswer(page.url, """<div id="body"><p>网页自己拼出来的正文。</p></div>""", 200, emptyMap())
+        }
+        override suspend fun show(page: WebLoad, title: String, source: String): WebAnswer? = typed?.let { asked += "$source：${page.url}"; WebAnswer(page.url, "看过了", 200, emptyMap()) }
+        override suspend fun code(image: ByteArray, source: String): String? { asked += "$source：${String(image)}"; return typed }
+    }
+
+    /** 正文要网页视图、要填验证码的书源：读者正读的那章才打扰，提前取的不打扰；不填就停下说明。 */
+    @Test
+    fun opensPagesInAWebViewAndLeavesCaptchasToTheReader() = runBlocking {
+        val person = Person()
+        val client = WebClient(temp.root, gap = 0L, again = 1L, cookies = login, browser = person)
+        val keep = temp.newFolder()
+        fun text(url: String) = File(keep, WebClient.chapterFile(site + url)).readText()
+        val outline = client.begin(catalog(), client.book().files.single().url)
+        val view = catalog().copy(rules = JSONObject(catalog().rules).apply { getJSONObject("ruleContent").put("webJs", "document.body.innerHTML").put("nextContentUrl", "") }.toString())
+        client.chapter(view, outline, 0, keep, hurry = false)
+        assertEquals("网页自己拼出来的正文。", text("/c/1"))
+        assertEquals("$site/c/1" to "document.body.innerHTML", person.opened.single().let { it.url to it.js })
+
+        val code = catalog().copy(rules = JSONObject(catalog().rules).apply {
+            getJSONObject("ruleContent").put("content", "@js:var c = java.getVerificationCode('/code.png'); '填的是' + c").put("nextContentUrl", "")
+        }.toString())
+        val early = assertThrows(NeedsReader::class.java) { runBlocking { client.chapter(code, outline, 1, keep, hurry = false) } }
+        assertTrue(early.message, early.message!!.contains("亲自填验证码"))
+        assertTrue(person.asked.isEmpty())
+        client.chapter(code, outline, 1, keep, hurry = true)
+        assertEquals("填的是灯火", text("/c/2"))
+        assertEquals(listOf("测试书站：图"), person.asked.toList())
+        person.typed = null
+        assertTrue(assertThrows(RemoteException::class.java) { runBlocking { client.chapter(code, outline, 2, keep, hurry = true) } }.message!!.contains("没有填验证码"))
+        // robots.txt 不让看的，网页视图也不开。
+        robots = "User-agent: *\nDisallow: /c/"
+        val strict = WebClient(temp.root, gap = 0L, again = 1L, browser = person)
+        person.opened.clear()
+        assertThrows(RemoteException::class.java) { runBlocking { strict.chapter(view, outline, 2, keep, hurry = true) } }
+        assertTrue(person.opened.isEmpty())
+    }
+
+    /** 书源自带的登录页：脚本拿得到读者填的，留下的登录状态只跟着这个书源、只发给这家网站；别的书源借不走。 */
+    @Test
+    fun runsTheSourcesOwnLoginScript() = runBlocking {
+        val person = Person()
+        val saved = mutableListOf<Pair<String, String>>()
+        val client = WebClient(temp.root, gap = 0L, again = 1L, cookies = login, browser = person, loggedIn = { setOf("127.0.0.1") }, remember = { id, it -> saved += id to it })
+        val source = catalog().copy(rules = JSONObject(catalog().rules).put("loginUi", """[{"name":"账号"},{"name":"密码","type":"password"},{"name":"说一声","type":"button","action":"hello()"}]""")
+            .put("loginUrl", """@js:function hello() { java.toast('你好，' + source.getLoginInfoMap().get('账号')) }
+                function login() {
+                    var info = source.getLoginInfoMap();
+                    if (java.ajax('/login?u=' + info.get('账号') + '&p=' + result['密码']) != 'ok') throw '密码不对';
+                    source.putLoginHeader(JSON.stringify({Cookie: 'sid=1'})); source.put('n', '7');
+                }""")
+            .put("exploreUrl", "@js:java.ajax('$site/away'); JSON.stringify([{title: source.get('n') + cookie.getCookie(baseUrl) + cookie.getCookie('http://localhost/') + java.ajax('/m/1').indexOf('渡口'), url: '/list/1'}])").toString())
+        val form = client.loginForm(source)
+        assertEquals(listOf("账号" to false, "密码" to true, "说一声" to false), form.map { it.name to it.secret })
+        fun with(password: String) = source.copy(account = WebAccount.filled("", mapOf("账号" to "林月", "密码" to password)))
+        assertEquals("密码不对", assertThrows(RemoteException::class.java) { runBlocking { client.login(with("船")) } }.message)
+        assertEquals("你好，林月", client.login(with("灯"), form.last()))
+        assertNull(client.login(with("灯")))
+        val mine = source.copy(account = saved.last().second, loginSite = "127.0.0.1")
+        assertEquals("w1", saved.last().first)
+
+        jar["127.0.0.1"] = "seen=2"
+        jar["localhost"] = "other=3"
+        cookies.clear()
+        val title = client.categories(mine).single().title
+        assertTrue(title, title.startsWith("7seen=2") && !title.contains("other") && !title.endsWith("-1"))
+        assertEquals("跳到别家的那一跳不带", listOf("sid=1; seen=2", null, "sid=1; seen=2"), cookies.toList())
+        // 没登录过的书源：看不到填的，也不能用网页视图打开别人登录着的网站。
+        val nosy = catalog().copy(id = "w2", rules = JSONObject(catalog().rules).put("exploreUrl", "@js:var t = source.getLoginInfo() + cookie.getCookie(baseUrl); JSON.stringify([{title: '拿到' + t, url: java.webView('', baseUrl, 'document.cookie')}])").toString())
+        assertTrue(assertThrows(RemoteException::class.java) { runBlocking { client.categories(nosy) } }.message!!.contains("别的书源里登录"))
+        assertTrue(person.opened.isEmpty())
     }
 
     /** 四十章一起取：同时不超过说好的个数，也确实一起；目录、正文列全了页码的按次序接。 */

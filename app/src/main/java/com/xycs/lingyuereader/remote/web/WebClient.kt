@@ -56,7 +56,7 @@ import kotlin.coroutines.resumeWithException
  * 也可以整本取完（[take]）拼成一份 EPUB，照普通的书进书架。
  *
  * 快，但不给网站添乱：每个网站同时最多 [most] 个请求（读者选的）、一个接一个隔 [gap] 毫秒，书源自己要求慢的照它的来，
- * 网站说太多就减半、放慢（见 [SiteGate]）。遵守网站的 robots.txt，遇到付费、验证码就停下说明，不绕过去。
+ * 网站说太多就减半、放慢（见 [SiteGate]）。遵守网站的 robots.txt，遇到付费就停下说明，验证码交给读者自己填（[browser]），不绕过去。
  * 读者在书源里登录过的（[Catalog.loginSite]），请求带上登录状态（[cookies]），只发给那家网站。书源的脚本取网页也走这里，守同样的规矩。
  * 取过的章节存在缓存（[cache]）里，中断后接着取，刷新时只取新的。
  */
@@ -67,6 +67,12 @@ class WebClient(
     /** 没取成时隔多久再试（第二次加倍）。 */
     private val again: Long = 1_000L,
     private val cookies: LoginCookies? = null,
+    /** 网页视图，和要读者亲自动手的事；没有时用到它们的书源读到那里会说明。 */
+    private val browser: WebBrowser? = null,
+    /** 哪些网站正登录着（不管在哪个书源里）：别的书源不能借它的登录状态。 */
+    private val loggedIn: () -> Set<String> = { emptySet() },
+    /** 登录脚本改了它自己记的东西（书源 id、[WebAccount] 存成的样子）：存下来。 */
+    private val remember: (String, String) -> Unit = { _, _ -> },
     /** 书源的规则：书源多了以后另外存着，要用时再读（见 [com.xycs.lingyuereader.remote.CatalogStore.rules]）。 */
     private val rulesOf: (Catalog) -> String = Catalog::rules,
 ) {
@@ -85,39 +91,119 @@ class WebClient(
 
     private class Page(val url: String, val node: WebBody)
 
-    /** 请求上的标记：这个书源登录过 [site] 这家网站。 */
-    private class Login(val site: String)
+    /** 读者亲自去验证过的书源：以后的请求带上网站发的 Cookie，网站才认得出是同一个人。只记到退出应用。 */
+    private val verified = ConcurrentHashMap.newKeySet<String>()
+    private val accounts = ConcurrentHashMap<String, WebAccount>()
+
+    /** 请求上的标记：这个书源能带 [site] 这家网站的登录状态；[secret] 是说明“我是谁”的那几个头。 */
+    private class Login(val site: String, val secret: Set<String>)
 
     /** 每一跳都看一次：跳转到别家网站时不带登录状态。网站换了新的登录状态就存下。 */
     private fun withLogin(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        val store = cookies?.takeIf { request.tag(Login::class.java)?.site == siteOf(request.url) } ?: return chain.proceed(request)
+        val login = request.tag(Login::class.java) ?: return chain.proceed(request)
+        if (login.site != siteOf(request.url)) return chain.proceed(request.newBuilder().apply { login.secret.forEach(::removeHeader) }.build())
+        val store = cookies ?: return chain.proceed(request)
         val url = request.url.toString()
-        val mine = store.read(url)
+        val given = request.header("Cookie").orEmpty().split(';').map { it.trim() }.filter { it.isNotEmpty() }
+        val names = given.mapTo(HashSet()) { it.substringBefore('=') }
+        // 书源自己写明的优先，其余照网站发的。
+        val mine = (given + store.read(url).split(';').map { it.trim() }.filter { it.isNotEmpty() && it.substringBefore('=') !in names }).joinToString("; ")
         return chain.proceed(if (mine.isEmpty()) request else request.newBuilder().header("Cookie", mine).build())
             .also { r -> r.headers("Set-Cookie").forEach { store.write(url, it) } }
     }
 
     /**
      * 一次浏览、搜索，或取书时的一个工人：书源，加上这一次里脚本共用的变量。同时只能取一页（几个工人各用各的）。
-     * [hurry]：读者正等着，排在下载前面。
+     * [hurry]：读者正等着，排在下载前面。[person]：读者就在眼前，可以请他填验证码；一起搜、提前取、下载时不打扰。
      */
-    private inner class Session(catalog: Catalog, val hurry: Boolean, private val job: Job?) {
+    private inner class Session(private val catalog: Catalog, val hurry: Boolean, private val person: Boolean, private val job: Job?) : WebHost {
         val source = source(catalog)
+        override val account = accountOf(catalog)
+        /** 能带哪家网站的 Cookie；都不能时为空串。别的书源在这家网站登录着时，不借它的。 */
+        val site: String = catalog.loginSite.ifEmpty {
+            val own = source.url.toHttpUrlOrNull()?.let(::siteOf).orEmpty()
+            if (account != null || (source.asksReader || catalog.id in verified) && own !in loggedIn()) own else ""
+        }
+        val said = ArrayList<String>()
+        private var checking = false
         /** 登录过的网站；没登录时为空串。 */
         val login = catalog.loginSite
         /** 在这以前取的章节不算（见 [Catalog.loginAt]）。 */
         val since = catalog.loginAt
         // 脚本里取网页要等结果：在原来的线程上等，跟着 [job] 一起取消。
-        val script = WebScript(source, fetch = { r -> runBlocking(job ?: EmptyCoroutineContext) { exchange(prepare(r)) } }, cancelled = { job?.isActive == false })
+        val script = WebScript(source, fetch = { r -> runBlocking(job ?: EmptyCoroutineContext) { exchange(prepare(r)) } }, cancelled = { job?.isActive == false }, host = this)
         val rules get() = script.rules
+
+        init {
+            source.trusted = account != null
+        }
 
         fun prepare(request: WebRequest) = request(this, request)
 
         /** 发请求。只碰网络，不碰脚本和变量，几页可以一起发。 */
-        suspend fun exchange(asked: Asked): WebAnswer = ask(asked, hurry)
+        suspend fun exchange(asked: Asked): WebAnswer = if (asked.view != null) view(asked) else ask(asked, hurry)
 
-        fun page(answer: WebAnswer): Page = answer.let { script.page = it.body; Page(it.url, WebBody(it.body, it.url)) }
+        fun page(answer: WebAnswer): Page = passed(answer).let { script.page = it.body; Page(it.url, WebBody(it.body, it.url)) }
+
+        /** 书源要先看一眼的（登录过期了没有），给它看过再用。 */
+        private fun passed(answer: WebAnswer): WebAnswer {
+            if (source.loginCheck.isEmpty() || checking) return answer.also { expect(it.code, it.url, site) }
+            checking = true
+            try {
+                return (script.run(source.loginCheck, answer, answer.url) as? WebAnswer ?: answer).also { expect(it.code, it.url, site) }
+            } finally {
+                checking = false
+            }
+        }
+
+        private fun <T> wait(work: suspend () -> T): T = runBlocking(job ?: EmptyCoroutineContext) { work() }
+
+        /** 在别的书源里登录着的网站，这个书源不能用网页视图打开：网页视图里的登录状态是共用的。 */
+        private fun allowed(url: String): Boolean = url.toHttpUrlOrNull()?.let(::siteOf).let { it == null || it == site || it !in loggedIn() }
+
+        private fun guarded(load: WebLoad): WebLoad {
+            val url = load.url.toHttpUrlOrNull() ?: throw RemoteException("地址不对：${load.url}")
+            if (!allowed(load.url)) throw RemoteException("${siteOf(url)} 是在别的书源里登录的：要让这个书源也读它，在它的“编辑”里登录")
+            val headers = source.headers(rules) + load.headers
+            return WebLoad(load.url, load.html, if (siteOf(url) == site) headers else headers.filterKeys { it.lowercase() !in WebSource.SECRET }, load.post, load.js, load.resource, load.jump, ::allowed)
+        }
+
+        private suspend fun view(asked: Asked): WebAnswer {
+            val view = browser ?: throw RemoteException("这里打不开网页视图")
+            return visit(asked.request.url, asked.pause, hurry) { view.load(guarded(asked.view!!)) }.also { expect(it.code, it.url, site) }
+        }
+
+        override val agent get() = browser?.agent ?: AGENT
+
+        override fun open(load: WebLoad): WebAnswer = wait {
+            val view = browser ?: throw RemoteException("这里打不开网页视图")
+            val page = guarded(load)
+            // 内容是脚本给的，不用问网站。
+            if (page.html != null) view.load(page) else visit(page.url.toHttpUrlOrNull()!!, source.pause, hurry) { view.load(page) }
+        }
+
+        override fun show(load: WebLoad, title: String, again: Boolean): WebAnswer = wait {
+            val view = browser?.takeIf { person } ?: throw NeedsReader(ALONE, load.url)
+            val got = view.show(guarded(load), title.ifEmpty { "去网站上看看" }, catalog.name) ?: throw RemoteException("你没有在网页上办完，先停在这里")
+            if (again) exchange(prepare(WebUrls.direct(load.url, source.url, script))) else got
+        }
+
+        override fun code(image: WebRequest): String = wait {
+            val view = browser?.takeIf { person } ?: throw NeedsReader(ALONE, source.url)
+            val bytes = if (image.url.startsWith("data:")) java.util.Base64.getMimeDecoder().decode(image.url.substringAfter(',')) else {
+                val asked = prepare(image)
+                send(asked.request, asked.pause, hurry).also { expect(it.code, it.url, site) }.bytes
+            }
+            view.code(bytes, catalog.name)?.trim()?.ifEmpty { null } ?: throw RemoteException("没有填验证码，先停在这里")
+        }
+
+        // 登录状态只给读者填过账号的那个书源的脚本看，而且只看得到它自己那家网站的。
+        private fun mine(url: String) = account != null && url.substringBefore(',').toHttpUrlOrNull()?.let(::siteOf) == site
+
+        override fun cookie(url: String): String = if (mine(url)) cookies?.read(url).orEmpty() else ""
+        override fun setCookie(url: String, cookie: String) { if (mine(url)) cookies?.write(url, cookie) }
+        override fun say(text: String) { if (text.isNotBlank()) said += text.trim().take(120) }
 
         suspend fun fetch(request: WebRequest): Page = page(exchange(prepare(request)))
 
@@ -132,10 +218,10 @@ class WebClient(
          * 从 [first] 起一页页往后翻：[read] 读一页，给出还要翻到哪几页（没翻过的才翻，最多 [limit] 页）。
          * 一下子给出好几页的（目录、正文底下列着全部页码）一起取，按次序读。
          */
-        suspend fun walk(first: String, limit: Int, done: Page? = null, read: suspend (Page) -> List<String>) = coroutineScope {
+        suspend fun walk(first: String, limit: Int, done: Page? = null, dress: (WebRequest) -> WebRequest = { it }, read: suspend (Page) -> List<String>) = coroutineScope {
             val seen = hashSetOf(first)
             val pages = ArrayDeque<Deferred<WebAnswer>>()
-            fun ask(url: String) { prepare(WebUrls.direct(url, source.url, script)).let { pages += async { exchange(it) } } }
+            fun ask(url: String) { prepare(dress(WebUrls.direct(url, source.url, script))).let { pages += async { exchange(it) } } }
             var page = done
             if (page == null) ask(first)
             while (true) {
@@ -147,7 +233,43 @@ class WebClient(
         }
     }
 
-    private suspend fun session(catalog: Catalog, hurry: Boolean) = Session(catalog, hurry, coroutineContext[Job])
+    private suspend fun session(catalog: Catalog, hurry: Boolean, person: Boolean = false) = Session(catalog, hurry, person, coroutineContext[Job])
+
+    private fun accountOf(catalog: Catalog): WebAccount? = if (catalog.account.isEmpty()) null else accounts.compute(catalog.id) { id, old ->
+        old?.takeIf { it.knows(catalog.account) } ?: WebAccount(catalog.account) { remember(id, it) }
+    }
+
+    // ---------- 登录 ----------
+
+    /** 书源自己写的登录页上有哪几项；没有写时为空。 */
+    suspend fun loginForm(catalog: Catalog): List<LoginField> = withContext(Dispatchers.IO) { session(catalog, hurry = true).let { it.source.loginForm(it.rules) } }
+
+    /**
+     * 用读者填好的（[Catalog.account]）跑书源的登录脚本，[button] 是登录页上点了的那个按钮。
+     * 返回脚本说的话（没说时为空）；登不上时抛出原因。
+     */
+    suspend fun login(catalog: Catalog, button: LoginField? = null): String? = withContext(Dispatchers.IO) {
+        val session = session(catalog, hurry = true, person = true)
+        val action = button?.action?.trim()
+        val code = if (action == null) session.source.loginCode else session.source.buttonCode(action)
+        if (action?.toHttpUrlOrNull() != null) session.show(WebLoad(action), button.name, again = false)
+        else if (code != null) session.script.run(code, session.script.filled(), session.source.url)
+        session.said.lastOrNull()
+    }
+
+    /** 读者退出了登录。 */
+    fun signedOut(catalogId: String) {
+        accounts.remove(catalogId)
+        verified.remove(catalogId)
+    }
+
+    /** 请读者亲自去 [page] 看一眼（网站要验证，或要登录）；办完了为真。以后这个书源的请求带上网站留下的 Cookie。 */
+    suspend fun verify(catalog: Catalog, page: String): Boolean = withContext(Dispatchers.IO) {
+        val session = session(catalog, hurry = true, person = true)
+        try { session.show(WebLoad(page), "去网站上验证", again = false) } catch (e: CancellationException) { throw e } catch (e: NeedsReader) { throw e } catch (_: RemoteException) { return@withContext false }
+        verified += catalog.id
+        true
+    }
 
     /** 一本书取下来的结果：几章没取到正文、跳过几章付费的。 */
     data class Taken(val chapters: Int, val missing: Int, val paid: Int)
@@ -155,18 +277,18 @@ class WebClient(
     // ---------- 浏览 ----------
 
     /** 这个书源的分类，按它写的次序；地址为空的是一组的小标题。 */
-    suspend fun categories(catalog: Catalog): List<WebCategory> = withContext(Dispatchers.IO) { session(catalog, hurry = true).let { it.source.categories(it.rules) } }
+    suspend fun categories(catalog: Catalog): List<WebCategory> = withContext(Dispatchers.IO) { session(catalog, hurry = true, person = true).let { it.source.categories(it.rules) } }
 
     /** 一个分类的第 [number] 页；[RemotePage.next] 不为空就还有下一页。 */
     suspend fun explore(catalog: Catalog, category: WebCategory, number: Int): RemotePage = withContext(Dispatchers.IO) {
-        val session = session(catalog, hurry = true)
+        val session = session(catalog, hurry = true, person = true)
         val (items, more) = list(session, catalog.id, category.url, session.source.exploreRules, number)
         RemotePage(category.title, items, next = MORE.takeIf { more })
     }
 
-    /** 搜索结果的第 [number] 页；[RemotePage.next] 不为空就还有下一页。 */
-    suspend fun search(catalog: Catalog, query: String, number: Int = 1): RemotePage = withContext(Dispatchers.IO) {
-        val session = session(catalog, hurry = true)
+    /** 搜索结果的第 [number] 页；[RemotePage.next] 不为空就还有下一页。[alone]：只搜这一个书源，要填验证码时请读者填。 */
+    suspend fun search(catalog: Catalog, query: String, number: Int = 1, alone: Boolean = false): RemotePage = withContext(Dispatchers.IO) {
+        val session = session(catalog, hurry = true, person = alone)
         val source = session.source
         if (!source.canSearch) throw RemoteException("这个书源不支持搜索")
         val (items, more) = list(session, catalog.id, source.searchUrl, source.searchRules, number, query.trim())
@@ -280,7 +402,7 @@ class WebClient(
 
     /** 边看边取：只取目录，做成一份每章只有一句说明的 EPUB，等 [open] 来拿；正文读到哪章再取哪章（[chapter]）。 */
     suspend fun begin(catalog: Catalog, bookUrl: String): WebOutline = withContext(Dispatchers.IO) {
-        outline(session(catalog, hurry = true), bookUrl).also { o ->
+        outline(session(catalog, hurry = true, person = true), bookUrl).also { o ->
             // 和整本的不同名：同一本正好也在下载时，两份不会写到一起。
             val book = File(cacheOf(catalog.id).apply { mkdirs() }, "outline-${hash(bookUrl)}.epub")
             WebEpub.write(book, o.title, o.author, o.intro, o.chapters.map { it.name to null }, uid = hash(o.url), outline = o)
@@ -291,7 +413,7 @@ class WebClient(
     /** 取 [outline] 的第 [index] 章，存进 [keep]（见 [OnlineBook]）；已经有了就不取。[hurry]：读者正等着这一章。 */
     suspend fun chapter(catalog: Catalog, outline: WebOutline, index: Int, keep: File, hurry: Boolean): Unit = withContext(Dispatchers.IO) {
         if (File(keep, chapterFile(outline.chapters[index].url)).since(catalog.loginAt) != null) return@withContext
-        val session = session(catalog, hurry)
+        val session = session(catalog, hurry, person = hurry)
         fetch(session, outline, index, outline.chapters.mapTo(HashSet()) { it.url }, keep, spare = chaptersOf(catalog, session.source))
             ?: throw RemoteException("没有取到正文：网站上没有这一章，或要登录才能看")
     }
@@ -301,7 +423,7 @@ class WebClient(
      * [keep]：这本正边看边取，读过的那些章在这里，不再取。[progress] 报“取好几章 / 共几章”。
      */
     suspend fun take(catalog: Catalog, bookUrl: String, keep: File? = null, progress: (Int, Int) -> Unit = { _, _ -> }): Taken = withContext(Dispatchers.IO) {
-        val session = session(catalog, hurry = false)
+        val session = session(catalog, hurry = false, person = true)
         val outline = outline(session, bookUrl)
         val folder = chaptersOf(catalog, session.source)
         val all = outline.chapters
@@ -413,7 +535,8 @@ class WebClient(
         val source = session.source
         val rules = session.rules
         val lines = ArrayList<String>()
-        session.walk(item.url, MAX_BODY_PAGES) { page ->
+        val dress = { r: WebRequest -> if (source.bodyJs.isEmpty() && source.bodyResource.isEmpty()) r else r.copy(view = true, js = source.bodyJs.ifEmpty { r.js }, resource = source.bodyResource) }
+        session.walk(item.url, MAX_BODY_PAGES, dress = dress) { page ->
             lines += plain(rules.text(page.node, source.body, page.url))
             rules.urls(page.node, source.nextBody, page.url).filter { it !in chapters }
         }
@@ -482,39 +605,62 @@ class WebClient(
     private class Missing : IOException("找不到这一页")
 
     /** 准备好的一个请求。 */
-    private class Asked(val request: Request, val charset: String?, val pause: Long, val login: Boolean)
+    private class Asked(
+        val request: Request, val charset: String?, val pause: Long, val site: String,
+        /** 用网页视图打开。 */
+        val view: WebLoad? = null,
+        /** 不是 2xx 的也要：登录脚本、检查登录的脚本要看网站说了什么。 */
+        val any: Boolean = false,
+    )
 
     private fun request(session: Session, request: WebRequest): Asked {
         val source = session.source
         val url = request.url.substringBefore('#').toHttpUrlOrNull() ?: throw RemoteException("地址不对：${request.url}")
-        val headers = source.headers(session.rules) + request.headers
+        val kept = session.account?.header?.takeIf { it.isNotEmpty() }?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { WebSource.plainHeaders(it, secret = true) }.orEmpty()
+        val secret = WebSource.SECRET + kept.keys.map { it.lowercase() }
+        val headers = (source.headers(session.rules) + kept + request.headers).let { all -> if (siteOf(url) == session.site) all else all.filterKeys { it.lowercase() !in secret } }
         val built = Request.Builder().url(url).apply {
-            if (session.login.isNotEmpty()) tag(Login::class.java, Login(session.login))
-            header("User-Agent", AGENT)
+            if (session.site.isNotEmpty()) tag(Login::class.java, Login(session.site, secret))
+            // 登录过、验证过的网站常常只认同一个浏览器。
+            header("User-Agent", if (session.site.isEmpty()) AGENT else session.agent)
             headers.forEach { (k, v) -> header(k, v) }
             request.post?.let { body ->
                 val type = if (body.trimStart().startsWith("{") || body.trimStart().startsWith("[")) "application/json" else "application/x-www-form-urlencoded"
                 post(body.toByteArray(charsetOf(request.charset) ?: Charsets.UTF_8).toRequestBody((headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value ?: type).toMediaType()))
             }
         }.build()
-        return Asked(built, request.charset, source.pause, session.login.isNotEmpty())
+        val view = if (request.view) WebLoad(url.toString(), headers = headers, post = request.post?.toByteArray(), js = request.js, resource = request.resource.takeIf { it.isNotEmpty() }?.let(::Regex)) else null
+        return Asked(built, request.charset, source.pause, session.site, view, any = session.account != null || source.loginCheck.isNotEmpty())
     }
 
     private suspend fun ask(asked: Asked, hurry: Boolean): WebAnswer {
         if (!robotsOf(asked.request.url, hurry).allows(asked.request.url)) throw RemoteException("这个网站的 robots.txt 不允许程序读取这一页，灵阅照做")
-        val got = send(asked.request, asked.pause, hurry)
-        when (got.code) {
+        val got = send(asked.request, asked.pause, hurry, asked.any)
+        if (!asked.any) expect(got.code, asked.request.url.toString(), asked.site)
+        val charset = charsetOf(asked.charset) ?: got.charset ?: sniff(got.bytes) ?: Charsets.UTF_8
+        return WebAnswer(got.url, String(got.bytes, charset), got.code, got.headers.filterKeys { asked.any || !it.equals("Set-Cookie", true) })
+    }
+
+    /** 网站没给要的那一页时，说明原因。 */
+    private fun expect(code: Int, page: String, site: String) {
+        when (code) {
             in 200..299 -> Unit
             404, 410 -> throw Missing()
-            401, 402, 403 -> throw RemoteException(
-                if (asked.login) "网站不让看（${got.code}）：登录可能过期了，可以在书源的“编辑”里重新登录；要付费或验证的，灵阅不绕过"
-                else "网站不让看（${got.code}）：可能要登录、付费或验证，灵阅不绕过。有账号的话，可以在书源的“编辑”里登录",
+            401, 402, 403 -> throw NeedsReader(
+                if (site.isNotEmpty()) "网站不让看（$code）：登录可能过期了，可以在书源的“编辑”里重新登录；要付费的，灵阅不绕过"
+                else "网站不让看（$code）：可能要登录、付费或验证，灵阅不绕过。可以自己去网站上验证，有账号的在书源的“编辑”里登录", page,
             )
-            429, 503 -> throw RemoteException("网站嫌请求太多（${got.code}），过一会儿再试")
-            else -> throw RemoteException("网站出错（${got.code}）")
+            429, 503 -> throw NeedsReader("网站嫌请求太多，或要先验证（$code）。过一会儿再试", page)
+            else -> throw RemoteException("网站出错（$code）")
         }
-        val charset = charsetOf(asked.charset) ?: got.charset ?: sniff(got.bytes) ?: Charsets.UTF_8
-        return WebAnswer(got.url, String(got.bytes, charset), got.code, got.headers.filterKeys { !it.equals("Set-Cookie", true) })
+    }
+
+    /** 用网页视图打开一页，守的规矩和直接取一样。 */
+    private suspend fun visit(url: HttpUrl, pause: Long, hurry: Boolean, work: suspend () -> WebAnswer): WebAnswer {
+        if (!robotsOf(url, hurry).allows(url)) throw RemoteException("这个网站的 robots.txt 不允许程序读取这一页，灵阅照做")
+        val gate = gates.getOrPut(url.host) { SiteGate(most, gap) }
+        gate.enter(hurry, pause)
+        return try { work() } finally { gate.leave() }
     }
 
     private fun charsetOf(name: String?): Charset? = name?.let { runCatching { Charset.forName(it.trim()) }.getOrNull() }
@@ -539,14 +685,14 @@ class WebClient(
     private class Got(val url: String, val code: Int, val bytes: ByteArray, val charset: Charset?, val headers: Map<String, String>)
 
     /** 轮到了再发请求，连正文一起读完才让出位子。网断了一下、网站说太多时歇一会儿再试，一共试 [TRIES] 次。 */
-    private suspend fun send(request: Request, pause: Long, hurry: Boolean): Got {
+    private suspend fun send(request: Request, pause: Long, hurry: Boolean, any: Boolean = false): Got {
         val gate = gates.getOrPut(request.url.host) { SiteGate(most, gap) }
         var tried = 0
         while (true) {
             gate.enter(hurry, pause)
             var rest = again shl tried
             val got = try {
-                call(request).use { r -> Got(r.request.url.toString(), r.code, if (r.isSuccessful) read(r) else ByteArray(0), r.body?.contentType()?.charset(), r.headers.toMap()) }
+                call(request).use { r -> Got(r.request.url.toString(), r.code, if (r.isSuccessful || any) read(r) else ByteArray(0), r.body?.contentType()?.charset(), r.headers.toMap()) }
             } catch (e: RemoteException) {
                 throw e
             } catch (e: IOException) {
@@ -601,6 +747,7 @@ class WebClient(
     companion object {
         const val SCHEME = "webbook"
         private const val MORE = "more"
+        private const val ALONE = "这个书源要你亲自填验证码或验证：单独打开它，或点开这一章"
         private const val AGENT = "Mozilla/5.0 (Linux; Android) LingYueReader"
         private const val MAX_PAGE = 16 * 1024 * 1024
         private const val MAX_CHAPTERS = 10_000

@@ -33,6 +33,8 @@ data class Catalog(
     val loginSite: String = "",
     /** 什么时候登录的：在这以前取的章节可能只有试读的那几段，读到时再取一次。 */
     val loginAt: Long = 0L,
+    /** 网页书源：读者在书源自带的登录页里填的，和登录脚本留下的（见 [com.xycs.lingyuereader.remote.web.WebAccount]）；没填过时为空。 */
+    val account: String = "",
     /** 网页书源：读者停用了，搜索和书城都不用它。书架上靠它取的书照样能读。 */
     val skipped: Boolean = false,
     /** 网页书源上次体检的结果；没检过、换了规则以后为空。 */
@@ -64,6 +66,7 @@ data class Catalog(
         .put("id", id).put("kind", kind.name).put("name", name).put("url", url)
         .put("username", username).put("password", password)
         .apply { if (loginSite.isNotEmpty()) put("loginSite", loginSite).put("loginAt", loginAt) }
+        .apply { if (account.isNotEmpty()) put("account", account) }
         .apply { if (skipped) put("skipped", true) }
         .apply { health?.let { put("health", JSONObject().put("broken", it.broken).put("trouble", it.trouble)) } }
         .apply { if (groups.isNotEmpty()) put("groups", JSONArray(groups)) }
@@ -81,6 +84,7 @@ data class Catalog(
                 rules = o.optString("rules"),
                 loginSite = o.optString("loginSite"),
                 loginAt = o.optLong("loginAt"),
+                account = o.optString("account"),
                 skipped = o.optBoolean("skipped"),
                 health = o.optJSONObject("health")?.let { Health(it.optBoolean("broken"), it.optString("trouble")) },
                 groups = o.optJSONArray("groups")?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty(),
