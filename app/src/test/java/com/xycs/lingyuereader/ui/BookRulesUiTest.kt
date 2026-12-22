@@ -159,7 +159,7 @@ class BookRulesUiTest {
 
             // 绕过界面硬存：保存失败，“忙”照样结束，书的规则没变。
             val entry = vm.shelf.books.value.single()
-            compose.runOnUiThread { vm.saveRules(entry, TextRules(toc = slow)) }
+            compose.runOnUiThread { vm.rules.save(entry, TextRules(toc = slow)) }
             ui.waitFor(what = "保存失败、忙结束") { !vm.busy.value && !File(context.filesDir, "books").listFiles().orEmpty().any { it.name.startsWith(".rules-") } }
             compose.waitForIdle()
             assertFalse(vm.busy.value)
@@ -177,7 +177,7 @@ class BookRulesUiTest {
         compose.runOnUiThread {
             vm.open(Screen.BookRules("b1"))
             vm.open(Screen.Detail("b1"))
-            vm.saveRules(entry, TextRules(toc = TextRules.TOC_PRESETS.first { it.label == "【章名】" }.pattern))
+            vm.rules.save(entry, TextRules(toc = TextRules.TOC_PRESETS.first { it.label == "【章名】" }.pattern))
         }
         waitForChapters(3) { !vm.busy.value }
         compose.waitForIdle()

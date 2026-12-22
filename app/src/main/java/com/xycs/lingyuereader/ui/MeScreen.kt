@@ -95,7 +95,7 @@ fun MeScreen(vm: AppViewModel) {
     val auto by vm.autoBackup.collectAsStateWithLifecycle()
     val ai by vm.aiConfig.collectAsStateWithLifecycle()
     val offline by vm.offlineVoiceState.collectAsStateWithLifecycle()
-    val catalogs by vm.catalogs.collectAsStateWithLifecycle()
+    val catalogs by vm.catalogs.list.collectAsStateWithLifecycle()
     val snackbar = rememberAppMessages(vm)
     val context = LocalContext.current
     var confirmRestore by remember { mutableStateOf<Uri?>(null) }

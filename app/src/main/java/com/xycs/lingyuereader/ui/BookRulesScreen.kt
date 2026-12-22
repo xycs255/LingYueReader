@@ -63,16 +63,16 @@ fun BookRulesScreen(vm: AppViewModel, bookId: String) {
     LaunchedEffect(entry?.id) {
         val e = entry ?: return@LaunchedEffect
         if (!rulesRead) {
-            val r = vm.bookRules(e.id)
+            val r = vm.rules.of(e.id)
             toc = r.toc
             rules = r.replace
             joinLines = r.joinLines
             skipGlobal = r.skipGlobal
             rulesRead = true
         }
-        global = vm.globalRules()
-        source = vm.bookSourceText(e)
-        wrappedAt = vm.wrappedAt(e) ?: -1
+        global = vm.rules.global()
+        source = vm.rules.sourceText(e)
+        wrappedAt = vm.rules.wrappedAt(e) ?: -1
     }
     val loaded = rulesRead && source != null
     val current = TextRules(rules, toc.trim(), joinLines, skipGlobal)
@@ -88,7 +88,7 @@ fun BookRulesScreen(vm: AppViewModel, bookId: String) {
         if (tocHeld) return@LaunchedEffect
         delay(500)
         chapters = try {
-            vm.previewChapters(e, current)
+            vm.rules.previewChapters(e, current)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (slow: RegexTooSlowException) {
@@ -103,7 +103,7 @@ fun BookRulesScreen(vm: AppViewModel, bookId: String) {
     val listState = rememberLazyListState()
     if (editingGlobal && loaded) {
         GlobalRulesEditor(global, source.orEmpty(), busy, onClose = { editingGlobal = false }) { edited ->
-            vm.saveGlobalRules(edited) {
+            vm.rules.saveGlobal(edited) {
                 global = edited
                 editingGlobal = false
             }
@@ -204,7 +204,7 @@ fun BookRulesScreen(vm: AppViewModel, bookId: String) {
                 // 主按钮和上面的卡片左右对齐（都缩进 12dp）。
                 PrimaryButton(
                     if (tasks.any { it.kind == TaskKind.BOOK_RULES }) "正在重新整理……" else "保存并重新分章",
-                    onClick = { vm.saveRules(entry, current, here) },
+                    onClick = { vm.rules.save(entry, current, here) },
                     modifier = Modifier.padding(horizontal = 12.dp),
                     enabled = canSave,
                 )

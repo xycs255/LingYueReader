@@ -98,7 +98,7 @@ private fun CatalogKind.color() = if (this == CatalogKind.OPDS) RowIconColors.Ca
  */
 @Composable
 fun CatalogsScreen(vm: AppViewModel) {
-    val catalogs by vm.catalogs.collectAsStateWithLifecycle()
+    val catalogs by vm.catalogs.list.collectAsStateWithLifecycle()
     SubPageScaffold(
         title = "书源",
         onBack = { vm.back() },
@@ -137,7 +137,7 @@ fun CatalogsScreen(vm: AppViewModel) {
                     GroupedSection(header = "公版书", footer = "古登堡计划：七万多本版权已过期的书，以英文为主，可以直接下载 EPUB。") {
                         iconRow {
                             NavRow("添加古登堡计划", icon = LingYueIcons.Add, iconBackground = RowIconColors.Add) {
-                                vm.saveCatalog(CatalogPresets.GUTENBERG.copy(id = java.util.UUID.randomUUID().toString()))
+                                vm.catalogs.save(CatalogPresets.GUTENBERG.copy(id = java.util.UUID.randomUUID().toString()))
                             }
                         }
                     }
@@ -173,7 +173,7 @@ private fun CatalogRow(cat: Catalog, onEdit: () -> Unit, onOpen: () -> Unit) {
 /** 添加或编辑书源：类型、名称、地址、账号；可以先测试连接再保存。 */
 @Composable
 fun CatalogEditScreen(vm: AppViewModel, catalogId: String?) {
-    val catalogs by vm.catalogs.collectAsStateWithLifecycle()
+    val catalogs by vm.catalogs.list.collectAsStateWithLifecycle()
     val existing = remember(catalogId) { catalogs.firstOrNull { it.id == catalogId } }
     // 没保存的输入旋转屏幕后还在。
     var kind by rememberSaveable { mutableStateOf(existing?.kind ?: CatalogKind.OPDS) }
@@ -201,7 +201,7 @@ fun CatalogEditScreen(vm: AppViewModel, catalogId: String?) {
         onBack = { vm.back() },
         actions = {
             BarTextAction("保存", onClick = {
-                vm.saveCatalog(draft)
+                vm.catalogs.save(draft)
                 vm.back()
             }, enabled = valid)
         },
@@ -270,7 +270,7 @@ fun CatalogEditScreen(vm: AppViewModel, catalogId: String?) {
                         result = null
                         testing = scope.launch {
                             result = try {
-                                vm.testCatalog(draft)
+                                vm.catalogs.test(draft)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
@@ -294,7 +294,7 @@ fun CatalogEditScreen(vm: AppViewModel, catalogId: String?) {
                     onDismiss = { confirmDelete = false },
                     onConfirm = {
                         confirmDelete = false
-                        vm.removeCatalog(existing.id)
+                        vm.catalogs.remove(existing.id)
                         vm.back()
                     },
                     confirmText = "删除",
@@ -311,13 +311,13 @@ fun CatalogEditScreen(vm: AppViewModel, catalogId: String?) {
  */
 @Composable
 fun CatalogBrowseScreen(vm: AppViewModel, screen: Screen.CatalogBrowse) {
-    val catalogs by vm.catalogs.collectAsStateWithLifecycle()
+    val catalogs by vm.catalogs.list.collectAsStateWithLifecycle()
     val catalog = catalogs.firstOrNull { it.id == screen.catalogId }
     val shelf by vm.shelf.books.collectAsStateWithLifecycle()
-    val downloading by vm.downloading.collectAsStateWithLifecycle()
+    val downloading by vm.catalogs.downloading.collectAsStateWithLifecycle()
     val snackbar = rememberAppMessages(vm)
     val url = screen.url.ifEmpty { catalog?.url?.trim().orEmpty() }
-    var page by remember(url) { mutableStateOf(catalog?.let { vm.cachedRemotePage(it.id, url) }) }
+    var page by remember(url) { mutableStateOf(catalog?.let { vm.catalogs.cachedPage(it.id, url) }) }
     var error by remember(url) { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
@@ -336,7 +336,7 @@ fun CatalogBrowseScreen(vm: AppViewModel, screen: Screen.CatalogBrowse) {
         error = null
         refreshing = true
         val failed = try {
-            page = vm.remotePage(catalog, url, fresh = reload > 0)
+            page = vm.catalogs.page(catalog, url, fresh = reload > 0)
             moreError = null
             null
         } catch (e: CancellationException) {
@@ -383,7 +383,7 @@ fun CatalogBrowseScreen(vm: AppViewModel, screen: Screen.CatalogBrowse) {
                 LaunchedEffect(atEnd, shown.next, moreRetry) {
                     if (!atEnd || shown.next == null || moreError != null || results != null) return@LaunchedEffect
                     try {
-                        val more = vm.remoteMore(catalog, url, current)
+                        val more = vm.catalogs.more(catalog, url, current)
                         // 这期间点了刷新：不拿旧的一页接在新内容上。
                         if (page === current) page = more
                     } catch (e: CancellationException) {
@@ -413,7 +413,7 @@ fun CatalogBrowseScreen(vm: AppViewModel, screen: Screen.CatalogBrowse) {
                                         searching = true
                                         scope.launch {
                                             try {
-                                                results = vm.remoteSearch(current, query)
+                                                results = vm.catalogs.search(current, query)
                                             } catch (e: CancellationException) {
                                                 throw e
                                             } catch (e: Exception) {
@@ -458,7 +458,7 @@ fun CatalogBrowseScreen(vm: AppViewModel, screen: Screen.CatalogBrowse) {
                                     inShelf = item.files.any { f -> shelf.any { e -> e.sources.any { it.uri == f.url } } },
                                     downloading = item.files.any { it.url == downloading },
                                     onOpen = { detail = item },
-                                    onDownload = { vm.downloadRemote(file, item.title.takeIf { !dav }) },
+                                    onDownload = { vm.catalogs.download(file, item.title.takeIf { !dav }) },
                                     modifier = motion,
                                 )
                             }
@@ -498,7 +498,7 @@ fun CatalogBrowseScreen(vm: AppViewModel, screen: Screen.CatalogBrowse) {
                     catalog?.url.orEmpty(),
                     shelfUrls = shelf.flatMap { e -> e.sources.mapNotNull { it.uri } }.toSet(),
                     downloading = downloading,
-                    onDownload = { f -> vm.downloadRemote(f, book.title.takeIf { catalog?.kind == CatalogKind.OPDS }) },
+                    onDownload = { f -> vm.catalogs.download(f, book.title.takeIf { catalog?.kind == CatalogKind.OPDS }) },
                 )
             }
         }
@@ -677,7 +677,7 @@ internal fun DownloadPill(inShelf: Boolean, downloading: Boolean, label: String 
 @Composable
 private fun Cover(item: RemoteItem.Book, vm: AppViewModel, catalogUrl: String, modifier: Modifier) {
     val image by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, item.cover, catalogUrl) {
-        value = item.cover?.takeIf { sameCatalogOrigin(catalogUrl, it) }?.let { vm.remoteCover(it) }
+        value = item.cover?.takeIf { sameCatalogOrigin(catalogUrl, it) }?.let { vm.catalogs.cover(it) }
     }
     Box(modifier) {
         val bitmap = image

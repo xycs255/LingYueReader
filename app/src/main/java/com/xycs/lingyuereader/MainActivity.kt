@@ -86,13 +86,13 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_VIEW -> listOfNotNull(intent.data)
             Intent.ACTION_SEND -> listOfNotNull(intent.streamExtra()).ifEmpty {
                 // 分享的是一段文字，不是文件。
-                intent.getStringExtra(Intent.EXTRA_TEXT)?.let { vm.openSharedText(it, intent.getStringExtra(Intent.EXTRA_SUBJECT)) }
+                intent.getStringExtra(Intent.EXTRA_TEXT)?.let { vm.imports.openSharedText(it, intent.getStringExtra(Intent.EXTRA_SUBJECT)) }
                 emptyList()
             }
             Intent.ACTION_SEND_MULTIPLE -> intent.streamExtras()
             else -> emptyList()
         }
-        if (uris.isNotEmpty()) vm.openExternal(uris)
+        if (uris.isNotEmpty()) vm.imports.openExternal(uris)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {

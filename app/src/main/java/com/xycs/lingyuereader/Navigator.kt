@@ -113,3 +113,20 @@ class Navigator(/** 上次存下的各页（见 [SavedStack]），首页不用�
         val HOME = NavPage(0, Screen.Shelf)
     }
 }
+
+/**
+ * 各块等后台做完再跳转时用得到的那一点导航，由 [AppViewModel] 接上。[page] 是发起时的那一页（见 [here]）：
+ * 已经离开了就不动，有 otherwise 就提示这一句，返回假。
+ */
+interface PageJumps {
+    /** 现在最上面是哪一页。 */
+    val here: Long
+    val top: Screen
+    fun isHere(page: Long?): Boolean
+    fun openFrom(page: Long?, screen: Screen, otherwise: String? = null): Boolean
+    fun backFrom(page: Long?, otherwise: String? = null): Boolean
+
+    /** 收起所有页回到首页，再打开 [screen]（给了的话）。 */
+    fun restartFrom(page: Long?, screen: Screen? = null): Boolean
+    fun selectTab(tab: HomeTab)
+}

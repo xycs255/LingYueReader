@@ -68,7 +68,7 @@ class AsyncJumpTest {
     @Test
     fun aFileOpenedFromOutsideDoesNotPullTheReaderAwayFromAnotherPage() {
         val vm = start()
-        vm.openExternal(listOf(file("新书", "第一章 起\n　　顾长风连夜出城。\n")))
+        vm.imports.openExternal(listOf(file("新书", "第一章 起\n　　顾长风连夜出城。\n")))
         // 还在导入，读者已经点进了别的页。
         vm.open(Screen.Theme)
         until("导入完说一声") { vm.messages.last.value.orEmpty().contains("《新书》已在书架上") }
@@ -77,7 +77,7 @@ class AsyncJumpTest {
         assertFalse(vm.busy.value)
         // 没走开的照旧直接打开。
         vm.back()
-        vm.openExternal(listOf(file("又一本", "第一章 起\n　　老周点了灯。\n")))
+        vm.imports.openExternal(listOf(file("又一本", "第一章 起\n　　老周点了灯。\n")))
         until("直接打开") { vm.stack.value.lastOrNull() is Screen.Reader }
         assertEquals(2, vm.stack.value.size)
     }
@@ -98,13 +98,13 @@ class AsyncJumpTest {
         val vm = start()
         vm.open(Screen.BookRules(book.id))
         val rules = library.rules(book.id)
-        vm.saveRules(vm.shelf.books.value.single(), rules)
+        vm.rules.save(vm.shelf.books.value.single(), rules)
         // 退出去又进来：是新的一页，不能被上一次保存关掉。
         vm.back()
         vm.open(Screen.BookRules(book.id))
         until("存好") { vm.messages.last.value.orEmpty().contains("重新整理") && !vm.busy.value }
         assertEquals(listOf(Screen.Shelf, Screen.BookRules(book.id)), vm.stack.value)
-        vm.saveRules(vm.shelf.books.value.single(), rules)
+        vm.rules.save(vm.shelf.books.value.single(), rules)
         until("还在这一页：存好就返回") { vm.stack.value.size == 1 }
     }
 

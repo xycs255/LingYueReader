@@ -258,14 +258,14 @@ internal fun ShelfScreen(vm: AppViewModel) {
     val query by vm.shelf.query.collectAsStateWithLifecycle()
     val loaded by vm.shelf.loaded.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
-    val importing by vm.importing.collectAsStateWithLifecycle()
-    val pending by vm.pendingImport.collectAsStateWithLifecycle()
+    val importing by vm.imports.running.collectAsStateWithLifecycle()
+    val pending by vm.imports.pending.collectAsStateWithLifecycle()
     val continueReading = shelf.filter { it.progress != null }.maxByOrNull { it.openedAt }
     val snackbar = rememberAppMessages(vm)
     var searching by rememberSaveable { mutableStateOf(query.isNotEmpty()) }
     var moreMenu by remember { mutableStateOf(false) }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.pick(it) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.imports.pick(it) }
     // 各家文件管理器给 .md/.epub 报的类型不一，干脆不按类型过滤，选完再按扩展名判断。
     val pickFiles = { picker.launch(arrayOf("*/*")) }
 
@@ -375,7 +375,7 @@ internal fun ShelfScreen(vm: AppViewModel) {
                             ) {
                                 LinearProgressIndicator(Modifier.weight(1f))
                                 if (importing) {
-                                    TextButton(text = "取消导入", onClick = vm::cancelImport, modifier = Modifier.heightIn(min = 48.dp))
+                                    TextButton(text = "取消导入", onClick = vm.imports::cancel, modifier = Modifier.heightIn(min = 48.dp))
                                 }
                             }
                         }
@@ -972,7 +972,7 @@ private fun ImportDialog(files: List<Library.Picked>, vm: AppViewModel) {
         show = true,
         title = "导入 ${files.size} 个文件",
         summary = sorted.take(5).joinToString("\n") + if (sorted.size > 5) "\n……" else "",
-        onDismissRequest = vm::dismissImport,
+        onDismissRequest = vm.imports::dismiss,
     ) {
         ImportModeChoices(files.size, merge) { merge = it }
         if (merge) {
@@ -991,9 +991,9 @@ private fun ImportDialog(files: List<Library.Picked>, vm: AppViewModel) {
             )
         }
         DialogButtons(
-            onDismiss = vm::dismissImport,
+            onDismiss = vm.imports::dismiss,
             onConfirm = {
-                vm.importBooks(files, merge, title)
+                vm.imports.importBooks(files, merge, title)
             },
             confirmText = "导入",
         )

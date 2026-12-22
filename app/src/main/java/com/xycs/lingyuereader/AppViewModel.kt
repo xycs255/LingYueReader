@@ -301,9 +301,6 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     val tasks: StateFlow<List<Task>> = registry.tasks
     /** 有耗时的事在做（导入、刷新、备份、恢复、导入词典……，见 [TaskKind.busy]）。 */
     val busy: StateFlow<Boolean> = registry.busy
-    /** 正在导入书（能取消）。 */
-    val importing: StateFlow<Boolean> = registry.view { list -> list.any { it.kind == TaskKind.IMPORT } }
-
     private fun task(kind: TaskKind, name: String = "", key: String = "", work: suspend TaskRegistry.Handle.() -> Unit): Job? =
         registry.launch(viewModelScope, kind, name, key, work)
 
@@ -325,10 +322,6 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
 
     /** 书架：书、排序、分组、统计以外的改动。 */
     val shelf = ShelfModel(viewModelScope, dispatchers.io, library, prefs, registry, writes, bookChanges, ::showMessage)
-
-    /** 一次选了多个文件时，先问是分别导入还是合成一本。 */
-    private val _pendingImport = MutableStateFlow<List<Library.Picked>?>(null)
-    val pendingImport: StateFlow<List<Library.Picked>?> = _pendingImport.asStateFlow()
 
     private val restored = SavedStack.read(saved.get<Bundle>(SAVED_STACK)?.getString(SAVED_STACK))
     private val navigator = Navigator(restored.pages)
@@ -366,6 +359,37 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         ::showMessage,
     )
 
+    private val jumps = object : PageJumps {
+        override val here: Long get() = navigator.here
+        override val top: Screen get() = navigator.top.screen
+        override fun isHere(page: Long?) = navigator.isHere(page)
+        override fun openFrom(page: Long?, screen: Screen, otherwise: String?) = this@AppViewModel.openFrom(page, screen, otherwise)
+        override fun backFrom(page: Long?, otherwise: String?) = this@AppViewModel.backFrom(page, otherwise)
+        override fun restartFrom(page: Long?, screen: Screen?) = navigator.restartFrom(page, screen)
+        override fun selectTab(tab: HomeTab) = this@AppViewModel.selectTab(tab)
+    }
+
+    /** 导入书、从别的应用打开。 */
+    val imports = ImportModel(app, viewModelScope, dispatchers.io, clock, library, registry, shelf, jumps, ::showMessage)
+
+    /** 书源（OPDS、WebDAV）。 */
+    val catalogs = CatalogModel(
+        viewModelScope, dispatchers.default, CatalogStore(app), registry,
+        importBooks = { files, title -> imports.importBooks(files, merge = false, title = title) }, ::showMessage,
+    ).also { library.remote = it::open }
+
+    /** 净化与分章规则。 */
+    val rules = RulesModel(
+        viewModelScope, dispatchers, library, registry, shelf, jumps,
+        live = {
+            setOfNotNull(
+                reading.book.value?.entry?.id, reading.loadingId, ReadAloud.state.value?.bookId,
+                _summaries.value.bookId, _translate.value.bookId, _companion.value.bookId, _talk.value.bookId,
+            )
+        },
+        contentChanged = ::bookContentChanged, ::showMessage,
+    )
+
     /** 从书架进搜索，直接搜 [query]。 */
     fun openShelfSearch(query: String) {
         open(Screen.Search(query = query))
@@ -385,7 +409,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
      */
     private suspend fun dropDeadPages() {
         val books = shelf.books.value.mapTo(HashSet()) { it.id }
-        val sources = _catalogs.value.mapTo(HashSet()) { it.id }
+        val sources = catalogs.list.value.mapTo(HashSet()) { it.id }
         navigator.removeIf { s ->
             when (s) {
                 is Screen.CatalogBrowse -> s.catalogId !in sources
@@ -546,148 +570,6 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         ReadAloud.setRate(rate)
     }
 
-    fun pick(uris: List<Uri>) {
-        if (uris.isEmpty()) return
-        viewModelScope.launch {
-            val picked = withContext(dispatchers.io) { library.describe(uris) }
-            val (ok, unsupported) = picked.partition { BookParser.isSupported(it.name) }
-            val unsupportedMessage = unsupported.takeIf { it.isNotEmpty() }
-                ?.let { "暂不支持：${it.joinToString("、") { file -> file.name }}" }
-            if (unsupportedMessage != null) showMessage(unsupportedMessage)
-            when {
-                ok.size == 1 -> importBooks(ok, merge = false, title = null, precedingMessage = unsupportedMessage)
-                ok.size > 1 -> _pendingImport.value = ok
-            }
-        }
-    }
-
-    /** 关掉“分别导入还是合成一本”的对话框；不影响正在进行的导入。 */
-    fun dismissImport() {
-        _pendingImport.value = null
-    }
-
-    /** 取消正在进行的导入（导入进度上的“取消导入”）。 */
-    fun cancelImport() {
-        _pendingImport.value = null
-        registry.cancel(TaskKind.IMPORT)
-    }
-
-    /** 导入选好的文件，返回这件任务；别的事正忙时不开（提示一声），返回空。 */
-    fun importBooks(files: List<Library.Picked>, merge: Boolean, title: String?, precedingMessage: String? = null): Job? {
-        _pendingImport.value = null
-        if (files.isEmpty()) return null
-        registry.blocker(TaskKind.IMPORT)?.let { other ->
-            // 备份、恢复、导入词典等正在进行：不能悄悄丢掉选好的文件。
-            showMessage("正在${other.kind.label}，完成后请再导入：${files.joinToString("、") { it.name }}")
-            return null
-        }
-        return task(TaskKind.IMPORT, title ?: files.first().name) {
-            val groups = if (merge) listOf(files) else files.map { listOf(it) }
-            val failed = mutableListOf<String>()
-            var added = 0
-            var joined = 0
-            var cancelled = false
-            try {
-                withContext(dispatchers.io) {
-                    val context = currentCoroutineContext()
-                    groups.forEachIndexed { i, group ->
-                        context.ensureActive()
-                        progress(i.toFloat() / groups.size)
-                        try {
-                            val entry = library.add(group, if (merge) title else null) { context.ensureActive() }
-                            added++
-                            if (library.rules(entry.id).joinLines) joined++
-                        } catch (error: CancellationException) {
-                            throw error
-                        } catch (error: Exception) {
-                            failed += group.first().name + "（${error.message ?: "读取失败"}）"
-                        }
-                    }
-                }
-            } catch (_: CancellationException) {
-                cancelled = true
-            } finally {
-                try {
-                    withContext(NonCancellable) { shelf.load() }
-                    val message = buildString {
-                        if (cancelled) append("已取消导入")
-                        if (added > 0) {
-                            if (isNotEmpty()) append("；")
-                            append("已加入 $added 本书")
-                        }
-                        // 自动接的行说一声，不想要的知道去哪里关。
-                        if (joined > 0) append(if (added == 1) "，折断的行已接回成段" else "，其中 $joined 本折断的行已接回成段").append("（可在“净化与分章”里关掉）")
-                        if (failed.isNotEmpty()) {
-                            if (isNotEmpty()) append("；")
-                            append("导入失败：${failed.joinToString("、")}")
-                        }
-                        if (precedingMessage != null) {
-                            if (isNotEmpty()) append("；")
-                            append(precedingMessage)
-                        }
-                    }
-                    showMessage(message.takeIf { it.isNotEmpty() })
-                } catch (error: Exception) {
-                    showMessage("刷新书架失败：${error.message ?: "读取失败"}")
-                }
-            }
-        }
-    }
-
-    // ---------- 净化与分章规则 ----------
-
-    suspend fun bookRules(id: String): TextRules = withContext(dispatchers.io) { library.rules(id) }
-
-    /** 对所有书生效的净化规则。 */
-    suspend fun globalRules(): List<ReplaceRule> = withContext(dispatchers.io) { library.globalRules.read() }
-
-    /** 保存对所有书生效的规则；各书下次打开时才重新整理，正打开着、正在听的那几本现在就重新加载。 */
-    fun saveGlobalRules(rules: List<ReplaceRule>, onSaved: () -> Unit) {
-        task(TaskKind.GLOBAL_RULES) {
-            val live = setOfNotNull(
-                reading.book.value?.entry?.id, reading.loadingId, ReadAloud.state.value?.bookId,
-                _summaries.value.bookId, _translate.value.bookId, _companion.value.bookId, _talk.value.bookId,
-            )
-            val shelf = shelf.books.value
-            val result = withContext(dispatchers.io) {
-                runCatching { if (library.saveGlobalRules(rules)) shelf.filter { it.id in live && library.usesGlobalRules(it) } else emptyList() }
-            }
-            result.onSuccess { changed ->
-                changed.forEach { bookContentChanged(it.id) }
-                onSaved()
-            }
-            showMessage(result.fold({ "已保存，各书下次打开时重新整理" }, { "保存失败：${it.message}" }))
-        }
-    }
-
-    /** 这本书每行定宽折断时折在多宽（汉字算 2），不是这种排法为空。 */
-    suspend fun wrappedAt(entry: BookEntry): Int? = withContext(dispatchers.io) { library.wrappedAt(entry) }
-
-    /** 来源文件全文（净化规则预览用）。 */
-    suspend fun bookSourceText(entry: BookEntry): String = withContext(dispatchers.io) { library.sourceTexts(entry).joinToString("\n") }
-
-    /** 按 [rules] 试分章，返回章名列表。正则太慢时抛 RegexTooSlowException；取消时不再等正则跑完。 */
-    suspend fun previewChapters(entry: BookEntry, rules: TextRules): List<String> =
-        kotlinx.coroutines.runInterruptible(dispatchers.default) { library.previewWith(entry, rules).chapters.map { it.title } }
-
-    /** [page] 是从哪一页保存的（见 [backFrom]）：存好了返回；整理期间已经离开那一页的，只提示。 */
-    fun saveRules(entry: BookEntry, rules: TextRules, page: Long? = null) {
-        val from = page ?: navigator.here
-        task(TaskKind.BOOK_RULES, entry.title) {
-            // 正听着这本：先停下、把听到的位置存好再换。不然停下时按旧段号存的那一次会落在换好的进度后面，把它盖回去。
-            if (ReadAloud.state.value?.bookId == entry.id) {
-                ReadAloud.stop()
-                ReadAloud.flushSaves()
-            }
-            val result = withContext(dispatchers.io) { runCatching { library.saveRules(entry, rules) } }
-            shelf.load()
-            if (result.isSuccess) bookContentChanged(entry.id)
-            showMessage(result.fold({ "已按新规则重新整理：${it.chapters.size} 章" }, { "保存失败：${it.message}" }))
-            // 整理期间读者可能已经离开规则页（比如打开了这本书）：只在这一页还在最上面时才返回。
-            if (result.isSuccess && navigator.top.screen == Screen.BookRules(entry.id)) backFrom(from)
-        }
-    }
-
     /**
      * 这本书的正文变了（刷新、改分章规则、从备份恢复）：正在听这本书就停下（按旧章节读、存进度会错位），
      * 按章号缓存的速读、翻译、伴读、讲书状态清掉重读，正打开着就重新加载（不然阅读页一直转圈）。
@@ -701,98 +583,6 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         reading.contentChanged(id)
         // 放在旧正文拿掉以后：重搜不会又搜到它。
         searches.contentChanged(id)
-    }
-
-    // ---------- 书源（OPDS、WebDAV） ----------
-
-    private val catalogStore = CatalogStore(app)
-    private val _catalogs = MutableStateFlow(catalogStore.load())
-    val catalogs: StateFlow<List<Catalog>> = _catalogs.asStateFlow()
-    private val remote = RemoteClient { _catalogs.value }.also { client -> library.remote = client::open }
-
-    /** 这次打开应用以来看过的页：返回上一层时不用重新加载。 */
-    private val remotePages = object : LinkedHashMap<String, RemotePage>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, RemotePage>?) = size > 40
-    }
-    private val covers = android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(80)
-
-    /** 正在从书源下载的文件地址。 */
-    val downloading: StateFlow<String?> = registry.view { list -> list.firstOrNull { it.kind == TaskKind.DOWNLOAD }?.key }
-
-    fun saveCatalog(c: Catalog) {
-        val list = _catalogs.value
-        val next = if (list.any { it.id == c.id }) list.map { if (it.id == c.id) c else it } else list + c
-        _catalogs.value = next
-        catalogStore.save(next)
-        synchronized(remotePages) { remotePages.keys.removeAll { it.startsWith(c.id + "|") } }
-    }
-
-    fun removeCatalog(id: String) {
-        val next = _catalogs.value.filterNot { it.id == id }
-        _catalogs.value = next
-        catalogStore.save(next)
-    }
-
-    /** “测试连接”：打开首页，回来就说明地址和账号都对。 */
-    suspend fun testCatalog(c: Catalog): String {
-        val probe = RemoteClient { _catalogs.value.filterNot { it.id == c.id } + c }
-        val page = probe.page(c, c.url.trim())
-        val books = page.items.count { it is RemoteItem.Book }
-        val folders = page.items.size - books
-        return "连接正常：「${page.title}」里有 " + listOfNotNull(
-            folders.takeIf { it > 0 }?.let { "$it 个${if (c.kind == CatalogKind.OPDS) "分类" else "文件夹"}" },
-            books.takeIf { it > 0 }?.let { "$it 本书" },
-        ).joinToString("、").ifEmpty { "0 项" }
-    }
-
-    /** 已经看过的页（没有时为空）。 */
-    fun cachedRemotePage(catalogId: String, url: String): RemotePage? = synchronized(remotePages) { remotePages["$catalogId|$url"] }
-
-    /** 打开书源的一页；[fresh] 时不用缓存。 */
-    suspend fun remotePage(catalog: Catalog, url: String, fresh: Boolean = false): RemotePage {
-        val key = "${catalog.id}|$url"
-        if (!fresh) cachedRemotePage(catalog.id, url)?.let { return it }
-        return remote.page(catalog, url).also { synchronized(remotePages) { remotePages[key] = it } }
-    }
-
-    /** OPDS 分页：取下一页，接在后面。 */
-    suspend fun remoteMore(catalog: Catalog, url: String, page: RemotePage): RemotePage {
-        val next = page.next ?: return page
-        val more = remote.page(catalog, next)
-        val seen = page.items.mapTo(HashSet()) { it.key }
-        return page.copy(items = page.items + more.items.filter { seen.add(it.key) }, next = more.next).also { synchronized(remotePages) { remotePages["${catalog.id}|$url"] = it } }
-    }
-
-    suspend fun remoteSearch(page: RemotePage, query: String): RemotePage = remote.search(page, query)
-
-    /** 封面缩略图；取不到时为空。 */
-    suspend fun remoteCover(url: String): androidx.compose.ui.graphics.ImageBitmap? {
-        covers.get(url)?.let { return it }
-        val bytes = runCatching { remote.image(url) }.getOrNull() ?: return null
-        val bitmap = withContext(dispatchers.default) {
-            runCatching {
-                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                val width = bounds.outWidth
-                val height = bounds.outHeight
-                if (width <= 0 || height <= 0 || width > 32_768 || height > 32_768 || width.toLong() * height > 128_000_000L) return@runCatching null
-                var sample = 1
-                while (width / sample > 512 || height / sample > 512) sample *= 2
-                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
-            }.getOrNull()
-        } ?: return null
-        return bitmap.asImageBitmap().also { covers.put(url, it) }
-    }
-
-    /** 下载书源里的一本书，走和本地导入一样的流程加入书架。 */
-    fun downloadRemote(file: RemoteFile, title: String?) {
-        registry.blocker(TaskKind.DOWNLOAD)?.let { other ->
-            showMessage("正在${other.kind.label}，稍后再下载")
-            return
-        }
-        task(TaskKind.DOWNLOAD, title ?: file.name, key = file.url) {
-            importBooks(listOf(Library.Picked(Uri.parse(file.url), file.name)), merge = false, title = title)?.join()
-        }
     }
 
     // ---------- 离线语音 ----------
@@ -2176,73 +1966,6 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
                 open?.let { id -> if (shelf.books.value.any { it.id == id }) reading.ensureLoaded(id) }
                 // 恢复期间可能已经去了别的页：指着备份里没有的作品、文档的收起来。
                 dropDeadPages()
-            }
-        }
-    }
-
-    /**
-     * 别的应用分享过来的一段文字（不是文件）：够长的存成一本 TXT 打开（标题用分享的主题或第一行），
-     * 太短的多半只是一句话，说一声灵阅只能打开文件。
-     */
-    fun openSharedText(text: String, subject: String?) {
-        val body = text.trim()
-        if (body.length < 200) {
-            showMessage("灵阅只能打开书的文件；这段文字太短，没有存成书")
-            return
-        }
-        val from = navigator.here
-        viewModelScope.launch {
-            val title = (subject?.trim()?.takeIf { it.isNotEmpty() } ?: body.lineSequence().first().trim()).take(30)
-                .replace(Regex("""[\\/:*?"<>|]"""), " ").trim().ifEmpty { "分享的文字" }
-            val file = withContext(dispatchers.io) {
-                val shared = java.io.File(getApplication<Application>().cacheDir, "shared").apply { mkdirs() }
-                // 导入时已复制进书库：一小时前分享的可以清掉。
-                val stale = clock.now() - 3_600_000L
-                shared.listFiles()?.filter { it.lastModified() < stale }?.forEach { it.deleteRecursively() }
-                // 每次放进各自的文件夹：同一标题再分享一次是新的地址，不会被当成上次那本（文件名仍是标题，书名不变）；
-                // 内容一样的照旧找回书架上那本。
-                java.io.File(shared, java.util.UUID.randomUUID().toString()).apply { mkdirs() }
-                    .let { java.io.File(it, "$title.txt") }.apply { writeText(body) }
-            }
-            openExternal(listOf(Uri.fromFile(file)), from)
-        }
-    }
-
-    /**
-     * 从别的应用“用灵阅打开”或分享过来的文件：导入（或找回已有的那本）并直接打开。
-     * 大文件要导入好几秒：这期间离开了发起时的那一页（[from]）、去做别的了，就不把人拽走，说一声放在书架上了。
-     */
-    fun openExternal(uris: List<Uri>, from: Long = navigator.here) {
-        if (uris.isEmpty()) return
-        viewModelScope.launch {
-            val picked = withContext(dispatchers.io) { library.describe(uris) }.filter { BookParser.isSupported(it.name) }
-            if (picked.isEmpty()) {
-                showMessage("暂不支持这种文件")
-                return@launch
-            }
-            if (picked.size > 1) {
-                // 问“合成一本还是分开导入”的对话框在书架页上：在写作、统计等页时先切过去。
-                if (navigator.restartFrom(from)) selectTab(HomeTab.Shelf)
-                else showMessage("收到 ${picked.size} 个文件：回到书架，选怎么导入")
-                _pendingImport.value = picked
-                return@launch
-            }
-            task(TaskKind.OPEN_FILE, picked.single().name) {
-                // 先找内容相同的；再找同一来源的（原文件之后改过，比如作者追更）：打开书架上那本，提示可刷新，
-                // 而不是再导入一份（导入会因为“已在书架上”被拒绝，书就打不开了）。
-                var changedSource = false
-                val entry = withContext(dispatchers.io) {
-                    runCatching {
-                        library.findSame(picked.single())
-                            ?: library.findBySource(picked.single())?.also { changedSource = true }
-                            ?: library.add(picked, null)
-                    }
-                }
-                shelf.load()
-                entry.onSuccess {
-                    if (!navigator.restartFrom(from, Screen.Reader(it.id))) showMessage("《${it.title}》已在书架上")
-                    else if (changedSource) showMessage("原文件有改动，打开的是书架上的版本；要更新可在书架长按这本书选“刷新”")
-                }.onFailure { showMessage("打不开 ${picked.single().name}：${it.message ?: "读取失败"}") }
             }
         }
     }

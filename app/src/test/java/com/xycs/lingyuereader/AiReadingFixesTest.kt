@@ -175,7 +175,7 @@ class AiReadingFixesTest {
         val vm = AppViewModel(app)
         waitUntil { vm.shelf.loaded.value }
         fun share(body: String): String {
-            vm.openSharedText(body, "杜娘的信")
+            vm.imports.openSharedText(body, "杜娘的信")
             waitUntil { (vm.stack.value.lastOrNull() as? Screen.Reader) != null }
             val id = (vm.stack.value.last() as Screen.Reader).bookId
             vm.back()
@@ -194,10 +194,10 @@ class AiReadingFixesTest {
         vm.selectTab(HomeTab.Write)
         val a = File(app.cacheDir, "沈默甲.txt").apply { writeText("第一章\n　　甲。\n") }
         val b = File(app.cacheDir, "沈默乙.txt").apply { writeText("第一章\n　　乙。\n") }
-        vm.openExternal(listOf(Uri.fromFile(a), Uri.fromFile(b)))
-        waitUntil { vm.pendingImport.value != null }
+        vm.imports.openExternal(listOf(Uri.fromFile(a), Uri.fromFile(b)))
+        waitUntil { vm.imports.pending.value != null }
         assertEquals("问合成还是分开的对话框在书架页上", HomeTab.Shelf, vm.homeTab.value)
-        vm.dismissImport()
+        vm.imports.dismiss()
     }
 
     @Test

@@ -230,7 +230,7 @@ class AppViewModelTest {
 
         val vm = AppViewModel(app)
         waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
-        vm.openExternal(listOf(uri))
+        vm.imports.openExternal(listOf(uri))
         waitUntilReady { (vm.stack.value.lastOrNull() as? Screen.Reader)?.bookId == entry.id }
         assertTrue(vm.messages.last.value.orEmpty().contains("原文件有改动"))
         assertEquals(1, vm.shelf.books.value.size)
@@ -250,14 +250,14 @@ class AppViewModelTest {
         waitUntilReady { vm.reading.book.value?.entry?.id == entry.id }
 
         var saved = false
-        vm.saveGlobalRules(listOf(ReplaceRule("广告。"))) { saved = true }
+        vm.rules.saveGlobal(listOf(ReplaceRule("广告。"))) { saved = true }
         waitUntilReady { saved && vm.reading.book.value?.content?.chapters?.size == 1 }
         waitUntilReady { vm.shelf.books.value.single().chapterCount == 1 }
         assertTrue(vm.messages.last.value.orEmpty().contains("各书下次打开时重新整理"))
 
         library.saveRules(library.list().single(), TextRules(skipGlobal = true))
         val open = vm.reading.book.value
-        vm.saveGlobalRules(emptyList()) { saved = false }
+        vm.rules.saveGlobal(emptyList()) { saved = false }
         waitUntilReady { !saved && !vm.busy.value }
         assertTrue(open === vm.reading.book.value)
     }
@@ -270,7 +270,7 @@ class AppViewModelTest {
         val vm = AppViewModel(app)
         val body = (0 until 20).joinToString("\n") { HardWrapsTest.wrap("　　" + HardWrapsTest.paragraph(it, 120), 70).joinToString("\n") }
         val source = File(app.cacheDir, "旧书.txt").apply { writeText("第一章 渡口\n$body\n") }
-        vm.importBooks(listOf(Library.Picked(Uri.fromFile(source), "旧书.txt")), merge = false, title = null)
+        vm.imports.importBooks(listOf(Library.Picked(Uri.fromFile(source), "旧书.txt")), merge = false, title = null)
         waitUntilReady { vm.messages.last.value.orEmpty().contains("已加入 1 本书") }
         assertEquals("已加入 1 本书，折断的行已接回成段（可在“净化与分章”里关掉）", vm.messages.last.value)
     }
@@ -698,7 +698,7 @@ class AppViewModelTest {
             vm.startReadAloud(0, 10 * same.size, 0, startPaused = true)
             waitUntilReady { com.xycs.lingyuereader.tts.ReadAloud.state.value?.current != null }
 
-            vm.saveRules(entry, TextRules(joinLines = true))
+            vm.rules.save(entry, TextRules(joinLines = true))
             waitUntilReady { vm.reading.book.value?.content?.chapters?.single()?.blocks?.size == 20 && !vm.busy.value }
             runBlocking { com.xycs.lingyuereader.tts.ReadAloud.flushSaves() }
             waitUntilReady { true }
@@ -731,7 +731,7 @@ class AppViewModelTest {
         fun at() = search.state.value.shown.takeIf { !it.running }?.books?.singleOrNull()?.hits?.single()?.blockIndex
         waitUntilReady { at() == 20 * same.size }
         vm.open(Screen.BookRules(entry.id))
-        vm.saveRules(entry, TextRules(joinLines = true))
+        vm.rules.save(entry, TextRules(joinLines = true))
         waitUntilReady { vm.stack.value.last() == page && !vm.busy.value }
         waitUntilReady { !search.state.value.shown.running }
         assertEquals(20, at())
