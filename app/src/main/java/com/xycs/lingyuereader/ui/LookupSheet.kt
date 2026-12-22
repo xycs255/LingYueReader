@@ -91,8 +91,8 @@ internal fun LookupSheet(
 ) {
     val context = LocalContext.current
     val vocab by vm.vocab.collectAsStateWithLifecycle()
-    val aiReady by vm.aiConfig.collectAsStateWithLifecycle()
-    val aiGloss by vm.aiGloss.collectAsStateWithLifecycle()
+    val aiReady by vm.ai.config.collectAsStateWithLifecycle()
+    val aiGloss by vm.ai.gloss.collectAsStateWithLifecycle()
     // 开了 AI 助手才有“AI 释义”；只显示当前这个词的。
     val gloss = aiGloss?.takeIf { it.word == lookup.word }?.turn
     val ai = AiGlossState(aiReady.ready, gloss, vm::glossLookup)

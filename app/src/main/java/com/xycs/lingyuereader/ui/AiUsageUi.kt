@@ -62,8 +62,8 @@ private class UsageMeasure(val money: Boolean, val rate: Double) {
  */
 @Composable
 fun AiUsageScreen(vm: AppViewModel, workId: String?) {
-    val book by vm.aiUsage.collectAsStateWithLifecycle()
-    val config by vm.aiConfig.collectAsStateWithLifecycle()
+    val book by vm.ai.usage.collectAsStateWithLifecycle()
+    val config by vm.ai.config.collectAsStateWithLifecycle()
     val works by vm.writing.works.collectAsStateWithLifecycle()
     var onlyWork by rememberSaveable { mutableStateOf(workId != null) }
     var period by rememberSaveable { mutableStateOf(UsagePeriod.MONTH) }
@@ -159,7 +159,7 @@ fun AiUsageScreen(vm: AppViewModel, workId: String?) {
                 ) {
                     row {
                         PickerRow("每天花费提醒", DAILY_ALERTS.map { it to if (it == 0.0) "不提醒" else "超过 ¥${AiPricing.plain(it)}" }, config.dailyAlert.takeIf { it in DAILY_ALERTS } ?: 0.0) { v ->
-                            vm.saveAiConfig(config.copy(dailyAlert = v))
+                            vm.ai.saveConfig(config.copy(dailyAlert = v))
                         }
                     }
                     row { NavRow("美元汇率", value = "1 美元 = ${AiPricing.plain(config.usdRate)} 元") { editingRate = true } }
@@ -169,13 +169,13 @@ fun AiUsageScreen(vm: AppViewModel, workId: String?) {
         }
         if (editingRate) RateDialog(config, onDismiss = { editingRate = false }) { rate ->
             editingRate = false
-            vm.saveAiConfig(config.copy(usdRate = rate))
+            vm.ai.saveConfig(config.copy(usdRate = rate))
         }
         if (clearing) {
             GlassDialog(show = true, title = "清除用量记录", summary = "所有日子、所有作品的用量数字都会清掉，不能恢复；不影响 AI 设置和稿子。", onDismissRequest = { clearing = false }) {
                 DialogButtons(onDismiss = { clearing = false }, onConfirm = {
                     clearing = false
-                    vm.clearAiUsage()
+                    vm.ai.clearUsage()
                 }, confirmText = "清除", destructive = true)
             }
         }
@@ -286,7 +286,7 @@ internal fun priceLine(p: com.xycs.lingyuereader.ai.AiPrice): String {
  */
 @Composable
 internal fun PriceSection(vm: AppViewModel, config: AiConfig) {
-    val book by vm.aiUsage.collectAsStateWithLifecycle()
+    val book by vm.ai.usage.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf(false) }
     val choice = AiPricing.choose(config)
     val reference = AiPricing.reference(config)
@@ -326,7 +326,7 @@ internal fun PriceSection(vm: AppViewModel, config: AiConfig) {
         editing = false
         // 填的价记在当前模型名下；“清除”清掉现在起作用的那份（给这个模型填的，没有就是旧的通用价）。
         val key = AiPricing.priceKey(config)
-        vm.saveAiConfig(
+        vm.ai.saveConfig(
             config.copy(
                 prices = when {
                     price != null -> config.prices + (key to price)

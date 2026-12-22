@@ -63,19 +63,19 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
  */
 @Composable
 fun AiScreen(vm: AppViewModel) {
-    val saved by vm.aiConfig.collectAsStateWithLifecycle()
+    val saved by vm.ai.config.collectAsStateWithLifecycle()
     // 边改边存：离开页面不用点保存。
     val config = saved
-    val update: (AiConfig) -> Unit = vm::saveAiConfig
+    val update: (AiConfig) -> Unit = vm.ai::saveConfig
     val scope = rememberCoroutineScope()
     var testing by remember { mutableStateOf<Job?>(null) }
     var result by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var showKey by remember { mutableStateOf(false) }
     // 正在编辑第几个快捷问题；等于列表长度时是新加的。
     var editing by remember { mutableStateOf<Int?>(null) }
-    val device by vm.deviceModels.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { vm.refreshDeviceModels() }
-    val importModel = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { vm.importDeviceModel(it) } }
+    val device by vm.localAi.state.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.localAi.refresh() }
+    val importModel = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { vm.localAi.import(it) } }
 
     SubPageScaffold(
         title = "AI 服务",
@@ -224,7 +224,7 @@ fun AiScreen(vm: AppViewModel) {
                             result = null
                             testing = scope.launch {
                                 result = try {
-                                    true to vm.testAi(config)
+                                    true to vm.ai.test(config)
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: AiException) {
@@ -357,9 +357,9 @@ private fun DeviceModelSection(config: AiConfig, state: DeviceModelState, vm: Ap
             }
             row {
                 when {
-                    busy -> ActionRow("取消下载", destructive = true) { vm.cancelDeviceTask() }
+                    busy -> ActionRow("取消下载", destructive = true) { vm.localAi.cancel() }
                     installed -> ActionRow("删除「${m.label}」", destructive = true) { deleting = m.id to m.label }
-                    else -> ActionRow("下载「${m.label}」（约 ${m.bytes / 1_000_000} MB）", enabled = task == null) { vm.downloadDeviceModel(m) }
+                    else -> ActionRow("下载「${m.label}」（约 ${m.bytes / 1_000_000} MB）", enabled = task == null) { vm.localAi.download(m) }
                 }
             }
         }
@@ -370,7 +370,7 @@ private fun DeviceModelSection(config: AiConfig, state: DeviceModelState, vm: Ap
             row { ActionRow("删除「${DeviceModels.label(id)}」", destructive = true) { deleting = id to DeviceModels.label(id) } }
         }
         row {
-            if (task != null && task.model == null) ActionRow("取消导入（${task.done / 1_000_000} MB）", destructive = true) { vm.cancelDeviceTask() }
+            if (task != null && task.model == null) ActionRow("取消导入（${task.done / 1_000_000} MB）", destructive = true) { vm.localAi.cancel() }
             else ActionRow("从文件导入 .task 模型", enabled = task == null) { importModel() }
         }
         // 出错单独一行写在卡片里，不替换下面的说明。
@@ -387,7 +387,7 @@ private fun DeviceModelSection(config: AiConfig, state: DeviceModelState, vm: Ap
             DialogButtons(
                 onDismiss = { deleting = null },
                 onConfirm = {
-                    vm.deleteDeviceModel(id)
+                    vm.localAi.delete(id)
                     deleting = null
                 },
                 confirmText = "删除",

@@ -142,13 +142,13 @@ class ShelfAndSettingsUiTest {
         ReflectionHelpers.setStaticField(Build::class.java, "SUPPORTED_64_BIT_ABIS", arrayOf("arm64-v8a"))
         assertTrue(DeviceModels.supported)
         compose.runOnUiThread {
-            vm.saveAiConfig(vm.aiConfig.value.withPreset(AiPresets.of(AiPresets.DEVICE)))
+            vm.ai.saveConfig(vm.ai.config.value.withPreset(AiPresets.of(AiPresets.DEVICE)))
             vm.open(Screen.Ai)
         }
         waitForText("本机模型")
         val file = File(context.cacheDir, "小船模型.task").apply { writeText("假模型") }
-        compose.runOnUiThread { vm.importDeviceModel(Uri.fromFile(file)) }
-        compose.waitUntil(15_000) { vm.deviceModels.value.installed.isNotEmpty() }
+        compose.runOnUiThread { vm.localAi.import(Uri.fromFile(file)) }
+        compose.waitUntil(15_000) { vm.localAi.state.value.installed.isNotEmpty() }
         val id = DeviceModels.FILE + "小船模型.task"
 
         // 装好的提示显示在设置页上（以前这一页收不到提示）；提示条也是个列表，滚的是设置页的列表。
@@ -158,16 +158,16 @@ class ShelfAndSettingsUiTest {
         // 先问一句，模型还在。
         waitForText("要用时得重新从文件导入")
         compose.waitForIdle()
-        assertEquals(listOf(id), vm.deviceModels.value.installed)
+        assertEquals(listOf(id), vm.localAi.state.value.installed)
         // 取消：什么都不删。
         compose.onNodeWithText("取消").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("要用时得重新从文件导入", substring = true).fetchSemanticsNodes().isEmpty() }
-        assertEquals(listOf(id), vm.deviceModels.value.installed)
+        assertEquals(listOf(id), vm.localAi.state.value.installed)
         // 再点，确认删除。
         compose.onNodeWithText("删除「小船模型」").performClick()
         waitForText("要用时得重新从文件导入")
         compose.onAllNodesWithText("删除").onLast().performClick()
-        compose.waitUntil(15_000) { vm.deviceModels.value.installed.isEmpty() }
+        compose.waitUntil(15_000) { vm.localAi.state.value.installed.isEmpty() }
     }
 
     @Test

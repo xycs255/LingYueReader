@@ -56,7 +56,7 @@ internal fun SelectionActions(
     val context = LocalContext.current
     val density = LocalDensity.current
     val textSelection by vm.selection.collectAsStateWithLifecycle()
-    val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
+    val aiConfig by vm.ai.config.collectAsStateWithLifecycle()
     val bounds = selected?.takeIf { textSelection?.dragging == false }?.let(tracker::bounds)
     // 选区没了时操作条还留在原处淡出，不一下子消失。
     var lastBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }

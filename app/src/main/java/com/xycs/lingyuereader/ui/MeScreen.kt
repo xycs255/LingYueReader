@@ -93,8 +93,8 @@ fun MeScreen(vm: AppViewModel) {
     val settings by vm.settings.reader.collectAsStateWithLifecycle()
     val appearance by vm.settings.appearance.collectAsStateWithLifecycle()
     val auto by vm.autoBackup.collectAsStateWithLifecycle()
-    val ai by vm.aiConfig.collectAsStateWithLifecycle()
-    val offline by vm.offlineVoiceState.collectAsStateWithLifecycle()
+    val ai by vm.ai.config.collectAsStateWithLifecycle()
+    val offline by vm.voices.offline.collectAsStateWithLifecycle()
     val catalogs by vm.catalogs.list.collectAsStateWithLifecycle()
     val snackbar = rememberAppMessages(vm)
     val context = LocalContext.current

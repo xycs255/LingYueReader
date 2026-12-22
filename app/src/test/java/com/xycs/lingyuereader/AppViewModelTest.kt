@@ -695,7 +695,7 @@ class AppViewModelTest {
             waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
             vm.reading.ensureLoaded(entry.id)
             waitUntilReady { vm.reading.book.value?.entry?.id == entry.id }
-            vm.startReadAloud(0, 10 * same.size, 0, startPaused = true)
+            vm.voices.start(0, 10 * same.size, 0, startPaused = true)
             waitUntilReady { com.xycs.lingyuereader.tts.ReadAloud.state.value?.current != null }
 
             vm.rules.save(entry, TextRules(joinLines = true))
@@ -771,7 +771,7 @@ class AppViewModelTest {
             waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
             vm.reading.ensureLoaded(entry.id)
             waitUntilReady { vm.reading.book.value?.entry?.id == entry.id }
-            vm.startReadAloud(0, 2, 0, startPaused = true)
+            vm.voices.start(0, 2, 0, startPaused = true)
             waitUntilReady { com.xycs.lingyuereader.tts.ReadAloud.state.value?.current != null }
 
             vm.restore(Uri.fromFile(file))

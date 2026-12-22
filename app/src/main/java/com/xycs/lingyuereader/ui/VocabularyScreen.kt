@@ -91,7 +91,7 @@ import java.util.Locale
 @Composable
 fun VocabularyScreen(vm: AppViewModel) {
     val words by vm.vocab.collectAsStateWithLifecycle()
-    val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
+    val aiConfig by vm.ai.config.collectAsStateWithLifecycle()
     // AI 例句边生成边变：只在卡片里读，不让每个流式片段都把整页（和下面按全部生词算的东西）重算一遍。
     val vocabAi = vm.vocabAi.collectAsStateWithLifecycle()
     val filling by vm.vocabFilling.collectAsStateWithLifecycle()

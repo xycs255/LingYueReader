@@ -468,7 +468,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
     var handoff by remember { mutableStateOf<com.xycs.lingyuereader.data.HandoffEdit?>(null) }
     var movingChapter by remember { mutableStateOf<WorkChapter?>(null) }
     val stats by vm.writing.stats.collectAsStateWithLifecycle()
-    val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
+    val aiConfig by vm.ai.config.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val drag = remember(listState) { TreeDragController(listState) }
     val scope = rememberCoroutineScope()
@@ -963,7 +963,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     // 真显示出来了才记成提示过（见下面提示那里）；旋转屏幕重建时记着还没看过的，接着提示。
     var tabsTip by rememberSaveable { mutableStateOf(vm.editorTabsTipPending()) }
     val assists by vm.writingAi.assists.collectAsStateWithLifecycle()
-    val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
+    val aiConfig by vm.ai.config.collectAsStateWithLifecycle()
     // 写作台（v2）：本章要点、待收块、选中改、“AI 收到了什么”，状态都在 vm.desk（转屏、离开页面都还在）。
     val deskKey = WritingDesk.key(workId, chapterId)
     val deskBlocksAll by vm.desk.blocks.collectAsStateWithLifecycle()

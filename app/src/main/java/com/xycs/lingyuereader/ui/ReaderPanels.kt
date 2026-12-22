@@ -49,8 +49,8 @@ internal fun ReaderPanels(
     val sheet = overlays.state.sheet
     val footnote = overlays.state.footnote
     val marks by vm.marks.all.collectAsStateWithLifecycle()
-    val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
-    val aiSession by vm.ai.collectAsStateWithLifecycle()
+    val aiConfig by vm.ai.config.collectAsStateWithLifecycle()
+    val aiSession by vm.ai.session.collectAsStateWithLifecycle()
     val summaryState by vm.summaries.collectAsStateWithLifecycle()
     LaunchedEffect(entry.id) { vm.loadSummaries() }
     val readingStats by vm.stats.days.collectAsStateWithLifecycle()
@@ -137,7 +137,7 @@ internal fun ReaderPanels(
     ) {
         aloud?.let { a ->
             ReadAloudSheet(
-                a, palette, onRate = vm::setReadAloudRate, tint = appTint,
+                a, palette, onRate = vm.voices::setRate, tint = appTint,
                 onVoiceSettings = {
                     overlays.closeSheet()
                     vm.open(Screen.ReadAloudVoice)
@@ -228,13 +228,13 @@ internal fun ReaderPanels(
                 palette,
                 appTint,
                 AiActions(
-                    ask = vm::askAi,
-                    askKind = vm::askAi,
-                    retry = vm::retryAi,
-                    regenerate = vm::regenerateRecap,
-                    saveNote = vm::saveAiAsNote.takeIf { (s.task as? AiTask.Selection)?.pieces?.isNotEmpty() == true },
+                    ask = vm.ai::ask,
+                    askKind = vm.ai::ask,
+                    retry = vm.ai::retry,
+                    regenerate = vm.ai::regenerateRecap,
+                    saveNote = vm.ai::saveAsNote.takeIf { (s.task as? AiTask.Selection)?.pieces?.isNotEmpty() == true },
                     jump = { ch, block ->
-                        vm.closeAi()
+                        vm.ai.close()
                         place.jump(ch, block, true)
                     },
                 ),

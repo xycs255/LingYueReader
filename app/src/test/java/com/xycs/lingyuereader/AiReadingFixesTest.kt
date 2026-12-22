@@ -95,7 +95,7 @@ class AiReadingFixesTest {
         val source = File(app.cacheDir, "ai-fixes.txt").apply { writeText("第一章 林月\n　　林月推开竹门，山风灌了进来。\n　　沈默在院里扫落叶。\n") }
         val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
         val vm = AppViewModel(app)
-        vm.saveAiConfig(aiConfig())
+        vm.ai.saveConfig(aiConfig())
         waitUntil { vm.shelf.books.value.any { it.id == entry.id } }
         vm.reading.ensureLoaded(entry.id)
         waitUntil { vm.reading.book.value?.entry?.id == entry.id }
@@ -155,18 +155,18 @@ class AiReadingFixesTest {
     fun aModelInstalledAfterSwitchingProvidersDoesNotRenameTheirModel() {
         File(app.filesDir, "llm").deleteRecursively()
         val vm = AppViewModel(app)
-        vm.saveAiConfig(aiConfig())
+        vm.ai.saveConfig(aiConfig())
         val model = File(app.cacheDir, "reader.task").apply { writeBytes(byteArrayOf(1, 2, 3)) }
-        vm.importDeviceModel(Uri.fromFile(model))
-        waitUntil { vm.deviceModels.value.task == null && vm.deviceModels.value.installed.isNotEmpty() }
-        assertEquals("用的是别家服务商：模型名不动", "chat", vm.aiConfig.value.model)
-        assertFalse(vm.aiConfig.value.onDevice)
+        vm.localAi.import(Uri.fromFile(model))
+        waitUntil { vm.localAi.state.value.task == null && vm.localAi.state.value.installed.isNotEmpty() }
+        assertEquals("用的是别家服务商：模型名不动", "chat", vm.ai.config.value.model)
+        assertFalse(vm.ai.config.value.onDevice)
 
         // 正在用本机模型时，装好的直接选用。
-        vm.saveAiConfig(vm.aiConfig.value.withPreset(AiPresets.of(AiPresets.DEVICE)))
+        vm.ai.saveConfig(vm.ai.config.value.withPreset(AiPresets.of(AiPresets.DEVICE)))
         val second = File(app.cacheDir, "second.task").apply { writeBytes(byteArrayOf(4, 5, 6)) }
-        vm.importDeviceModel(Uri.fromFile(second))
-        waitUntil { vm.aiConfig.value.model == "file:second.task" }
+        vm.localAi.import(Uri.fromFile(second))
+        waitUntil { vm.ai.config.value.model == "file:second.task" }
         File(app.filesDir, "llm").deleteRecursively()
     }
 
@@ -203,8 +203,8 @@ class AiReadingFixesTest {
     @Test
     fun aiReadAloudDoesNotKeepTheViewModelAlive() {
         val (vm, _) = openBook()
-        vm.saveAiConfig(vm.aiConfig.value.copy(speech = SpeechConfig(enabled = true, baseUrl = "http://127.0.0.1:1/v1", model = "tts", voice = "v")))
-        vm.startReadAloud(0, 0, 0, startPaused = true)
+        vm.ai.saveConfig(vm.ai.config.value.copy(speech = SpeechConfig(enabled = true, baseUrl = "http://127.0.0.1:1/v1", model = "tts", voice = "v")))
+        vm.voices.start(0, 0, 0, startPaused = true)
         val voice = (ReadAloud.currentEngine as com.xycs.lingyuereader.tts.AiSpeechEngine).source
         assertTrue(voice.fetch.javaClass.declaredFields.none { AppViewModel::class.java.isAssignableFrom(it.type) })
     }

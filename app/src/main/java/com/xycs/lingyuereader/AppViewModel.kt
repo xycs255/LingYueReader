@@ -105,6 +105,8 @@ import com.xycs.lingyuereader.ai.AiSession
 import com.xycs.lingyuereader.ai.AiClient
 import com.xycs.lingyuereader.ui.AppMessages
 import com.xycs.lingyuereader.ai.AiStore
+import com.xycs.lingyuereader.ai.DeviceModelFiles
+import com.xycs.lingyuereader.ai.UsageStore
 import com.xycs.lingyuereader.ai.QuickAsk
 import com.xycs.lingyuereader.ai.ReadPos
 import kotlinx.coroutines.CancellationException
@@ -390,6 +392,23 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         contentChanged = ::bookContentChanged, ::showMessage,
     )
 
+    // ---------- AI、听书 ----------
+
+    private val assistant = AiAssistant(viewModelScope, AiStore(app), AiClient(container.aiTransport), bookFile = { id, name -> library.bookFile(id, name) })
+
+    /** AI 助手：设置、用量、和书的对话。 */
+    val ai = AiModel(viewModelScope, dispatchers.io, assistant, UsageStore(java.io.File(app.filesDir, UsageStore.FILE)), reading.book, marks, ::showMessage)
+
+    private val offlineFiles = OfflineModelFiles(java.io.File(app.filesDir, "tts-models"))
+    /** 听书和它的声音。 */
+    val voices = VoiceModel(
+        app, viewModelScope, dispatchers.io, library, registry, settings, ai, assistant,
+        OfflineVoiceStore(app), offlineFiles, reading.book, ::showMessage,
+    )
+
+    /** 本机 AI 模型。 */
+    val localAi = LocalAiModel(app, viewModelScope, dispatchers.io, DeviceModelFiles(java.io.File(app.filesDir, "llm")), registry, assistant, ai, ::showMessage)
+
     /** 从书架进搜索，直接搜 [query]。 */
     fun openShelfSearch(query: String) {
         open(Screen.Search(query = query))
@@ -465,111 +484,6 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         }
     }
 
-    /** 从当前阅读位置开始听书：开了离线语音就用手机上的模型，设了 AI 朗读就用服务商的语音，否则系统语音。 */
-    fun startReadAloud(chapterIndex: Int, block: Int, char: Int, startPaused: Boolean = false) {
-        val book = reading.book.value ?: return
-        ReadAloud.start(
-            getApplication(), book.entry.id, book.entry.title, book.content,
-            chapterIndex, block.coerceAtLeast(0), char, settings.reader.value.ttsRate,
-            settings.reader.value.ttsVoice.ifEmpty { null },
-            ai = offlineVoice() ?: aiVoice(),
-            saveProgress = listeningSaver(book.entry.id, book.sourceContent),
-            startPaused = startPaused,
-        )
-    }
-
-    /** 听书存进度的方法：按原文取锚点，写进书架（在 ReadAloud 的后台线程里调用）。 */
-    private fun listeningSaver(id: String, source: com.xycs.lingyuereader.data.BookContent): (Int, Int, Int) -> ReadingProgress? {
-        val lib = library
-        return { chapterIndex, block, char ->
-            source.chapters.getOrNull(chapterIndex)?.takeIf { it.blocks.getOrNull(block) != null }?.let { chapter ->
-                ReadingProgress(chapterIndex, chapter.title, block + 1, 0, char, TextAnchors.capture(chapter, block, char)).also { lib.saveProgress(id, it) }
-            }
-        }
-    }
-
-
-    /** AI 朗读用的语音：AI 助手和 AI 朗读都开着、填全了才有。 */
-    private fun aiVoice(): AiVoice? {
-        val c = aiConfig.value
-        if (!c.speechReady) return null
-        val sp = c.speech
-        // 听书是全应用的单例，比 ViewModel 活得久：只带上合成要用的客户端，不要引用整个 ViewModel。
-        val client = assistant.client
-        return AiVoice(
-            sp.label,
-            sp.voices.map { VoiceOption(it.first, it.second) },
-            sp.voice,
-            fingerprint = { v -> sp.fingerprint(v) },
-            // 按开始听书时的设置合成，和缓存键用的是同一份：中途改了设置，换引擎或重新开始听书后才生效。
-            fetch = { v, text -> client.speech(sp, text, v) },
-        )
-    }
-
-    /** 听书面板、听书声音页上的“声音”：按正在用的引擎记进各自的设置（系统、离线、AI），并让正在听的换过去。 */
-    fun setReadAloudVoice(name: String?) {
-        val s = ReadAloud.state.value
-        when {
-            s?.offline == true -> if (name != null) setOfflineVoice(name)
-            s?.aiLabel != null -> if (name != null) setAiVoice(name)
-            else -> setSystemVoice(name)
-        }
-    }
-
-    /** 系统语音选的声音（为空用引擎默认）：正在用系统语音听的，从当前这句换过去。 */
-    fun setSystemVoice(name: String?) {
-        settings.update { it.copy(ttsVoice = name.orEmpty()) }
-        ReadAloud.state.value?.takeIf { it.aiLabel == null }?.let { ReadAloud.setVoice(name) }
-    }
-
-    /** 当前离线模型选的声音：正在用这个模型听的，从当前这句换过去。 */
-    fun setOfflineVoice(name: String) {
-        val c = _offlineVoice.value.config
-        saveOfflineConfig(c.withVoice(name))
-        ReadAloud.state.value?.takeIf { it.offline && it.aiLabel == c.current.label }?.let { ReadAloud.setVoice(name) }
-    }
-
-    /** AI 朗读选的声音：正在用 AI 语音听的，从当前这句换过去。 */
-    fun setAiVoice(name: String) {
-        saveAiConfig(aiConfig.value.let { it.copy(speech = it.speech.copy(voice = name)) })
-        ReadAloud.state.value?.takeIf { it.aiLabel != null && !it.offline }?.let { ReadAloud.setVoice(name) }
-    }
-
-    /** 换听书用的声音（系统、离线、AI）：记进设置；正在听的从当前这句换过去，进度、定时照旧。 */
-    fun setReadAloudEngine(engine: ReadAloudEngine) {
-        setOfflineEnabled(engine == ReadAloudEngine.OFFLINE)
-        if (engine != ReadAloudEngine.OFFLINE) saveAiConfig(aiConfig.value.let { it.copy(speech = it.speech.copy(enabled = engine == ReadAloudEngine.ONLINE)) })
-        if (ReadAloud.state.value == null) return
-        ReadAloud.switchEngine(offlineVoice() ?: aiVoice(), settings.reader.value.ttsVoice.ifEmpty { null })
-    }
-
-    /** 设置页的“试听”：用当前的 AI 朗读设置读一句。 */
-    private var preview: com.xycs.lingyuereader.tts.AiSpeaker? = null
-
-    fun previewSpeech(onError: (String) -> Unit) {
-        val sp = aiConfig.value.speech
-        val voice = AiVoice(sp.label, emptyList(), sp.voice, fingerprint = { v -> sp.fingerprint(v) }, fetch = { v, text -> assistant.speech(text, v, sp) })
-        playPreview(voice, "你好，我是灵阅的 AI 朗读。晋太元中，武陵人捕鱼为业，缘溪行，忘路之远近。", onError)
-    }
-
-    /** 设置页的“试听”：用 [voice] 读一句，和听书走同一个播放器、同一份缓存。 */
-    private fun playPreview(voice: AiVoice, text: String, onError: (String) -> Unit) {
-        preview?.release()
-        preview = com.xycs.lingyuereader.tts.AiSpeaker(
-            java.io.File(getApplication<Application>().cacheDir, voice.cacheName),
-            fetch = { t, _ -> voice.fetch(voice.voice, t) },
-            fingerprint = voice.fingerprint(voice.voice),
-            onStart = {},
-            onDone = {},
-            onError = { _, message -> onError(message) },
-        ).also { it.play(listOf("preview" to text)) }
-    }
-
-    fun setReadAloudRate(rate: Float) {
-        settings.update { it.copy(ttsRate = rate) }
-        ReadAloud.setRate(rate)
-    }
-
     /**
      * 这本书的正文变了（刷新、改分章规则、从备份恢复）：正在听这本书就停下（按旧章节读、存进度会错位），
      * 按章号缓存的速读、翻译、伴读、讲书状态清掉重读，正打开着就重新加载（不然阅读页一直转圈）。
@@ -585,148 +499,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         searches.contentChanged(id)
     }
 
-    // ---------- 离线语音 ----------
-
-    /** 离线语音：设置、装好的模型、正在下载或导入的进度、出错说明。 */
-    data class OfflineVoiceState(
-        val config: OfflineVoiceConfig = OfflineVoiceConfig(),
-        val installed: Set<String> = emptySet(),
-        /** 正在装的模型、阶段、已完成和总量。 */
-        val task: OfflineTask? = null,
-        val error: String? = null,
-        /** 装好的模型各占多少空间（字节）。 */
-        val sizes: Map<String, Long> = emptyMap(),
-    )
-
-    data class OfflineTask(val model: String?, val phase: ModelPhase, val done: Long = 0, val total: Long = 0) {
-        val fraction: Float get() = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
-    }
-
-    private val offlineStore = OfflineVoiceStore(app)
-    private val offlineFiles = OfflineModelFiles(java.io.File(app.filesDir, "tts-models"))
-    private val _offlineVoice = MutableStateFlow(OfflineVoiceState(config = offlineStore.load()))
-    val offlineVoiceState: StateFlow<OfflineVoiceState> = _offlineVoice.asStateFlow()
-
-    init {
-        viewModelScope.launch { refreshOfflineModels() }
-    }
-
-    private suspend fun refreshOfflineModels() {
-        val (ids, sizes) = withContext(dispatchers.io) {
-            val ids = offlineFiles.installedIds()
-            ids to OfflineModels.ALL.filter { it.id in ids }.associate { it.id to offlineFiles.sizeOnDisk(it) }
-        }
-        _offlineVoice.update { it.copy(installed = ids, sizes = sizes) }
-    }
-
-    fun saveOfflineConfig(c: OfflineVoiceConfig) {
-        offlineStore.save(c)
-        _offlineVoice.update { it.copy(config = c) }
-    }
-
-    /** 开关离线语音；开时关掉 AI 朗读（两样只能用一样，免得开关和实际用的对不上）。可以顺便换模型。 */
-    fun setOfflineEnabled(on: Boolean, model: String = _offlineVoice.value.config.model) {
-        saveOfflineConfig(_offlineVoice.value.config.copy(enabled = on, model = model))
-        if (on && aiConfig.value.speech.enabled) saveAiConfig(aiConfig.value.let { it.copy(speech = it.speech.copy(enabled = false)) })
-    }
-
-    /** 听书用的离线语音：开着、选的模型装好了才有。 */
-    private fun offlineVoice(): AiVoice? {
-        val c = _offlineVoice.value.config
-        if (!c.enabled) return null
-        return installedOfflineVoice(c)
-    }
-
-    /** 选中的离线模型（装好了的话）对应的声音，不管开没开。 */
-    private fun installedOfflineVoice(c: OfflineVoiceConfig): AiVoice? {
-        val m = c.current
-        if (m.id !in _offlineVoice.value.installed) return null
-        val dir = offlineFiles.dir(m)
-        return AiVoice(
-            m.label,
-            m.voices,
-            c.voice(m),
-            fingerprint = { v -> "offline|${m.id}|$v" },
-            fetch = { v, text -> OfflineEngine.synthesize(dir, m, v.toIntOrNull() ?: 0, text) },
-            offline = true,
-        )
-    }
-
-    /** 下载模型（读者点了才联网）；装好后选用它。 */
-    fun downloadOfflineModel(m: OfflineModel) = runOfflineTask(m.id) {
-        offlineFiles.download(m) { phase, done, total ->
-            val now = OfflineTask(m.id, phase, done, total)
-            _offlineVoice.update { s -> s.copy(task = now) }
-            progress(now.fraction)
-        }
-        m
-    }
-
-    /** 从读者选的 .tar.bz2 文件导入模型。 */
-    fun importOfflineModel(uri: Uri) = runOfflineTask(null) {
-        val resolver = getApplication<Application>().contentResolver
-        val size = runCatching { resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull() ?: -1L
-        offlineFiles.import({ resolver.openInputStream(uri) ?: throw OfflineVoiceException("打不开这个文件") }, size) { phase, done, total ->
-            val now = OfflineTask(null, phase, done, total)
-            _offlineVoice.update { s -> s.copy(task = now) }
-            progress(now.fraction)
-        }
-    }
-
-    private fun runOfflineTask(model: String?, work: suspend TaskRegistry.Handle.() -> OfflineModel) {
-        if (registry.blocker(TaskKind.VOICE_MODEL) != null) return
-        _offlineVoice.update { it.copy(task = OfflineTask(model, ModelPhase.DOWNLOAD), error = null) }
-        // 刚取消的任务可能还没停下（正在写文件）：新任务先等它停（见 [TaskKind.queuesAfterCancel]）；旧任务停下时不能把新任务的进度条清掉。
-        task(TaskKind.VOICE_MODEL, OfflineModels.ALL.firstOrNull { it.id == model }?.label.orEmpty()) {
-            fun mine(change: (OfflineVoiceState) -> OfflineVoiceState) {
-                if (current) _offlineVoice.update(change)
-            }
-            try {
-                val m = work()
-                refreshOfflineModels()
-                // 刚装好的模型直接选上、开启。
-                setOfflineEnabled(true, m.id)
-                mine { it.copy(task = null) }
-                showMessage("「${m.label}」已装好")
-            } catch (e: CancellationException) {
-                mine { it.copy(task = null) }
-                throw e
-            } catch (e: Exception) {
-                mine { it.copy(task = null, error = (e as? OfflineVoiceException)?.message ?: "出错了：${e.message}") }
-            }
-        }
-    }
-
-    /** 取消下载（下了的部分留着，下次接着下）或导入。 */
-    fun cancelOfflineTask() {
-        registry.cancel(TaskKind.VOICE_MODEL)
-        _offlineVoice.update { it.copy(task = null) }
-    }
-
-    fun deleteOfflineModel(m: OfflineModel) {
-        viewModelScope.launch {
-            if (ReadAloud.state.value?.offline == true && _offlineVoice.value.config.model == m.id) ReadAloud.stop()
-            OfflineEngine.release()
-            withContext(dispatchers.io) { offlineFiles.delete(m) }
-            refreshOfflineModels()
-            // 删的是正在用的模型：换成还装着的另一个；一个都不剩就关掉离线语音。
-            val c = _offlineVoice.value.config
-            if (c.model == m.id) {
-                val other = OfflineModels.ALL.firstOrNull { it.id in _offlineVoice.value.installed }
-                saveOfflineConfig(if (other != null) c.copy(model = other.id) else c.copy(enabled = false))
-            }
-        }
-    }
-
-    /** 离线语音设置页的“试听”。 */
-    fun previewOffline(onError: (String) -> Unit) {
-        val voice = installedOfflineVoice(_offlineVoice.value.config) ?: return
-        playPreview(voice, "你好，我是灵阅的离线语音，不联网也能为你读书。晋太元中，武陵人捕鱼为业。", onError)
-    }
-
     // ---------- AI ----------
-
-    private val assistant = AiAssistant(viewModelScope, AiStore(app), AiClient(container.aiTransport), bookFile = { id, name -> library.bookFile(id, name) })
 
     /** 写作的旧 AI：作品 AI 设置、设定包的 AI、文风范例、补摘要、撤回收尾（写作台不走这里）。 */
     val writingAi = WritingAi(workStore, assistant, viewModelScope) { showMessage(it) }
@@ -768,133 +541,6 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     fun editorTabsTipShown() {
         editorTips.edit { putBoolean("tabs_tip", true) }
     }
-    val aiConfig: StateFlow<AiConfig> = assistant.config
-    val ai: StateFlow<AiSession?> = assistant.session
-    val aiGloss: StateFlow<AiGloss?> = assistant.gloss
-
-    fun saveAiConfig(c: AiConfig) {
-        // 不用本机模型了：放掉它占的内存。
-        if (!c.onDevice) assistant.client.device?.release()
-        assistant.saveConfig(c)
-    }
-
-    // ---------- AI 用量 ----------
-
-    private val usageStore = com.xycs.lingyuereader.ai.UsageStore(java.io.File(app.filesDir, com.xycs.lingyuereader.ai.UsageStore.FILE))
-    /** AI 用量账本（按天、按作品、按功能；只有数字）。账本在锁里写盘时一起更新，几个请求同时结束也不会显示旧账。 */
-    val aiUsage: StateFlow<com.xycs.lingyuereader.ai.UsageBook> = usageStore.book
-
-    init {
-        viewModelScope.launch(dispatchers.io) { usageStore.load() }
-        // 每发完一次请求记一笔（在发请求的线程上，写盘很小）；超过每天的提醒线提示一次，不会自动停。
-        assistant.client.onUsage = { e ->
-            val meter = e.meter
-            val book = usageStore.add(meter?.workId.orEmpty(), meter?.feature ?: com.xycs.lingyuereader.ai.AiFeature.OTHER, e.usage, e.cost)
-            val c = aiConfig.value
-            val today = java.time.LocalDate.now()
-            val spent = book.day(today).cost.inCny(c.usdRate)
-            // 检查和记下“今天提醒过了”在账本的锁里一起做：几个请求同时越线也只提醒一次。
-            if (c.dailyAlert > 0 && spent >= c.dailyAlert && usageStore.markAlerted(today)) {
-                showMessage("今天 AI 已经花了约 ¥${com.xycs.lingyuereader.ai.AiPricing.amount(spent)}，超过了你设的 ¥${com.xycs.lingyuereader.ai.AiPricing.plain(c.dailyAlert)}（不会自动停，用量页能看明细）")
-            }
-        }
-    }
-
-    /** 清除用量记录。 */
-    fun clearAiUsage() {
-        viewModelScope.launch(dispatchers.io) { usageStore.clear() }
-    }
-
-    // ---------- 本机（离线）模型 ----------
-
-    private val deviceFiles = com.xycs.lingyuereader.ai.DeviceModelFiles(java.io.File(app.filesDir, "llm"))
-
-    init {
-        // 本机模型的引擎只有 64 位的手机有（32 位的没带）。
-        if (com.xycs.lingyuereader.ai.DeviceModels.supported) assistant.client.device = com.xycs.lingyuereader.ai.MediaPipeLlm(app, deviceFiles)
-    }
-
-    private val _deviceModels = MutableStateFlow(DeviceModelState())
-    /** 本机模型：装好了哪些、正在下载或导入哪个。 */
-    val deviceModels: StateFlow<DeviceModelState> = _deviceModels.asStateFlow()
-
-    fun refreshDeviceModels() {
-        viewModelScope.launch {
-            val ids = withContext(dispatchers.io) { deviceFiles.installedIds() }
-            _deviceModels.update { it.copy(installed = ids, sizes = ids.associateWith { id -> deviceFiles.size(id) }) }
-        }
-    }
-
-    /** 下载本机模型（读者点了才联网）；下好后选用它。 */
-    fun downloadDeviceModel(m: com.xycs.lingyuereader.ai.DeviceModel) = runDeviceTask(m.id) {
-        deviceFiles.download(m) { phase, done, total ->
-            val now = DeviceTask(m.id, phase, done, total)
-            _deviceModels.update { s -> s.copy(task = now) }
-            progress(now.fraction)
-        }
-        m.id
-    }
-
-    /** 从读者选的 .task 文件导入本机模型。 */
-    fun importDeviceModel(uri: Uri) = runDeviceTask(null) {
-        val resolver = getApplication<Application>().contentResolver
-        val size = runCatching { resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull() ?: -1L
-        val name = runCatching {
-            resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-        }.getOrNull() ?: uri.lastPathSegment.orEmpty()
-        deviceFiles.import(name, { resolver.openInputStream(uri) ?: throw com.xycs.lingyuereader.ai.DeviceModelException("打不开这个文件") }, size) { phase, done, total ->
-            val now = DeviceTask(null, phase, done, total)
-            _deviceModels.update { s -> s.copy(task = now) }
-            progress(now.fraction)
-        }
-    }
-
-    /**
-     * 和离线语音模型同一套（[TaskKind.queuesAfterCancel]）：以前这里取消后马上再点下载，新旧两个任务会一起写同一个 .part，
-     * 旧任务停下时还会把新任务的进度条清掉。
-     */
-    private fun runDeviceTask(model: String?, work: suspend TaskRegistry.Handle.() -> String) {
-        if (registry.blocker(TaskKind.DEVICE_MODEL) != null) return
-        _deviceModels.update { it.copy(task = DeviceTask(model, ModelPhase.DOWNLOAD), error = null) }
-        task(TaskKind.DEVICE_MODEL, model?.let(com.xycs.lingyuereader.ai.DeviceModels::label).orEmpty()) {
-            fun mine(change: (DeviceModelState) -> DeviceModelState) {
-                if (current) _deviceModels.update(change)
-            }
-            try {
-                val id = work()
-                refreshDeviceModels()
-                // 刚装好的直接选用；下载期间换成了别家服务商就不动，不然会把那家的模型名改成本机模型的。
-                if (aiConfig.value.onDevice) saveAiConfig(aiConfig.value.copy(model = id))
-                mine { it.copy(task = null) }
-                showMessage("「${com.xycs.lingyuereader.ai.DeviceModels.label(id)}」已装好")
-            } catch (e: CancellationException) {
-                mine { it.copy(task = null) }
-                throw e
-            } catch (e: Exception) {
-                mine { it.copy(task = null, error = (e as? com.xycs.lingyuereader.ai.DeviceModelException)?.message ?: "出错了：${e.message}") }
-            }
-        }
-    }
-
-    /** 取消下载（下了的部分留着，下次接着下）或导入。 */
-    fun cancelDeviceTask() {
-        registry.cancel(TaskKind.DEVICE_MODEL)
-        _deviceModels.update { it.copy(task = null) }
-    }
-
-    fun deleteDeviceModel(id: String) {
-        viewModelScope.launch {
-            if (aiConfig.value.onDevice && aiConfig.value.model == id) {
-                assistant.client.device?.release()
-                saveAiConfig(aiConfig.value.copy(model = ""))
-            }
-            withContext(dispatchers.io) { deviceFiles.delete(id) }
-            refreshDeviceModels()
-        }
-    }
-
-    suspend fun testAi(c: AiConfig): String = assistant.test(c)
-
     private fun aiBook(): AiBook? = reading.book.value?.let { AiBook(it.entry.id, it.entry.title, it.entry.author, it.content) }
 
     /** 划选后问 AI：把选中的文字和所在段落带进面板，选区收起。 */
@@ -916,44 +562,6 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         val pieces = selectionPieces(sel).map { (b, r) -> NoteRange(b, r.first, r.last + 1) }
         _selection.value = null
         assistant.startSelection(book, text, context, chapter?.title.orEmpty(), sel.chapterIndex, pieces)
-    }
-
-    /** 这本书的 AI 对话记录，新的在前。 */
-    suspend fun aiHistory(): List<AiHistoryItem> {
-        val id = reading.book.value?.entry?.id ?: return emptyList()
-        return withContext(dispatchers.io) { assistant.history(id).list() }
-    }
-
-    /** 打开一段旧对话，接着问。 */
-    fun resumeAi(id: String) {
-        val book = aiBook() ?: return
-        viewModelScope.launch {
-            val ok = withContext(dispatchers.io) { assistant.resume(book, id) }
-            if (!ok) showMessage("这段对话打不开了")
-        }
-    }
-
-    fun removeAiHistory(id: String) {
-        val bookId = reading.book.value?.entry?.id ?: return
-        viewModelScope.launch(dispatchers.io) { assistant.history(bookId).remove(id) }
-    }
-
-    /** 把划选问 AI 的一段回答存成批注：选中的每段划上蓝线，回答记在最后一段上。 */
-    fun saveAiAsNote(answer: String) {
-        val task = ai.value?.task as? AiTask.Selection ?: return
-        val chapter = reading.book.value?.content?.chapters?.getOrNull(task.chapter)
-        if (chapter == null || task.pieces.isEmpty() || chapter.title != task.chapterTitle) {
-            showMessage("找不到原来选的那段文字，没能存成批注")
-            return
-        }
-        task.pieces.forEachIndexed { i, p ->
-            marks.addNote(task.chapter, p.block, p.start, p.end, if (i == task.pieces.lastIndex) "AI：" + answer.trim().take(2000) else "", MarkColor.BLUE)
-        }
-        showMessage("已存为批注")
-    }
-
-    fun startRecap(chapterIndex: Int, block: Int, char: Int = Int.MAX_VALUE) {
-        aiBook()?.let { assistant.startRecap(it, ReadPos(chapterIndex, block, char)) }
     }
 
     // ---------- 读书笔记 ----------
@@ -1156,10 +764,10 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
 
     /** 讲书用的声音：开了离线语音就用它，AI 朗读设好了就用服务商的（对谈时搭档换一个，尽量男女搭配），否则系统语音。 */
     private fun talkVoices(style: TalkStyle): TalkPlayer.Ai? {
-        offlineVoice()?.let { v ->
+        voices.offlineVoice()?.let { v ->
             return TalkPlayer.Ai(v, listOf(v.voice, partnerVoice(style, v.voice, v.voices.map { it.name to it.label })))
         }
-        val c = aiConfig.value
+        val c = ai.config.value
         // 听书声音里选了“系统语音”（关了 AI 朗读）时，讲书也不用付费的 AI 语音。
         if (!c.speechReady) return null
         val sp = c.speech
@@ -1232,12 +840,6 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
                 _companion.update { it.copy(loading = false, error = (e as? AiException)?.message ?: "生成失败：${e.message}") }
             }
         }
-    }
-
-    /** 和 AI 讨论一道思考题：只把当前阅读位置之前的正文发给它。 */
-    fun discuss(question: String, chapterIndex: Int, block: Int, char: Int) {
-        startAskBook(chapterIndex, block, char)
-        askAi(question)
     }
 
     // ---------- 整章翻译 ----------
@@ -1491,23 +1093,9 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         return s.table?.find(word)
     }
 
-    fun startAskBook(chapterIndex: Int, block: Int, char: Int = Int.MAX_VALUE) {
-        aiBook()?.let { assistant.startAskBook(it, ReadPos(chapterIndex, block, char)) }
-    }
-
-    fun askAi(q: QuickAsk) = assistant.ask(q)
-
-    fun askAi(question: String) = assistant.ask(question)
-
-    fun regenerateRecap() = assistant.recap()
-
-    fun retryAi() = assistant.retry()
-
-    fun closeAi() = assistant.close()
-
     override fun onCleared() {
         getApplication<Application>().unregisterComponentCallbacks(trimMemory)
-        preview?.release()
+        voices.release()
         _talkPlayer.value?.release()
         super.onCleared()
     }
@@ -1911,7 +1499,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
                     writing.restoreBackupReport(json).also { writingAi.forget() }
                 },
                 globalRulesPart(library.globalRules),
-                voicePart({ _offlineVoice.value.config }, ::saveOfflineConfig, offlineFiles::installedIds, { aiConfig.value }, ::saveAiConfig),
+                voicePart({ voices.offline.value.config }, voices::saveOfflineConfig, offlineFiles::installedIds, { ai.config.value }, ai::saveConfig),
                 DictionaryBackup(dictionaries),
                 FontBackup(fontStore),
             ),
@@ -2090,7 +1678,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
                     val reader = navigator.here
                     val book = kotlinx.coroutines.withTimeoutOrNull(30_000) { reading.book.first { it?.entry?.id == entry.id } }
                     // 等正文的工夫已经离开阅读页了：不再出声。
-                    if (book != null && navigator.isHere(reader)) startReadAloud(index ?: book.entry.progress?.chapterIndex ?: 0, 0, 0)
+                    if (book != null && navigator.isHere(reader)) voices.start(index ?: book.entry.progress?.chapterIndex ?: 0, 0, 0)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -2241,17 +1829,4 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
             (navigator.top.screen as? Screen.Reader)?.let { reading.ensureLoaded(it.bookId) }
         }
     }
-}
-
-/** 本机模型的状态：装好了哪些（[sizes] 占多大地方）、正在做的下载或导入、出错的原因。 */
-data class DeviceModelState(
-    val installed: List<String> = emptyList(),
-    val sizes: Map<String, Long> = emptyMap(),
-    val task: DeviceTask? = null,
-    val error: String? = null,
-)
-
-/** 正在下载（[model] 是哪个）或导入（[model] 为空）。 */
-data class DeviceTask(val model: String?, val phase: ModelPhase, val done: Long = 0, val total: Long = 0) {
-    val fraction: Float get() = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
 }

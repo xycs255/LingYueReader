@@ -203,7 +203,7 @@ private fun ScrollPages(
     onTap: (xFraction: Float) -> Unit,
 ) {
     val marks by vm.marks.all.collectAsStateWithLifecycle()
-    val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
+    val aiConfig by vm.ai.config.collectAsStateWithLifecycle()
     // 注音的字表在后台读：读好之前不排版。不然先按没有拼音排、恢复了位置，
     // 字表到了行高一变，阅读位置就在段内往前漂（翻页模式同理，见下面）。
     if (loaded.pending) return

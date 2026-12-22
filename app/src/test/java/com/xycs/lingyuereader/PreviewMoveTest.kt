@@ -174,7 +174,7 @@ class PreviewMoveTest {
             val start = vm.stack.value.size
             val bookId = preview(vm, start)
             readLowerFirstThenMove(vm, bookId)
-            vm.startReadAloud(2, 0, 0, startPaused = true)
+            vm.voices.start(2, 0, 0, startPaused = true)
             assertEquals(bookId, com.xycs.lingyuereader.tts.ReadAloud.state.value?.bookId)
             vm.back()
             moveLowerSecondToTheFront(vm)

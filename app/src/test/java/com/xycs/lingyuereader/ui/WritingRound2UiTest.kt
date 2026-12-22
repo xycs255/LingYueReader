@@ -141,17 +141,17 @@ class WritingRound2UiTest {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         assertTrue(DeviceModels.supported)
         compose.runOnUiThread {
-            vm.saveAiConfig(vm.aiConfig.value.withPreset(AiPresets.of(AiPresets.DEVICE)))
+            vm.ai.saveConfig(vm.ai.config.value.withPreset(AiPresets.of(AiPresets.DEVICE)))
             vm.open(Screen.Ai)
         }
         waitForText("本机模型")
         waitForText("下载「Qwen2.5 1.5B」")
         val file = File(context.cacheDir, "我的小模型.task").apply { writeText("假模型") }
-        compose.runOnUiThread { vm.importDeviceModel(Uri.fromFile(file)) }
-        waitFor { vm.aiConfig.value.model == DeviceModels.FILE + "我的小模型.task" }
+        compose.runOnUiThread { vm.localAi.import(Uri.fromFile(file)) }
+        waitFor { vm.ai.config.value.model == DeviceModels.FILE + "我的小模型.task" }
         waitForText("导入的模型")
-        assertTrue(vm.aiConfig.value.ready)
-        assertEquals(listOf(DeviceModels.FILE + "我的小模型.task"), vm.deviceModels.value.installed)
+        assertTrue(vm.ai.config.value.ready)
+        assertEquals(listOf(DeviceModels.FILE + "我的小模型.task"), vm.localAi.state.value.installed)
     }
 
 }

@@ -95,7 +95,7 @@ internal fun AiToolSheets(tool: AiTool?, vm: AppViewModel, palette: ReaderPalett
                 when (last) {
                     AiTool.HISTORY -> HistorySheet(vm, onOpen = { id ->
                         onClose()
-                        vm.resumeAi(id)
+                        vm.ai.resume(id)
                     })
                     AiTool.CHARACTERS -> CharacterSheet(vm, chapter, block, char)
                     AiTool.NOTES -> NotesSheet(vm)
@@ -103,7 +103,7 @@ internal fun AiToolSheets(tool: AiTool?, vm: AppViewModel, palette: ReaderPalett
                     AiTool.TALK -> TalkSheet(vm, chapter, block, char)
                     AiTool.COMPANION -> CompanionSheet(vm, chapter, onDiscuss = { q ->
                         onClose()
-                        vm.discuss(q, chapter, block, char)
+                        vm.ai.discuss(q, chapter, block, char)
                     })
                     null -> {}
                 }
@@ -117,7 +117,7 @@ internal fun AiToolSheets(tool: AiTool?, vm: AppViewModel, palette: ReaderPalett
 private fun HistorySheet(vm: AppViewModel, onOpen: (String) -> Unit) {
     val c = LocalGroupedColors.current
     var items by remember { mutableStateOf<List<AiHistoryItem>?>(null) }
-    LaunchedEffect(Unit) { items = vm.aiHistory() }
+    LaunchedEffect(Unit) { items = vm.ai.history() }
     SheetNavBar("对话记录", back = null) {}
     val list = items
     when {
@@ -147,7 +147,7 @@ private fun HistorySheet(vm: AppViewModel, onOpen: (String) -> Unit) {
                                 )
                             }
                             IconButton(onClick = {
-                                vm.removeAiHistory(item.id)
+                                vm.ai.removeHistory(item.id)
                                 items = list.filterNot { it.id == item.id }
                             }) {
                                 Icon(LingYueIcons.Delete, contentDescription = "删除", tint = c.secondary)
@@ -168,7 +168,7 @@ private fun HistorySheet(vm: AppViewModel, onOpen: (String) -> Unit) {
 private fun CharacterSheet(vm: AppViewModel, chapter: Int, block: Int, char: Int) {
     val c = LocalGroupedColors.current
     val state by vm.characters.collectAsStateWithLifecycle()
-    val config by vm.aiConfig.collectAsStateWithLifecycle()
+    val config by vm.ai.config.collectAsStateWithLifecycle()
     val book by vm.reading.book.collectAsStateWithLifecycle()
     LaunchedEffect(chapter, block, char) { vm.loadCharacters(chapter, block, char) }
     val table = state.table
@@ -473,7 +473,7 @@ private fun TalkSheet(vm: AppViewModel, chapter: Int, block: Int, char: Int) {
     val c = LocalGroupedColors.current
     val state by vm.talk.collectAsStateWithLifecycle()
     val player by vm.talkPlayer.collectAsStateWithLifecycle()
-    val config by vm.aiConfig.collectAsStateWithLifecycle()
+    val config by vm.ai.config.collectAsStateWithLifecycle()
     var scope by remember { mutableStateOf(TalkScope.CHAPTER) }
     var style by remember { mutableStateOf(TalkStyle.DUO) }
     DisposableEffect(Unit) { onDispose { vm.stopTalk() } }
@@ -487,7 +487,7 @@ private fun TalkSheet(vm: AppViewModel, chapter: Int, block: Int, char: Int) {
         row { SegmentedRow(TalkScope.entries.map { it to it.label }, scope) { scope = it } }
         row { SegmentedRow(TalkStyle.entries.map { it to it.label }, style) { style = it } }
     }
-    val offline by vm.offlineVoiceState.collectAsStateWithLifecycle()
+    val offline by vm.voices.offline.collectAsStateWithLifecycle()
     // 和讲书真正用的一样（离线语音优先，其次开着的 AI 朗读，否则系统语音）。
     val voice = com.xycs.lingyuereader.tts.ReadAloudVoices.talkLabel(offline.config, offline.installed, config)
     Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

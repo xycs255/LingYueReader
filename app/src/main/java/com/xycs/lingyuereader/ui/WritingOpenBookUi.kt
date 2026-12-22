@@ -70,7 +70,7 @@ fun OpenBookScreen(vm: AppViewModel) {
     val here = LocalPageId.current
     val live by vm.newBook.state.collectAsStateWithLifecycle()
     val records by vm.desk.records.collectAsStateWithLifecycle()
-    val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
+    val aiConfig by vm.ai.config.collectAsStateWithLifecycle()
     val snackbar = rememberAppMessages(vm)
     // 关掉向导以后这一页还在退场：照最后的样子画，不闪回第一步。
     var last by remember { mutableStateOf<OpenBookState?>(null) }

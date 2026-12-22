@@ -195,7 +195,7 @@ private fun Reader(
 @Composable
 private fun ReaderVolumeKeys(vm: AppViewModel, overlays: ReaderOverlays, enabled: Boolean, playing: Boolean, turner: Turner) {
     val lookup by vm.lookup.collectAsStateWithLifecycle()
-    val aiSession by vm.ai.collectAsStateWithLifecycle()
+    val aiSession by vm.ai.session.collectAsStateWithLifecycle()
     VolumeKeys(enabled && overlays.state.volumeKeysTurn(lookup = lookup != null, ai = aiSession != null, playing = playing)) { forward ->
         turner.turn?.invoke(forward)
     }

@@ -57,7 +57,7 @@ internal fun statsLine(s: ChapterStats): String =
 fun WorkRulesScreen(vm: AppViewModel, workId: String) {
     val here = LocalPageId.current
     val packs by vm.writing.packs.collectAsStateWithLifecycle()
-    val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
+    val aiConfig by vm.ai.config.collectAsStateWithLifecycle()
     val pack = packs[workId]
     val ruleDocs = pack.orEmpty().filter { it.kind == PackKind.RULES }
     val hasStyle = pack.orEmpty().any { (it.kind == PackKind.STYLE || it.kind == PackKind.VOICE) && it.words > 0 }

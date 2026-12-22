@@ -109,7 +109,7 @@ private fun rememberStartListening(vm: AppViewModel, overlays: ReaderOverlays, p
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         val pos = place.pos
-        vm.startReadAloud(place.chapterIndex, pos.block.coerceAtLeast(0), pos.char)
+        vm.voices.start(place.chapterIndex, pos.block.coerceAtLeast(0), pos.char)
         overlays.closeMenu()
     }
 }
@@ -125,7 +125,7 @@ private fun MenuTopBar(
     palette: ReaderPalette,
 ) {
     val marks by vm.marks.all.collectAsStateWithLifecycle()
-    val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
+    val aiConfig by vm.ai.config.collectAsStateWithLifecycle()
     val pos = place.pos
     val bookmarked = marks.bookmarks.any { it.chapterIndex == place.chapterIndex && it.itemIndex == pos.item.coerceAtLeast(HEADER_ITEMS) }
     Row(
@@ -173,8 +173,8 @@ private fun MenuTopBar(
                                     aiMenu = false
                                     overlays.closeMenu()
                                     when (item) {
-                                        AiMenuItem.RECAP -> vm.startRecap(place.chapterIndex, block, pos.char)
-                                        AiMenuItem.ASK_BOOK -> vm.startAskBook(place.chapterIndex, block, pos.char)
+                                        AiMenuItem.RECAP -> vm.ai.startRecap(place.chapterIndex, block, pos.char)
+                                        AiMenuItem.ASK_BOOK -> vm.ai.startAskBook(place.chapterIndex, block, pos.char)
                                         AiMenuItem.HISTORY -> overlays.change { openTool(AiTool.HISTORY) }
                                         AiMenuItem.CHARACTERS -> overlays.change { openTool(AiTool.CHARACTERS) }
                                         AiMenuItem.NOTES -> overlays.change { openTool(AiTool.NOTES) }
