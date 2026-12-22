@@ -1,37 +1,26 @@
 package com.xycs.lingyuereader.ui
 
-import android.Manifest
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
-import android.content.pm.PackageManager
 import android.os.Build
 import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,7 +31,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
@@ -51,14 +39,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.magnifier
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -73,7 +57,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -92,7 +75,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -106,11 +88,9 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -119,51 +99,30 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.AppContainer
 import com.xycs.lingyuereader.AppViewModel
-import com.xycs.lingyuereader.Lookup
 import com.xycs.lingyuereader.MainActivity
-import com.xycs.lingyuereader.ReturnPoint
 import com.xycs.lingyuereader.Screen
-import com.xycs.lingyuereader.ai.AiAssistant
-import com.xycs.lingyuereader.ai.AiSession
-import com.xycs.lingyuereader.ai.AiTask
 import com.xycs.lingyuereader.data.BookContent
 import com.xycs.lingyuereader.data.BookEntry
-import com.xycs.lingyuereader.data.BookFormat
-import com.xycs.lingyuereader.data.MarkColor
 import com.xycs.lingyuereader.data.PageMode
 import com.xycs.lingyuereader.data.PageTransition
 import com.xycs.lingyuereader.data.ReaderSettings
 import com.xycs.lingyuereader.data.ReaderTheme
 import com.xycs.lingyuereader.data.ReadingOrientation
 import com.xycs.lingyuereader.data.ReadingStats
-import com.xycs.lingyuereader.data.TapAction
-import com.xycs.lingyuereader.data.TapZones
-import com.xycs.lingyuereader.data.displayText
 import com.xycs.lingyuereader.data.layoutKey
 import com.xycs.lingyuereader.tts.ReadAloud
-import com.xycs.lingyuereader.ui.glass.PaperMenu
-import com.xycs.lingyuereader.ui.glass.GlassSheet
 import com.xycs.lingyuereader.ui.glass.readerSurface
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.ListPopupColumn
-import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.Slider
-import top.yukonga.miuix.kmp.basic.SliderDefaults
-import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 @Composable
 fun ReaderScreen(vm: AppViewModel, screen: Screen.Reader) {
@@ -249,63 +208,6 @@ private fun CoverToPaper(bookId: String, paper: Color, enabled: Boolean) {
     }
 }
 
-/** 当前阅读位置。正文的字符坐标不含排版缩进；像素偏移只用于读取旧版进度。 */
-private data class Position(
-    val chapter: Int,
-    val item: Int,
-    val offset: Int,
-    val char: Int,
-    val fraction: Float = 0f,
-    val label: String = "",
-) {
-    val block: Int get() = item - HEADER_ITEMS
-}
-
-/**
- * 打开阅读页时从哪读起：刚跳过去（目录、书签、换章）时用跳转的目标；已经在那里读过、存过进度
- * （[landed]）之后再重建阅读页（返回、旋转屏幕、换繁简），就用存下的进度，不再回到跳转的地方。
- *
- * 存下的进度在打开书时已在后台按章名、锚点重新定位过（[AppViewModel.ensureLoaded]），之后存的都是阅读页报的位置，
- * 章、段、字都对得上这份正文：这里只认章序，不再读正文找锚点（界面线程上读正文要读盘）。
- * 段、字只在本章已在内存时收一下范围，不在时交给各阅读模式排版时再收。
- */
-private fun startOf(screen: Screen.Reader, entry: BookEntry, sourceContent: BookContent, landed: Boolean): Position {
-    if (!landed || entry.progress == null) screen.chapterIndex?.let { index ->
-        val c = index.coerceIn(sourceContent.chapters.indices)
-        return Position(c, screen.blockIndex?.let { it + HEADER_ITEMS } ?: 0, screen.offset, screen.char)
-    }
-    val p = entry.progress ?: return Position(0, 0, 0, 0)
-    val index = p.chapterIndex.coerceIn(sourceContent.chapters.indices)
-    if (index != p.chapterIndex) return Position(index, 0, 0, 0)
-    val chapter = sourceContent.chapters[index]
-    var block = (p.itemIndex - HEADER_ITEMS).coerceAtLeast(-1)
-    var char = p.charOffset.coerceAtLeast(0)
-    if (chapter.isLoaded) {
-        block = block.coerceAtMost(chapter.blocks.lastIndex)
-        char = char.coerceAtMost(chapter.blocks.getOrNull(block)?.displayText?.length ?: 0)
-    }
-    // 新进度用文字恢复；只有旧进度才依赖当时的像素偏移。
-    return Position(index, block + HEADER_ITEMS, if (p.anchor.text.isEmpty()) p.itemOffset else 0, char)
-}
-
-/**
- * 听书换了章，阅读页要不要跟过去、跟到哪一章：只在听书的章号真的变了（[before] → [now]）、
- * 正在读（[playing]），且不是阅读页正在看的那章（[shown]）时跟；否则为空。
- */
-internal fun followListening(before: Int?, now: Int?, playing: Boolean, shown: Int): Int? =
-    now?.takeIf { it != before && playing && it != shown }
-
-private sealed interface ReaderSheet {
-    data object Catalog : ReaderSheet
-    /** 阅读设置；[more] 为真时从“更多设置”那页开始（底栏的“更多”），否则从“外观”开始。 */
-    data class Settings(val more: Boolean = false) : ReaderSheet
-    data class Paragraph(val block: Int, val selection: IntRange? = null) : ReaderSheet
-    /** 跨段落划线。 */
-    data object MultiNote : ReaderSheet
-    data class Card(val content: QuoteCardContent) : ReaderSheet
-    data object ReadAloud : ReaderSheet
-}
-
 /** 子组件登记的“翻一页”动作，供点按两侧和音量键共用。 */
 private class Turner {
     var turn: ((Boolean) -> Unit)? = null
@@ -330,8 +232,6 @@ private fun Reader(
     val aiSession by vm.ai.collectAsStateWithLifecycle()
     // 人物表在本机：打开书时读进来，查词时认人名。
     LaunchedEffect(entry.id) { vm.loadCharacters() }
-    val summaryState by vm.summaries.collectAsStateWithLifecycle()
-    LaunchedEffect(entry.id) { vm.loadSummaries() }
     val customFont = remember(settings.font) { vm.fontFamily(settings.font) }
     // 注音要读字表，后台准备好再用。结果记着是为哪个开关读的：刚打开注音、字表还没读完时算“还在准备”；
     // 读不出字表时不注音，照常排版（不然阅读页一直空着）。
@@ -347,15 +247,11 @@ private fun Reader(
     val verticalCache = remember(content) { ChapterCache<List<VerticalLayout.VPage>>() }
     // 正在翻的那一页翻到哪：书页厚度跟着它走。
     val pageTurn = remember(content) { PageTurn() }
-    // 这一页存过进度（落了地）没有：存过之后重建阅读页就从进度读起。
-    val landed = remember(screen, content, sourceContent) { vm.landedOn(screen) }
-    val initial = remember(screen, content, sourceContent) { startOf(screen, entry, sourceContent, landed) }
-    // 往回翻进上一章时停在章末；只在刚翻过来、还没存过进度时算数。之后在这一章里往回翻了几页再重建
-    // （旋转屏幕、进搜索再返回、切繁简），按存下的进度恢复，不再跳到章末。
-    val fromEnd = screen.fromEnd && !landed
-    var pos by remember(screen, content) { mutableStateOf(initial) }
-    val chapterIndex = initial.chapter
-    val chapter = content.chapters[chapterIndex]
+    val overlays = remember { ReaderOverlays() }
+    val place = rememberReadingPlace(vm, screen, entry, content, sourceContent, beforeLeaving = overlays::closeMenu)
+    val chapterIndex = place.chapterIndex
+    val chapter = place.chapter
+    SaveReading(vm, place, entry.id, screen.seq)
     // 本章正文：没在内存里时到后台读（读盘、繁简转换），滚动模式读好之前只露出纸。拿着它，免得软引用被回收后又在界面线程上重读。
     var chapterBlocks by remember(chapter) { mutableStateOf(chapter.takeIf { it.isLoaded }?.blocks) }
     // 后台读写用应用的那一份（AppDispatchers.io）：界面测试的空闲资源看得见，等它读完再往下查。
@@ -372,15 +268,7 @@ private fun Reader(
     LaunchedEffect(settings.font, settings.serif, vertical) {
         if (vertical && verticalFace == null) verticalFace = withContext(io) { vm.cardTypeface(settings) }
     }
-    var menuVisible by remember { mutableStateOf(false) }
-    var sheet by remember { mutableStateOf<ReaderSheet?>(null) }
-    var catalogDescending by rememberSaveable(entry.id) { mutableStateOf(false) }
-    // AI 工具面板（对话记录、人物表、读书笔记）。
-    var aiTool by remember { mutableStateOf<AiTool?>(null) }
-    // 面板一打开，菜单就收起：不然菜单条压在面板后面，关掉面板时还挂在那儿。
-    LaunchedEffect(sheet) { if (sheet != null) menuVisible = false }
     val turner = remember { Turner() }
-    val context = LocalContext.current
 
     val aloud by ReadAloud.state.collectAsStateWithLifecycle()
     val listening = aloud?.takeIf { it.bookId == entry.id }
@@ -394,65 +282,11 @@ private fun Reader(
         heard.chapter = l?.chapterIndex
         if (target != null) vm.replaceTop(Screen.Reader(entry.id, target, l?.current?.block))
     }
-    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    val startListening = {
-        // 通知栏的控制按钮需要通知权限；不给也能听，只是看不到通知。
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        val block = pos.block.coerceAtLeast(0)
-        vm.startReadAloud(chapterIndex, block, pos.char)
-        menuVisible = false
-    }
-
-    SystemBars(darkBackground = palette.isDark, hidden = settings.fullscreen && !menuVisible)
-    // 只计阅读页在前台的时间：切到后台或离开阅读页时把这段时长记下。
-    val latestPosition by rememberUpdatedState(pos)
-    LifecycleResumeEffect(entry.id, screen.seq) {
-        val start = System.currentTimeMillis()
-        onPauseOrDispose {
-            val at = latestPosition
-            vm.flushProgressFor(entry.id, at.chapter, at.item, at.offset, at.char, screen.seq)
-            vm.addReadingTime(entry.id, System.currentTimeMillis() - start)
-        }
-    }
-
-    // 阅读统计：各章在全书中的起始字数，用来把位置换算成“读到第几个字”。
-    // 漫画、PDF 没有文字（字数都是 0）：按章算进度，每章一份，不然全书进度永远是 0%。
-    val byChapter = remember(content) { content.chapters.all { it.charCount == 0 } }
-    fun weightOf(c: com.xycs.lingyuereader.data.Chapter): Int = if (byChapter) 1 else c.charCount
-    val chapterStarts = remember(content) { content.chapters.runningFold(0L) { acc, c -> acc + weightOf(c) } }
-    fun charIndexOf(p: Position): Long {
-        val c = content.chapters.getOrNull(p.chapter) ?: return -1
-        return chapterStarts[p.chapter] + (p.fraction.coerceIn(0f, 1f) * weightOf(c)).toLong()
-    }
-    val readTracker = remember(entry.id) { object { var last = -1L; var at = 0L } }
-
-    // 停下 300 毫秒再存进度，免得滚动时频繁写文件。
-    LaunchedEffect(pos) {
-        delay(300)
-        vm.saveProgressFor(entry.id, pos.chapter, pos.item, pos.offset, pos.char, screen.seq)
-        // 顺着读下去的字数计入统计；跳章、拖进度条这类一下子跳很远的不算（每秒最多算 30 字，外加一页的余量）。
-        val now = android.os.SystemClock.elapsedRealtime()
-        val at = charIndexOf(pos)
-        if (readTracker.last >= 0 && at > readTracker.last) {
-            val moved = at - readTracker.last
-            if (!byChapter && moved <= (now - readTracker.at) / 1000 * 30 + 600) vm.addReadChars(moved)
-        }
-        readTracker.last = at
-        readTracker.at = now
-    }
-    // 全书读到哪：纸书靠手里两边的厚度知道，屏幕上只能看（Mangen 等 2019）。
-    val bookFraction = run {
-        val total = chapterStarts.last().coerceAtLeast(1)
-        ((chapterStarts[chapterIndex] + pos.fraction.coerceIn(0f, 1f) * weightOf(chapter)) / total).coerceIn(0f, 1f)
-    }
+    SystemBars(darkBackground = palette.isDark, hidden = settings.fullscreen && !overlays.state.menu)
     val readingStats by vm.readingStats.collectAsStateWithLifecycle()
     val speed = remember(readingStats) { ReadingStats.charsPerMinute(readingStats) }
-    val chapterLeft = remember(pos.fraction, chapter, speed) {
-        val minutes = (1f - pos.fraction.coerceIn(0f, 1f)) * chapter.charCount / speed
+    val chapterLeft = remember(place.pos.fraction, chapter, speed) {
+        val minutes = (1f - place.pos.fraction.coerceIn(0f, 1f)) * chapter.charCount / speed
         when {
             chapter.charCount == 0 -> null // 漫画、PDF 没有文字，估不出时间
             minutes < 1f -> "本章不到 1 分钟"
@@ -460,26 +294,6 @@ private fun Reader(
         }
     }
 
-    val goTo: (Int, Int?, Boolean) -> Unit = { index, block, highlight ->
-        if (index in content.chapters.indices) {
-            vm.replaceTop(Screen.Reader(entry.id, index, block, highlight = highlight))
-            menuVisible = false
-        }
-    }
-    // 从目录、书签、进度条跳走：先记下现在读到哪里，跳过去后可以一键回来。
-    val jump: (Int, Int?, Boolean) -> Unit = { index, block, highlight ->
-        if (index in content.chapters.indices) {
-            vm.markJump(ReturnPoint(entry.id, pos.chapter, pos.block, pos.offset, pos.char, content.chapters[pos.chapter].title))
-            goTo(index, block, highlight)
-        }
-    }
-    val jumpAt: (Int, Int, Int) -> Unit = { index, block, char ->
-        if (index in content.chapters.indices) {
-            vm.markJump(ReturnPoint(entry.id, pos.chapter, pos.block, pos.offset, pos.char, content.chapters[pos.chapter].title))
-            vm.replaceTop(Screen.Reader(entry.id, index, block, char = char, highlight = true))
-            menuVisible = false
-        }
-    }
     // 跳过来的那一段：亮一下再慢慢褪掉（墨水屏上不渐变，亮两秒后消失）。
     val landing = remember(screen) { Animatable(if (screen.highlight && screen.blockIndex != null) 1f else 0f) }
     LaunchedEffect(screen) {
@@ -491,33 +305,17 @@ private fun Reader(
             landing.animateTo(0f, tween(Motion.LANDING_FADE, delayMillis = Motion.LANDING_HOLD, easing = Motion.Standard))
         }
     }
-    val returnPoint by vm.returnPoint.collectAsStateWithLifecycle()
     val currentSettings by rememberUpdatedState(settings)
     val textSelection by vm.selection.collectAsStateWithLifecycle()
-    // 自动滚动：开着时点正文是暂停/继续。
-    var autoScroll by remember { mutableStateOf(false) }
-    var autoPaused by remember { mutableStateOf(false) }
     // 点击区域要知道点在多高：按下时在最外层记下（各处传进来的只有横向位置）。
     val touch = remember { object { var y = 0.5f } }
     val onTap: (Float) -> Unit = { x ->
-        when {
-            // 有划选时，点一下只是取消划选。
-            vm.selection.value != null -> vm.clearSelection()
-            autoScroll && !menuVisible -> autoPaused = !autoPaused
-            menuVisible -> menuVisible = false
-            !currentSettings.tapToTurn -> menuVisible = true
-            else -> {
-                val zones = currentSettings.tapZones
-                val i = TapZones.indexOf(x, touch.y)
-                // 哪一格都不是菜单时，中间那格仍打开菜单，免得菜单再也叫不出来。
-                val action = if (i == 4 && TapAction.MENU !in zones) TapAction.MENU else zones[i]
-                when (action) {
-                    TapAction.PREV -> turner.turn?.invoke(false)
-                    TapAction.NEXT -> turner.turn?.invoke(true)
-                    TapAction.MENU -> menuVisible = true
-                    TapAction.NONE -> {}
-                }
-            }
+        val action = tapActionAt(currentSettings.tapZones, x, touch.y)
+        when (val tap = overlays.state.tap(vm.selection.value != null, currentSettings.tapToTurn, action)) {
+            ReaderTap.ClearSelection -> vm.clearSelection()
+            is ReaderTap.TurnPage -> turner.turn?.invoke(tap.forward)
+            is ReaderTap.Overlays -> overlays.change { tap.state }
+            ReaderTap.Nothing -> {}
         }
     }
     // 双指捏合调字号：捏的时候只显示字号，松手再重新排版。
@@ -525,10 +323,6 @@ private fun Reader(
     val haptic = LocalHapticFeedback.current
     // 长按正文选出按住的词，松手就查；不松手拖动是自由划选（可跨段落，拖到上下边缘自动滚动），
     // 松手后可拖两端把手微调。
-    // 点开的注释（键）。
-    var footnote by remember { mutableStateOf<String?>(null) }
-    // 长按插图（漫画、PDF 的页）打开的大图。
-    var zoomed by remember { mutableStateOf<String?>(null) }
     val density = LocalDensity.current
     val edgePx = with(density) { 56.dp.toPx() }
     val viewConfig = androidx.compose.ui.platform.LocalViewConfiguration.current
@@ -544,7 +338,7 @@ private fun Reader(
                 selectHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 pressRing.burst(ringScope)
                 // 开始选字就收起菜单，免得挡住操作条。
-                menuVisible = false
+                overlays.closeMenu()
                 vm.pressText(chapterIndex, block, char)
             },
             onDrag = vm::dragText,
@@ -577,7 +371,7 @@ private fun Reader(
     val linePx = with(density) { (settings.fontSize * settings.lineHeight).sp.toPx() }
     val autoLines = settings.autoScrollLines.takeIf { it > 0f }
         ?: autoScrollLinesFor(ReadingStats.charsPerMinute(readingStatsForSpeed), charsPerLine = 16f)
-    val autoActive = autoScroll && !autoPaused && !menuVisible && sheet == null && textSelection == null && footnote == null
+    val autoActive = overlays.state.autoRuns(selecting = textSelection != null)
     LaunchedEffect(autoActive, autoLines, settings.pageMode, chapterIndex) {
         if (!autoActive) return@LaunchedEffect
         if (settings.pageMode == PageMode.SCROLL) {
@@ -593,7 +387,7 @@ private fun Reader(
                 val got = tracker.scroller?.invoke(want) ?: continue
                 if (got < want * 0.5f) {
                     // 滚到章末：有下一章就接着读，没有就停。
-                    if (chapterIndex < content.chapters.lastIndex) goTo(chapterIndex + 1, null, false) else autoScroll = false
+                    if (chapterIndex < content.chapters.lastIndex) place.goTo(chapterIndex + 1) else overlays.change { stopAutoScroll() }
                     break
                 }
             }
@@ -603,8 +397,8 @@ private fun Reader(
             val linesPerPage = (height * 0.85f / linePx).coerceAtLeast(3f)
             while (true) {
                 delay(autoPageMillis(linesPerPage, autoLines))
-                if (pos.chapter >= content.chapters.lastIndex && pos.fraction >= 0.999f) {
-                    autoScroll = false
+                if (place.pos.chapter >= content.chapters.lastIndex && place.pos.fraction >= 0.999f) {
+                    overlays.change { stopAutoScroll() }
                     break
                 }
                 turner.turn?.invoke(true)
@@ -614,7 +408,7 @@ private fun Reader(
     val lookup by vm.lookup.collectAsStateWithLifecycle()
     // 音量键翻页只在纯读书时：开着查词、AI、注释等面板，或者正在听书时，音量键调音量。
     VolumeKeys(
-        settings.volumeKeys && sheet == null && lookup == null && aiSession == null && footnote == null && aiTool == null && listening?.playing != true,
+        settings.volumeKeys && overlays.state.volumeKeysTurn(lookup = lookup != null, ai = aiSession != null, playing = listening?.playing == true),
     ) { forward -> turner.turn?.invoke(forward) }
     val selected = textSelection?.takeIf { it.chapterIndex == chapterIndex }
         ?.let { Highlight(it.start.block, it.start.char, it.end.block, it.end.char, handles = !it.dragging) }
@@ -663,7 +457,7 @@ private fun Reader(
                 val timeout = viewConfiguration.longPressTimeoutMillis
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    if (Effects.noMotion || menuVisible || sheet != null || !tracker.overText(down.position)) return@awaitEachGesture
+                    if (Effects.noMotion || !overlays.state.pressRing || !tracker.overText(down.position)) return@awaitEachGesture
                     pressRing.start(down.position, ringScope, timeout)
                     while (true) {
                         val e = awaitPointerEvent(PointerEventPass.Initial)
@@ -731,7 +525,7 @@ private fun Reader(
             LocalLanding provides remember(landingBlock, landing) { Landing(landingBlock) { landing.value } },
             LocalBookImages provides images,
             LocalImageMaxHeight provides screenHeight * 0.8f,
-            LocalImageZoom provides { zoomed = it },
+            LocalImageZoom provides { overlays.change { copy(zoomed = it) } },
         ) {
             if (settings.pageMode == PageMode.SCROLL) {
                 // 注音的字表、本章正文都在后台读：读好之前不排版。不然先按没有拼音排、恢复了位置，
@@ -739,7 +533,7 @@ private fun Reader(
                 if (pinyinPending || chapterBlocks == null) {
                     Unit
                 } else key(screen, content, settings.layoutKey) {
-                    val start = remember { pos }
+                    val start = remember { place.pos }
                     val listState = rememberLazyListState(start.item, start.offset)
                     ScrollReader(
                         chapter = chapter,
@@ -754,16 +548,16 @@ private fun Reader(
                         selector = tracker,
                         startItem = start.item,
                         startChar = start.char,
-                        onFootnote = { footnote = it },
+                        onFootnote = { overlays.change { copy(footnote = it) } },
                         selected = selected,
                         onPosition = { item, _, char, fraction ->
-                            pos = Position(chapterIndex, item, 0, char, fraction, "${(fraction * 100).toInt()}%")
+                            place.pos = Position(chapterIndex, item, 0, char, fraction, "${(fraction * 100).toInt()}%")
                         },
-                        onNext = { goTo(chapterIndex + 1, null, false) },
+                        onNext = { place.goTo(chapterIndex + 1) },
                         registerTurner = { turner.turn = it },
                         registerScroller = { tracker.scroller = it },
                         speaking = speaking,
-                        onCompanion = { aiTool = AiTool.COMPANION }.takeIf { aiConfig.ready },
+                        onCompanion = { overlays.change { copy(aiTool = AiTool.COMPANION) } }.takeIf { aiConfig.ready },
                     )
                 }
             } else {
@@ -776,11 +570,11 @@ private fun Reader(
                         val typeface = verticalFace
                         // 导入的字体还在后台读：读好之前不排版（和等注音字表一样），免得先按别的字体分一次页。
                         if (typeface == null) Unit else key(screen, content, settings.layoutKey) {
-                            val start = remember { pos }
+                            val start = remember { place.pos }
                             VerticalReader(
                                 content = content,
                                 chapterIndex = chapterIndex,
-                                start = PageStart(start.block, start.char, fromEnd && start == initial),
+                                start = PageStart(start.block, start.char, place.fromEnd && start == place.initial),
                                 styles = styles,
                                 typeface = typeface,
                                 marks = marks,
@@ -789,9 +583,9 @@ private fun Reader(
                                 onTap = onTap,
                                 onLongPress = { block, char -> vm.lookupAt(chapterIndex, block, char) },
                                 onPosition = { block, char, fraction, label ->
-                                    pos = Position(chapterIndex, block + HEADER_ITEMS, 0, char, fraction, label)
+                                    place.pos = Position(chapterIndex, block + HEADER_ITEMS, 0, char, fraction, label)
                                 },
-                                onChapterChange = { index, fromEnd -> vm.replaceTop(Screen.Reader(entry.id, index, null, fromEnd)) },
+                                onChapterChange = place::turnInto,
                                 registerTurner = { turner.turn = it },
                                 speaking = speaking,
                                 turn = pageTurn,
@@ -803,11 +597,11 @@ private fun Reader(
                         // 翻页模式的分页取决于排版设置，设置一变就从当前位置重新分页。
                         // 只在排版设置变化时重新分页；配色随环境渐变时不必。
                         key(screen, content, settings.layoutKey) {
-                            val start = remember { pos }
+                            val start = remember { place.pos }
                             PagedReader(
                                 content = content,
                                 chapterIndex = chapterIndex,
-                                start = PageStart(start.block, start.char, fromEnd && start == initial),
+                                start = PageStart(start.block, start.char, place.fromEnd && start == place.initial),
                                 styles = styles,
                                 mode = settings.pageMode,
                                 marks = marks,
@@ -816,12 +610,12 @@ private fun Reader(
                                 bottomInset = bottomInset,
                                 onTap = onTap,
                                 selector = tracker,
-                                onFootnote = { footnote = it },
+                                onFootnote = { overlays.change { copy(footnote = it) } },
                                 selected = selected,
                                 onPosition = { block, char, fraction, label ->
-                                    pos = Position(chapterIndex, block + HEADER_ITEMS, 0, char, fraction, label)
+                                    place.pos = Position(chapterIndex, block + HEADER_ITEMS, 0, char, fraction, label)
                                 },
-                                onChapterChange = { index, fromEnd -> vm.replaceTop(Screen.Reader(entry.id, index, null, fromEnd)) },
+                                onChapterChange = place::turnInto,
                                 registerTurner = { turner.turn = it },
                                 speaking = speaking,
                                 pageCache = pageCache,
@@ -832,13 +626,13 @@ private fun Reader(
                 }
                 if (settings.pageEdges) {
                     BookEdges(
-                        fraction = bookFraction,
-                        pageShare = pageTurn.chapterShare * weightOf(chapter) / chapterStarts.last().coerceAtLeast(1),
+                        fraction = place.bookFraction,
+                        pageShare = pageTurn.chapterShare * place.weights.weightOf(chapter) / place.weights.total.coerceAtLeast(1),
                         turn = pageTurn,
                         mode = settings.pageMode,
                         palette = palette,
                         rightToLeft = settings.pageMode == PageMode.VERTICAL,
-                        thickness = remember(content) { bookThickness(chapterStarts.last()) },
+                        thickness = remember(content) { bookThickness(place.weights.total) },
                         content = turnedReader,
                     )
                 } else {
@@ -848,15 +642,15 @@ private fun Reader(
         }
 
         // 菜单的底栏盖在页脚上时，页脚淡掉，不在底栏下面露出半行字。
-        val footerAlpha by animateFloatAsState(if (menuVisible) 0f else 1f, Motion.standard(Motion.SHORT), label = "footer")
+        val footerAlpha by animateFloatAsState(if (overlays.state.menu) 0f else 1f, Motion.standard(Motion.SHORT), label = "footer")
         StatusLine(
             chapter.title,
             // 左边已经写了章名，右边只写本章第几页和还剩多久（不再写“第几章 / 共几章”，免得和页码挤成“1/3 · 1/3 页”）。
             // 翻页模式的“N/M 页”前面加“第”；滚动模式的百分比原样写。
-            listOfNotNull(pos.label.ifEmpty { null }?.let { if (it.endsWith("页")) "第 $it" else it }, chapterLeft).joinToString(" · "),
+            listOfNotNull(place.pos.label.ifEmpty { null }?.let { if (it.endsWith("页")) "第 $it" else it }, chapterLeft).joinToString(" · "),
             palette,
             Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = footerAlpha },
-            bookFraction,
+            place.bookFraction,
             // 系统状态栏藏起来时，页脚补上时间和电量。
             clock = settings.fullscreen,
             backdrop = settings.pageMode == PageMode.SCROLL,
@@ -886,547 +680,16 @@ private fun Reader(
         // 选区两端的把手：盖在正文上面，段末那一行下方的把手也按得到。
         selected?.takeIf { it.handles }?.let { SelectionHandles(tracker, it, palette.accent) }
         PressRingOverlay(pressRing, palette.accent)
-        val back = returnPoint?.takeIf { it.bookId == entry.id }
-        AnimatedVisibility(
-            visible = back != null && !menuVisible && listening == null && !autoScroll,
-            // 从页底升上来，轻轻弹一下。
-            enter = Effects.enter(slideInVertically(Motion.pop()) { it / 2 } + fadeIn(Motion.standard(Motion.SHORT)) + scaleIn(Motion.pop(), initialScale = 0.9f)),
-            exit = Effects.exit(slideOutVertically(Motion.exit()) { it / 2 } + fadeOut(Motion.exit())),
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset + 4.dp),
-        ) {
-            back?.let { ReturnChip(it.chapterTitle, palette, onReturn = vm::jumpBack, onDismiss = vm::clearReturnPoint) }
-        }
-        AnimatedVisibility(
-            visible = listening != null && !menuVisible,
-            enter = Effects.enter(slideInVertically(Motion.emphasized(Motion.MEDIUM)) { it / 2 } + fadeIn(Motion.standard(Motion.SHORT))),
-            exit = Effects.exit(slideOutVertically(Motion.exit()) { it / 2 } + fadeOut(Motion.exit())),
-            modifier = Modifier.align(Alignment.BottomCenter),
-        ) {
-            listening?.let { l ->
-                ReadAloudBar(
-                    l,
-                    palette,
-                    onSettings = { sheet = ReaderSheet.ReadAloud },
-                    returnChapter = back?.chapterTitle,
-                    onReturn = vm::jumpBack,
-                )
-            }
-        }
-        AnimatedVisibility(
-            visible = autoScroll && listening == null && !menuVisible,
-            enter = Effects.enter(slideInVertically(Motion.emphasized(Motion.MEDIUM)) { it / 2 } + fadeIn(Motion.standard(Motion.SHORT))),
-            exit = Effects.exit(slideOutVertically(Motion.exit()) { it / 2 } + fadeOut(Motion.exit())),
-            modifier = Modifier.align(Alignment.BottomCenter),
-        ) {
-            AutoScrollBar(
-                lines = autoLines,
-                paused = autoPaused,
-                paged = settings.pageMode != PageMode.SCROLL,
-                palette = palette,
-                onToggle = { autoPaused = !autoPaused },
-                onSpeed = { v -> vm.updateSettings { it.copy(autoScrollLines = v) } },
-                onStop = { autoScroll = false },
-            )
-        }
-
-        AnimatedVisibility(
-            visible = menuVisible,
-            enter = Effects.enter(slideInVertically(Motion.emphasized(Motion.MEDIUM)) { -it } + fadeIn(Motion.standard(Motion.SHORT))),
-            exit = Effects.exit(slideOutVertically(Motion.exit(Motion.MEDIUM)) { -it } + fadeOut(Motion.exit())),
-            modifier = Modifier.align(Alignment.TopCenter),
-        ) {
-            val bookmarked = marks.bookmarks.any { it.chapterIndex == chapterIndex && it.itemIndex == pos.item.coerceAtLeast(HEADER_ITEMS) }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                    .readerSurface(Radius.Full, palette)
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { vm.back() }) {
-                    Icon(LingYueIcons.Back, contentDescription = "返回书架", tint = palette.text)
-                }
-                Column(Modifier.weight(1f).padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(entry.title, color = palette.text, fontSize = TypeScale.Body, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                    Text(
-                        listOfNotNull(entry.author?.takeIf { it.isNotBlank() }, "已读 ${(bookFraction * 100).toInt()}%").joinToString(" · "),
-                        color = palette.secondary,
-                        fontSize = TypeScale.Micro,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(onClick = { vm.toggleBookmark(chapterIndex, pos.block.coerceAtLeast(0), pos.char) }) {
-                    Icon(
-                        if (bookmarked) LingYueIcons.FavoritesFill else LingYueIcons.Favorites,
-                        contentDescription = if (bookmarked) "删除书签" else "加书签",
-                        tint = if (bookmarked) palette.accent else palette.text,
-                    )
-                }
-                // AI 工具都收在这个星星按钮里：开了 AI 助手、书里有文字时才有。
-                if (aiConfig.ready && !entry.format.imageOnly) {
-                    Box {
-                        var aiMenu by remember { mutableStateOf(false) }
-                        IconButton(onClick = { aiMenu = true }) {
-                            Icon(LingYueIcons.Sparkle, contentDescription = "AI", tint = palette.text)
-                        }
-                        OverlayListPopup(show = aiMenu, alignment = PopupPositionProvider.Align.End, onDismissRequest = { aiMenu = false }) {
-                            PaperMenu {
-                                ListPopupColumn {
-                                    val block = pos.block.coerceAtLeast(0)
-                                    AiMenuItems(
-                                        onPick = { item ->
-                                            aiMenu = false
-                                            menuVisible = false
-                                            when (item) {
-                                                AiMenuItem.RECAP -> vm.startRecap(chapterIndex, block, pos.char)
-                                                AiMenuItem.ASK_BOOK -> vm.startAskBook(chapterIndex, block, pos.char)
-                                                AiMenuItem.HISTORY -> aiTool = AiTool.HISTORY
-                                                AiMenuItem.CHARACTERS -> aiTool = AiTool.CHARACTERS
-                                                AiMenuItem.NOTES -> aiTool = AiTool.NOTES
-                                                AiMenuItem.COMPANION -> aiTool = AiTool.COMPANION
-                                                AiMenuItem.TALK -> aiTool = AiTool.TALK
-                                                AiMenuItem.TRANSLATE -> aiTool = AiTool.TRANSLATE
-                                            }
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                IconButton(onClick = { vm.open(Screen.Search(entry.id)) }) {
-                    Icon(LingYueIcons.Search, contentDescription = "书内搜索", tint = palette.text)
-                }
-                // 不常用的收进“⋯”：自动滚动 / 自动翻页、净化与分章（乱码、分章不对时用，TXT 和 Markdown 才有）、书籍详情。
-                Box {
-                    var more by remember { mutableStateOf(false) }
-                    IconButton(onClick = { more = true }) {
-                        Icon(LingYueIcons.More, contentDescription = "更多", tint = palette.text)
-                    }
-                    OverlayListPopup(show = more, alignment = PopupPositionProvider.Align.End, onDismissRequest = { more = false }) {
-                        PaperMenu {
-                            ListPopupColumn {
-                                LingYueMenuItem(if (settings.pageMode == PageMode.SCROLL) "自动滚动" else "自动翻页", selected = autoScroll) {
-                                    more = false
-                                    autoScroll = true
-                                    autoPaused = false
-                                    menuVisible = false
-                                }
-                                if (entry.format in setOf(BookFormat.TXT, BookFormat.MARKDOWN, BookFormat.MIXED)) {
-                                    LingYueMenuItem("净化与分章", selected = false) {
-                                        more = false
-                                        vm.open(Screen.BookRules(entry.id))
-                                    }
-                                }
-                                LingYueMenuItem("书籍详情", selected = false) {
-                                    more = false
-                                    vm.open(Screen.Detail(entry.id))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        AnimatedVisibility(
-            visible = menuVisible,
-            enter = Effects.enter(slideInVertically(Motion.emphasized(Motion.MEDIUM)) { it } + fadeIn(Motion.standard(Motion.SHORT))),
-            exit = Effects.exit(slideOutVertically(Motion.exit(Motion.MEDIUM)) { it } + fadeOut(Motion.exit())),
-            modifier = Modifier.align(Alignment.BottomCenter),
-        ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
-                    .readerSurface(RoundedCornerShape(Radius.XLarge), palette)
-                    .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
-            ) {
-                BookProgress(
-                    content,
-                    pos.chapter,
-                    pos.fraction,
-                    pageLabel = pos.label.takeIf { settings.pageMode != PageMode.SCROLL },
-                    bookFraction = bookFraction,
-                    palette = palette,
-                    onPrev = { goTo(chapterIndex - 1, null, false) },
-                    onNext = { goTo(chapterIndex + 1, null, false) },
-                ) { ch, block -> jump(ch, block, false) }
-                Box(Modifier.padding(horizontal = 4.dp, vertical = 4.dp).fillMaxWidth().height(0.5.dp).background(palette.text.copy(alpha = 0.1f)))
-                Row(Modifier.fillMaxWidth()) {
-                    BarButton("目录", LingYueIcons.ListView, palette, Modifier.weight(1f)) { sheet = ReaderSheet.Catalog }
-                    BarButton(
-                        if (listening != null) "听书中" else "听书",
-                        LingYueIcons.VolumeUp,
-                        palette,
-                        Modifier.weight(1f),
-                        active = listening != null,
-                        // 漫画、PDF 没有文字可读。
-                        enabled = !entry.format.imageOnly,
-                    ) {
-                        if (listening != null) {
-                            menuVisible = false
-                            sheet = ReaderSheet.ReadAloud
-                        } else {
-                            startListening()
-                        }
-                    }
-                    BarButton("外观", null, palette, Modifier.weight(1f), active = sheet == ReaderSheet.Settings(false)) { sheet = ReaderSheet.Settings(false) }
-                    // 字体、翻页方式在“外观”里；“更多”直接进其余的设置（排版细调、繁简、点按、护眼、屏幕）。
-                    BarButton("更多", LingYueIcons.Tune, palette, Modifier.weight(1f), active = sheet == ReaderSheet.Settings(true)) { sheet = ReaderSheet.Settings(true) }
-                }
-            }
-        }
-        // 操作条贴着选区：优先放在首行上方，放不下就放在末行（和把手）下方。放在最后，盖在其他浮层之上。
-        val bounds = selected?.takeIf { textSelection?.dragging == false }?.let(tracker::bounds)
-        // 选区没了时操作条还留在原处淡出，不一下子消失。
-        var lastBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-        if (bounds != null) lastBounds = bounds
-        val barBounds = bounds ?: lastBounds
-        if (barBounds != null) {
-            SelectionBar(
-                visible = bounds != null,
-                palette = palette,
-                onLookup = vm::lookupSelection.takeIf { textSelection?.singleBlock == true },
-                onAskAi = vm::askAiAboutSelection.takeIf { aiConfig.ready },
-                // 划线：直接用黄色划上，不弹面板；要写批注、换颜色点“批注”。
-                onHighlight = { vm.annotateSelection(MarkColor.YELLOW, "") },
-                onAnnotate = {
-                    textSelection?.let { sel ->
-                        if (sel.chapterIndex != chapterIndex) return@let
-                        if (sel.singleBlock) {
-                            vm.clearSelection()
-                            sheet = ReaderSheet.Paragraph(sel.start.block, sel.start.char..sel.end.char)
-                        } else {
-                            sheet = ReaderSheet.MultiNote
-                        }
-                    }
-                },
-                onCopy = {
-                    vm.selectionText()?.let { copyText(context, it) }
-                    vm.clearSelection()
-                },
-                onCard = {
-                    vm.selectionText()?.let { text ->
-                        sheet = ReaderSheet.Card(QuoteCardContent(text, entry.title, entry.author, chapter.title))
-                    }
-                    vm.clearSelection()
-                },
-                modifier = Modifier.layout { measurable, constraints ->
-                    val bar = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
-                    val gap = with(density) { 10.dp.toPx() }
-                    // 起点的圆点在首行上方、终点的在末行下方，操作条让开它们。
-                    val handle = with(density) { HANDLE_DOT.toPx() }
-                    val minTop = with(density) { topInset.toPx() }
-                    val maxBottom = constraints.maxHeight - with(density) { bottomInset.toPx() }
-                    val above = barBounds.top - handle - gap - bar.height
-                    val below = barBounds.bottom + handle + gap
-                    val y = when {
-                        above >= minTop -> above
-                        below + bar.height <= maxBottom -> below
-                        // 选区占满了整屏，就放在屏幕中间。
-                        else -> (constraints.maxHeight - bar.height) / 2f
-                    }
-                    layout(constraints.maxWidth, constraints.maxHeight) {
-                        bar.place((constraints.maxWidth - bar.width) / 2, y.roundToInt())
-                    }
-                },
-            )
-        }
-        BreakReminder(enabled = settings.breakReminder, paused = listening != null, palette = palette)
-        zoomed?.let { src -> ZoomedImage(src, images) { zoomed = null } }
-    }
-
-    // 面板的强调色：没在“主题设置”里挑过强调色、也没开 Monet 时，跟着书页走（纸白朱砂、墨夜琥珀）；挑过就用挑的。
-    val appearance by vm.appearance.collectAsStateWithLifecycle()
-    val appTint = if (appearance.accent != 0 || appearance.monet) MiuixTheme.colorScheme.primary else palette.accent
-    ReaderSidebar(
-        show = sheet == ReaderSheet.Catalog,
-        background = readerGroupedColors(palette, appTint).background,
-        onDismissRequest = { sheet = null },
-    ) {
-        CatalogSheet(
-            chapters = content.chapters,
-            current = chapterIndex,
-            marks = marks,
-            palette = palette,
-            onPickChapter = {
-                sheet = null
-                jump(it, null, false)
-            },
-            onPickPosition = { ch, block, char ->
-                sheet = null
-                jumpAt(ch, block, char)
-            },
-            onDeleteBookmark = vm::deleteBookmark,
-            onDeleteNote = vm::deleteNote,
-            onExportNotes = { vm.notesMarkdown()?.let { shareText(context, "《${entry.title}》批注", it) } },
-            tint = appTint,
-            bookTitle = entry.title,
-            author = entry.author,
-            bookFraction = bookFraction,
-            chapterFraction = pos.fraction,
-            charsPerMinute = speed.toFloat(),
-            onClose = { sheet = null },
-            summaries = summaryState.summaries.takeIf { summaryState.bookId == entry.id }.orEmpty(),
-            summary = if (aiConfig.ready && !entry.format.imageOnly) SummaryControls(
-                running = summaryState.running,
-                progress = summaryState.progress,
-                error = summaryState.error,
-                estimate = { r -> vm.summaryTargets(r, chapterIndex).let { it.size to vm.summarySize(it) } },
-                onStart = { r -> vm.buildSummaries(vm.summaryTargets(r, chapterIndex)) },
-                onCancel = vm::cancelSummaries,
-            ) else null,
-            sidebar = true,
-            sortDescending = catalogDescending,
-            onSortToggle = { catalogDescending = !catalogDescending },
+        ReaderOverlayHost(
+            vm, overlays, place, entry, aloud, settings, palette, styles, tracker, selected, images,
+            autoLines, topInset, bottomInset, nightCause,
         )
-    }
-    // 面板画在最外层的 Scaffold 里，拿不到这里提供的 CompositionLocal，光线读数要直接传进去。
-    val ambient = LocalAmbientLight.current
-    // 阅读设置是苹果式的分组面板：底色用分组灰（深色书页用深灰），标题和返回在面板里面。
-    // 收起动画期间还按原来那一页显示。
-    var lastSettings by remember { mutableStateOf(ReaderSheet.Settings()) }
-    (sheet as? ReaderSheet.Settings)?.let { lastSettings = it }
-    GlassSheet(
-        show = sheet is ReaderSheet.Settings,
-        title = null,
-        background = readerGroupedColors(palette, appTint).background,
-        onDismissRequest = { sheet = null },
-    ) {
-        val fonts by vm.fonts.collectAsStateWithLifecycle()
-        key(lastSettings.more) {
-            SettingsSheet(
-                settings, palette, vm::updateSettings, fonts, vm::importFonts, vm::deleteFont, ambient,
-                tint = appTint,
-                startWithMore = lastSettings.more,
-                onDone = { sheet = null },
-                nightCause = nightCause,
-                onOpenTheme = {
-                    sheet = null
-                    vm.open(Screen.Theme)
-                },
-            )
-        }
-    }
-    GlassSheet(
-        show = sheet == ReaderSheet.ReadAloud && aloud != null,
-        title = null,
-        background = readerGroupedColors(palette, appTint).background,
-        onDismissRequest = { sheet = null },
-    ) {
-        aloud?.let { a ->
-            ReadAloudSheet(
-                a, palette, onRate = vm::setReadAloudRate, tint = appTint,
-                onVoiceSettings = {
-                    sheet = null
-                    vm.open(Screen.ReadAloudVoice)
-                },
-            )
-        }
-    }
-    val paragraph = sheet as? ReaderSheet.Paragraph
-    val paragraphText = paragraph?.let { chapter.blocks.getOrNull(it.block)?.displayText }
-    GlassSheet(
-        show = paragraph != null && paragraphText != null,
-        title = null,
-        background = readerGroupedColors(palette, appTint).background,
-        onDismissRequest = { sheet = null },
-    ) {
-        if (paragraph != null && paragraphText != null) {
-            ParagraphSheet(
-                text = paragraphText,
-                notes = marks.notesIn(chapterIndex, paragraph.block),
-                palette = palette,
-                onCopy = {
-                    copyText(context, it)
-                    sheet = null
-                },
-                onBookmark = {
-                    vm.toggleBookmark(chapterIndex, paragraph.block, 0)
-                    sheet = null
-                },
-                onSave = { start, end, note, color ->
-                    vm.addNote(chapterIndex, paragraph.block, start, end, note, color)
-                    sheet = null
-                },
-                onDeleteNote = vm::deleteNote,
-                initialSelection = paragraph.selection,
-                tint = appTint,
-            )
-        }
-    }
-    GlassSheet(
-        show = sheet == ReaderSheet.MultiNote,
-        title = null,
-        background = readerGroupedColors(palette, appTint).background,
-        onDismissRequest = { sheet = null },
-    ) {
-        MultiNoteSheet(vm.selectionText().orEmpty(), palette, appTint) { color, note ->
-            vm.annotateSelection(color, note)
-            sheet = null
-        }
-    }
-    // 书摘卡片：收起动画期间还显示原来的内容。
-    var lastCard by remember { mutableStateOf<QuoteCardContent?>(null) }
-    (sheet as? ReaderSheet.Card)?.let { lastCard = it.content }
-    GlassSheet(
-        show = sheet is ReaderSheet.Card,
-        title = null,
-        background = readerGroupedColors(palette, appTint).background,
-        onDismissRequest = { sheet = null },
-    ) {
-        lastCard?.let { c ->
-            val typeface = remember(settings.font, settings.serif) { vm.cardTypeface(settings) }
-            QuoteCardSheet(c, typeface, palette, appTint, onMessage = vm::showMessage)
-        }
-    }
-    // 注释面板：收起动画期间还显示原来的内容。
-    var lastFootnote by remember { mutableStateOf<String?>(null) }
-    footnote?.let { lastFootnote = it }
-    GlassSheet(
-        show = footnote != null,
-        title = null,
-        background = readerGroupedColors(palette, appTint).background,
-        onDismissRequest = { footnote = null },
-    ) {
-        FootnoteSheet(lastFootnote?.let { content.notes[it] } ?: "这本书里找不到这条注释。", palette, styles.fontFamily, appTint) { footnote = null }
-    }
-    // AI 面板：收起动画期间还显示原来的内容。
-    var lastAi by remember { mutableStateOf<AiSession?>(null) }
-    aiSession?.let { lastAi = it }
-    GlassSheet(
-        show = aiSession != null,
-        title = null,
-        background = readerGroupedColors(palette, appTint).background,
-        onDismissRequest = vm::closeAi,
-    ) {
-        lastAi?.let { s ->
-            AiSheet(
-                s,
-                aiConfig,
-                palette,
-                appTint,
-                AiActions(
-                    ask = vm::askAi,
-                    askKind = vm::askAi,
-                    retry = vm::retryAi,
-                    regenerate = vm::regenerateRecap,
-                    saveNote = vm::saveAiAsNote.takeIf { (s.task as? AiTask.Selection)?.pieces?.isNotEmpty() == true },
-                    jump = { ch, block ->
-                        vm.closeAi()
-                        jump(ch, block, true)
-                    },
-                ),
-            )
-        }
-    }
-    AiToolSheets(aiTool, vm, palette, appTint, chapterIndex, pos.block.coerceAtLeast(0), pos.char, onClose = { aiTool = null })
-    LookupOverlay(vm, palette, appTint) { l ->
-        vm.closeLookup()
-        if (l.chapterIndex == chapterIndex) sheet = ReaderSheet.Paragraph(l.block, l.range)
-    }
-}
-
-/** 划选后的操作条：视觉上是 38dp 胶囊，操作项仍保留 48dp 高的点击范围。 */
-@Composable
-private fun SelectionBar(
-    visible: Boolean,
-    palette: ReaderPalette,
-    onLookup: (() -> Unit)?,
-    onAskAi: (() -> Unit)?,
-    onHighlight: () -> Unit,
-    onAnnotate: () -> Unit,
-    onCopy: () -> Unit,
-    onCard: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    // 第一次出现也要弹出来（AnimatedVisibility 初始可见时不做进场动画），所以从“不可见”开始。
-    val state = remember { MutableTransitionState(false) }
-    state.targetState = visible
-    Box(modifier) {
-        AnimatedVisibility(
-            visibleState = state,
-            enter = Effects.enter(scaleIn(Motion.standard(Motion.SHORT), initialScale = 0.96f) + fadeIn(Motion.standard(Motion.SHORT))),
-            exit = Effects.exit(scaleOut(Motion.exit(), targetScale = 0.98f) + fadeOut(Motion.exit())),
-        ) {
-            SelectionBarRow(palette, onLookup, onAskAi, onHighlight, onAnnotate, onCopy, onCard)
-        }
-    }
-}
-
-@Composable
-private fun SelectionBarRow(
-    palette: ReaderPalette,
-    onLookup: (() -> Unit)?,
-    onAskAi: (() -> Unit)?,
-    onHighlight: () -> Unit,
-    onAnnotate: () -> Unit,
-    onCopy: () -> Unit,
-    onCard: () -> Unit,
-) {
-    Box(Modifier.height(48.dp).widthIn(max = 340.dp)) {
-        Box(Modifier.matchParentSize().padding(vertical = 5.dp).clip(Radius.Full).background(palette.text))
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()).height(48.dp).padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-        // 跨段落的选区不查词。
-        // 开了 AI 助手才有“问 AI”。
-        val actions = listOfNotNull(onLookup?.let { "查词" to it }, onAskAi?.let { "问 AI" to it }, "划线" to onHighlight, "批注" to onAnnotate, "复制" to onCopy, "卡片" to onCard)
-        actions.forEachIndexed { i, (label, action) ->
-            if (i > 0) Box(Modifier.width(0.5.dp).height(18.dp).background(palette.background.copy(alpha = 0.25f)))
-            Text(
-                label,
-                color = palette.background,
-                fontSize = TypeScale.Caption,
-                fontWeight = if (i == 0) FontWeight.Medium else FontWeight.Normal,
-                modifier = Modifier
-                    .clip(Radius.Full)
-                    .clickable(role = Role.Button, onClick = action)
-                    .height(48.dp)
-                    .padding(horizontal = 10.dp, vertical = 14.dp),
-            )
-        }
-        }
-    }
-}
-
-@Composable
-private fun LookupOverlay(vm: AppViewModel, palette: ReaderPalette, tint: Color, onAnnotate: (Lookup) -> Unit) {
-    val lookup by vm.lookup.collectAsStateWithLifecycle()
-    // 面板收起的动画期间还要显示内容，记住最后一次查的词。
-    var last by remember { mutableStateOf<Lookup?>(null) }
-    lookup?.let { last = it }
-    GlassSheet(
-        show = lookup != null,
-        title = null,
-        background = readerGroupedColors(palette, tint).background,
-        onDismissRequest = vm::closeLookup,
-    ) {
-        last?.let { l ->
-            LookupSheet(
-                lookup = l,
-                palette = palette,
-                vm = vm,
-                onAnnotate = { onAnnotate(l) },
-                onManage = {
-                    vm.closeLookup()
-                    vm.open(Screen.Dictionaries)
-                },
-                tint = tint,
-            )
-        }
     }
 }
 
 /** 全书进度条：按“第几章 + 章内比例”定位，拖动时显示将要跳到的章名，松手跳转。 */
 @Composable
-private fun BookProgress(
+internal fun BookProgress(
     content: BookContent,
     chapter: Int,
     fraction: Float,
@@ -1646,41 +909,6 @@ private fun PressRingOverlay(ring: PressRing, color: Color) {
     }
 }
 
-/** 跳转后浮在页底的“回到刚才”。 */
-@Composable
-private fun ReturnChip(title: String, palette: ReaderPalette, onReturn: () -> Unit, onDismiss: () -> Unit) {
-    Row(
-        Modifier
-            .readerSurface(Radius.Full, palette)
-            .padding(start = 4.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            modifier = Modifier
-                .widthIn(max = 240.dp)
-                .heightIn(min = 48.dp)
-                .clip(Radius.Full)
-                .clickable(role = Role.Button, onClick = onReturn)
-                .padding(start = 12.dp, end = 6.dp, top = 9.dp, bottom = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(LingYueIcons.Back, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp))
-            Text("回到刚才 · $title", color = palette.accent, fontSize = TypeScale.Body, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Icon(
-            LingYueIcons.Close,
-            contentDescription = "不用回去",
-            tint = palette.secondary,
-            modifier = Modifier
-                .size(48.dp)
-                .clip(Radius.Full)
-                .clickable(role = Role.Button, onClick = onDismiss)
-                .padding(15.dp),
-        )
-    }
-}
-
 @Composable
 private fun StatusLine(
     title: String,
@@ -1766,59 +994,6 @@ private fun rememberBattery(): Int? {
         onDispose { context.unregisterReceiver(receiver) }
     }
     return level
-}
-
-@Composable
-private fun BarButton(
-    label: String,
-    icon: ImageVector?,
-    palette: ReaderPalette,
-    modifier: Modifier = Modifier,
-    active: Boolean = false,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-) {
-    val target = when {
-        !enabled -> palette.text.copy(alpha = 0.3f)
-        active -> palette.accent
-        else -> palette.text
-    }
-    val color by animateColorAsState(target, Motion.color(), label = "barButton")
-    val fill by animateColorAsState(palette.accent.copy(alpha = if (active) 0.1f else 0f), Motion.color(), label = "barButtonFill")
-    val source = remember { MutableInteractionSource() }
-    // 一格：上面图标（“外观”是衬线的 Aa），下面小字；开着的那项底下铺一层淡强调色。
-    Column(
-        modifier
-            .height(60.dp)
-            .pressScale(source, 0.94f)
-            .clip(RoundedCornerShape(Radius.Large))
-            .background(fill)
-            .clickable(enabled = enabled, role = Role.Button, interactionSource = source, indication = null, onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-    ) {
-        if (icon != null) {
-            Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
-        } else {
-            // “Aa”在这里当图标用，字号按图标大小定。
-            Text("Aa", color = color, fontSize = 19.sp, lineHeight = 22.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold)
-        }
-        Text(label, color = color, fontSize = TypeScale.Footnote)
-    }
-}
-
-private fun copyText(context: Context, text: String) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    clipboard.setPrimaryClip(ClipData.newPlainText("灵阅", text))
-}
-
-private fun shareText(context: Context, subject: String, text: String) {
-    val send = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, subject)
-        putExtra(Intent.EXTRA_TEXT, text)
-    }
-    context.startActivity(Intent.createChooser(send, "导出批注").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
 /** 状态栏图标深浅随阅读背景；全屏时隐藏状态栏，从顶部下滑可临时呼出。 */
