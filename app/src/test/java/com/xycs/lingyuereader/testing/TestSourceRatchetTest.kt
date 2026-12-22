@@ -1,5 +1,6 @@
 package com.xycs.lingyuereader.testing
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -106,6 +107,9 @@ class TestSourceRatchetTest {
         "ui/WritingThinkingUiTest.kt" to 2,
     )
 
+    /** 旧的界面测试规则：后台做完的协程不回主线程，状态改动偶尔会丢（见 [ComposeRuleTest]）。 */
+    private val oldComposeRule = Regex("""androidx\.compose\.ui\.test\.junit4\.(?:\*|create\w*ComposeRule|AndroidComposeTestRule\()""")
+
     private val root: File by lazy {
         val cwd = File(requireNotNull(System.getProperty("user.dir")))
         val app = if (cwd.name == "app") cwd else File(cwd, "app")
@@ -139,4 +143,11 @@ class TestSourceRatchetTest {
 
     @Test
     fun noNewCopiedWaitsOrFakeServers() = check("自抄的等待函数或假 AI 服务", copiedHelper, copiesLeft)
+
+    @Test
+    fun uiTestsUseTheV2Rule() {
+        assertTrue("找不到测试源码：$root", root.isDirectory)
+        val old = root.walkTopDown().filter { it.extension == "kt" && oldComposeRule.containsMatchIn(it.readText()) }
+        assertEquals("改用 androidx.compose.ui.test.junit4.v2 里的同名规则", emptyList<String>(), old.map { it.name }.toList())
+    }
 }
