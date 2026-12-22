@@ -42,8 +42,8 @@ class AiTruncatedException(message: String, val empty: Boolean) : AiException(me
 class AiEmptyAnswerException(message: String) : AiException(message)
 
 /**
- * 写正文的请求怎么采样，来自作品 AI 设置：[temperature] 是“写正文的温度”（空是服务商默认），
- * [thinking] 是“写正文时先思考”。整个对象为空表示这不是写正文的请求（审稿、整理等），两样都照服务商默认，什么都不写。
+ * 请求怎么采样。写正文的来自作品 AI 设置：[temperature] 是“写正文的温度”（空是服务商默认），[thinking] 是“写正文时先思考”。
+ * 查词、摘要这类小活只用来关思考（[AiJob.sampling]），不带温度。整个对象为空是照服务商默认，两样都不写。
  */
 data class ProseSampling(val temperature: Float? = null, val thinking: Boolean = false)
 
@@ -121,7 +121,7 @@ object AiWire {
         c.model.trim().lowercase() in setOf(AiPresets.DEEPSEEK_V4_PRO, AiPresets.DEEPSEEK_FLASH, "deepseek-v4-flash")
 
     /**
-     * [prose] 是作品设的写正文采样（空是不是写正文的请求，什么都不写），温度和思考开关怎么写见 [prose] 函数。
+     * [prose] 是采样（空是照服务商默认，什么都不写），温度和思考开关怎么写见 [prose] 函数。
      */
     fun body(c: AiConfig, system: String, messages: List<AiMessage>, stream: Boolean = true,
              maxTokens: Int? = null, disableOfficialDeepSeekThinking: Boolean = false, prose: ProseSampling? = null): String {
@@ -151,9 +151,9 @@ object AiWire {
     }
 
     /**
-     * 写正文的请求体里写上采样设置（[prose] 为空是别的请求，什么都不写）：
+     * 请求体里写上采样设置（[prose] 为空什么都不写）：
      * - 温度只在 OpenAI 兼容协议上写，按十进制写，1.3 不写成 1.2999999523；
-     * - 没开“写正文时先思考”、又是能开关思考的模型（[switchableThinking]）时写 `thinking: disabled`。
+     * - 不要思考（写正文没开“先思考”、[AiJob] 里不用思考的小活）、又是能开关思考的模型（[switchableThinking]）时写 `thinking: disabled`。
      *   DeepSeek V4 默认开着思考：思考的 token 也算进 max_tokens，还会忽略温度。开着就不写，照服务商默认先想再写。
      */
     internal fun prose(o: JSONObject, c: AiConfig, prose: ProseSampling?) {
@@ -511,7 +511,7 @@ class AiClient(
         /** 模型不支持工具、这次去掉工具重发了：调用方据此提示“没能查设定包”。 */
         onToolsDropped: () -> Unit = {},
         onLookup: (AiToolCall) -> Unit = {},
-        /** 写正文的采样（空是不是写正文的请求）：见 [AiWire.prose]。服务商不认温度时去掉温度重发一次，之后几轮都不带；思考的设置照旧。 */
+        /** 写正文的采样（空是照服务商默认）：见 [AiWire.prose]。服务商不认温度时去掉温度重发一次，之后几轮都不带；思考的设置照旧。 */
         prose: ProseSampling? = null,
         onText: (String) -> Unit = {},
     ): String {

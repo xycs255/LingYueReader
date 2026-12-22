@@ -4,6 +4,7 @@ import com.xycs.lingyuereader.ai.AiAssistant
 import com.xycs.lingyuereader.ai.AiCharacters
 import com.xycs.lingyuereader.ai.AiCompanion
 import com.xycs.lingyuereader.ai.AiException
+import com.xycs.lingyuereader.ai.AiJob
 import com.xycs.lingyuereader.ai.AiStudy
 import com.xycs.lingyuereader.ai.AiSummaries
 import com.xycs.lingyuereader.ai.AnswerLength
@@ -182,7 +183,7 @@ class StudyModel(
             var done = 0
             try {
                 packs.forEach { pack ->
-                    val got = AiSummaries.parse(assistant.complete(aiBook, AiSummaries.prompt(pack), AnswerLength.SHORT), pack)
+                    val got = AiSummaries.parse(assistant.complete(aiBook, AiSummaries.prompt(pack), AnswerLength.SHORT, job = AiJob.CHAPTER_GIST), pack)
                     // 存不下就停：接着生成的也存不下，白花钱。
                     try {
                         withContext(io) {
@@ -302,7 +303,7 @@ class StudyModel(
                 _characters.value = CharacterState(book.entry.id, table, running = true, pendingChars = chunks.sumOf { it.text.length }, pendingChunks = chunks.size)
                 chunks.forEachIndexed { i, chunk ->
                     _characters.update { it.copy(progress = "正在整理第 ${i + 1}/${chunks.size} 段") }
-                    val answer = assistant.complete(aiBook, AiCharacters.prompt(table?.characters.orEmpty(), chunk.text), AnswerLength.LONG)
+                    val answer = assistant.complete(aiBook, AiCharacters.prompt(table?.characters.orEmpty(), chunk.text), AnswerLength.LONG, job = AiJob.CHARACTERS)
                     val list = AiCharacters.parse(answer)
                     val next = CharacterTable(list, chunk.end.chapter, chunk.end.block, clock.now(), chunk.end.char)
                     withContext(io) { AiCharacters.write(file, next) }

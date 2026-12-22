@@ -2,7 +2,7 @@ package com.xycs.lingyuereader
 
 import com.xycs.lingyuereader.ai.AiAssistant
 import com.xycs.lingyuereader.ai.AiException
-import com.xycs.lingyuereader.ai.AiFeature
+import com.xycs.lingyuereader.ai.AiJob
 import com.xycs.lingyuereader.ai.AiTranslate
 import com.xycs.lingyuereader.ai.AnswerLength
 import com.xycs.lingyuereader.ai.TranslateTarget
@@ -73,7 +73,7 @@ class TranslationModel(
             try {
                 batches.forEachIndexed { i, batch ->
                     mine { it.copy(progress = "${i}/${batches.size}") }
-                    val answer = assistant.complete(aiBook, AiTranslate.prompt(batch, target), AnswerLength.LONG, feature = AiFeature.TRANSLATE)
+                    val answer = assistant.complete(aiBook, AiTranslate.prompt(batch, target), AnswerLength.LONG, job = AiJob.TRANSLATE)
                     result.putAll(AiTranslate.parse(answer, batch))
                 }
                 val hashes = result.keys.associateWith { b -> AiTranslate.hash(chapter.blocks.getOrNull(b)) }

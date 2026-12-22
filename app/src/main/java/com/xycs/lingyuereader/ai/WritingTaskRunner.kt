@@ -47,7 +47,7 @@ class WritingTaskRunner(
         val config = ai.currentConfig
         val (record, sampling) = withContext(Dispatchers.IO) {
             val src = WritingContext.gather(store, workId, chapterId, text, config.onDevice)
-            task.build(src, config) to if (task.prose) ProseSampling(src.assist.temperature, src.assist.thinking) else null
+            task.build(src, config) to if (task.prose) ProseSampling(src.assist.temperature, src.assist.thinking) else task.kind.sampling
         }
         _last.value = record
         onRecord(record)

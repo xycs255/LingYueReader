@@ -17,7 +17,7 @@ import java.net.URL
 
 /**
  * “写正文时先思考”：只给官方 DeepSeek 上能开关思考的 V4 写正文请求写 `thinking: disabled`（开关关着时）；
- * 别的请求、别的服务商、别的模型什么都不写。温度被拒重发时思考的设置照旧。
+ * 小活（[AiJob]）也关；别的服务商、别的模型什么都不写。温度被拒重发时思考的设置照旧。
  */
 class AiProseThinkingTest {
     private val deepseek = AiConfig(enabled = true).withKey("sk-test")
@@ -109,6 +109,25 @@ class AiProseThinkingTest {
         }
         // 连接测试照旧关思考（它不是写正文的请求）。
         assertEquals("disabled", JSONObject(AiWire.body(deepseek, "", listOf(AiMessage("user", "好")), disableOfficialDeepSeekThinking = true)).thinking())
+    }
+
+    private fun JSONObject.fields() = keys().asSequence().associateWith { get(it).toString() }
+
+    /** 小活关思考只多写这一个参数，别的一字不差；不认得开关的服务商、模型，请求体和不关时一模一样。 */
+    @Test
+    fun choresAddNothingButTheSwitch() {
+        val chores = AiJob.entries.filter { !it.think }
+        assertTrue(chores.containsAll(listOf(AiJob.GLOSS, AiJob.KEYWORDS, AiJob.RECAP, AiJob.TRANSLATE, AiJob.CHARACTERS, AiJob.WRAP_UP)))
+        val strangers = listOf(claude, deepseek.copy(model = "deepseek-chat"),
+            AiConfig(enabled = true).withPreset(AiPresets.of("qwen")).withKey("k"),
+            AiConfig(enabled = true, preset = AiPresets.CUSTOM, baseUrl = "https://other.example/v1", model = AiPresets.DEEPSEEK_V4_PRO).withKey("k"))
+        for (body in listOf(::plain, ::tooled)) for (job in AiJob.entries) {
+            strangers.forEach { assertEquals("${it.model} $job", body(it, null).toString(), body(it, job.sampling).toString()) }
+            val sent = body(deepseek, job.sampling)
+            assertEquals(job.name, if (job.think) null else "disabled", sent.thinking())
+            sent.remove("thinking")
+            assertEquals(job.name, body(deepseek, null).fields(), sent.fields())
+        }
     }
 
     @Test

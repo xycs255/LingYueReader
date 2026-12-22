@@ -2,6 +2,7 @@ package com.xycs.lingyuereader
 
 import com.xycs.lingyuereader.ai.AiAssistant
 import com.xycs.lingyuereader.ai.AiException
+import com.xycs.lingyuereader.ai.AiJob
 import com.xycs.lingyuereader.ai.AiStudy
 import com.xycs.lingyuereader.ai.AiTurn
 import com.xycs.lingyuereader.ai.AnswerLength
@@ -115,7 +116,7 @@ class VocabularyModel(
         _examples.update { it + (word to AiTurn(word)) }
         scope.launch {
             try {
-                val text = assistant.complete(null, AiStudy.example(w.word, DictGloss.clean(w.gloss), w.context), AnswerLength.SHORT, whole = false) { piece ->
+                val text = assistant.complete(null, AiStudy.example(w.word, DictGloss.clean(w.gloss), w.context), AnswerLength.SHORT, whole = false, job = AiJob.VOCABULARY) { piece ->
                     _examples.update { m -> m[word]?.let { t -> m + (word to t.copy(answer = t.answer + piece)) } ?: m }
                 }
                 _words.value = withContext(io) { store.annotate(word, example = text.trim()); store.list() }
@@ -143,7 +144,7 @@ class VocabularyModel(
             var filled = 0
             try {
                 for (batch in blanks.chunked(AiStudy.GLOSS_BATCH)) {
-                    val answer = assistant.complete(null, AiStudy.glosses(batch.map { it.word to it.context }), AnswerLength.SHORT)
+                    val answer = assistant.complete(null, AiStudy.glosses(batch.map { it.word to it.context }), AnswerLength.SHORT, job = AiJob.VOCABULARY)
                     val got = AiStudy.parseGlosses(answer, batch.map { it.word }.toSet())
                     withContext(io) { got.forEach { (w, rg) -> store.annotate(w, gloss = rg.second, reading = rg.first) } }
                     filled += got.size
