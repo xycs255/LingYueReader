@@ -1039,6 +1039,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             cancelBookLoad()
             ensureLoaded(id)
         }
+        // 放在旧正文拿掉以后：重搜不会又搜到它。
+        searches.forEach { (page, search) ->
+            search.contentChanged(id)
+            if (page == _stack.value.last()) search.resume()
+        }
     }
 
     private fun cancelBookLoad() {

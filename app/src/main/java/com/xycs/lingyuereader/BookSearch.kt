@@ -91,6 +91,17 @@ class BookSearch(
     /** 回到这一页：没搜完的从停下的那本接着搜。 */
     fun resume() = runs.forEach { (scope, run) -> if (_state.value.of(scope).running && run.job?.isActive != true) launch(scope, run) }
 
+    /** [id] 这本书的正文换过了，搜出来的章段号不再作数：搜到它的范围从头搜，回到这一页（[resume]）时开始。 */
+    fun contentChanged(id: String) {
+        val shelf = books().associateBy { it.id }
+        runs.filterValues { run -> run.books.any { it.id == id } }.forEach { (scope, run) ->
+            run.job?.cancel()
+            val again = Run(run.books.mapNotNull { shelf[it.id] })
+            runs[scope] = again
+            _state.update { it.with(scope, SearchResult(it.of(scope).query, total = again.books.size)) }
+        }
+    }
+
     /** 换了词：另一个范围还在搜旧词的不搜了，搜到一半的也不留（切过去会按新词搜）。 */
     private fun dropOthers(query: String) {
         SearchScope.entries.filter { it != _state.value.scope }.forEach { scope ->

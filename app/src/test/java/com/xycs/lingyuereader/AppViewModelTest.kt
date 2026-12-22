@@ -709,4 +709,31 @@ class AppViewModelTest {
             com.xycs.lingyuereader.tts.ReadAloud.resetForTest()
         }
     }
+
+    /** 搜过的词留在返回栈里，书的正文换了：回来时重搜，不留旧的段号（点了会跳错地方）。 */
+    @Test
+    fun searchResultsFollowTheChangedText() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        File(app.filesDir, "books").deleteRecursively()
+        val library = SharedLibrary.get(app)
+        val same = HardWrapsTest.wrap("　　" + HardWrapsTest.paragraph(1, 90), 70)
+        val source = File(app.cacheDir, "旧书.txt").apply {
+            writeText("第一章 渡口\n" + List(20) { same }.flatten().joinToString("\n") + "\n　　纸鸢飞了。\n")
+        }
+        val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
+        library.saveRules(entry, TextRules())
+        val vm = AppViewModel(app)
+        waitUntilReady { vm.shelf.value.any { it.id == entry.id } }
+        val page = Screen.Search()
+        vm.open(page)
+        val search = vm.searchOn(page)
+        search.submit("纸鸢")
+        fun at() = search.state.value.shown.takeIf { !it.running }?.books?.singleOrNull()?.hits?.single()?.blockIndex
+        waitUntilReady { at() == 20 * same.size }
+        vm.open(Screen.BookRules(entry.id))
+        vm.saveRules(entry, TextRules(joinLines = true))
+        waitUntilReady { vm.stack.value.last() == page && !vm.busy.value }
+        waitUntilReady { !search.state.value.shown.running }
+        assertEquals(20, at())
+    }
 }
