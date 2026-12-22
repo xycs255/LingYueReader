@@ -142,6 +142,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
             study.stop()
             translation.cancel()
         },
+        textReplaced = { words.letGo() },
         ::showMessage,
     )
 

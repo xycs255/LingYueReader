@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xycs.lingyuereader.MainActivity
@@ -102,6 +103,22 @@ class OverlayUiTest {
         compose.onNodeWithText("回到刚才", substring = true).performClick()
         waitForText("正文一。")
         compose.waitUntil(5_000) { compose.onAllNodesWithText("回到刚才", substring = true).fetchSemanticsNodes().isEmpty() }
+    }
+
+    /** 面板开着切到后台再回来：返回键仍先关面板，再按才离开这本书。 */
+    @Test
+    fun backStillClosesThePanelFirstAfterComingBackFromTheBackground() {
+        openReaderMenu()
+        compose.onNodeWithText("目录").performClick()
+        waitForText("目录 2")
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("目录 2").fetchSemanticsNodes().isEmpty() }
+        waitForText("正文一。")
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("正文一。", substring = true).fetchSemanticsNodes().isEmpty() }
     }
 
     @Test

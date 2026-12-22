@@ -656,7 +656,8 @@ fun PackDocScreen(vm: AppViewModel, workId: String, docId: String, draft: String
     }
     val latest by rememberUpdatedState(current)
     val gone by rememberUpdatedState(deleted)
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+    // 切到后台、离开这一页时马上存，不等换页动画放完。
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
         if (!gone) latest?.text?.toString()?.let { vm.writing.saveDoc(workId, docId, it) }
     }
     DisposableEffect(workId, docId) {

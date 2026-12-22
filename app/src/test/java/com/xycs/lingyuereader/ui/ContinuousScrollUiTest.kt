@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -38,6 +39,7 @@ import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.IOException
 
 /** 从头读到下一章：滚过章界，页脚、进度跟着换；重建阅读页还在下一章。 */
 @RunWith(AndroidJUnit4::class)
@@ -155,5 +157,66 @@ class ScrollAttachAboveUiTest {
         compose.runOnIdle { scope.launch { feed.listState.scrollBy(2_000f) } }
         compose.waitForIdle()
         waitSpot { it.chapter == 1 }
+    }
+
+    @Test
+    fun aNeighbourThatCannotBeReadIsTriedAgainInsteadOfCrashing() {
+        val book = BookContent("渡灯", null, listOf(chapter(1, 90), chapter(2, 90), chapter(3, 90)))
+        var failures = 2
+        val feed = ScrollFeed(book, Position(1, 21, 0, 10), listOf(ScrollSection(1, book.chapters[1].blocks))) { index ->
+            if (index == 2 && failures-- > 0) throw IOException("正文缓存正在换")
+            book.chapters[index].blocks
+        }
+        show(feed)
+        compose.waitUntil(5_000) { feed.window.first == 0 && feed.window.last == 2 }
+        assertEquals(-1, failures)
+    }
+
+    @Test
+    fun scrollingToTheListenedParagraphDoesNotLoseItToAnEarlierArrangement() {
+        val book = BookContent("渡灯", null, List(5) { chapter(it + 1, 90) })
+        val feed = ScrollFeed(book, Position(1, 21, 0, 10), listOf(ScrollSection(1, book.chapters[1].blocks)))
+        show(feed)
+        compose.waitForIdle()
+        compose.runOnIdle { scope.launch { feed.listState.scrollToItem(feed.window.indexOf(ItemAt(2, 5))!!) } }
+        compose.waitUntil(5_000) { feed.window.first == 0 && feed.window.last == 3 }
+        // 滚进第四章，第一章开始放掉（先藏起前六十项）；这时听书正好回到第一章，排在这一步后面滚过去。
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { scope.launch { feed.listState.scrollToItem(feed.window.indexOf(ItemAt(3, 5))!!) } }
+        repeat(120) { if (feed.window.hidden == 0) compose.mainClock.advanceTimeByFrame() }
+        assertEquals(0 to 60, feed.window.first to feed.window.hidden)
+        var shown = false
+        compose.runOnUiThread { scope.launch { shown = feed.show(0, 80) } }
+        compose.mainClock.autoAdvance = true
+        compose.waitUntil(5_000) { shown }
+        compose.waitForIdle()
+        val visible = feed.listState.layoutInfo.visibleItemsInfo.mapNotNull { ItemAt.of(it.key) }
+        assertTrue("滚过去的那一段还在，看得见的是 $visible", ItemAt(0, 81) in visible)
+        waitSpot { it.chapter == 0 }
+    }
+
+    @Test
+    fun flingingAcrossDozensOfTinyChaptersReachesBothEnds() {
+        // 每章一两段，还有几章空的。
+        val book = BookContent("渡灯", null, List(80) { chapter(it + 1, it % 3) })
+        val feed = ScrollFeed(book, Position(0, 0, 0, 0), firstSections(book.chapters, 0, 0, onlyLoaded = false)!!)
+        show(feed)
+        compose.waitForIdle()
+        for (i in 1..60) {
+            if (feed.atBookEnd) break
+            compose.onRoot().performTouchInput { swipeUp(durationMillis = 60) }
+            compose.waitForIdle()
+        }
+        waitSpot { it.chapter == 79 && it.fraction == 1f }
+        assertTrue("往下只会往后", spots.zipWithNext().all { (a, b) -> a.chapter <= b.chapter })
+        assertTrue("离远的放掉了", feed.window.first > 40)
+        for (i in 1..80) {
+            if (spots.last().chapter == 0 && !feed.listState.canScrollBackward) break
+            compose.onRoot().performTouchInput { swipeDown(durationMillis = 60) }
+            compose.waitForIdle()
+        }
+        waitSpot { it == ScrollSpot(0, 0, 0, it.fraction) }
+        assertEquals(0 to 0, feed.window.first to feed.window.hidden)
+        assertTrue("离远的放掉了", feed.window.last < 60)
     }
 }

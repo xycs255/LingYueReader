@@ -54,6 +54,8 @@ class ReadingModel(
     private val back: () -> Unit,
     /** 换了一本书：上一本还在跑的 AI 任务停下（见 [ensureLoaded]）。 */
     private val bookSwitched: () -> Unit,
+    /** 手上的正文要换掉了（换了书，或同一本重新加载）：按章号、段号记着的选区放掉。 */
+    private val textReplaced: () -> Unit,
     private val message: (String?) -> Unit,
 ) {
     private val _book = MutableStateFlow<OpenBook?>(null)
@@ -117,6 +119,7 @@ class ReadingModel(
         // 换了一本书：上一本还在跑的整理笔记、速读、翻译停下（已完成的部分已存盘），免得结果写进这本书的状态。
         if (lastBookId != null && lastBookId != bookId) bookSwitched()
         lastBookId = bookId
+        textReplaced()
         _book.value = null
         loadingId = bookId
         loadJob = scope.launch {

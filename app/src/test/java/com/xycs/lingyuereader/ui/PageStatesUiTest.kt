@@ -2,6 +2,7 @@ package com.xycs.lingyuereader.ui
 
 import android.content.Context
 import android.os.Bundle
+import android.os.Looper
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -14,6 +15,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xycs.lingyuereader.AppViewModel
+import com.xycs.lingyuereader.HomeTab
 import com.xycs.lingyuereader.MainActivity
 import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.data.PackKind
@@ -27,6 +29,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import java.io.File
@@ -141,5 +144,40 @@ class PageStatesUiTest {
         compose.waitForIdle()
         assertTrue("进程重来过，也不再起草", !ui.exists(hasText("没写入", substring = true)) && !ui.exists(hasText("生成中", substring = true)))
         assertEquals(Screen.PackDoc(workId, docId), vm.stack.value.last())
+    }
+
+    /** 换页动画还没放完就按返回：接返回的是新的那一页，不是正在退下去的那一页。 */
+    @Test
+    fun backDuringTheTransitionBelongsToTheNewPage() {
+        compose.runOnUiThread { vm.selectTab(HomeTab.Write) }
+        ui.waitForText("渡灯")
+        compose.mainClock.autoAdvance = false
+        open(Screen.WorkAi(workId))
+        repeat(4) { compose.mainClock.advanceTimeByFrame() }
+        back()
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(listOf<Screen>(Screen.Shelf), vm.stack.value)
+        assertEquals("回到原来那一栏", HomeTab.Write, vm.homeTab.value)
+    }
+
+    /** 刚打的字还没到自动保存就返回：一返回就存，不等换页动画放完（这时又打开这一份，读到的是新的）。 */
+    @Test
+    fun textTypedJustBeforeLeavingIsSavedAsThePageLeaves() {
+        open(Screen.PackDoc(workId, docId))
+        ui.waitFor(hasSetTextAction() and hasText("撑船的人。", substring = true))
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.onNode(hasSetTextAction() and hasText("撑船的人。", substring = true)).performTextInput("沈默的师姐，")
+        back()
+        repeat(4) { compose.mainClock.advanceTimeByFrame() }
+        val file = WorkStore(File(context.filesDir, "writing"))
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while ("师姐" !in file.packText(workId, docId) && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertTrue(file.packText(workId, docId), "师姐" in file.packText(workId, docId))
+        compose.mainClock.autoAdvance = true
     }
 }

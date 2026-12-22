@@ -270,7 +270,7 @@ internal fun rememberAssistText(vm: AppViewModel, workId: String, read: (WorkAss
         val text = latest.value
         if (text != read(saved)) vm.writingAi.updateAssist(workId) { write(it, text) }
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { saveNow() }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { saveNow() }
     DisposableEffect(workId) {
         onDispose { saveNow() }
     }

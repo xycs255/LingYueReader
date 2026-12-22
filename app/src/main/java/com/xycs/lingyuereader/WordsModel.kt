@@ -332,6 +332,13 @@ class WordsModel(
         assistant.gloss(book.value?.forAi(), l.word, l.context)
     }
 
+    /** 选区、正在查的词按章号、段号记：换了书或换了正文就放掉，不能落到新的同一段上。 */
+    fun letGo() {
+        pressJob?.cancel()
+        clearSelection()
+        closeLookup()
+    }
+
     fun closeLookup() {
         assistant.clearGloss()
         _lookup.value = null

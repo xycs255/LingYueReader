@@ -121,10 +121,12 @@ internal class ReadingSessions(
     /**
      * [seq] 这一页现在还能不能存进度：栈里还有这本书的阅读页时只认最上面那一页（换章、跳走后旧页不算）；
      * 都离开了时，比已经存过的那一页还早的不算。
+     * 同一本书叠着两层阅读页（中间隔着搜索和别的书）时，上面那层先出栈、收尾后到：它比栈里剩的那页新，
+     * 又是最近存的，仍然算；下面那层存过以后就不算了。
      */
     fun claim(bookId: String, seq: Long): Boolean {
         val page = host.page(bookId)
-        if (page != null && page.seq != seq) return false
+        if (page != null && page.seq != seq && (seq < page.seq || lastSavedPage[bookId] != seq)) return false
         if (page == null && seq < (lastSavedPage[bookId] ?: Long.MIN_VALUE)) return false
         lastSavedPage[bookId] = seq
         return true

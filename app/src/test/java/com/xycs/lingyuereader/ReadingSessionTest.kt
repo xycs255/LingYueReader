@@ -126,6 +126,30 @@ class ReadingSessionTest {
         assertEquals(3, host.book!!.entry.progress!!.itemIndex)
     }
 
+    @Test fun leavingTheUpperOfTwoReadersOfTheSameBookStillSavesWhereItWasRead() {
+        // 渡灯 → 搜索 → 别的书 → 搜索 → 又打开渡灯：栈里有两层渡灯的阅读页。
+        val lower = Screen.Reader("b1", 0)
+        host.stack += lower
+        val below = openPage()
+        below.moveTo(at(0, 0, 5))
+        session.settle(below)
+        host.stack += Screen.Reader("b1", 1, 0)
+        val above = openPage()
+        session.settle(above)
+        // 又往下读，还没停稳就返回：页已经出栈，收尾才到。
+        above.moveTo(at(1, 1, 2))
+        host.stack.removeAt(1)
+        assertTrue("离开时马上写", session.pause(above) != null)
+        assertEquals(1 to 2, host.queued.last().let { it.chapterIndex to it.charOffset })
+        // 回到下面那一层，从刚读到的地方接着读；存过以后，上面那层再晚来的不算。
+        val again = openPage()
+        assertEquals(at(1, 1, 2), again.initial)
+        again.moveTo(at(1, 2, 1))
+        session.settle(again)
+        assertNull(session.pause(above))
+        assertEquals(3, host.book!!.entry.progress!!.itemIndex)
+    }
+
     @Test fun pageTurnedBackIntoIsNotSavedBeforeItKnowsItsPlace() {
         host.stack += Screen.Reader("b1", 0, null, fromEnd = true)
         val place = openPage()

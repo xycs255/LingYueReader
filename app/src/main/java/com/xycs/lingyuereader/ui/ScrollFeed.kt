@@ -11,10 +11,29 @@ import com.xycs.lingyuereader.Position
 import com.xycs.lingyuereader.data.Block
 import com.xycs.lingyuereader.data.BookContent
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.IOException
+
+/** 一次没读出来，隔多久再读。 */
+private const val READ_AGAIN_MS = 1_000L
+
+/**
+ * 读一章正文。读盘出错（刷新、恢复时书的目录正换着，存储一时出错）不能让阅读页跟着闪退：
+ * 歇一会儿再读，读出来为止；换了书、换了章，这一次就取消了。
+ */
+internal suspend fun <T> readAgain(read: suspend () -> T): T {
+    while (true) {
+        try {
+            return read()
+        } catch (_: IOException) {
+            delay(READ_AGAIN_MS)
+        }
+    }
+}
 
 /**
  * 滚动模式正在滚的正文：列表和它里面那几章，读到哪补到哪（规则见 [ScrollWindow]）。
@@ -59,10 +78,11 @@ internal class ScrollFeed(
         snapshotFlow { window.step(eye, content.chapters.size) }.collect { step ->
             when (step) {
                 is WindowStep.Load -> {
-                    val section = ScrollSection(step.chapter, load(step.chapter))
+                    val section = ScrollSection(step.chapter, readAgain { load(step.chapter) })
                     arrange { it + section }
                 }
-                is WindowStep.Arrange -> arrange { step.window }
+                // 轮到自己时按现在的窗口和位置重算：等的时候可能刚滚到别的章，照旧算好的放掉，会把正看着的那章拿走。
+                is WindowStep.Arrange -> arrange { (it.step(eye, content.chapters.size) as? WindowStep.Arrange)?.window ?: it }
                 null -> {}
             }
         }
@@ -123,6 +143,8 @@ internal class ScrollFeed(
         val shown = info.visibleItemsInfo.any { it.index == index && it.offset >= 0 && it.offset + it.size <= info.viewportEndOffset }
         if (!shown) {
             if (Effects.noMotion) listState.scrollToItem(index) else listState.animateScrollToItem(index)
+            // 阅读位置隔一会儿才报：先记下眼前换了章，别等它报来之前把这章放掉。
+            eye = chapter
         }
         true
     }
