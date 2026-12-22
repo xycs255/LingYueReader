@@ -186,14 +186,6 @@ sealed class WritingTask<T>(val label: String, val kind: AiJob) {
             return TaskResult(out.sortedBy { it.number }, problems)
         }
 
-        /** 从回答里取出 JSON 对象：容忍前后多余的话和 ```json 包裹；取不出为空。 */
-        fun json(answer: String): JSONObject? {
-            val start = answer.indexOf('{')
-            val end = answer.lastIndexOf('}')
-            if (start < 0 || end <= start) return null
-            return runCatching { JSONObject(answer.substring(start, end + 1)) }.getOrNull()
-        }
-
         fun JSONObject.text(key: String): String = optString(key).trim().takeIf { it != "null" }.orEmpty()
 
         /** 原句：去掉两头的引号。 */
@@ -428,7 +420,7 @@ sealed class WritingTask<T>(val label: String, val kind: AiJob) {
         )
 
         override fun parse(answer: String, sent: ContextRecord): TaskResult<Directions> {
-            val o = json(answer) ?: return TaskResult.fail("AI 没有按格式给走向")
+            val o = AiJson.find(answer) ?: return TaskResult.fail("AI 没有按格式给走向")
             val a = o.optJSONArray("options") ?: return TaskResult.fail("AI 的回答里没有走向")
             val options = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { Direction(it.text("title"), it.text("what"), it.text("end")) }
                 .filter { it.what.isNotEmpty() }
@@ -487,7 +479,7 @@ sealed class WritingTask<T>(val label: String, val kind: AiJob) {
         }
 
         override fun parse(answer: String, sent: ContextRecord): TaskResult<List<StateIssue>> {
-            val o = json(answer) ?: return TaskResult.fail("AI 没有按格式回答体检结果")
+            val o = AiJson.find(answer) ?: return TaskResult.fail("AI 没有按格式回答体检结果")
             val a = o.optJSONArray("issues") ?: return TaskResult.fail("AI 的回答里没有体检结果")
             val problems = mutableListOf<String>()
             val out = (0 until a.length()).mapNotNull { i ->
@@ -536,7 +528,7 @@ sealed class WritingTask<T>(val label: String, val kind: AiJob) {
         }
 
         override fun parse(answer: String, sent: ContextRecord): TaskResult<ReaderNotes> {
-            val o = json(answer) ?: return TaskResult.fail("AI 没有按格式回答读者快检")
+            val o = AiJson.find(answer) ?: return TaskResult.fail("AI 没有按格式回答读者快检")
             val problems = mutableListOf<String>()
             fun note(key: String, name: String): ReaderNote? {
                 val n = o.optJSONObject(key)
@@ -673,7 +665,7 @@ sealed class WritingTask<T>(val label: String, val kind: AiJob) {
         }
 
         override fun parse(answer: String, sent: ContextRecord): TaskResult<WrapProposal> {
-            val o = json(answer) ?: return TaskResult.fail("AI 没有按格式回答收尾提议")
+            val o = AiJson.find(answer) ?: return TaskResult.fail("AI 没有按格式回答收尾提议")
             val problems = mutableListOf<String>()
             val summary = o.text("summary")
             if (summary.isEmpty()) problems += "没有本章摘要"

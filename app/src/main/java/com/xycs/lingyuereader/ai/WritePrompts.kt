@@ -325,16 +325,9 @@ object WritePrompts {
         return null
     }
 
-    /** 从模型回答里取出 JSON 对象：容忍前后多余的话和 ```json 包裹。 */
-    private fun json(answer: String): JSONObject {
-        val start = answer.indexOf('{')
-        val end = answer.lastIndexOf('}')
-        if (start < 0 || end <= start) throw AiException("模型没有按格式回答")
-        return runCatching { JSONObject(answer.substring(start, end + 1)) }.getOrElse { throw AiException("模型没有按格式回答") }
-    }
-
     fun parseProposals(answer: String, existing: List<String>): List<BibleProposal> {
-        val a = json(answer).optJSONArray("entries") ?: JSONArray()
+        val o = AiJson.find(answer) ?: throw AiException("模型没有按格式回答")
+        val a = o.optJSONArray("entries") ?: JSONArray()
         val names = existing.map { it.trim() }.toSet()
         return (0 until a.length()).mapNotNull { i ->
             val o = a.optJSONObject(i) ?: return@mapNotNull null

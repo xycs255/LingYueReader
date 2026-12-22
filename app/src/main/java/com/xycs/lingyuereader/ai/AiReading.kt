@@ -17,14 +17,6 @@ fun chapterExcerpt(chapter: Chapter, limit: Int): String {
     return text.take(limit / 2) + "\n……（中间略）……\n" + text.takeLast(limit / 2)
 }
 
-/** 从模型回答里取出 JSON 对象：容忍前后多余的话和 ```json 包裹。 */
-internal fun jsonIn(answer: String): JSONObject? {
-    val start = answer.indexOf('{')
-    val end = answer.lastIndexOf('}')
-    if (start < 0 || end <= start) return null
-    return runCatching { JSONObject(answer.substring(start, end + 1)) }.getOrNull()
-}
-
 /**
  * 章节速读：每章一段几十字的摘要，显示在目录里。几章合成一次请求（每次至多 [PACK] 字），
  * 长章节取开头和结尾。存在书目录里（ai-summaries.json），按章名核对。
@@ -70,7 +62,7 @@ object AiSummaries {
 
     /** 按章序号对回；只收这次请求里有的章。返回的键是从 0 起的章下标。 */
     fun parse(answer: String, pack: Pack): Map<Int, String> {
-        val a = jsonIn(answer)?.optJSONArray("summaries") ?: return emptyMap()
+        val a = AiJson.find(answer)?.optJSONArray("summaries") ?: return emptyMap()
         return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.mapNotNull { o ->
             val i = o.optInt("i", -1) - 1
             val s = o.optString("s").trim()
@@ -120,7 +112,7 @@ object AiCompanion {
     }
 
     fun parse(answer: String): ChapterCompanion? {
-        val o = jsonIn(answer) ?: return null
+        val o = AiJson.find(answer) ?: return null
         fun list(name: String) = o.optJSONArray(name)?.let { a -> (0 until a.length()).map { a.optString(it).trim() }.filter { it.isNotEmpty() } }.orEmpty()
         val c = ChapterCompanion(list("points"), list("questions"))
         return c.takeIf { it.points.isNotEmpty() || it.questions.isNotEmpty() }

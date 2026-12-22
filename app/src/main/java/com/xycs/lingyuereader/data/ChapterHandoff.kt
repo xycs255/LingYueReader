@@ -1,5 +1,6 @@
 package com.xycs.lingyuereader.data
 
+import com.xycs.lingyuereader.ai.AiJson
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -113,9 +114,7 @@ object Handoffs {
 
     /** 读 AI 回的 JSON（见 [com.xycs.lingyuereader.ai.WritePrompts.handoff]）。读不出抛 [ParseError]。 */
     fun parse(answer: String): ChapterHandoff {
-        val start = answer.indexOf('{')
-        val end = answer.lastIndexOf('}')
-        val o = if (start in 0 until end) runCatching { JSONObject(answer.substring(start, end + 1)) }.getOrNull() else null
+        val o = AiJson.find(answer)
         if (o == null || listOf("scene", "people", "mood", "open", "hook").none { o.has(it) }) throw ParseError("AI 回的不是约定的 JSON，没能整理出交接卡")
         return fromJson(o).copy(origin = HandoffOrigin.AI)
     }

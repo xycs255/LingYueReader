@@ -116,10 +116,7 @@ object AiCharacters {
 
     /** 从模型的回答里取出人物表：容忍前后多余的话和 ```json 包裹。 */
     fun parse(answer: String): List<BookCharacter> {
-        val start = answer.indexOf('{')
-        val end = answer.lastIndexOf('}')
-        require(start >= 0 && end > start) { "模型没有按格式回答" }
-        val o = JSONObject(answer.substring(start, end + 1))
+        val o = requireNotNull(AiJson.find(answer)) { "模型没有按格式回答" }
         val a = o.optJSONArray("characters") ?: JSONArray()
         return (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(::decodeOne) }.distinctBy { it.name }.take(MAX)
     }

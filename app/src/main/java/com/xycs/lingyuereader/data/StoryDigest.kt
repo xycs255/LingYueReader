@@ -1,5 +1,6 @@
 package com.xycs.lingyuereader.data
 
+import com.xycs.lingyuereader.ai.AiJson
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -253,10 +254,7 @@ object StoryDigests {
      * 最多 [STORY_SENTENCES] 句；`volume` 是一段文字。要了的那项读不出就抛 [ParseError]。
      */
     fun parse(answer: String, wantStory: Boolean, wantVolume: Boolean): Pair<String?, String?> {
-        val start = answer.indexOf('{')
-        val end = answer.lastIndexOf('}')
-        val o = (if (start in 0 until end) runCatching { JSONObject(answer.substring(start, end + 1)) }.getOrNull() else null)
-            ?: throw ParseError("AI 回的不是约定的 JSON，前情没整理成")
+        val o = AiJson.find(answer) ?: throw ParseError("AI 回的不是约定的 JSON，前情没整理成")
         val story = if (!wantStory) null else {
             val raw = o.opt("story")
             val lines = when (raw) {
