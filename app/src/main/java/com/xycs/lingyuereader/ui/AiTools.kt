@@ -363,7 +363,7 @@ private fun TranslateSheet(vm: AppViewModel, chapter: Int, onClose: () -> Unit) 
     val ch = book?.content?.chapters?.getOrNull(chapter)
     val translated = ch?.let { state.translations.of(chapter, it.title) } != null
     var target by remember(chapter, state.translations) {
-        mutableStateOf(if (translated) state.translations.target else vm.translation.defaultTarget(chapter))
+        mutableStateOf(if (translated) state.translations.run { targets[chapter] ?: target } else vm.translation.defaultTarget(chapter))
     }
     SheetNavBar("翻译本章", back = null) {}
     Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
@@ -385,7 +385,9 @@ private fun TranslateSheet(vm: AppViewModel, chapter: Int, onClose: () -> Unit) 
                     Text("停止", color = c.tint, fontSize = TypeScale.Body, modifier = Modifier.clickable(role = Role.Button, onClick = vm.translation::cancel).padding(8.dp))
                 }
             } else {
-                PrimaryButton(if (translated) "重新翻译本章" else "翻译本章", onClick = { vm.translation.translate(chapter, target) })
+                // 上次没译完的（断网、停下了）：再点只补没译的。
+                val halfway = translated && state.translations.run { targets[chapter] == target && !todo[chapter].isNullOrEmpty() }
+                PrimaryButton(if (halfway) "接着翻译本章" else if (translated) "重新翻译本章" else "翻译本章", onClick = { vm.translation.translate(chapter, target) })
             }
             state.error?.let { ErrorText(it) }
         }
