@@ -73,7 +73,7 @@ internal fun BookProgress(
         val target = content.chapters[ch]
         if (within < 0.01f) onJump(ch, null)
         else if (target.isLoaded) go(target.blocks.size)
-        else scope.launch { go(withContext(io) { target.blocks.size }) }
+        else scope.launch { go(readAgain { withContext(io) { target.blocks.size } }) }
     }
     val value = dragging ?: (chapter + fraction.coerceIn(0f, 0.999f))
     val target = value.toInt().coerceIn(0, count - 1)

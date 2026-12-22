@@ -86,7 +86,7 @@ internal fun <P : ReadingPage> rememberPagedChapter(
     // 前后章多半已经提前排好，翻过来时直接就有。
     var ready by remember(chapter, paging.key) { mutableStateOf(cache.peek(paging.key, chapterIndex)) }
     LaunchedEffect(chapter, paging.key) {
-        if (ready == null) ready = withContext(Dispatchers.Default) { pagesOf(chapterIndex) { ensureActive() } }
+        if (ready == null) ready = readAgain { withContext(Dispatchers.Default) { pagesOf(chapterIndex) { ensureActive() } } }
     }
     val pages = ready ?: return null
 
@@ -103,10 +103,10 @@ internal fun <P : ReadingPage> rememberPagedChapter(
         // 先让这一章画出来（打开书的放大动画就在这几帧），再趁书页停着时排；往后翻的多，先排下一章。
         repeat(2) { withFrameNanos { } }
         snapshotFlow { pager.isScrollInProgress }.first { !it }
-        if (next == null) next = withContext(Dispatchers.Default) { pagesOf(chapterIndex + 1) { ensureActive() } }
+        if (next == null) next = readAgain { withContext(Dispatchers.Default) { pagesOf(chapterIndex + 1) { ensureActive() } } }
         withFrameNanos { }
         snapshotFlow { pager.isScrollInProgress }.first { !it }
-        if (prev == null) prev = withContext(Dispatchers.Default) { pagesOf(chapterIndex - 1) { ensureActive() } }
+        if (prev == null) prev = readAgain { withContext(Dispatchers.Default) { pagesOf(chapterIndex - 1) { ensureActive() } } }
     }
 
     val prevSpread = remember(prev, per) { lastSpread(prev, per) }

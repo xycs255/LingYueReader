@@ -160,7 +160,7 @@ private fun KeepChapterLoaded(place: ReadingPlace) {
     val blocks = remember(chapter) { mutableStateOf(chapter.takeIf { it.isLoaded }?.blocks) }
     val io = readerIo()
     LaunchedEffect(chapter) {
-        if (blocks.value == null) blocks.value = withContext(io) { chapter.blocks }
+        if (blocks.value == null) blocks.value = readAgain { withContext(io) { chapter.blocks } }
     }
 }
 
@@ -214,7 +214,7 @@ private fun ScrollPages(
         // 正文没在内存里时到后台读（读盘、繁简转换），读好之前只露出纸。
         var sections by remember { mutableStateOf(firstSections(chapters, start.chapter, start.item, onlyLoaded = true)) }
         LaunchedEffect(Unit) {
-            if (sections == null) sections = withContext(io) { firstSections(chapters, start.chapter, start.item, onlyLoaded = false) }
+            if (sections == null) sections = readAgain { withContext(io) { firstSections(chapters, start.chapter, start.item, onlyLoaded = false) } }
         }
         sections?.let { first ->
             val feed = remember {
