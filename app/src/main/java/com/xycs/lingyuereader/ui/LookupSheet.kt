@@ -313,6 +313,7 @@ private fun AiGlossText(turn: com.xycs.lingyuereader.ai.AiTurn, retry: () -> Uni
                 Spinner()
                 Text("正在问 AI……", color = c.secondary, fontSize = TypeScale.Caption)
             }
+            turn.end != null -> AnswerEnd(turn.end)
         }
     }
 }

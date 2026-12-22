@@ -42,6 +42,31 @@ class AiTruncatedException(message: String, val empty: Boolean) : AiException(me
 class AiEmptyAnswerException(message: String) : AiException(message)
 
 /**
+ * 回答没有正常说完是怎么停的（正常说完的没有）。跟着回答走、显示在回答外面，不写进回答里：回答会被存进笔记、历史，被复制走。
+ * 存盘用名字（[of]），改名会让旧记录认不出。
+ */
+enum class AiEnd(
+    /** 显示在回答下面的一行。 */
+    val note: String,
+    /** 写作任务里给作者看的一句（[TaskResult.problems]）。 */
+    val problem: String,
+) {
+    /** 到了输出上限。 */
+    TRUNCATED("回答太长，后面被截断了。", "写到输出上限被截断了，后面没写完"),
+    /** 写了一些之后拒答、被服务商过滤。 */
+    REFUSED("模型中途停止了回答。", "模型写到一半停了，后面没写完"),
+    ;
+
+    companion object {
+        /** 存下的名字；没有、不认得（以后的版本写的）当作正常说完。 */
+        fun of(name: String?): AiEnd? = entries.firstOrNull { it.name == name }
+    }
+}
+
+/** 一次回答：正文和怎么停的（空是正常说完）。 */
+internal class AiAnswer(val text: String, val end: AiEnd?)
+
+/**
  * 请求怎么采样。写正文的来自作品 AI 设置：[temperature] 是“写正文的温度”（空是服务商默认），[thinking] 是“写正文时先思考”。
  * 查词、摘要这类小活只用来关思考（[AiJob.sampling]），不带温度。整个对象为空是照服务商默认，两样都不写。
  */
@@ -336,6 +361,8 @@ class AiClient(
     companion object {
         /** 整稿请求（[whole]）遇到拒答或内容过滤：不能把提示语当正文交出去。 */
         const val REFUSED = "模型拒绝回答，或内容被服务商过滤，本次没有完整回答；调整内容后再试"
+        /** 问答一个字没写就拒答。 */
+        const val REFUSED_EMPTY = "模型拒绝回答这个问题。"
         /** 整稿请求到了输出上限被截断（[AiTruncatedException]）。 */
         const val TRUNCATED = "回答太长，到了模型的长度上限被截断了；内容少一些再试"
         /** 整稿请求的流没有正常结束（代理超时、对端断开）。 */
@@ -358,19 +385,37 @@ class AiClient(
     }
 
     /**
-     * 发出请求，回答一段段到时调 [onText]（在 IO 线程）；返回整段回答。拒答时末尾加一句说明。
-     * 回答到了长度上限被截断、拒答或被过滤、流没有正常结束时：[whole] 为真（整稿、要完整 JSON 的整理、翻译）就报错，
-     * 否则截断和拒答在末尾加一句说明，断流照常返回。
+     * 发出请求，回答一段段到时调 [onText]（在 IO 线程）；返回整段回答。
+     * 回答到了长度上限被截断、拒答或被过滤、流没有正常结束时：[whole] 为真（整稿、要完整 JSON 的整理、翻译）就报错；
+     * 否则写了多少返回多少，截断和拒答在返回前调一次 [onEnd]（正常说完的不调），断流照常返回。一个字都没有的总是报错。
      */
     suspend fun stream(config: AiConfig, system: String, messages: List<AiMessage>, whole: Boolean = false,
-                       prose: ProseSampling? = null, onText: (String) -> Unit = {}): String =
-        streamWithOptions(config, system, messages, whole, onText, prose = prose)
+                       prose: ProseSampling? = null, onEnd: (AiEnd) -> Unit = {}, onText: (String) -> Unit = {}): String =
+        settled(streamWithOptions(config, system, messages, whole, onText, prose = prose), whole, onEnd)
 
-    /** Connection checks are real, billable requests: bound their output and disable official V4 thinking. */
-    internal suspend fun testConnection(config: AiConfig): String = streamWithOptions(
-        config, "", listOf(AiMessage("user", "请只回复“好”。")), maxTokens = 32,
-        disableOfficialDeepSeekThinking = true,
-    )
+    /** 回答收完了：没说完的，[whole] 就报错，否则告诉 [onEnd]；一个字都没有的报错。 */
+    private fun settled(answer: AiAnswer, whole: Boolean, onEnd: (AiEnd) -> Unit): String {
+        val empty = answer.text.isBlank()
+        when (answer.end) {
+            AiEnd.TRUNCATED -> if (whole || empty) throw AiTruncatedException(TRUNCATED, empty)
+            AiEnd.REFUSED -> if (whole) throw AiException(REFUSED) else if (empty) throw AiException(REFUSED_EMPTY)
+            null -> if (empty) throw AiEmptyAnswerException("服务商没有返回内容")
+        }
+        answer.end?.let(onEnd)
+        return answer.text
+    }
+
+    /**
+     * Connection checks are real, billable requests: bound their output and disable official V4 thinking.
+     * 有回应就算通：会先思考的模型 32 个 token 用完了还没开口，也是连上了。
+     */
+    internal suspend fun testConnection(config: AiConfig): String {
+        val answer = streamWithOptions(
+            config, "", listOf(AiMessage("user", "请只回复“好”。")), maxTokens = 32,
+            disableOfficialDeepSeekThinking = true,
+        )
+        return if (answer.text.isBlank() && answer.end != null) answer.end.note else settled(answer, whole = false, onEnd = {})
+    }
 
     private suspend fun streamWithOptions(
         config: AiConfig,
@@ -381,7 +426,7 @@ class AiClient(
         maxTokens: Int? = null,
         disableOfficialDeepSeekThinking: Boolean = false,
         prose: ProseSampling? = null,
-    ): String = try {
+    ): AiAnswer = try {
         streamOnce(config, system, messages, whole, onText, maxTokens, disableOfficialDeepSeekThinking, prose)
     } catch (e: AiTemperatureUnsupportedException) {
         // 服务商不认温度（推理模型等）：回答还没开始，去掉温度重发一次，按服务商默认写；思考的设置照旧。
@@ -397,10 +442,10 @@ class AiClient(
         maxTokens: Int?,
         disableOfficialDeepSeekThinking: Boolean,
         prose: ProseSampling?,
-    ): String =
+    ): AiAnswer =
         if (config.onDevice) {
             val llm = device ?: throw AiException("这台手机用不了本机模型（要 64 位的手机）")
-            llm.generate(config.model, system, messages, onText).also { if (it.isBlank()) throw AiException("本机模型没有回答") }
+            AiAnswer(llm.generate(config.model, system, messages, onText).also { if (it.isBlank()) throw AiException("本机模型没有回答") }, null)
         } else withContext(Dispatchers.IO) {
             // 明文 http 只给局域网里的模型（家里电脑上的 Ollama 等）；公网上的服务商一律 https，密钥不明文传输。
             val url = runCatching { URL(AiWire.endpoint(config)) }.getOrNull()?.takeIf { it.protocol == "https" || (it.protocol == "http" && isLanHost(it.host)) }
@@ -463,20 +508,7 @@ class AiClient(
                 // 收完了就记用量（之后截断报错也照样花了钱）。
                 reported = true
                 report(config, usage, sent, out.toString())
-                if (truncated) {
-                    if (whole) throw AiTruncatedException(TRUNCATED, empty = out.isBlank())
-                    val note = "\n\n（回答太长，后面被截断了。）"
-                    out.append(note)
-                    onText(note)
-                }
-                if (refused) {
-                    if (whole) throw AiException(REFUSED)
-                    val note = if (out.isEmpty()) "模型拒绝回答这个问题。" else "\n\n（模型中途停止了回答。）"
-                    out.append(note)
-                    onText(note)
-                }
-                if (out.isBlank()) throw AiEmptyAnswerException("服务商没有返回内容")
-                out.toString()
+                AiAnswer(out.toString(), if (truncated) AiEnd.TRUNCATED else if (refused) AiEnd.REFUSED else null)
             } catch (e: AiException) {
                 throw e
             } catch (e: IOException) {
@@ -513,12 +545,14 @@ class AiClient(
         onLookup: (AiToolCall) -> Unit = {},
         /** 写正文的采样（空是照服务商默认）：见 [AiWire.prose]。服务商不认温度时去掉温度重发一次，之后几轮都不带；思考的设置照旧。 */
         prose: ProseSampling? = null,
+        /** 回答没说完就停了：见 [stream]。 */
+        onEnd: (AiEnd) -> Unit = {},
         onText: (String) -> Unit = {},
     ): String {
         if (requireTools && tools.isEmpty()) throw AiException("本次任务需要设定包查阅工具，但没有可用工具")
         if (config.onDevice || config.protocol == AiProtocol.DEVICE) {
             if (requireTools) throw AiException("本机模型不支持设定包查阅工具，无法完成本次任务")
-            return stream(config, system, listOf(AiMessage("user", prompt)), whole, prose, onText)
+            return stream(config, system, listOf(AiMessage("user", prompt)), whole, prose, onEnd, onText)
         }
         var useTools = tools
         var sampling = prose
@@ -543,15 +577,7 @@ class AiClient(
                         throw AiException("模型的工具调用被截断，本次没有执行，请缩短材料后重试")
                     }
                     if (turn.calls.isEmpty() || !allow) {
-                        val out = StringBuilder(turn.text)
-                        if (turn.truncated) {
-                            if (whole) throw AiTruncatedException(TRUNCATED, empty = out.isBlank())
-                            "\n\n（回答太长，后面被截断了。）".let { out.append(it); onText(it) }
-                        }
-                        if (turn.refused && whole) throw AiException(REFUSED)
-                        if (turn.refused) ("\n\n（模型中途停止了回答。）".takeIf { out.isNotEmpty() } ?: "模型拒绝回答这个问题。").let { out.append(it); onText(it) }
-                        if (out.isBlank()) throw AiEmptyAnswerException("服务商没有返回内容")
-                        return out.toString()
+                        return settled(AiAnswer(turn.text, if (turn.truncated) AiEnd.TRUNCATED else if (turn.refused) AiEnd.REFUSED else null), whole, onEnd)
                     }
                     round++
                     turns.put(turn.message)

@@ -124,7 +124,7 @@ class StudyModel(
         _notes.value = NotesState(book.entry.id, "", loading = true, hasMarks = true)
         notesJob = scope.launch {
             try {
-                val text = assistant.complete(aiBook, AiStudy.notes(book.entry.title, written), AnswerLength.LONG, whole = false) { piece ->
+                val text = assistant.complete(aiBook, AiStudy.notes(book.entry.title, written), AnswerLength.LONG, whole = false, onEnd = { end -> _notes.update { if (it.bookId == book.entry.id) it.copy(error = end.note) else it } }) { piece ->
                     _notes.update { if (it.bookId == book.entry.id) it.copy(text = it.text + piece) else it }
                 }
                 val file = library.bookFile(book.entry.id, AiStudy.NOTES_FILE)

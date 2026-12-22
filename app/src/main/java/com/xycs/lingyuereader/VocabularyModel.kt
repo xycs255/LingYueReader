@@ -1,6 +1,7 @@
 package com.xycs.lingyuereader
 
 import com.xycs.lingyuereader.ai.AiAssistant
+import com.xycs.lingyuereader.ai.AiEnd
 import com.xycs.lingyuereader.ai.AiException
 import com.xycs.lingyuereader.ai.AiJob
 import com.xycs.lingyuereader.ai.AiStudy
@@ -116,11 +117,13 @@ class VocabularyModel(
         _examples.update { it + (word to AiTurn(word)) }
         scope.launch {
             try {
-                val text = assistant.complete(null, AiStudy.example(w.word, DictGloss.clean(w.gloss), w.context), AnswerLength.SHORT, whole = false, job = AiJob.VOCABULARY) { piece ->
+                var end: AiEnd? = null
+                val text = assistant.complete(null, AiStudy.example(w.word, DictGloss.clean(w.gloss), w.context), AnswerLength.SHORT, whole = false, job = AiJob.VOCABULARY, onEnd = { end = it }) { piece ->
                     _examples.update { m -> m[word]?.let { t -> m + (word to t.copy(answer = t.answer + piece)) } ?: m }
                 }
                 _words.value = withContext(io) { store.annotate(word, example = text.trim()); store.list() }
                 _examples.update { it - word }
+                end?.let { message(it.note) }
             } catch (e: CancellationException) {
                 _examples.update { it - word }
                 throw e

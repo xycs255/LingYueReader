@@ -272,7 +272,7 @@ object WritePrompts {
 
     /**
      * 这一行留不留：第一行（[first]）是章名的不要；“本章完”这类不要；
-     * 兜底：连接层给问答加的拒答、中途停止提示不是正文（整稿请求遇到拒答本该已经报错）。
+     * 兜底：以前的版本接在回答后面的拒答、中途停止提示不是正文（现在怎么停的另外记，见 [AiEnd]）。
      */
     private fun keepDraftLine(line: String, first: Boolean): Boolean =
         !(first && (line.startsWith("#") || ChapterTitles.isTxtChapterTitle(line))) && !DRAFT_END.matches(line) && line !in CLIENT_NOTES

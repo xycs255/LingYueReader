@@ -242,7 +242,9 @@ class AiClientTest {
     @Test
     fun saysWhenTheModelRefuses() = runBlocking<Unit> {
         reply = Triple(200, "text/event-stream", "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"}}\n\n")
-        assertEquals("模型拒绝回答这个问题。", AiClient().stream(anthropic(), "", listOf(AiMessage("user", "问"))))
+        val error = runCatching { AiClient().stream(anthropic(), "", listOf(AiMessage("user", "问"))) }.exceptionOrNull()
+        assertTrue(error is AiException)
+        assertEquals("模型拒绝回答这个问题。", error!!.message)
     }
 
     @Test
@@ -257,10 +259,14 @@ class AiClientTest {
             val conversed = runCatching { AiClient().converse(config, "", "写本章", emptyList(), { "" }, whole = true) }.exceptionOrNull()
             assertTrue(conversed?.message.orEmpty(), conversed is AiException && "拒绝回答" in conversed.message!!)
         }
-        // 普通问答照旧显示拒答说明。
+        // 普通问答写了多少给多少，怎么停的另外说，不接在正文后面（流出来的也没有）。
         reply = Triple(200, "text/event-stream", filtered)
-        assertEquals("林月走到渡口\n\n（模型中途停止了回答。）", AiClient().stream(openAi(), "", listOf(AiMessage("user", "问"))))
-        assertEquals("林月走到渡口\n\n（模型中途停止了回答。）", AiClient().converse(openAi(), "", "问", emptyList(), { "" }))
+        val ends = mutableListOf<AiEnd>()
+        val shown = StringBuilder()
+        assertEquals("林月走到渡口", AiClient().stream(openAi(), "", listOf(AiMessage("user", "问")), onEnd = { ends += it }) { shown.append(it) })
+        assertEquals("林月走到渡口", AiClient().converse(openAi(), "", "问", emptyList(), { "" }, onEnd = { ends += it }) { shown.append(it) })
+        assertEquals(listOf(AiEnd.REFUSED, AiEnd.REFUSED), ends)
+        assertEquals("林月走到渡口林月走到渡口", shown.toString())
     }
 
     @Test

@@ -305,7 +305,7 @@ class WritingAi(
         _lastRequest.value = sent
         checkFits(system, prompt, emptyList())
         try {
-            return withContext(meter) { ai.ask(system, prompt, whole, job.sampling, onText) }
+            return withContext(meter) { ai.ask(system, prompt, whole, job.sampling, onText = onText) }
         } finally {
             noteUsage(sent.id, meter)
         }
