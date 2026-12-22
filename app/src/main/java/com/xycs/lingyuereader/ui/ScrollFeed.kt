@@ -81,7 +81,8 @@ internal class ScrollFeed(
                     val section = ScrollSection(step.chapter, readAgain { load(step.chapter) })
                     arrange { it + section }
                 }
-                is WindowStep.Arrange -> arrange { step.window }
+                // 轮到自己时按现在的窗口和位置重算：等的时候可能刚滚到别的章，照旧算好的放掉，会把正看着的那章拿走。
+                is WindowStep.Arrange -> arrange { (it.step(eye, content.chapters.size) as? WindowStep.Arrange)?.window ?: it }
                 null -> {}
             }
         }
@@ -142,6 +143,8 @@ internal class ScrollFeed(
         val shown = info.visibleItemsInfo.any { it.index == index && it.offset >= 0 && it.offset + it.size <= info.viewportEndOffset }
         if (!shown) {
             if (Effects.noMotion) listState.scrollToItem(index) else listState.animateScrollToItem(index)
+            // 阅读位置隔一会儿才报：先记下眼前换了章，别等它报来之前把这章放掉。
+            eye = chapter
         }
         true
     }

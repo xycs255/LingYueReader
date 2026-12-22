@@ -173,6 +173,29 @@ class ScrollAttachAboveUiTest {
     }
 
     @Test
+    fun scrollingToTheListenedParagraphDoesNotLoseItToAnEarlierArrangement() {
+        val book = BookContent("渡灯", null, List(5) { chapter(it + 1, 90) })
+        val feed = ScrollFeed(book, Position(1, 21, 0, 10), listOf(ScrollSection(1, book.chapters[1].blocks)))
+        show(feed)
+        compose.waitForIdle()
+        compose.runOnIdle { scope.launch { feed.listState.scrollToItem(feed.window.indexOf(ItemAt(2, 5))!!) } }
+        compose.waitUntil(5_000) { feed.window.first == 0 && feed.window.last == 3 }
+        // 滚进第四章，第一章开始放掉（先藏起前六十项）；这时听书正好回到第一章，排在这一步后面滚过去。
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { scope.launch { feed.listState.scrollToItem(feed.window.indexOf(ItemAt(3, 5))!!) } }
+        repeat(120) { if (feed.window.hidden == 0) compose.mainClock.advanceTimeByFrame() }
+        assertEquals(0 to 60, feed.window.first to feed.window.hidden)
+        var shown = false
+        compose.runOnUiThread { scope.launch { shown = feed.show(0, 80) } }
+        compose.mainClock.autoAdvance = true
+        compose.waitUntil(5_000) { shown }
+        compose.waitForIdle()
+        val visible = feed.listState.layoutInfo.visibleItemsInfo.mapNotNull { ItemAt.of(it.key) }
+        assertTrue("滚过去的那一段还在，看得见的是 $visible", ItemAt(0, 81) in visible)
+        waitSpot { it.chapter == 0 }
+    }
+
+    @Test
     fun flingingAcrossDozensOfTinyChaptersReachesBothEnds() {
         // 每章一两段，还有几章空的。
         val book = BookContent("渡灯", null, List(80) { chapter(it + 1, it % 3) })
