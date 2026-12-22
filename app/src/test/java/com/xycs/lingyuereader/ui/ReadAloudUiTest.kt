@@ -6,12 +6,15 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xycs.lingyuereader.data.ReaderTheme
+import com.xycs.lingyuereader.testing.ComposeUi
+import com.xycs.lingyuereader.tts.ReadAloudEngine
 import com.xycs.lingyuereader.tts.ReadAloudState
 import com.xycs.lingyuereader.tts.SleepTimer
 import com.xycs.lingyuereader.tts.VoiceOption
@@ -44,37 +47,42 @@ class ReadAloudUiTest {
 
     private fun minTouchHeightPx() = context.resources.displayMetrics.density * 48f - 1f
 
+    /** 听书面板只留播放控制、语速、定时；选声音、换引擎去“听书声音”页，面板上只有一行跳过去。 */
     @Test
-    fun voiceAndTimerChoicesAreReadableRadioTargets() {
+    fun timerChoicesAreReadableRadioTargetsAndVoicesLiveOnTheVoicePage() {
         val state = mutableStateOf(state())
+        var openings = 0
         compose.setContent {
             LingYueTheme {
                 ReadAloudSheet(
                     state = state.value,
                     palette = palette,
                     onRate = {},
-                    onVoice = { state.value = state.value.copy(voice = it) },
                     onTimer = { minutes ->
                         state.value = state.value.copy(timer = if (minutes == null) SleepTimer.Off else SleepTimer.At(Long.MAX_VALUE, minutes))
                     },
+                    onVoiceSettings = { openings++ },
                 )
             }
         }
 
-        for (label in listOf("默认", "语音甲", "语音乙", "不定时", "15 分钟", "30 分钟", "60 分钟", "本章结束")) {
+        for (label in listOf("不定时", "15 分钟", "30 分钟", "60 分钟", "本章结束")) {
             val node = compose.onNodeWithText(label).fetchSemanticsNode()
             assertTrue("$label 触控区至少 48 dp", node.boundsInRoot.height >= minTouchHeightPx())
             assertEquals(Role.RadioButton, node.config[SemanticsProperties.Role])
         }
-        assertTrue(compose.onNodeWithText("默认").fetchSemanticsNode().config[SemanticsProperties.Selected])
         assertTrue(compose.onNodeWithText("不定时").fetchSemanticsNode().config[SemanticsProperties.Selected])
+        // 声音、引擎不在面板上重复。
+        for (gone in listOf("默认", "语音甲", "语音乙", "朗读引擎")) {
+            assertTrue("$gone 不该在听书面板上", compose.onAllNodesWithText(gone).fetchSemanticsNodes().isEmpty())
+        }
 
-        compose.onNodeWithText("语音乙").performClick()
         compose.onNodeWithText("15 分钟").performClick()
-        assertEquals("voice-b", state.value.voice)
         assertEquals(15, (state.value.timer as SleepTimer.At).minutes)
-        assertTrue(compose.onNodeWithText("语音乙").fetchSemanticsNode().config[SemanticsProperties.Selected])
         assertTrue(compose.onNodeWithText("15 分钟").fetchSemanticsNode().config[SemanticsProperties.Selected])
+        compose.onNodeWithText("系统语音").assertExists()
+        ComposeUi(compose).click("听书声音", scroll = true)
+        assertEquals(1, openings)
     }
 
     @Test
@@ -124,28 +132,25 @@ class ReadAloudUiTest {
         compose.onNodeWithContentDescription("语速与定时").fetchSemanticsNode()
     }
 
+    /** 听书声音页最上面一组：能用的引擎单选，组下面写选中的那种怎么样。 */
     @Test
-    fun engineChoicesSwitchAndOfferTheOfflineDownload() {
-        val picked = mutableListOf<com.xycs.lingyuereader.tts.ReadAloudEngine>()
-        var setups = 0
-        val engines = listOf(
-            com.xycs.lingyuereader.tts.ReadAloudEngine.SYSTEM to "系统语音",
-            com.xycs.lingyuereader.tts.ReadAloudEngine.OFFLINE to "离线语音 · Kokoro 中英",
-        )
-        val current = mutableStateOf(state())
+    fun voicePageEngineChoicesSwitch() {
+        val picked = mutableListOf<ReadAloudEngine>()
+        val engine = mutableStateOf(ReadAloudEngine.SYSTEM)
+        val choices = listOf(ReadAloudEngine.SYSTEM to "系统语音", ReadAloudEngine.OFFLINE to "离线语音 · Kokoro 中英")
         compose.setContent {
             LingYueTheme {
-                ReadAloudSheet(current.value, palette, onRate = {}, engines = engines, onEngine = { picked += it }, onOfflineSetup = { setups += 1; Unit }.takeIf { current.value.aiLabel == null })
+                ProvideGroupedColors {
+                    VoiceEngineSection(choices, engine.value, aiLabel = "硅基流动 CosyVoice", hint = null, onPick = { picked += it; engine.value = it })
+                }
             }
         }
+        val ui = ComposeUi(compose)
         assertTrue(compose.onNodeWithText("系统语音").fetchSemanticsNode().config[SemanticsProperties.Selected])
-        compose.onNodeWithText("系统语音").performClick()
-        compose.onNodeWithText("离线语音 · Kokoro 中英").performClick()
-        assertEquals(listOf(com.xycs.lingyuereader.tts.ReadAloudEngine.OFFLINE), picked)
-        compose.onNodeWithText("下载模型").performClick()
-        assertEquals(1, setups)
-
-        current.value = state().copy(aiLabel = "Kokoro 中英", offline = true, voices = listOf(VoiceOption("3", "女声 1")), voice = "3")
+        // 点已经选着的不算换。
+        ui.click("系统语音")
+        ui.click("离线语音 · Kokoro 中英")
+        assertEquals(listOf(ReadAloudEngine.OFFLINE), picked)
         compose.waitForIdle()
         assertTrue(compose.onNodeWithText("离线语音 · Kokoro 中英").fetchSemanticsNode().config[SemanticsProperties.Selected])
         compose.onNodeWithText("不联网", substring = true).assertExists()

@@ -22,8 +22,10 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.MainActivity
 import com.xycs.lingyuereader.data.Appearance
 import com.xycs.lingyuereader.data.ChapterCard
@@ -167,6 +169,8 @@ class WritingTreeDragUiTest {
     /** 章纲上的第二卷那一行（作品进度卡的色块带上也写着卷名）。 */
     private val secondVolumeRow = androidx.compose.ui.test.hasContentDescription("第二卷 夜航已收尾", substring = true)
 
+    private val vm get() = ViewModelProvider(compose.activity)[AppViewModel::class.java]
+
     private fun titles(): List<String> = WorkStore(writingDir).get(workId)!!.chapters.map { it.title }
 
     private fun openWork() {
@@ -175,6 +179,10 @@ class WritingTreeDragUiTest {
         ui.waitForText("长夜")
         ui.click("长夜")
         ui.waitForText("作品进度")
+        // 章纲行（要点、“按旧细纲推导”、伏笔标签）在写盘队列里读，比作品页晚到；没到时章行按占位行画，矮一截。
+        // 先等它到、排好版再滚、再量位置拖：不然量的是占位行，读完行长高，手指落在别的章上（拖到第 22 章去了）。
+        ui.waitFor(what = "章纲行读出来") { vm.outlinePage.rows.value[workId] != null }
+        compose.waitForIdle()
     }
 
     /** 滚到章纲里 [title] 那一章，让它的上边停在离屏幕顶 [at] dp 处（露在标题栏下面、离底边也远）。 */

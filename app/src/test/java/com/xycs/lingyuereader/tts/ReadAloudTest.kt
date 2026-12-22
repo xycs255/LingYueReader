@@ -27,6 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36])
+/** 听书用系统语音（[SystemSpeechEngine]，Robolectric 的假文字转语音）：整本连读、定时、暂停继续、旧回调、出错、通知按钮、存进度。 */
 class ReadAloudTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val book = BookContent(
@@ -39,8 +40,14 @@ class ReadAloudTest {
 
     @Before
     fun setUp() {
-        ReadAloud.resetForTest()
+        reset()
         ShadowTextToSpeech.addLanguageAvailability(Locale.SIMPLIFIED_CHINESE)
+    }
+
+    /** 复位；分句当场做完：这些测试一步步驱动系统语音的回调，要的是确定的顺序（后台分句见 ReadAloudEngineTest）。 */
+    private fun reset() {
+        ReadAloud.resetForTest()
+        ReadAloud.splitOn = kotlinx.coroutines.Dispatchers.Unconfined
     }
 
     @After
@@ -171,7 +178,7 @@ class ReadAloudTest {
     fun callbackFromReleasedEngineCannotStartNewEngineSession() {
         start()
         val oldEngine = engine()
-        ReadAloud.resetForTest() // 模拟旧引擎已释放后建立新引擎。
+        reset() // 模拟旧引擎已释放后建立新引擎。
         start()
         val newEngine = engine()
         assertTrue(oldEngine !== newEngine)
@@ -187,7 +194,7 @@ class ReadAloudTest {
     fun failureFromReleasedEngineCannotClearNewPendingStart() {
         start()
         val oldEngine = engine()
-        ReadAloud.resetForTest()
+        reset()
         start()
         val newEngine = engine()
         oldEngine.onInitListener.onInit(TextToSpeech.ERROR)

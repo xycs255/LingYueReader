@@ -1,6 +1,7 @@
 package com.xycs.lingyuereader.tts
 
 import com.sun.net.httpserver.HttpServer
+import com.xycs.lingyuereader.data.ModelPhase
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -105,7 +106,7 @@ class OfflineModelFilesTest {
         val root = tmp.newFolder("models")
         val f = files(root)
         val m = model(archive)
-        val phases = mutableSetOf<OfflinePhase>()
+        val phases = mutableSetOf<ModelPhase>()
         f.download(m) { p, _, _ -> phases += p }
         assertTrue(f.installed(m))
         assertEquals(setOf(m.id), f.installedIds())
@@ -117,7 +118,7 @@ class OfflineModelFilesTest {
         assertFalse(File(dir, "dict").exists())
         assertFalse(File(tmp.root, "evil.txt").exists())
         assertFalse(File(root.parentFile, "evil.txt").exists())
-        assertTrue(OfflinePhase.VERIFY in phases)
+        assertTrue(ModelPhase.VERIFY in phases)
         // 下载的包装好后删掉，不占两份地方。
         assertEquals(listOf(m.id), root.list()!!.toList())
         assertTrue(f.sizeOnDisk(m) > 0)
@@ -201,7 +202,7 @@ class OfflineModelFilesTest {
         val pkg = tarBz2(melo.id, files.filterKeys { !it.startsWith("..") } + ("model.onnx" to big))
         val error = runCatching {
             files(root).import({ pkg.inputStream() }, pkg.size.toLong()) { phase, _, _ ->
-                if (phase == OfflinePhase.EXTRACT) throw kotlinx.coroutines.CancellationException("读者取消")
+                if (phase == ModelPhase.EXTRACT) throw kotlinx.coroutines.CancellationException("读者取消")
             }
         }.exceptionOrNull()
         assertTrue(error is kotlinx.coroutines.CancellationException)

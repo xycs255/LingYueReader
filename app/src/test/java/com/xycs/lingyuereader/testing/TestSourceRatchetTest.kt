@@ -41,7 +41,7 @@ class TestSourceRatchetTest {
         "ui/OverlayUiTest.kt" to 10,
         "ui/PaperUiSnapshotTest.kt" to 25,
         "ui/QuoteCardTest.kt" to 5,
-        "ui/ReadAloudUiTest.kt" to 8,
+        "ui/ReadAloudUiTest.kt" to 4,
         "ui/ReaderEntriesUiTest.kt" to 12,
         "ui/ReaderPanelsMotionUiTest.kt" to 5,
         "ui/ReadingCuesTest.kt" to 2,

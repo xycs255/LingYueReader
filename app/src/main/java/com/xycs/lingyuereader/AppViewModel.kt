@@ -46,7 +46,8 @@ import com.xycs.lingyuereader.tts.OfflineEngine
 import com.xycs.lingyuereader.tts.OfflineModel
 import com.xycs.lingyuereader.tts.OfflineModelFiles
 import com.xycs.lingyuereader.tts.OfflineModels
-import com.xycs.lingyuereader.tts.OfflinePhase
+import com.xycs.lingyuereader.data.ModelPhase
+import com.xycs.lingyuereader.data.ModelTaskSlot
 import com.xycs.lingyuereader.tts.OfflineVoiceConfig
 import com.xycs.lingyuereader.tts.OfflineVoiceException
 import com.xycs.lingyuereader.tts.OfflineVoiceStore
@@ -152,8 +153,8 @@ sealed interface Screen {
     data object Dictionaries : Screen
     /** AI 服务（全局）：服务商、模型、密钥。这部书怎么写在 [WorkAi]。 */
     data object Ai : Screen
-    /** 离线语音：下载模型、选声音。 */
-    data object OfflineVoice : Screen
+    /** 听书声音：用哪种声音（系统、离线、AI）、语速、各自的声音，离线模型、AI 朗读服务商都在这一页设。 */
+    data object ReadAloudVoice : Screen
     /** 书源列表：OPDS 书目、WebDAV 文件夹。 */
     data object Catalogs : Screen
     /** 浏览一个书源的某一页（[url] 为空时是书源的首页）。 */
@@ -636,26 +637,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    /** 听书面板、听书声音页上的“声音”：按正在用的引擎记进各自的设置（系统、离线、AI），并让正在听的换过去。 */
     fun setReadAloudVoice(name: String?) {
-        if (ReadAloud.state.value?.offline == true) {
-            if (name != null) saveOfflineConfig(_offlineVoice.value.config.withVoice(name))
-        } else if (ReadAloud.state.value?.aiLabel != null) {
-            // AI 语音：记进 AI 朗读的设置。
-            if (name != null) saveAiConfig(aiConfig.value.let { it.copy(speech = it.speech.copy(voice = name)) })
-        } else {
-            updateSettings { it.copy(ttsVoice = name.orEmpty()) }
+        val s = ReadAloud.state.value
+        when {
+            s?.offline == true -> if (name != null) setOfflineVoice(name)
+            s?.aiLabel != null -> if (name != null) setAiVoice(name)
+            else -> setSystemVoice(name)
         }
-        ReadAloud.setVoice(name)
     }
 
-    /** 听书时换声音（系统、离线、AI）：从当前这句接着读。 */
+    /** 系统语音选的声音（为空用引擎默认）：正在用系统语音听的，从当前这句换过去。 */
+    fun setSystemVoice(name: String?) {
+        updateSettings { it.copy(ttsVoice = name.orEmpty()) }
+        ReadAloud.state.value?.takeIf { it.aiLabel == null }?.let { ReadAloud.setVoice(name) }
+    }
+
+    /** 当前离线模型选的声音：正在用这个模型听的，从当前这句换过去。 */
+    fun setOfflineVoice(name: String) {
+        val c = _offlineVoice.value.config
+        saveOfflineConfig(c.withVoice(name))
+        ReadAloud.state.value?.takeIf { it.offline && it.aiLabel == c.current.label }?.let { ReadAloud.setVoice(name) }
+    }
+
+    /** AI 朗读选的声音：正在用 AI 语音听的，从当前这句换过去。 */
+    fun setAiVoice(name: String) {
+        saveAiConfig(aiConfig.value.let { it.copy(speech = it.speech.copy(voice = name)) })
+        ReadAloud.state.value?.takeIf { it.aiLabel != null && !it.offline }?.let { ReadAloud.setVoice(name) }
+    }
+
+    /** 换听书用的声音（系统、离线、AI）：记进设置；正在听的从当前这句换过去，进度、定时照旧。 */
     fun setReadAloudEngine(engine: ReadAloudEngine) {
         setOfflineEnabled(engine == ReadAloudEngine.OFFLINE)
         if (engine != ReadAloudEngine.OFFLINE) saveAiConfig(aiConfig.value.let { it.copy(speech = it.speech.copy(enabled = engine == ReadAloudEngine.ONLINE)) })
-        val s = ReadAloud.state.value ?: return
-        if (_openBook.value?.entry?.id != s.bookId) return
-        val at = s.current
-        startReadAloud(s.chapterIndex, at?.block ?: 0, at?.start ?: 0, startPaused = !s.playing)
+        if (ReadAloud.state.value == null) return
+        ReadAloud.switchEngine(offlineVoice() ?: aiVoice(), _settings.value.ttsVoice.ifEmpty { null })
     }
 
     /** 设置页的“试听”：用当前的 AI 朗读设置读一句。 */
@@ -1345,7 +1361,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val sizes: Map<String, Long> = emptyMap(),
     )
 
-    data class OfflineTask(val model: String?, val phase: OfflinePhase, val done: Long = 0, val total: Long = 0) {
+    data class OfflineTask(val model: String?, val phase: ModelPhase, val done: Long = 0, val total: Long = 0) {
         val fraction: Float get() = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
     }
 
@@ -1353,7 +1369,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val offlineFiles = OfflineModelFiles(java.io.File(app.filesDir, "tts-models"))
     private val _offlineVoice = MutableStateFlow(OfflineVoiceState(config = offlineStore.load()))
     val offlineVoiceState: StateFlow<OfflineVoiceState> = _offlineVoice.asStateFlow()
-    private var offlineJob: Job? = null
+    private val offlineTasks = ModelTaskSlot(viewModelScope)
 
     init {
         viewModelScope.launch { refreshOfflineModels() }
@@ -1416,17 +1432,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun runOfflineTask(model: String?, work: suspend () -> OfflineModel) {
-        if (offlineJob?.isActive == true) return
-        // 刚取消的任务可能还没停下（正在写文件）：新任务先等它停，免得两个任务写同一个文件。
-        val previous = offlineJob
-        _offlineVoice.update { it.copy(task = OfflineTask(model, OfflinePhase.DOWNLOAD), error = null) }
-        lateinit var job: Job
-        // 只有还是当前任务时才改界面：旧任务停下时不能把新任务的进度条清掉。
-        fun mine(change: (OfflineVoiceState) -> OfflineVoiceState) {
-            if (offlineJob === job) _offlineVoice.update(change)
-        }
-        job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-            previous?.join()
+        if (offlineTasks.busy) return
+        _offlineVoice.update { it.copy(task = OfflineTask(model, ModelPhase.DOWNLOAD), error = null) }
+        // 刚取消的任务可能还没停下（正在写文件）：新任务先等它停（见 ModelTaskSlot）；旧任务停下时不能把新任务的进度条清掉。
+        offlineTasks.launch { current ->
+            fun mine(change: (OfflineVoiceState) -> OfflineVoiceState) {
+                if (current()) _offlineVoice.update(change)
+            }
             try {
                 val m = work()
                 refreshOfflineModels()
@@ -1441,13 +1453,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 mine { it.copy(task = null, error = (e as? OfflineVoiceException)?.message ?: "出错了：${e.message}") }
             }
         }
-        offlineJob = job
-        job.start()
     }
 
     /** 取消下载（下了的部分留着，下次接着下）或导入。 */
     fun cancelOfflineTask() {
-        offlineJob?.cancel()
+        offlineTasks.cancel()
         _offlineVoice.update { it.copy(task = null) }
     }
 
@@ -1565,7 +1575,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _deviceModels = MutableStateFlow(DeviceModelState())
     /** 本机模型：装好了哪些、正在下载或导入哪个。 */
     val deviceModels: StateFlow<DeviceModelState> = _deviceModels.asStateFlow()
-    private var deviceJob: Job? = null
+    private val deviceTasks = ModelTaskSlot(viewModelScope)
 
     fun refreshDeviceModels() {
         viewModelScope.launch {
@@ -1592,29 +1602,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 和离线语音模型同一套（[ModelTaskSlot]）：以前这里取消后马上再点下载，新旧两个任务会一起写同一个 .part，
+     * 旧任务停下时还会把新任务的进度条清掉。
+     */
     private fun runDeviceTask(model: String?, work: suspend () -> String) {
-        if (deviceJob?.isActive == true) return
-        _deviceModels.update { it.copy(task = DeviceTask(model, com.xycs.lingyuereader.ai.DevicePhase.DOWNLOAD), error = null) }
-        deviceJob = viewModelScope.launch {
+        if (deviceTasks.busy) return
+        _deviceModels.update { it.copy(task = DeviceTask(model, ModelPhase.DOWNLOAD), error = null) }
+        deviceTasks.launch { current ->
+            fun mine(change: (DeviceModelState) -> DeviceModelState) {
+                if (current()) _deviceModels.update(change)
+            }
             try {
                 val id = work()
                 refreshDeviceModels()
                 // 刚装好的直接选用；下载期间换成了别家服务商就不动，不然会把那家的模型名改成本机模型的。
                 if (aiConfig.value.onDevice) saveAiConfig(aiConfig.value.copy(model = id))
-                _deviceModels.update { it.copy(task = null) }
+                mine { it.copy(task = null) }
                 showMessage("「${com.xycs.lingyuereader.ai.DeviceModels.label(id)}」已装好")
             } catch (e: CancellationException) {
-                _deviceModels.update { it.copy(task = null) }
+                mine { it.copy(task = null) }
                 throw e
             } catch (e: Exception) {
-                _deviceModels.update { it.copy(task = null, error = (e as? com.xycs.lingyuereader.ai.DeviceModelException)?.message ?: "出错了：${e.message}") }
+                mine { it.copy(task = null, error = (e as? com.xycs.lingyuereader.ai.DeviceModelException)?.message ?: "出错了：${e.message}") }
             }
         }
     }
 
     /** 取消下载（下了的部分留着，下次接着下）或导入。 */
     fun cancelDeviceTask() {
-        deviceJob?.cancel()
+        deviceTasks.cancel()
         _deviceModels.update { it.copy(task = null) }
     }
 
@@ -1893,15 +1910,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 讲书用的声音：开了离线语音就用它，AI 朗读设好了就用服务商的（对谈时搭档换一个，尽量男女搭配），否则系统语音。 */
     private fun talkVoices(style: TalkStyle): TalkPlayer.Ai? {
         offlineVoice()?.let { v ->
-            val voices = listOf(v.voice, partnerVoice(style, v.voice, v.voices.map { it.name to it.label }))
-            return TalkPlayer.Ai(voices, v.fingerprint(""), fetch = { text, voice -> v.fetch(voice ?: v.voice, text) }, cacheName = v.cacheName)
+            return TalkPlayer.Ai(v, listOf(v.voice, partnerVoice(style, v.voice, v.voices.map { it.name to it.label })))
         }
         val c = aiConfig.value
-        // 听书面板里选了“系统语音”（关了 AI 朗读）时，讲书也不用付费的 AI 语音。
+        // 听书声音里选了“系统语音”（关了 AI 朗读）时，讲书也不用付费的 AI 语音。
         if (!c.speechReady) return null
         val sp = c.speech
-        val voices = listOf(sp.voice, partnerVoice(style, sp.voice, sp.voices))
-        return TalkPlayer.Ai(voices, sp.fingerprint(""), fetch = { text, voice -> assistant.speech(text, voice, sp) })
+        val voice = AiVoice(sp.label, sp.voices.map { VoiceOption(it.first, it.second) }, sp.voice, fingerprint = { v -> sp.fingerprint(v) }, fetch = { v, text -> assistant.speech(text, v, sp) })
+        return TalkPlayer.Ai(voice, listOf(sp.voice, partnerVoice(style, sp.voice, sp.voices)))
     }
 
     /** 对谈时搭档的声音：和主讲异性的第一个，没有就换一个，只有一个声音就同一个。 */
@@ -3210,4 +3226,4 @@ data class DeviceModelState(
 )
 
 /** 正在下载（[model] 是哪个）或导入（[model] 为空）。 */
-data class DeviceTask(val model: String?, val phase: com.xycs.lingyuereader.ai.DevicePhase, val done: Long = 0, val total: Long = 0)
+data class DeviceTask(val model: String?, val phase: ModelPhase, val done: Long = 0, val total: Long = 0)

@@ -3,15 +3,19 @@ package com.xycs.lingyuereader.tts
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import com.xycs.lingyuereader.AppContainer
+import com.xycs.lingyuereader.data.Block
 import com.xycs.lingyuereader.data.BookContent
 import com.xycs.lingyuereader.data.ReadingProgress
 import com.xycs.lingyuereader.data.Sentences
 import com.xycs.lingyuereader.data.Utterance
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,18 +23,53 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 /** 定时关闭：到点停，或读完本章停。 */
 sealed interface SleepTimer {
     data object Off : SleepTimer
+
+    /** [endsAt] 是 [ReadAloud.clock] 上的截止时刻（含深睡的开机时长，不是墙上时间）；到点判断、倒计时显示都按它算。 */
     data class At(val endsAt: Long, val minutes: Int) : SleepTimer
     data object EndOfChapter : SleepTimer
+}
+
+/** 听书的音频焦点：真的走 [AudioManager]，测试换成假的。 */
+internal interface AudioFocus {
+    /** 要焦点；之后焦点变了在主线程上回调 [onChange]。返回 AudioManager.AUDIOFOCUS_REQUEST_* 之一。 */
+    fun request(context: Context, onChange: (Int) -> Unit): Int
+
+    fun abandon(context: Context)
+}
+
+/**
+ * 系统的音频焦点。没设“可以晚点给”（setAcceptsDelayedFocusGain），所以要焦点只会是给了或没给，不会是 DELAYED。
+ * 朗读是人声，被“压低音量”时也停下（setWillPauseWhenDucked），不然听不清。
+ */
+internal object SystemAudioFocus : AudioFocus {
+    private var focusRequest: AudioFocusRequest? = null
+    private var onChange: ((Int) -> Unit)? = null
+
+    override fun request(context: Context, onChange: (Int) -> Unit): Int {
+        this.onChange = onChange
+        val am = context.getSystemService(AudioManager::class.java) ?: return AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        val request = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setWillPauseWhenDucked(true)
+            .setOnAudioFocusChangeListener({ change -> this.onChange?.invoke(change) }, Handler(Looper.getMainLooper()))
+            .build()
+            .also { focusRequest = it }
+        return am.requestAudioFocus(request)
+    }
+
+    override fun abandon(context: Context) {
+        val request = focusRequest ?: return
+        context.getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(request)
+    }
 }
 
 /** 听书用哪种声音：系统的文字转语音、手机上的离线语音、服务商的 AI 语音。 */
@@ -62,7 +101,10 @@ data class ReadAloudState(
     val bookTitle: String,
     val chapterIndex: Int,
     val chapterTitle: String,
-    /** 正在读的一句；刚开始、还没读出第一句时为空。 */
+    /**
+     * 正在读的一句。刚开始、本章还在后台分句时是听书起点处的一个空句（只有段、字，没有文字），
+     * 存进度、阅读页跟随都按它；本章没有能读的字时为空。
+     */
     val current: Utterance?,
     val playing: Boolean,
     val rate: Float,
@@ -83,8 +125,8 @@ data class ReadAloudState(
 )
 
 /**
- * 听书。用系统的文字转语音按句朗读，一章读完接着读下一章。整个应用只有一个实例，
- * 由前台服务保活，锁屏或离开阅读页也能继续。
+ * 听书：按句朗读，一章读完接着读下一章。整个应用只有一个实例，由前台服务保活，锁屏或离开阅读页也能继续。
+ * 用哪种声音由 [SpeechEngine] 定（系统、离线、AI），这里只管排句子、进度、跳句、定时、音频焦点和存进度。
  */
 object ReadAloud {
 
@@ -92,18 +134,57 @@ object ReadAloud {
     val state: StateFlow<ReadAloudState?> = _state.asStateFlow()
 
     private val main = Handler(Looper.getMainLooper())
-    private var tts: TextToSpeech? = null
-    private var ready = false
-    private var engineGeneration = 0L
     private var appContext: Context? = null
+
+    /** 建引擎的地方：测试换成假的（[resetForTest] 换回来）。 */
+    internal var engines: SpeechEngines = SpeechEngines.Default
+
+    /**
+     * 分句在哪个线程上跑。为空用应用的后台线程（[AppContainer] 的 io：界面测试会等它跑完）；单元测试可以换成当场跑的。
+     * 长章分句要几十毫秒，以前在主线程上（开始听书、读进下一章时）做。
+     */
+    internal var splitOn: CoroutineDispatcher? = null
+
+    /** 分句：测试换成能看出在哪个线程上跑的。 */
+    internal var splitter: (List<Block>, Int, Int) -> List<Utterance> = { blocks, block, char -> Sentences.split(blocks, block, char) }
+
+    /** 系统语音：跨会话留着（绑定一次要几百毫秒），只在测试复位时放掉。 */
+    private var system: SpeechEngine? = null
+
+    /** 正在用的引擎。 */
+    private var engine: SpeechEngine? = null
+
+    /** 测试用：正在用的引擎。 */
+    internal val currentEngine: SpeechEngine? get() = engine
+
+    private val listener = object : SpeechListener {
+        override fun onStart(id: String) {
+            onUtteranceStart(id)
+        }
+
+        override fun onDone(id: String) {
+            onUtteranceDone(id)
+        }
+
+        override fun onError(id: String, message: String?) {
+            onUtteranceError(id, message)
+        }
+    }
 
     private var content: BookContent? = null
     private var queue: List<Utterance> = emptyList()
     private var index = 0
+    /** 本章正在后台分句：分好之前不读、不跳句；分好了在读就接着读。 */
+    private var loading = false
+    private var loadGeneration = 0L
+    private val loader = CoroutineScope(SupervisorJob())
     private var pendingStart: (() -> Unit)? = null
-    /** AI 语音：设了就不用系统的文字转语音。 */
-    private var ai: AiVoice? = null
-    private var speaker: AiSpeaker? = null
+
+    private val _systemVoices = MutableStateFlow<List<VoiceOption>?>(null)
+
+    /** 系统语音里能选的中文声音；还没问过系统时为空（见 [loadSystemVoices]）。 */
+    val systemVoices: StateFlow<List<VoiceOption>?> = _systemVoices.asStateFlow()
+
     /**
      * 把听到哪存成阅读进度：由打开听书的界面给出（按原文取锚点、写书架）。在这里存而不是在界面里存，
      * 是因为界面关了（从最近任务划掉、去看别的书）听书还在继续。每 5 秒最多存一次，暂停、停止时马上存。
@@ -119,39 +200,38 @@ object ReadAloud {
      */
     val saved: SharedFlow<Pair<String, ReadingProgress>> = _saved.asSharedFlow()
 
-    /** 音频焦点：别的应用开始放音乐、来电时暂停；只是临时被占（导航播报、来电）的，结束后接着读。 */
-    private var focusRequest: android.media.AudioFocusRequest? = null
+    /**
+     * 音频焦点：别的应用开始放音乐、来电时暂停；只是临时被占（导航播报、来电）的，结束后接着读。
+     * 要不到焦点（正在通话之类）就不开始读，提示条上说一句（见 [FOCUS_DENIED]）。测试换成假的（[resetForTest] 换回来）。
+     */
+    internal var focus: AudioFocus = SystemAudioFocus
     private var pausedByFocus = false
 
-    private fun requestFocus() {
-        val am = appContext?.getSystemService(android.media.AudioManager::class.java) ?: return
-        val request = focusRequest ?: android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            // 朗读是人声，被“压低音量”时也停下，不然听不清。
-            .setWillPauseWhenDucked(true)
-            .setOnAudioFocusChangeListener({ change -> onFocusChange(change) }, main)
-            .build()
-            .also { focusRequest = it }
-        am.requestAudioFocus(request)
+    /** 要不到音频焦点时提示条上的话。 */
+    internal const val FOCUS_DENIED = "别的应用正占着声音（比如正在通话），没法开始读；稍后再点播放"
+
+    /** 要音频焦点：给了返回真。不接受“晚点给”（见 [SystemAudioFocus]），没给就是没给。 */
+    private fun requestFocus(): Boolean {
+        val context = appContext ?: return true
+        return focus.request(context) { change -> onFocusChange(change) } == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
     }
 
     private fun abandonFocus() {
-        val request = focusRequest ?: return
-        appContext?.getSystemService(android.media.AudioManager::class.java)?.abandonAudioFocusRequest(request)
+        appContext?.let { focus.abandon(it) }
         pausedByFocus = false
     }
 
     private fun onFocusChange(change: Int) {
         when (change) {
-            android.media.AudioManager.AUDIOFOCUS_LOSS -> if (_state.value?.playing == true) {
+            AudioManager.AUDIOFOCUS_LOSS -> if (_state.value?.playing == true) {
                 pause()
                 pausedByFocus = false
             }
-            android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> if (_state.value?.playing == true) {
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> if (_state.value?.playing == true) {
                 pause()
                 pausedByFocus = true
             }
-            android.media.AudioManager.AUDIOFOCUS_GAIN -> if (pausedByFocus) {
+            AudioManager.AUDIOFOCUS_GAIN -> if (pausedByFocus) {
                 pausedByFocus = false
                 resume()
             }
@@ -161,7 +241,7 @@ object ReadAloud {
     /** 每次重新排队或中断朗读都换代；旧引擎即使继续回调，也不能改变新位置。 */
     private var utteranceGeneration = 0L
 
-    /** 从某本书的某个位置开始读；已在读的话先停下。 */
+    /** 从某本书的某个位置开始读；已在读的话先停下。[ai] 为空用系统语音，[voice] 是系统语音选的声音。 */
     fun start(
         context: Context,
         bookId: String,
@@ -178,49 +258,89 @@ object ReadAloud {
     ) {
         invalidateUtterances()
         pendingStart = null
-        haltEngine()
+        engine?.stop()
         // 换书前把上一本听到的地方存下。
         persistNow(force = true)
         persist = saveProgress
         appContext = context.applicationContext
         this.content = content
-        setAi(ai, rate)
+        val next = useEngine(context, ai)
+        next.setRate(rate)
         val previous = _state.value
         val previousTimer = previous?.takeIf { it.bookId == bookId }?.timer ?: SleepTimer.Off
         // 定时关闭只对同一本书接着算；换了书，旧的定时也要真的取消，不能只是界面上不显示。
         if (previousTimer !is SleepTimer.At) main.removeCallbacks(sleepRunnable)
-        val engine = tts
+        // 要不到音频焦点就不读：停在起点，提示条上说为什么，等人再点播放。
+        val playing = !startPaused && requestFocus()
         _state.value = ReadAloudState(
-            bookId, bookTitle, chapterIndex, content.chapters[chapterIndex].title, null, !startPaused, rate, previousTimer,
-            voices = when {
-                ai != null -> ai.voices
-                previous != null && previous.aiLabel == null && previous.voices.isNotEmpty() -> previous.voices
-                // 从 AI 或离线语音切回来、或停过一次：系统引擎早已就绪，不会再回调初始化，这里重新列一遍声音。
-                ready && engine != null -> chineseVoices(engine)
-                else -> emptyList()
-            },
-            voice = ai?.voice ?: voice,
-            aiLabel = ai?.label,
-            offline = ai?.offline == true,
+            bookId, bookTitle, chapterIndex, content.chapters[chapterIndex].title, null, playing, rate, previousTimer,
+            error = if (!startPaused && !playing) FOCUS_DENIED else null,
+            voices = voicesFor(next, previous),
+            voice = if (next.label != null) next.voice else voice,
+            aiLabel = next.label,
+            offline = next.offline,
         )
         loadChapter(chapterIndex, block, char)
-        if (!startPaused) {
-            requestFocus()
-            ensureEngine {
-                val current = _state.value ?: return@ensureEngine
-                tts?.setSpeechRate(current.rate)
-                applyVoice(current.voice)
-                speakFrom(index)
-            }
-        }
+        // 还在后台分句：先把系统语音准备上，分好句就能马上读。
+        if (playing && loading) ensureEngine {}
         ContextCompat.startForegroundService(context, Intent(context, ReadAloudService::class.java))
+    }
+
+    /** 换成 [ai] 对应的引擎（为空是系统语音）；换下来的 AI、离线引擎放掉。 */
+    private fun useEngine(context: Context, ai: AiVoice?): SpeechEngine {
+        val old = engine
+        val next = if (ai == null) system ?: engines.system(context, listener).also { system = it } else engines.voice(context, ai, listener)
+        if (old != null && old !== system && old !== next) old.release()
+        engine = next
+        return next
+    }
+
+    /** 状态里列的声音：AI、离线语音列它的；系统语音沿用上次列出的，没有就等引擎准备好再列。 */
+    private fun voicesFor(next: SpeechEngine, previous: ReadAloudState?): List<VoiceOption> = when {
+        next.label != null -> next.voices
+        previous != null && previous.aiLabel == null && previous.voices.isNotEmpty() -> previous.voices
+        // 从 AI 或离线语音切回来、或停过一次：系统引擎早已就绪，不会再回调初始化，这里重新列一遍声音。
+        next.ready -> next.voices
+        else -> emptyList()
+    }
+
+    /**
+     * 正在听的时候换声音来源（听书声音页、听书面板里换了系统 / 离线 / AI）：从当前这句接着读，进度、定时照旧。
+     * [systemVoice] 是换成系统语音时用的声音。
+     */
+    fun switchEngine(ai: AiVoice?, systemVoice: String?) {
+        val s = _state.value ?: return
+        val context = appContext ?: return
+        invalidateUtterances()
+        pendingStart = null
+        engine?.stop()
+        val next = useEngine(context, ai)
+        next.setRate(s.rate)
+        _state.value = s.copy(
+            voices = voicesFor(next, s.takeIf { it.aiLabel == null }),
+            voice = if (next.label != null) next.voice else systemVoice,
+            aiLabel = next.label,
+            offline = next.offline,
+            error = null,
+        )
+        if (s.playing) play()
+    }
+
+    /** 准备好引擎就从当前这句读起。 */
+    private fun play() {
+        ensureEngine {
+            val current = _state.value ?: return@ensureEngine
+            engine?.setRate(current.rate)
+            engine?.setVoice(current.voice)
+            speakFrom(index)
+        }
     }
 
     fun pause() {
         invalidateUtterances()
         pendingStart = null
         _state.update { it?.copy(playing = false) }
-        haltEngine()
+        engine?.stop()
         persistNow(force = true)
     }
 
@@ -243,50 +363,17 @@ object ReadAloud {
         saver.launch { }.join()
     }
 
-    /** 停下正在读的（系统语音或 AI 语音）。 */
-    private fun haltEngine() {
-        tts?.stop()
-        speaker?.stop()
-    }
-
-    /** 换用 AI 语音或系统语音；AI 语音的播放器按声音建一个。 */
-    private fun setAi(next: AiVoice?, rate: Float = _state.value?.rate ?: 1f) {
-        speaker?.release()
-        speaker = null
-        ai = next
-        val context = appContext ?: return
-        if (next != null) {
-            speaker = AiSpeaker(
-                java.io.File(context.cacheDir, next.cacheName),
-                fetch = { text, _ -> next.fetch(next.voice, text) },
-                fingerprint = next.fingerprint(next.voice),
-                onStart = ::onUtteranceStart,
-                onDone = ::onUtteranceDone,
-                onError = { id, message -> onUtteranceError(id, message) },
-                wakeLock = wakeLock(context),
-            ).also { it.speed = rate }
-        }
-    }
-
-    /** AI、离线语音听书用的唤醒锁（见 [AiSpeaker] 的 wakeLock），跟着播放器走，播放器释放时放开。系统语音在引擎自己的进程里合成，不用它。 */
-    private fun wakeLock(context: Context): android.os.PowerManager.WakeLock? = runCatching {
-        context.getSystemService(android.os.PowerManager::class.java)
-            ?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "LingYue:ReadAloud")
-            ?.apply { setReferenceCounted(false) }
-    }.getOrNull()
-
     fun resume() {
         val s = _state.value ?: return
         pausedByFocus = false
-        requestFocus()
+        if (!requestFocus()) {
+            pause()
+            _state.update { it?.copy(error = FOCUS_DENIED) }
+            return
+        }
         invalidateUtterances()
         _state.value = s.copy(playing = true, error = null)
-        ensureEngine {
-            val current = _state.value ?: return@ensureEngine
-            tts?.setSpeechRate(current.rate)
-            applyVoice(current.voice)
-            speakFrom(index)
-        }
+        play()
     }
 
     fun toggle() {
@@ -300,29 +387,28 @@ object ReadAloud {
         invalidateUtterances()
         pendingStart = null
         main.removeCallbacks(sleepRunnable)
-        haltEngine()
-        speaker?.release()
-        speaker = null
-        ai = null
+        loadGeneration++
+        loading = false
+        val e = engine
+        engine = null
+        e?.stop()
+        if (e != null && e !== system) e.release()
         _state.value = null
         content = null
         queue = emptyList()
         appContext?.let { it.stopService(Intent(it, ReadAloudService::class.java)) }
     }
 
-    /** 调语速：从当前这句重新读起才会生效。 */
+    /** 调语速：AI、离线语音马上变；系统语音从当前这句重新读起才会生效。 */
     fun setRate(rate: Float) {
         val s = _state.value ?: return
         _state.value = s.copy(rate = rate)
-        tts?.setSpeechRate(rate)
-        speaker?.let {
-            // AI 语音直接改播放速度，不用重读这一句。
-            it.speed = rate
-            return
-        }
+        val e = engine ?: return
+        e.setRate(rate)
+        if (e.liveRate) return
         if (s.playing) {
             invalidateUtterances()
-            tts?.stop()
+            e.stop()
             speakFrom(index)
         }
     }
@@ -331,40 +417,26 @@ object ReadAloud {
     fun setVoice(name: String?) {
         val s = _state.value ?: return
         _state.value = s.copy(voice = name)
-        ai?.let { a ->
-            invalidateUtterances()
-            setAi(a.withVoice(name ?: a.voice))
-            if (s.playing) speakFrom(index)
-            return
-        }
-        applyVoice(name)
+        val e = engine ?: return
+        invalidateUtterances()
+        e.setVoice(name)
         if (s.playing) {
-            invalidateUtterances()
-            tts?.stop()
+            e.stop()
             speakFrom(index)
         }
     }
 
-    private fun applyVoice(name: String?) {
-        val engine = tts ?: return
-        val voice = name?.let { n -> runCatching { engine.voices?.firstOrNull { it.name == n } }.getOrNull() }
-        if (voice != null) {
-            engine.voice = voice
-        } else {
-            engine.setLanguage(Locale.SIMPLIFIED_CHINESE)
-        }
-    }
-
-    /** 上一句、下一句（下一句读到章末就接下一章）。 */
+    /** 上一句、下一句（下一句读到章末就接下一章）。本章还在分句时不动。 */
     fun previousSentence() = jump(index - 1)
 
     fun nextSentence() = jump(index + 1)
 
     private fun jump(to: Int) {
         val s = _state.value ?: return
+        if (loading) return
         invalidateUtterances()
         if (to >= queue.size) {
-            haltEngine()
+            engine?.stop()
             nextChapter()
             return
         }
@@ -373,55 +445,97 @@ object ReadAloud {
         if (s.playing) speakFrom(index)
     }
 
+    /**
+     * 定时关闭用的钟（毫秒）：含深睡的开机时长。截止时刻、倒计时都按它算；测试换成假的（[resetForTest] 换回来）。
+     * 不用 Handler 的 postDelayed 直接等到点：它按不含深睡的开机时长走，锁屏深睡后会比显示的晚停。
+     */
+    internal var clock: () -> Long = SystemClock::elapsedRealtime
+
     fun setTimer(minutes: Int?) {
         main.removeCallbacks(sleepRunnable)
         val timer = when (minutes) {
             null -> SleepTimer.Off
             0 -> SleepTimer.EndOfChapter
-            else -> {
-                main.postDelayed(sleepRunnable, minutes * 60_000L)
-                SleepTimer.At(System.currentTimeMillis() + minutes * 60_000L, minutes)
-            }
+            else -> SleepTimer.At(clock() + minutes * 60_000L, minutes)
         }
         _state.update { it?.copy(timer = timer) }
+        checkSleep()
     }
 
-    private val sleepRunnable = Runnable { stop() }
-
-    private fun loadChapter(chapterIndex: Int, block: Int, char: Int) {
-        val chapter = content?.chapters?.getOrNull(chapterIndex) ?: return
-        queue = Sentences.split(chapter.blocks, block, char)
-        index = 0
-        _state.update {
-            it?.copy(chapterIndex = chapterIndex, chapterTitle = chapter.title, current = queue.firstOrNull(), sentence = 0, sentences = queue.size)
-        }
+    /** 定时还剩几分钟（向上取整，至少 1）：界面显示用，和到点判断按同一个钟。 */
+    fun minutesLeft(timer: SleepTimer.At): Long {
+        val left = (timer.endsAt - clock()).coerceAtLeast(0)
+        return (left / 60_000 + if (left % 60_000 > 0) 1 else 0).coerceAtLeast(1)
     }
 
-    /** 把本章从第 [from] 句起全部排进语音队列。 */
-    private fun speakFrom(from: Int) {
-        invalidateUtterances()
-        speaker?.let { sp ->
-            val s = _state.value ?: return
-            if (!s.playing) return
-            if (from >= queue.size) {
-                nextChapter()
-                return
-            }
-            sp.play((from until queue.size).map { activeUtteranceId(it) to queue[it].text })
+    /** 到点就停；没到隔一会儿（最多 [SLEEP_CHECK_MS]）再看：深睡醒来已过截止时刻的，下一次检查就停。 */
+    private fun checkSleep() {
+        val timer = _state.value?.timer as? SleepTimer.At ?: return
+        val left = timer.endsAt - clock()
+        if (left <= 0) stop() else main.postDelayed(sleepRunnable, left.coerceAtMost(SLEEP_CHECK_MS))
+    }
+
+    private val sleepRunnable = Runnable { checkSleep() }
+
+    /** 定时关闭隔多久看一次钟。 */
+    internal const val SLEEP_CHECK_MS = 30_000L
+
+    /** 系统语音里能选哪些声音（听书声音页要列）：没准备过就准备一次，好了写进 [systemVoices]。 */
+    fun loadSystemVoices(context: Context) {
+        val e = system ?: engines.system(context.applicationContext, listener).also { system = it }
+        if (e.ready) {
+            _systemVoices.value = e.voices
             return
         }
-        if (!ready) return
-        val engine = tts ?: return
+        e.prepare { result -> _systemVoices.value = (result as? SpeechReady.Ok)?.voices.orEmpty() }
+    }
+
+    /**
+     * 在后台把一章分成句子，分好回到主线程换上。开始时先把位置放成起点处的一个空句（见 [ReadAloudState.current]）。
+     * 分好前又换了章、停了、换了书，这次的结果不要。
+     */
+    private fun loadChapter(chapterIndex: Int, block: Int, char: Int) {
+        val chapter = content?.chapters?.getOrNull(chapterIndex) ?: return
+        val generation = ++loadGeneration
+        loading = true
+        queue = emptyList()
+        index = 0
+        _state.update {
+            it?.copy(chapterIndex = chapterIndex, chapterTitle = chapter.title, current = Utterance(block.coerceAtLeast(0), char.coerceAtLeast(0), char.coerceAtLeast(0), ""), sentence = 0, sentences = 0)
+        }
+        val split = splitter
+        val on = splitOn ?: appContext?.let { AppContainer.of(it).dispatchers.io } ?: Dispatchers.Default
+        loader.launch(on) {
+            val sentences = runCatching { split(chapter.blocks, block, char) }.getOrDefault(emptyList())
+            onMain { if (generation == loadGeneration) loaded(sentences) }
+        }
+    }
+
+    private fun loaded(sentences: List<Utterance>) {
+        loading = false
+        queue = sentences
+        index = 0
+        _state.update { it?.copy(current = queue.firstOrNull(), sentence = 0, sentences = queue.size) }
+        if (_state.value?.playing == true) play()
+    }
+
+    private fun onMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
+    }
+
+    /** 把本章从第 [from] 句起全部交给引擎。 */
+    private fun speakFrom(from: Int) {
+        invalidateUtterances()
+        if (loading) return
+        val e = engine ?: return
+        if (!e.ready) return
         val s = _state.value ?: return
         if (!s.playing) return
         if (from >= queue.size) {
             nextChapter()
             return
         }
-        engine.stop()
-        for (i in from until queue.size) {
-            engine.speak(queue[i].text, TextToSpeech.QUEUE_ADD, null, activeUtteranceId(i))
-        }
+        e.speak((from until queue.size).map { SpeechItem(activeUtteranceId(it), queue[it].text) })
     }
 
     private fun nextChapter() {
@@ -432,7 +546,6 @@ object ReadAloud {
             return
         }
         loadChapter(s.chapterIndex + 1, 0, 0)
-        speakFrom(0)
     }
 
     /** 语音引擎回调（在引擎的线程上）：切回主线程处理。也供测试直接调用。 */
@@ -458,7 +571,7 @@ object ReadAloud {
         val s = _state.value ?: return@post
         if (generation != utteranceGeneration || chapter != s.chapterIndex || !s.playing || i != index || i !in queue.indices) return@post
         invalidateUtterances()
-        haltEngine()
+        engine?.stop()
         _state.value = s.copy(
             current = queue[i], sentence = i, playing = false,
             error = message ?: "语音引擎朗读失败，请切换语音或检查系统语音设置后继续",
@@ -469,41 +582,25 @@ object ReadAloud {
     internal fun resetForTest() {
         persist = null
         invalidateUtterances()
-        speaker?.release()
-        speaker = null
-        ai = null
+        engine?.let { if (it !== system) it.release() }
+        engine = null
         main.removeCallbacksAndMessages(null)
-        tts?.shutdown()
-        tts = null
-        ready = false
-        engineGeneration++
+        system?.release()
+        system = null
+        _systemVoices.value = null
         pendingStart = null
+        loadGeneration++
+        loading = false
         content = null
         queue = emptyList()
         index = 0
+        engines = SpeechEngines.Default
+        focus = SystemAudioFocus
+        pausedByFocus = false
+        clock = SystemClock::elapsedRealtime
+        splitOn = null
+        splitter = { blocks, block, char -> Sentences.split(blocks, block, char) }
         _state.value = null
-    }
-
-    /** 引擎里的中文语音，按“本机、女声/男声”排序并起个看得懂的名字。 */
-    private fun chineseVoices(engine: TextToSpeech): List<VoiceOption> {
-        val all = runCatching { engine.voices?.toList() }.getOrNull().orEmpty()
-            .filter { it.locale.language == "zh" || it.locale.language == "cmn" || it.locale.language == "yue" }
-            .filterNot { it.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) == true }
-            .sortedWith(compareBy({ it.isNetworkConnectionRequired }, { it.locale.toLanguageTag() }, { it.name }))
-        return all.mapIndexed { i, v ->
-            val region = when {
-                v.locale.language == "yue" || v.locale.country == "HK" -> "粤语"
-                v.locale.country == "TW" -> "台湾"
-                else -> "普通话"
-            }
-            val gender = when {
-                v.name.contains("female", true) -> "女声"
-                v.name.contains("male", true) -> "男声"
-                else -> null
-            }
-            val parts = listOfNotNull("语音 ${i + 1}", region, gender, if (v.isNetworkConnectionRequired) "在线" else "本机")
-            VoiceOption(v.name, parts.joinToString(" · "))
-        }
     }
 
     private data class UtteranceId(val generation: Long, val chapter: Int, val sentence: Int)
@@ -525,65 +622,32 @@ object ReadAloud {
         return UtteranceId(generation, chapter, sentence)
     }
 
+    /** 引擎准备好就做 [then]；没准备好先准备（系统语音），好了再做。只认现在用的引擎：换下来的系统语音晚到的回调不算。 */
     private fun ensureEngine(then: () -> Unit) {
-        // AI 语音不用系统引擎，马上可以读。
-        if (speaker != null) {
+        val e = engine ?: return
+        if (e.ready) {
             pendingStart = null
             then()
             return
         }
-        if (ready && tts != null) {
-            then()
-            return
-        }
         pendingStart = then
-        if (tts != null) return
-        val generation = ++engineGeneration
-        tts = TextToSpeech(appContext) { status ->
-            main.post {
-                if (generation != engineGeneration) return@post
-                if (status != TextToSpeech.SUCCESS) {
-                    pendingStart = null
-                    if (speaker == null) _state.update { it?.copy(playing = false, error = "没有可用的语音引擎，请在系统设置里安装或启用“文字转语音”") }
-                    tts = null
-                    ready = false
-                    engineGeneration++
-                    return@post
-                }
-                val engine = tts ?: return@post
-                val lang = engine.setLanguage(Locale.SIMPLIFIED_CHINESE)
-                if (speaker == null && (lang == TextToSpeech.LANG_MISSING_DATA || lang == TextToSpeech.LANG_NOT_SUPPORTED)) {
-                    _state.update { it?.copy(error = "语音引擎缺少中文语音包，朗读可能不正常") }
-                }
-                if (speaker == null) _state.update { it?.copy(voices = chineseVoices(engine)) }
-                engine.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build(),
-                )
-                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String) {
-                        onUtteranceStart(utteranceId)
-                    }
+        e.prepare { result -> engineReady(e, result) }
+    }
 
-                    override fun onDone(utteranceId: String) {
-                        onUtteranceDone(utteranceId)
-                    }
-
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String) {
-                        onUtteranceError(utteranceId)
-                    }
-
-                    override fun onError(utteranceId: String, errorCode: Int) {
-                        onUtteranceError(utteranceId)
-                    }
-                })
-                ready = true
+    private fun engineReady(e: SpeechEngine, result: SpeechReady) {
+        if (e === system && result is SpeechReady.Ok) _systemVoices.value = result.voices
+        if (e !== engine) return
+        when (result) {
+            is SpeechReady.Failed -> {
+                pendingStart = null
+                _state.update { it?.copy(playing = false, error = result.message) }
+            }
+            is SpeechReady.Ok -> {
+                result.warning?.let { w -> _state.update { it?.copy(error = w) } }
+                _state.update { it?.copy(voices = result.voices) }
                 val start = pendingStart
                 pendingStart = null
-                if (speaker == null && _state.value?.playing == true) start?.invoke()
+                if (_state.value?.playing == true) start?.invoke()
             }
         }
     }

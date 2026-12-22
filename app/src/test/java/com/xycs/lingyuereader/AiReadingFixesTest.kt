@@ -19,7 +19,6 @@ import com.xycs.lingyuereader.ai.TalkStyle
 import com.xycs.lingyuereader.ai.TranslateTarget
 import com.xycs.lingyuereader.ai.Translations
 import com.xycs.lingyuereader.data.Library
-import com.xycs.lingyuereader.tts.AiVoice
 import com.xycs.lingyuereader.tts.ReadAloud
 import org.json.JSONObject
 import org.junit.After
@@ -206,8 +205,7 @@ class AiReadingFixesTest {
         val (vm, _) = openBook()
         vm.saveAiConfig(vm.aiConfig.value.copy(speech = SpeechConfig(enabled = true, baseUrl = "http://127.0.0.1:1/v1", model = "tts", voice = "v")))
         vm.startReadAloud(0, 0, 0, startPaused = true)
-        val field = ReadAloud::class.java.getDeclaredField("ai").apply { isAccessible = true }
-        val voice = field.get(null) as AiVoice
+        val voice = (ReadAloud.currentEngine as com.xycs.lingyuereader.tts.AiSpeechEngine).source
         assertTrue(voice.fetch.javaClass.declaredFields.none { AppViewModel::class.java.isAssignableFrom(it.type) })
     }
 }

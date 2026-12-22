@@ -44,8 +44,6 @@ import com.xycs.lingyuereader.ai.AiProtocol
 import com.xycs.lingyuereader.ai.AnswerLength
 import com.xycs.lingyuereader.ai.DeviceModels
 import com.xycs.lingyuereader.ai.QuickAsk
-import com.xycs.lingyuereader.ai.SpeechConfig
-import com.xycs.lingyuereader.ai.SpeechPresets
 import com.xycs.lingyuereader.ui.glass.GlassDialog
 import com.xycs.lingyuereader.ui.glass.PaperScaffold
 import kotlinx.coroutines.CancellationException
@@ -273,7 +271,8 @@ fun AiScreen(vm: AppViewModel) {
                         )
                     }
                 }
-                SpeechSection(config, update, mono, vm)
+                // AI 朗读（听书、讲书用的语音合成）挪到了“我的 → 听书声音”，和系统语音、离线语音放在一页。
+                GroupedSection(footer = "听书、AI 讲书用的 AI 朗读（服务商、密钥、声音）在“我的 → 听书声音”里设。") {}
                 AnimatedVisibility(config.enabled && !config.complete, enter = sectionEnter(), exit = sectionExit()) {
                     Text(
                         "填好接口地址、模型和密钥（局域网模型可不填密钥）后，AI 功能才会出现在阅读界面里。",
@@ -326,102 +325,6 @@ fun AiScreen(vm: AppViewModel) {
 /** 开关、选项带出的一整组：高度从 0 长出来并淡入（标准缓动 [Motion.MEDIUM]），收起反过来；减少动效时直接出现、消失。 */
 private fun sectionEnter() = Effects.enter(expandVertically(Motion.standard(), expandFrom = Alignment.Top) + fadeIn(Motion.standard(Motion.SHORT)))
 private fun sectionExit() = Effects.exit(shrinkVertically(Motion.exit(Motion.MEDIUM), shrinkTowards = Alignment.Top) + fadeOut(Motion.exit()))
-
-/**
- * AI 朗读：听书、讲书用的语音合成服务商（OpenAI 兼容的 /audio/speech）。
- * 选服务商、填密钥、选声音，可以试听；打开后听书默认用 AI 语音（听书面板里也能切回系统语音）。
- */
-@Composable
-private fun SpeechSection(
-    config: AiConfig,
-    update: (AiConfig) -> Unit,
-    mono: androidx.compose.ui.text.TextStyle,
-    vm: AppViewModel,
-) {
-    val c = LocalGroupedColors.current
-    val sp = config.speech
-    val preset = SpeechPresets.of(sp.preset)
-    val editableUrl = sp.preset == SpeechPresets.CUSTOM || sp.preset == SpeechPresets.LOCAL
-    var previewError by remember { mutableStateOf<String?>(null) }
-    var showKey by remember { mutableStateOf(false) }
-    val setSpeech: (SpeechConfig) -> Unit = { update(config.copy(speech = it)) }
-    GroupedSection(
-        header = "AI 朗读",
-        footer = when {
-            sp.baseUrl.trim().startsWith("http://") && !sp.lan -> "公网地址只支持 https://（局域网地址可以用 http://）。"
-            sp.preset == SpeechPresets.LOCAL -> "局域网里的 Kokoro-FastAPI 等兼容 OpenAI 语音接口的服务，默认端口 8880。密钥可不填。"
-            preset.keySite.isNotEmpty() -> "听书、讲书用的语音。密钥在 ${preset.keySite} 申请，按字数计费；读过的句子缓存在本机。"
-            else -> "听书、讲书用的语音：任何兼容 OpenAI /audio/speech 接口的服务。"
-        },
-    ) {
-        // 这张卡片里其余几行（服务商、地址、密钥）都没有图标，开关这行也不带，同一张卡片要么都有要么都没有。
-        row {
-            ToggleRow("听书用 AI 语音", sp.enabled) {
-                setSpeech(sp.copy(enabled = it))
-                // 和离线语音只能用一样。
-                if (it) vm.saveOfflineConfig(vm.offlineVoiceState.value.config.copy(enabled = false))
-            }
-        }
-        row { PickerRow("服务商", SpeechPresets.ALL.map { it.id to it.label }, sp.preset) { id -> setSpeech(sp.withPreset(SpeechPresets.of(id))) } }
-        row {
-            GroupedTextField(
-                value = sp.baseUrl,
-                onValueChange = { setSpeech(sp.copy(baseUrl = it.trim())) },
-                label = "接口地址",
-                singleLine = true,
-                enabled = editableUrl,
-                textStyle = mono.copy(color = if (editableUrl) c.label else c.secondary),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-            )
-        }
-        row { GroupedTextField(value = sp.model, onValueChange = { setSpeech(sp.copy(model = it.trim())) }, label = "模型", singleLine = true, textStyle = mono, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) }
-        row {
-            GroupedTextField(
-                value = sp.apiKey,
-                onValueChange = { setSpeech(sp.withKey(it.trim())) },
-                label = if (sp.lan) "API 密钥（可不填）" else "API 密钥",
-                singleLine = true,
-                textStyle = mono,
-                visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                trailingIcon = {
-                    if (sp.apiKey.isNotEmpty()) {
-                        Text(
-                            if (showKey) "隐藏" else "显示",
-                            color = c.tint,
-                            fontSize = TypeScale.Body,
-                            modifier = Modifier.padding(end = 4.dp).clip(RoundedCornerShape(Radius.Small)).clickable { showKey = !showKey }.padding(horizontal = 8.dp, vertical = 6.dp),
-                        )
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-            )
-        }
-        if (preset.voices.isNotEmpty()) {
-            row { PickerRow("声音", preset.voices, sp.voice) { setSpeech(sp.copy(voice = it)) } }
-        } else {
-            row { GroupedTextField(value = sp.voice, onValueChange = { setSpeech(sp.copy(voice = it.trim())) }, label = "声音", singleLine = true, textStyle = mono, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) }
-        }
-        if (preset.instructions) {
-            row {
-                GroupedTextField(
-                    value = sp.instructions,
-                    onValueChange = { setSpeech(sp.copy(instructions = it)) },
-                    label = "朗读风格（可不填），比如：像讲故事一样，语气温和",
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                )
-            }
-        }
-        row {
-            ActionRow("试听", enabled = sp.complete) {
-                previewError = null
-                vm.previewSpeech { previewError = "试听失败：$it" }
-            }
-        }
-        // 出错单独一行写在卡片里，不顶掉下面的说明。
-        previewError?.let { e -> row { ErrorText(e, Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) } }
-    }
-}
 
 /**
  * 本机模型：可下载的模型（大小、说明、下载进度）、导入的模型、选用哪个。只在读者点了下载时联网。

@@ -2,27 +2,21 @@ package com.xycs.lingyuereader.ai
 
 import android.content.Context
 import android.os.Build
+import com.xycs.lingyuereader.data.ModelDownload
+import com.xycs.lingyuereader.data.ModelDownloader
+import com.xycs.lingyuereader.data.ModelPhase
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
-import java.io.IOException
 import java.io.InputStream
-import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
-import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -80,21 +74,22 @@ object DeviceModels {
     val supported: Boolean get() = Build.SUPPORTED_64_BIT_ABIS.contains("arm64-v8a")
 }
 
-/** 下载、导入的阶段，给进度条用。 */
-enum class DevicePhase(val label: String) { DOWNLOAD("下载中"), VERIFY("校验中"), IMPORT("导入中") }
-
 class DeviceModelException(message: String) : Exception(message)
 
 /**
- * 本机模型的文件：放在 [root] 下，一个模型一个文件。下载可断点续传、核对 SHA-256；也可以从读者选的 .task 文件导入。
- * 只在读者点了下载时联网。
+ * 本机模型的文件：放在 [root] 下，一个模型一个文件。下载走共用的 [ModelDownloader]（断点续传、核对 SHA-256、下好改名）；
+ * 也可以从读者选的 .task 文件导入。只在读者点了下载时联网。
  */
 class DeviceModelFiles(
     private val root: File,
-    private val http: OkHttpClient = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build(),
+    http: OkHttpClient = ModelDownloader.defaultClient,
     /** 下载地址：测试时换成本机的假服务器。 */
     private val urlOf: (DeviceModel) -> String = { it.url },
+    /** 可用空间：测试换成假的。 */
+    private val freeSpace: (File) -> Long = { it.usableSpace },
 ) {
+    private val downloader = ModelDownloader(http, ::DeviceModelException, freeSpace)
+
     fun file(id: String): File = File(root, of(id))
 
     private fun of(id: String): String = DeviceModels.of(id)?.fileName ?: id.removePrefix(DeviceModels.FILE)
@@ -118,109 +113,38 @@ class DeviceModelFiles(
 
     private fun part(m: DeviceModel) = File(root, m.fileName + ".part")
 
-    /** 下载并装好。下到一半中断的，下次接着下。 */
-    suspend fun download(m: DeviceModel, onProgress: (DevicePhase, Long, Long) -> Unit) = withContext(Dispatchers.IO) {
+    /** 下载并装好（下好的 .part 核对后改名成模型文件）。下到一半中断的，下次接着下；已经装好的不再下。 */
+    suspend fun download(m: DeviceModel, onProgress: (ModelPhase, Long, Long) -> Unit) = withContext(Dispatchers.IO) {
         root.mkdirs()
-        val need = m.bytes + 100_000_000
-        if (root.usableSpace in 1 until need) throw DeviceModelException("手机空间不够：需要约 ${need / 1_000_000} MB")
-        val part = part(m)
-        if (part.length() > m.bytes) part.delete()
-        if (part.length() < m.bytes) fetch(m, part, onProgress)
-        onProgress(DevicePhase.VERIFY, 0, m.bytes)
-        if (sha256(part) != m.sha256) {
-            part.delete()
-            throw DeviceModelException("下载的文件校验不对（可能下坏了），请重试")
-        }
-        if (!part.renameTo(file(m.id))) throw DeviceModelException("保存模型失败")
+        downloader.download(
+            ModelDownload(urlOf(m), m.bytes, m.sha256, part(m), spaceNeeded = m.bytes + 100_000_000, host = "Hugging Face"),
+            installed = { installed(m.id) },
+            onProgress = onProgress,
+        ) { verified -> if (!verified.renameTo(file(m.id))) throw DeviceModelException("保存模型失败") }
     }
 
-    private suspend fun fetch(m: DeviceModel, part: File, onProgress: (DevicePhase, Long, Long) -> Unit) {
-        val have = part.length()
-        val req = Request.Builder().url(urlOf(m)).apply { if (have > 0) header("Range", "bytes=$have-") }.build()
-        val call = http.newCall(req)
-        // 读网络会卡在 read() 里：另起一个等取消的子协程，一取消就断开连接。
-        coroutineScope {
-            val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
-                try {
-                    awaitCancellation()
-                } finally {
-                    call.cancel()
-                }
-            }
-            try {
-                val response = try {
-                    call.execute()
-                } catch (e: IOException) {
-                    coroutineContext.ensureActive()
-                    throw DeviceModelException("下载失败：连不上 Hugging Face（${e.javaClass.simpleName}）。也可以用电脑下好后从文件导入")
-                }
-                response.use { r ->
-                    if (!r.isSuccessful) throw DeviceModelException("下载失败：服务器返回 ${r.code}")
-                    var done = if (r.code == 206) have else 0L
-                    val body = r.body ?: throw DeviceModelException("下载失败：没有内容")
-                    FileOutputStream(part, r.code == 206).use { out ->
-                        body.byteStream().use { input -> copy(input, out, done, m.bytes) { done = it; onProgress(DevicePhase.DOWNLOAD, it, m.bytes) } }
-                    }
-                    if (done < m.bytes) throw DeviceModelException("下载中断，再点一次会接着下")
-                }
-            } finally {
-                watcher.cancel()
-            }
-        }
-    }
-
-    /** 从读者选的文件导入（要是 .task）。返回模型的 id。 */
-    suspend fun import(name: String, open: () -> InputStream, size: Long, onProgress: (DevicePhase, Long, Long) -> Unit): String = withContext(Dispatchers.IO) {
+    /** 从读者选的文件导入（要是 .task）：先抄到临时文件，抄完再改名。返回模型的 id。 */
+    suspend fun import(name: String, open: () -> InputStream, size: Long, onProgress: (ModelPhase, Long, Long) -> Unit): String = withContext(Dispatchers.IO) {
         val clean = name.substringAfterLast('/').replace(Regex("[\\\\/:*?\"<>|]"), "_")
         if (!clean.endsWith(".task", ignoreCase = true)) throw DeviceModelException("要选 .task 格式的模型文件（MediaPipe 的格式）")
         root.mkdirs()
-        if (size > 0 && root.usableSpace in 1 until size + 50_000_000) throw DeviceModelException("手机空间不够")
+        if (size > 0 && freeSpace(root) in 1 until size + 50_000_000) throw DeviceModelException("手机空间不够")
         val preset = DeviceModels.ALL.firstOrNull { it.fileName == clean }
         val target = File(root, clean)
         val tmp = File(root, "$clean.import")
         try {
-            open().use { input -> FileOutputStream(tmp).use { out -> copy(input, out, 0, size) { onProgress(DevicePhase.IMPORT, it, size) } } }
+            open().use { input ->
+                FileOutputStream(tmp).use { out ->
+                    ModelDownloader.copy(input, out, 0, every = 1_000_000, progress = { onProgress(ModelPhase.IMPORT, it, size) }) { e ->
+                        DeviceModelException("读取中断（${e.javaClass.simpleName}），再点一次会接着来")
+                    }
+                }
+            }
             if (!tmp.renameTo(target)) throw DeviceModelException("保存模型失败")
         } finally {
             tmp.delete()
         }
         preset?.id ?: (DeviceModels.FILE + clean)
-    }
-
-    private suspend fun copy(input: InputStream, out: FileOutputStream, start: Long, total: Long, progress: (Long) -> Unit) {
-        val buf = ByteArray(64 * 1024)
-        var done = start
-        var last = start
-        while (true) {
-            coroutineContext.ensureActive()
-            val n = try {
-                input.read(buf)
-            } catch (e: IOException) {
-                coroutineContext.ensureActive()
-                throw DeviceModelException("读取中断（${e.javaClass.simpleName}），再点一次会接着来")
-            }
-            if (n < 0) break
-            out.write(buf, 0, n)
-            done += n
-            if (done - last > 1_000_000) {
-                last = done
-                progress(done)
-            }
-        }
-        progress(done)
-    }
-
-    private fun sha256(f: File): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        f.inputStream().use { input ->
-            val buf = ByteArray(1 shl 16)
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) break
-                md.update(buf, 0, n)
-            }
-        }
-        return md.digest().joinToString("") { "%02x".format(it) }
     }
 }
 

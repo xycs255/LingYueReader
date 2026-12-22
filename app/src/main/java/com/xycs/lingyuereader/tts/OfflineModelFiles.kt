@@ -1,39 +1,35 @@
 package com.xycs.lingyuereader.tts
 
-import kotlinx.coroutines.CoroutineStart
+import com.xycs.lingyuereader.data.ModelDownload
+import com.xycs.lingyuereader.data.ModelDownloader
+import com.xycs.lingyuereader.data.ModelPhase
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import java.io.BufferedInputStream
 import java.io.File
-import java.io.FileOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
-import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
-/** 装模型的几个阶段，给进度条用。 */
-enum class OfflinePhase(val label: String) { DOWNLOAD("下载中"), VERIFY("校验中"), EXTRACT("解压中") }
-
 /**
- * 离线语音模型的文件：下载（可断点续传、核对 SHA-256）、从读者选的文件导入、解压、删除。
+ * 离线语音模型的文件：下载（共用的 [ModelDownloader]：断点续传、核对 SHA-256）、从读者选的文件导入、解压、删除。
  * 模型装在 [root]/模型名/ 下，装好后写一个标记文件；没装完的不算数。只在读者点了下载或导入时联网。
  */
 class OfflineModelFiles(
     private val root: File,
-    private val http: OkHttpClient = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build(),
+    http: OkHttpClient = ModelDownloader.defaultClient,
     /** 下载地址：测试时换成本机的假服务器。 */
     private val urlOf: (OfflineModel) -> String = { it.url },
+    /** 可用空间：测试换成假的。 */
+    freeSpace: (File) -> Long = { it.usableSpace },
 ) {
+    private val downloader = ModelDownloader(http, ::OfflineVoiceException, freeSpace)
+
     fun dir(m: OfflineModel): File = File(root, m.id)
 
     fun installed(m: OfflineModel): Boolean = File(dir(m), READY).isFile
@@ -51,88 +47,24 @@ class OfflineModelFiles(
 
     private fun part(m: OfflineModel) = File(root, "${m.id}.tar.bz2.part")
 
-    /** 下载并装好。下到一半中断的，下次接着下。[onProgress] 在后台线程回调（已完成、总数）。 */
-    suspend fun download(m: OfflineModel, onProgress: (OfflinePhase, Long, Long) -> Unit) = withContext(Dispatchers.IO) {
+    /**
+     * 下载并装好。下到一半中断的，下次接着下；已经装好的不再下。[onProgress] 在后台线程回调（已完成、总数）。
+     * 要的空间按模型包三倍算：包本身、解出来的、换上前的临时目录。
+     */
+    suspend fun download(m: OfflineModel, onProgress: (ModelPhase, Long, Long) -> Unit) = withContext(Dispatchers.IO) {
         root.mkdirs()
-        val need = m.bytes * 3
-        if (root.usableSpace in 1 until need) throw OfflineVoiceException("手机空间不够：需要约 ${need / 1_000_000} MB")
-        val part = part(m)
-        if (part.length() > m.bytes) part.delete()
-        if (part.length() < m.bytes) fetch(m, part, onProgress)
-        onProgress(OfflinePhase.VERIFY, 0, m.bytes)
-        if (sha256(part) != m.sha256) {
-            part.delete()
-            throw OfflineVoiceException("下载的文件校验不对（可能下坏了），请重试")
-        }
-        part.inputStream().use { install(m, it, m.bytes, onProgress) }
-        part.delete()
-    }
-
-    private suspend fun fetch(m: OfflineModel, part: File, onProgress: (OfflinePhase, Long, Long) -> Unit) {
-        val have = part.length()
-        val req = Request.Builder().url(urlOf(m)).apply { if (have > 0) header("Range", "bytes=$have-") }.build()
-        val call = http.newCall(req)
-        // 读网络会卡在 read() 里，协程取消管不到它：另起一个等取消的子协程，一取消就断开连接，read() 马上出错返回。
-        coroutineScope {
-            val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
-                try {
-                    awaitCancellation()
-                } finally {
-                    call.cancel()
-                }
-            }
-            try {
-                fetchBody(call, m, part, have, onProgress)
-            } finally {
-                watcher.cancel()
-            }
-        }
-    }
-
-    private suspend fun fetchBody(call: okhttp3.Call, m: OfflineModel, part: File, have: Long, onProgress: (OfflinePhase, Long, Long) -> Unit) {
-        val response = try {
-            call.execute()
-        } catch (e: IOException) {
-            coroutineContext.ensureActive()
-            throw OfflineVoiceException("下载失败：连不上 GitHub（${e.javaClass.simpleName}）。也可以用电脑下好后从文件导入")
-        }
-        response.use { r ->
-            val append = r.code == 206
-            if (!r.isSuccessful) throw OfflineVoiceException("下载失败：服务器返回 ${r.code}")
-            var done = if (append) have else 0L
-            val body = r.body ?: throw OfflineVoiceException("下载失败：没有内容")
-            FileOutputStream(part, append).use { out ->
-                body.byteStream().use { input ->
-                    val buf = ByteArray(64 * 1024)
-                    var last = 0L
-                    while (true) {
-                        coroutineContext.ensureActive()
-                        val n = try {
-                            input.read(buf)
-                        } catch (e: IOException) {
-                            // 是读者取消的（连接被断开），就按取消处理，不报“下载中断”。
-                            coroutineContext.ensureActive()
-                            throw OfflineVoiceException("下载中断（${e.javaClass.simpleName}），再点一次会接着下")
-                        }
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        done += n
-                        if (done - last > 256 * 1024) {
-                            last = done
-                            onProgress(OfflinePhase.DOWNLOAD, done, m.bytes)
-                        }
-                    }
-                }
-            }
-            if (done < m.bytes) throw OfflineVoiceException("下载中断，再点一次会接着下")
-        }
+        downloader.download(
+            ModelDownload(urlOf(m), m.bytes, m.sha256, part(m), spaceNeeded = m.bytes * 3, host = "GitHub"),
+            installed = { installed(m) },
+            onProgress = onProgress,
+        ) { verified -> verified.inputStream().use { install(m, it, m.bytes, onProgress) } }
     }
 
     /**
      * 从读者选的文件导入：看模型包里的目录名认出是哪个模型。[open] 要能打开两次（先认、再装）。
      * 返回装好的模型。
      */
-    suspend fun import(open: () -> InputStream, size: Long, onProgress: (OfflinePhase, Long, Long) -> Unit): OfflineModel = withContext(Dispatchers.IO) {
+    suspend fun import(open: () -> InputStream, size: Long, onProgress: (ModelPhase, Long, Long) -> Unit): OfflineModel = withContext(Dispatchers.IO) {
         val top = try {
             open().use { input -> tar(input).use { t -> t.nextEntry?.name?.trimStart('.', '/')?.substringBefore('/') } }
         } catch (e: IOException) {
@@ -147,7 +79,7 @@ class OfflineModelFiles(
     }
 
     /** 解压到临时目录，检查齐全后换上。只解模型目录下的普通文件，挡掉“../”之类跑出目录的路径。 */
-    private suspend fun install(m: OfflineModel, raw: InputStream, total: Long, onProgress: (OfflinePhase, Long, Long) -> Unit) {
+    private suspend fun install(m: OfflineModel, raw: InputStream, total: Long, onProgress: (ModelPhase, Long, Long) -> Unit) {
         val tmp = File(root, m.id + TMP)
         tmp.deleteRecursively()
         tmp.mkdirs()
@@ -159,7 +91,7 @@ class OfflineModelFiles(
         }
     }
 
-    private suspend fun extract(m: OfflineModel, raw: InputStream, tmp: File, total: Long, onProgress: (OfflinePhase, Long, Long) -> Unit) {
+    private suspend fun extract(m: OfflineModel, raw: InputStream, tmp: File, total: Long, onProgress: (ModelPhase, Long, Long) -> Unit) {
         val base = tmp.canonicalPath + File.separator
         val counted = Counting(raw)
         try {
@@ -182,7 +114,7 @@ class OfflineModelFiles(
                     }
                     if (counted.count - last > 512 * 1024) {
                         last = counted.count
-                        onProgress(OfflinePhase.EXTRACT, counted.count, total)
+                        onProgress(ModelPhase.EXTRACT, counted.count, total)
                     }
                 }
             }
@@ -205,19 +137,6 @@ class OfflineModelFiles(
     }
 
     private fun tar(input: InputStream) = TarArchiveInputStream(BZip2CompressorInputStream(BufferedInputStream(input, 64 * 1024)))
-
-    private fun sha256(f: File): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        f.inputStream().use { input ->
-            val buf = ByteArray(256 * 1024)
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) break
-                md.update(buf, 0, n)
-            }
-        }
-        return md.digest().joinToString("") { "%02x".format(it) }
-    }
 
     /** 数读了多少压缩字节，解压进度按它算。 */
     private class Counting(input: InputStream) : FilterInputStream(input) {
