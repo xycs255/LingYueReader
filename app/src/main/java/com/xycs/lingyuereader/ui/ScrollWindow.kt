@@ -23,7 +23,12 @@ internal const val ARRANGE_ITEMS = 60
 private const val SPARE_ITEMS = 40
 
 /** 列表里的一章。拿着正文，免得软引用被回收后又在界面线程上重读。 */
-internal class ScrollSection(val chapter: Int, val blocks: List<Block>) {
+internal class ScrollSection(
+    val chapter: Int,
+    val blocks: List<Block>,
+    /** 边看边取的书里还没取来的一章，只有一句说明：到它为止，不为了凑够项数再往外接。 */
+    val stub: Boolean = false,
+) {
     val size: Int get() = blocks.size + HEADER_ITEMS + 1
     val endItem: Int get() = size - 1
 }
@@ -93,8 +98,9 @@ internal data class ScrollWindow(val sections: List<ScrollSection>, val hidden: 
         var chapter = eye + direction
         var items = 0
         while (true) {
-            items += section(chapter)?.size ?: return chapter
-            if (items >= SPARE_ITEMS) return chapter
+            val section = section(chapter) ?: return chapter
+            items += section.size
+            if (items >= SPARE_ITEMS || section.stub) return chapter
             chapter += direction
         }
     }
@@ -109,9 +115,12 @@ internal fun firstSections(chapters: List<Chapter>, chapter: Int, item: Int, onl
     val sections = mutableListOf<ScrollSection>()
     var after = -item
     for (index in chapter..chapters.lastIndex) {
-        if (sections.isNotEmpty() && after >= SPARE_ITEMS) break
+        // 还没取来的一章先不接，等它来（见 [Chapter.arrive]）；从它开始读的才放一句说明。
+        val stub = chapters[index].pending
+        if (sections.isNotEmpty() && (after >= SPARE_ITEMS || stub)) break
         if (onlyLoaded && !chapters[index].isLoaded) return null
-        sections += ScrollSection(index, chapters[index].blocks).also { after += it.size }
+        sections += ScrollSection(index, chapters[index].blocks, stub).also { after += it.size }
+        if (stub) break
     }
     return sections
 }

@@ -10,10 +10,12 @@ import androidx.compose.runtime.snapshotFlow
 import com.xycs.lingyuereader.Position
 import com.xycs.lingyuereader.data.Block
 import com.xycs.lingyuereader.data.BookContent
+import com.xycs.lingyuereader.data.Chapter
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.IOException
@@ -34,6 +36,13 @@ internal suspend fun <T> readAgain(read: suspend () -> T): T {
         }
     }
 }
+
+/** 等这一章从网上取来，最多等 [limitMs] 毫秒。别的书马上回来。阅读页接前后的章之前先等一等：来了直接接上，不必先放一句说明再换。 */
+internal suspend fun Chapter.arrive(limitMs: Long = Long.MAX_VALUE) {
+    if (pending) withTimeoutOrNull(limitMs) { while (pending) delay(ARRIVE_CHECK_MS) }
+}
+
+private const val ARRIVE_CHECK_MS = 200L
 
 /**
  * 滚动模式正在滚的正文：列表和它里面那几章，读到哪补到哪（规则见 [ScrollWindow]）。
@@ -78,7 +87,7 @@ internal class ScrollFeed(
         snapshotFlow { window.step(eye, content.chapters.size) }.collect { step ->
             when (step) {
                 is WindowStep.Load -> {
-                    val section = ScrollSection(step.chapter, readAgain { load(step.chapter) })
+                    val section = readAgain { load(step.chapter).let { ScrollSection(step.chapter, it, stub = content.chapters[step.chapter].pending) } }
                     arrange { it + section }
                 }
                 // 轮到自己时按现在的窗口和位置重算：等的时候可能刚滚到别的章，照旧算好的放掉，会把正看着的那章拿走。

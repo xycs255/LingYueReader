@@ -57,6 +57,7 @@ object AiCharacters {
         val startChapter = from?.chapter ?: 0
         for (ch in startChapter..to.chapter.coerceAtMost(content.chapters.lastIndex)) {
             val chapter = content.chapters[ch]
+            if (chapter.pending) continue
             val blocks = chapter.blocks
             val first = if (from != null && ch == from.chapter) from.block + if (from.char == Int.MAX_VALUE) 1 else 0 else 0
             val last = if (ch == to.chapter) to.block.coerceAtMost(blocks.lastIndex) else blocks.lastIndex

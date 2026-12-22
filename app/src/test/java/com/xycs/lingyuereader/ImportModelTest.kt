@@ -58,7 +58,7 @@ class ImportModelTest {
         imports.openExternal(listOf(uri))
         assertEquals(first.id, bench.shelf.books.value.single().id)
         assertEquals(2, bench.jumps.went.size)
-        assertEquals("原文件有改动，打开的是书架上的版本；要更新可在书架长按这本书选“刷新”", bench.said.single())
+        assertEquals("原文件有改动，打开的是书架上的版本；要更新可在书籍详情里选“从原文件刷新”", bench.said.single())
     }
 
     @Test

@@ -6,9 +6,13 @@ import com.xycs.lingyuereader.remote.RemoteFile
 import com.xycs.lingyuereader.remote.RemoteItem
 import com.xycs.lingyuereader.remote.RemotePage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -16,6 +20,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -42,33 +48,80 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * 按“阅读”格式的书源读网页：搜索、分类、目录、正文。整本取完后拼成一份 EPUB，照普通的书进书架。
+ * 按“阅读”格式的书源读网页：搜索、分类、目录、正文。书可以边看边取（[begin] 只取目录，[chapter] 取一章），
+ * 也可以整本取完（[take]）拼成一份 EPUB，照普通的书进书架。
  *
- * 像一个守规矩的读者那样取：一次只发一个请求、之间留间隔（[minPause]），遵守网站的 robots.txt，
- * 不带 Cookie 和登录状态；遇到登录、付费、验证码就停下说明，不绕过去。书源的脚本取网页也走这里，守同样的规矩。
+ * 快，但不给网站添乱：每个网站同时最多 [most] 个请求、一个接一个隔 [gap] 毫秒，书源自己要求慢的照它的来，
+ * 网站说太多就减半、放慢（见 [SiteGate]）。遵守网站的 robots.txt，不带 Cookie 和登录状态；
+ * 遇到登录、付费、验证码就停下说明，不绕过去。书源的脚本取网页也走这里，守同样的规矩。
  * 取过的章节存在缓存（[cache]）里，中断后接着取，刷新时只取新的。
  */
-class WebClient(private val cache: File, private val minPause: Long = 300L) {
-    private val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS).build()
-    private val turn = Mutex()
-    private var lastAt = 0L
+class WebClient(
+    private val cache: File,
+    private val most: Int = MOST,
+    private val gap: Long = 50L,
+    /** 没取成时隔多久再试（第二次加倍）。 */
+    private val again: Long = 1_000L,
+) {
+    // OkHttp 自己对一个网站只放五个，放宽到不碍事：多少由 [SiteGate] 管。
+    private val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS)
+        .dispatcher(Dispatcher().apply { maxRequestsPerHost = 32 }).connectionPool(ConnectionPool(most + 1, 1, TimeUnit.MINUTES)).build()
+    private val gates = ConcurrentHashMap<String, SiteGate>()
     private val robots = ConcurrentHashMap<String, Robots>()
+    private val askingRobots = Mutex()
+    /** 正在取的章节：下载和正在读碰上同一章时只取一次。 */
+    private val fetching = ConcurrentHashMap<String, Mutex>()
     /** 刚取完、等着收进书架的书。 */
     private val ready = ConcurrentHashMap<String, File>()
 
     private class Page(val url: String, val node: WebBody)
 
-    /** 一次浏览、搜索或取书：书源，加上这一次里脚本共用的变量。 */
-    private inner class Session(catalog: Catalog, job: Job?) {
+    /**
+     * 一次浏览、搜索，或取书时的一个工人：书源，加上这一次里脚本共用的变量。同时只能取一页（几个工人各用各的）。
+     * [hurry]：读者正等着，排在下载前面。
+     */
+    private inner class Session(catalog: Catalog, val hurry: Boolean, private val job: Job?) {
         val source = source(catalog)
         // 脚本里取网页要等结果：在原来的线程上等，跟着 [job] 一起取消。
-        val script = WebScript(source, fetch = { r -> runBlocking(job ?: EmptyCoroutineContext) { ask(this@Session, r) } }, cancelled = { job?.isActive == false })
+        val script = WebScript(source, fetch = { r -> runBlocking(job ?: EmptyCoroutineContext) { exchange(prepare(r)) } }, cancelled = { job?.isActive == false })
         val rules get() = script.rules
 
-        suspend fun fetch(request: WebRequest): Page = ask(this, request).let { script.page = it.body; Page(it.url, WebBody(it.body, it.url)) }
-        /** 规则取出来的地址，可能带着请求方式。 */
-        suspend fun fetch(url: String): Page = fetch(WebUrls.direct(url, source.url, script))
+        fun prepare(request: WebRequest) = request(this, request)
+
+        /** 发请求。只碰网络，不碰脚本和变量，几页可以一起发。 */
+        suspend fun exchange(asked: Asked): WebAnswer = ask(asked, hurry)
+
+        fun page(answer: WebAnswer): Page = answer.let { script.page = it.body; Page(it.url, WebBody(it.body, it.url)) }
+
+        suspend fun fetch(request: WebRequest): Page = page(exchange(prepare(request)))
+
+        /** 接着取 [outline] 这本书：变量、书名回到取完目录时的样子。 */
+        fun at(outline: WebOutline) {
+            script.variables.clear()
+            script.variables.putAll(outline.variables)
+            script.book = outline.book
+        }
+
+        /**
+         * 从 [first] 起一页页往后翻：[read] 读一页，给出还要翻到哪几页（没翻过的才翻，最多 [limit] 页）。
+         * 一下子给出好几页的（目录、正文底下列着全部页码）一起取，按次序读。
+         */
+        suspend fun walk(first: String, limit: Int, done: Page? = null, read: suspend (Page) -> List<String>) = coroutineScope {
+            val seen = hashSetOf(first)
+            val pages = ArrayDeque<Deferred<WebAnswer>>()
+            fun ask(url: String) { prepare(WebUrls.direct(url, source.url, script)).let { pages += async { exchange(it) } } }
+            var page = done
+            if (page == null) ask(first)
+            while (true) {
+                val now = page ?: page(pages.removeFirstOrNull()?.await() ?: break)
+                page = null
+                script.page = now.node.text
+                read(now).forEach { if (seen.size < limit && seen.add(it)) ask(it) }
+            }
+        }
     }
+
+    private suspend fun session(catalog: Catalog, hurry: Boolean) = Session(catalog, hurry, coroutineContext[Job])
 
     /** 一本书取下来的结果：几章没取到正文、跳过几章付费的。 */
     data class Taken(val chapters: Int, val missing: Int, val paid: Int)
@@ -77,7 +130,7 @@ class WebClient(private val cache: File, private val minPause: Long = 300L) {
 
     /** 书源里的一页：[url] 是书源的地址（列出分类），或分类页的 [categoryUrl]。 */
     suspend fun page(catalog: Catalog, url: String): RemotePage = withContext(Dispatchers.IO) {
-        val session = Session(catalog, coroutineContext[Job])
+        val session = session(catalog, hurry = true)
         val source = session.source
         val categories = source.categories(session.rules)
         val searching = SEARCHABLE.takeIf { source.canSearch }
@@ -95,7 +148,7 @@ class WebClient(private val cache: File, private val minPause: Long = 300L) {
     }
 
     suspend fun search(catalog: Catalog, query: String): RemotePage = withContext(Dispatchers.IO) {
-        val session = Session(catalog, coroutineContext[Job])
+        val session = session(catalog, hurry = true)
         val source = session.source
         if (!source.canSearch) throw RemoteException("这个书源不支持搜索")
         val page = session.fetch(WebUrls.build(source.searchUrl, source.url, session.script, key = query.trim()))
@@ -131,9 +184,8 @@ class WebClient(private val cache: File, private val minPause: Long = 300L) {
 
     // ---------- 取一本书 ----------
 
-    /** 取整本书，存成一份 EPUB，等 [open] 来拿。[progress] 报“第几章 / 共几章”。 */
-    suspend fun take(catalog: Catalog, bookUrl: String, progress: (Int, Int) -> Unit = { _, _ -> }): Taken = withContext(Dispatchers.IO) {
-        val session = Session(catalog, coroutineContext[Job])
+    /** 取这本书的目录。 */
+    private suspend fun outline(session: Session, bookUrl: String): WebOutline {
         val source = session.source
         val rules = session.rules
         val script = session.script
@@ -141,7 +193,7 @@ class WebClient(private val cache: File, private val minPause: Long = 300L) {
         val start = address["u"] ?: throw RemoteException("书的地址不对")
         address["v"]?.let { v -> runCatching { JSONObject(v) }.getOrNull()?.let { o -> o.keys().forEach { script.variables[it] = o.optString(it) } } }
         script.book = mapOf("name" to address["n"].orEmpty(), "author" to address["a"].orEmpty(), "bookUrl" to start, "origin" to source.url)
-        val first = session.fetch(start)
+        val first = session.fetch(WebUrls.direct(start, source.url, script))
         val info = if (source.infoInit.isEmpty()) first.node else rules.list(first.node, source.infoInit, first.url).firstOrNull() ?: first.node
         val title = address["n"].orEmpty().ifEmpty { rules.text(info, source.infoName, first.url).oneLine() }.ifEmpty { "未命名" }
         val author = rules.text(info, source.infoAuthor, first.url).author() ?: address["a"]
@@ -149,14 +201,8 @@ class WebClient(private val cache: File, private val minPause: Long = 300L) {
         val tocUrl = rules.url(info, source.tocUrl, first.url).ifEmpty { first.url }
         script.book += mapOf("name" to title, "author" to author.orEmpty(), "tocUrl" to tocUrl)
         var paid = 0
-        val kept = HashMap<String, Map<String, String>>()
-        val chapters = LinkedHashMap<String, String>()
-        val pages = ArrayDeque(listOf(tocUrl))
-        val seen = hashSetOf(tocUrl)
-        while (pages.isNotEmpty()) {
-            val at = pages.removeFirst()
-            val page = if (at == start || at == first.url) first else session.fetch(at)
-            script.page = page.node.text
+        val chapters = LinkedHashMap<String, WebOutline.Item>()
+        session.walk(tocUrl, MAX_TOC_PAGES, done = first.takeIf { tocUrl == start || tocUrl == first.url }) { page ->
             rules.list(page.node, source.chapterList, page.url).forEach { node ->
                 val (found, set) = script.own {
                     val url = rules.url(node, source.chapterUrl, page.url)
@@ -167,64 +213,128 @@ class WebClient(private val cache: File, private val minPause: Long = 300L) {
                 when {
                     url.isEmpty() -> Unit
                     locked -> paid++
-                    chapters.putIfAbsent(url, name.ifEmpty { "第 ${chapters.size + 1} 章" }) == null -> if (set.isNotEmpty()) kept[url] = set
+                    else -> chapters.putIfAbsent(url, WebOutline.Item(name.ifEmpty { "第 ${chapters.size + 1} 章" }, url, set))
                 }
             }
-            if (chapters.size > MAX_CHAPTERS) throw RemoteException("目录超过 $MAX_CHAPTERS 章，没有下载")
-            if (seen.size < MAX_TOC_PAGES) rules.urls(page.node, source.nextToc, page.url).filter(seen::add).forEach(pages::addLast)
+            if (chapters.size > MAX_CHAPTERS) throw RemoteException("目录超过 $MAX_CHAPTERS 章，太长了")
+            rules.urls(page.node, source.nextToc, page.url)
         }
-        if (chapters.isEmpty()) throw RemoteException(if (paid > 0) "这本书的章节都要付费，灵阅不下载" else "没有取出目录：网站可能改版了，这个书源要更新")
-
-        val folder = File(cacheOf(catalog.id), hash(source.bodyKey)).apply { mkdirs() }
-        val files = ArrayList<Pair<String, File?>>(chapters.size)
-        var missing = 0
-        var missingInRow = 0
-        val urls = chapters.keys.toHashSet()
-        chapters.entries.forEachIndexed { i, (url, name) ->
-            progress(i, chapters.size)
-            val file = File(folder, hash(url))
-            if (!file.isFile) {
-                script.chapter = mapOf("title" to name, "url" to url, "index" to "$i")
-                val before = HashMap(script.variables)
-                kept[url]?.let(script.variables::putAll)
-                val lines = try {
-                    body(session, url, urls)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Missing) {
-                    emptyList()
-                } catch (e: Exception) {
-                    throw RemoteException("取到第 ${i + 1} 章时停下了：${e.message}。前面的已经存着，再点一次下载会接着取")
-                } finally {
-                    script.variables.clear()
-                    script.variables.putAll(before)
-                }
-                if (lines.isEmpty()) {
-                    missing++
-                    if (++missingInRow >= MISSING_IN_ROW || missingInRow == chapters.size) throw RemoteException("取不出正文：网站可能改版了，或正文要登录才能看")
-                    files += name to null
-                    return@forEachIndexed
-                }
-                // 先写旁边再改名：写到一半退出时不会留下半章当成整章。
-                val part = File(folder, file.name + ".part")
-                part.writeText(lines.joinToString("\n"))
-                if (!part.renameTo(file)) throw RemoteException("存不下章节：检查手机剩余空间")
-            }
-            missingInRow = 0
-            files += name to file
-        }
-        progress(chapters.size, chapters.size)
-        val book = File(cacheOf(catalog.id), "book-${hash(bookUrl)}.epub")
-        WebEpub.write(book, title, author, intro.joinToString("\n"), files, uid = hash(start))
-        ready[bookUrl] = book
-        Taken(chapters.size, missing, paid)
+        if (chapters.isEmpty()) throw RemoteException(if (paid > 0) "这本书的章节都要付费，灵阅不取" else "没有取出目录：网站可能改版了，这个书源要更新")
+        return WebOutline(start, title, author, intro.joinToString("\n"), chapters.values.toList(), paid, HashMap(script.variables), script.book)
     }
 
-    /** 收进书架或刷新时读这本书：刚取好的直接给，没有就现取（只取没存过的章节）。在 IO 线程里调用。 */
-    fun open(bookUrl: String, catalogs: List<Catalog>): InputStream {
+    /** 边看边取：只取目录，做成一份每章只有一句说明的 EPUB，等 [open] 来拿；正文读到哪章再取哪章（[chapter]）。 */
+    suspend fun begin(catalog: Catalog, bookUrl: String): WebOutline = withContext(Dispatchers.IO) {
+        outline(session(catalog, hurry = true), bookUrl).also { o ->
+            // 和整本的不同名：同一本正好也在下载时，两份不会写到一起。
+            val book = File(cacheOf(catalog.id).apply { mkdirs() }, "outline-${hash(bookUrl)}.epub")
+            WebEpub.write(book, o.title, o.author, o.intro, o.chapters.map { it.name to null }, uid = hash(o.url), outline = o)
+            ready[bookUrl] = book
+        }
+    }
+
+    /** 取 [outline] 的第 [index] 章，存进 [keep]（见 [OnlineBook]）；已经有了就不取。[hurry]：读者正等着这一章。 */
+    suspend fun chapter(catalog: Catalog, outline: WebOutline, index: Int, keep: File, hurry: Boolean): Unit = withContext(Dispatchers.IO) {
+        if (File(keep, chapterFile(outline.chapters[index].url)).isFile) return@withContext
+        val session = session(catalog, hurry)
+        fetch(session, outline, index, outline.chapters.mapTo(HashSet()) { it.url }, keep, spare = chaptersOf(catalog, session.source))
+            ?: throw RemoteException("网站上没有这一章的正文")
+    }
+
+    /**
+     * 取整本书，存成一份 EPUB，等 [open] 来拿。几章一起取（见 [SiteGate]）。
+     * [keep]：这本正边看边取，读过的那些章在这里，不再取。[progress] 报“取好几章 / 共几章”。
+     */
+    suspend fun take(catalog: Catalog, bookUrl: String, keep: File? = null, progress: (Int, Int) -> Unit = { _, _ -> }): Taken = withContext(Dispatchers.IO) {
+        val session = session(catalog, hurry = false)
+        val outline = outline(session, bookUrl)
+        val folder = chaptersOf(catalog, session.source)
+        val all = outline.chapters
+        val urls = all.mapTo(HashSet()) { it.url }
+        val files = arrayOfNulls<File>(all.size)
+        val missing = BooleanArray(all.size)
+        all.forEachIndexed { i, c -> files[i] = File(folder, chapterFile(c.url)).takeIf { it.isFile } }
+        val left = ArrayDeque(all.indices.filter { files[it] == null })
+        var done = all.size - left.size
+        var stopped: Pair<Int, Exception>? = null
+        progress(done, all.size)
+        coroutineScope {
+            repeat(minOf(most, left.size)) {
+                launch {
+                    val mine = session(catalog, hurry = false)
+                    while (true) {
+                        // 有一章停下了，后面的不再取；别的工人手上那一章取完、存好再走。
+                        val i = synchronized(left) { if (stopped == null) left.removeFirstOrNull() else null } ?: break
+                        try {
+                            val file = fetch(mine, outline, i, urls, folder, keep)
+                            synchronized(left) {
+                                files[i] = file
+                                if (file == null) {
+                                    missing[i] = true
+                                    var from = i
+                                    while (from > 0 && missing[from - 1]) from--
+                                    var to = i
+                                    while (to < all.lastIndex && missing[to + 1]) to++
+                                    if (to - from + 1 >= minOf(MISSING_IN_ROW, all.size)) throw RemoteException("取不出正文：网站可能改版了，或正文要登录才能看")
+                                }
+                                progress(++done, all.size)
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            synchronized(left) { if (stopped.let { it == null || it.first > i }) stopped = i to e }
+                        }
+                    }
+                }
+            }
+        }
+        stopped?.let { (i, e) -> throw RemoteException("取到第 ${i + 1} 章时停下了：${e.message}。前面的已经存着，再点一次下载会接着取") }
+        val book = File(cacheOf(catalog.id), "book-${hash(bookUrl)}.epub")
+        WebEpub.write(book, outline.title, outline.author, outline.intro, all.mapIndexed { i, c -> c.name to files[i] }, uid = hash(outline.url))
+        ready[bookUrl] = book
+        Taken(all.size, missing.count { it }, outline.paid)
+    }
+
+    /** 取一章存进 [folder]，返回那个文件；[spare] 里有就直接抄过来。网站上没有这一章时为空。 */
+    private suspend fun fetch(session: Session, outline: WebOutline, index: Int, urls: Set<String>, folder: File, spare: File?): File? {
+        val item = outline.chapters[index]
+        val name = chapterFile(item.url)
+        val file = File(folder, name)
+        val key = hash(session.source.url) + name
+        val lock = fetching.getOrPut(key) { Mutex() }
+        try {
+            lock.withLock {
+                if (file.isFile) return file
+                val other = spare?.let { File(it, name) }?.takeIf { it.isFile }
+                val text = if (other != null) other.readText() else {
+                    session.at(outline)
+                    session.script.variables.putAll(item.kept)
+                    session.script.chapter = mapOf("title" to item.name, "url" to item.url, "index" to "$index")
+                    val lines = try { body(session, item.url, urls) } catch (_: Missing) { emptyList() }
+                    if (lines.isEmpty()) return null
+                    lines.joinToString("\n")
+                }
+                // 先写旁边再改名：写到一半退出时不会留下半章当成整章。
+                folder.mkdirs()
+                val part = File(folder, "$name.${System.nanoTime()}.part")
+                part.writeText(text)
+                if (!part.renameTo(file)) throw RemoteException("存不下章节：检查手机剩余空间")
+                return file
+            }
+        } finally {
+            fetching.remove(key, lock)
+        }
+    }
+
+    /**
+     * 收进书架或刷新时读这本书：刚取好的直接给，没有就现取。边看边取的（[online]）只重取目录，
+     * 整本的只取没存过的章节。在 IO 线程里调用。
+     */
+    fun open(bookUrl: String, catalogs: List<Catalog>, online: Boolean = false): InputStream {
         val file = ready.remove(bookUrl)?.takeIf { it.isFile } ?: runBlocking {
             val id = bookUrl.removePrefix("$SCHEME://").substringBefore('/')
-            take(catalogs.firstOrNull { it.id == id } ?: throw RemoteException("这本书的书源已经删除"), bookUrl)
+            val catalog = catalogs.firstOrNull { it.id == id } ?: throw RemoteException("这本书的书源已经删除")
+            if (online) begin(catalog, bookUrl) else take(catalog, bookUrl)
             ready.remove(bookUrl)!!
         }
         return file.inputStream()
@@ -237,17 +347,16 @@ class WebClient(private val cache: File, private val minPause: Long = 300L) {
 
     private fun cacheOf(catalogId: String) = File(cache, hash(catalogId))
 
+    private fun chaptersOf(catalog: Catalog, source: WebSource) = File(cacheOf(catalog.id), hash(source.bodyKey)).apply { mkdirs() }
+
     /** 一章的正文，一段一行；分成几页的接起来。[chapters] 是目录里的地址：“下一页”指到下一章时就停。 */
     private suspend fun body(session: Session, url: String, chapters: Set<String>): List<String> {
         val source = session.source
         val rules = session.rules
-        val seen = hashSetOf(url)
         val lines = ArrayList<String>()
-        var next: String? = url
-        while (next != null) {
-            val page = session.fetch(next)
+        session.walk(url, MAX_BODY_PAGES) { page ->
             lines += plain(rules.text(page.node, source.body, page.url))
-            next = rules.url(page.node, source.nextBody, page.url).takeIf { it.isNotEmpty() && it !in chapters && seen.size < MAX_BODY_PAGES && seen.add(it) }
+            rules.urls(page.node, source.nextBody, page.url).filter { it !in chapters }
         }
         return if (source.bodyReplace.isEmpty()) lines else plain(rules.replace(lines.joinToString("\n"), source.bodyReplace))
     }
@@ -257,10 +366,12 @@ class WebClient(private val cache: File, private val minPause: Long = 300L) {
     /** 这一页本来就没有（404、410）：少这一章，不让整本书停下。 */
     private class Missing : IOException("找不到这一页")
 
-    private suspend fun ask(session: Session, request: WebRequest): WebAnswer {
+    /** 准备好的一个请求。 */
+    private class Asked(val request: Request, val charset: String?, val pause: Long)
+
+    private fun request(session: Session, request: WebRequest): Asked {
         val source = session.source
         val url = request.url.substringBefore('#').toHttpUrlOrNull() ?: throw RemoteException("地址不对：${request.url}")
-        if (!robotsOf(url).allows(url)) throw RemoteException("这个网站的 robots.txt 不允许程序读取这一页，灵阅照做")
         val headers = source.headers(session.rules) + request.headers
         val built = Request.Builder().url(url).apply {
             header("User-Agent", AGENT)
@@ -270,19 +381,21 @@ class WebClient(private val cache: File, private val minPause: Long = 300L) {
                 post(body.toByteArray(charsetOf(request.charset) ?: Charsets.UTF_8).toRequestBody((headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value ?: type).toMediaType()))
             }
         }.build()
-        return send(built, maxOf(minPause, source.pause)).use { r ->
-            when (r.code) {
-                in 200..299 -> Unit
-                404, 410 -> throw Missing()
-                401, 402, 403 -> throw RemoteException("网站不让看（${r.code}）：可能要登录、付费或验证，灵阅不绕过")
-                429, 503 -> throw RemoteException("网站嫌请求太多（${r.code}），过一会儿再试")
-                else -> throw RemoteException("网站出错（${r.code}）")
-            }
-            val bytes = read(r)
-            val charset = charsetOf(request.charset) ?: r.body?.contentType()?.charset() ?: sniff(bytes) ?: Charsets.UTF_8
-            val at = r.request.url.toString()
-            WebAnswer(at, String(bytes, charset), r.code, r.headers.toMap() - setOf("Set-Cookie", "set-cookie"))
+        return Asked(built, request.charset, source.pause)
+    }
+
+    private suspend fun ask(asked: Asked, hurry: Boolean): WebAnswer {
+        if (!robotsOf(asked.request.url, hurry).allows(asked.request.url)) throw RemoteException("这个网站的 robots.txt 不允许程序读取这一页，灵阅照做")
+        val got = send(asked.request, asked.pause, hurry)
+        when (got.code) {
+            in 200..299 -> Unit
+            404, 410 -> throw Missing()
+            401, 402, 403 -> throw RemoteException("网站不让看（${got.code}）：可能要登录、付费或验证，灵阅不绕过")
+            429, 503 -> throw RemoteException("网站嫌请求太多（${got.code}），过一会儿再试")
+            else -> throw RemoteException("网站出错（${got.code}）")
         }
+        val charset = charsetOf(asked.charset) ?: got.charset ?: sniff(got.bytes) ?: Charsets.UTF_8
+        return WebAnswer(got.url, String(got.bytes, charset), got.code, got.headers - setOf("Set-Cookie", "set-cookie"))
     }
 
     private fun charsetOf(name: String?): Charset? = name?.let { runCatching { Charset.forName(it.trim()) }.getOrNull() }
@@ -304,21 +417,44 @@ class WebClient(private val cache: File, private val minPause: Long = 300L) {
         return out.toByteArray()
     }
 
-    /** 排队发请求：同时只有一个，离上一个至少隔 [pause] 毫秒。 */
-    private suspend fun send(request: Request, pause: Long): Response = turn.withLock {
-        delay(lastAt + pause - System.nanoTime() / 1_000_000)
-        try {
-            suspendCancellableCoroutine { cont ->
-                val call = http.newCall(request)
-                cont.invokeOnCancellation { call.cancel() }
-                call.enqueue(object : Callback {
-                    override fun onFailure(call: Call, e: IOException) = cont.resumeWithException(friendly(e, request.url.host))
-                    override fun onResponse(call: Call, response: Response) = cont.resume(response) { response.close() }
-                })
+    private class Got(val url: String, val code: Int, val bytes: ByteArray, val charset: Charset?, val headers: Map<String, String>)
+
+    /** 轮到了再发请求，连正文一起读完才让出位子。网断了一下、网站说太多时歇一会儿再试，一共试 [TRIES] 次。 */
+    private suspend fun send(request: Request, pause: Long, hurry: Boolean): Got {
+        val gate = gates.getOrPut(request.url.host) { SiteGate(most, gap) }
+        var tried = 0
+        while (true) {
+            gate.enter(hurry, pause)
+            var rest = again shl tried
+            val got = try {
+                call(request).use { r -> Got(r.request.url.toString(), r.code, if (r.isSuccessful) read(r) else ByteArray(0), r.body?.contentType()?.charset(), r.headers.toMap()) }
+            } catch (e: RemoteException) {
+                throw e
+            } catch (e: IOException) {
+                if (++tried >= TRIES || e is UnknownHostException || e is SSLException) throw friendly(e, request.url.host)
+                null
+            } finally {
+                gate.leave()
             }
-        } finally {
-            lastAt = System.nanoTime() / 1_000_000
+            if (got != null) {
+                if (got.code != 429 && got.code != 503) return got.also { gate.fine() }
+                gate.tooMany()
+                // 网站说了等多久就等多久；要等太久的不等了，告诉读者。
+                val told = got.headers.entries.firstOrNull { it.key.equals("Retry-After", true) }?.value?.trim()?.toLongOrNull()?.times(1_000L)
+                if (++tried >= TRIES || told != null && told > MAX_REST) return got
+                rest = maxOf(rest, told ?: 0L)
+            }
+            delay(rest)
         }
+    }
+
+    private suspend fun call(request: Request): Response = suspendCancellableCoroutine { cont ->
+        val call = http.newCall(request)
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = cont.resumeWithException(e)
+            override fun onResponse(call: Call, response: Response) = cont.resume(response) { _, r, _ -> r.close() }
+        })
     }
 
     private fun friendly(e: IOException, host: String): IOException = when (e) {
@@ -329,16 +465,18 @@ class WebClient(private val cache: File, private val minPause: Long = 300L) {
     }
 
     /** 网站的 robots.txt，一次打开应用只取一回；没有这份文件、取不到时当作没有限制。 */
-    private suspend fun robotsOf(url: HttpUrl): Robots {
+    private suspend fun robotsOf(url: HttpUrl, hurry: Boolean): Robots {
         val origin = "${url.scheme}://${url.host}:${url.port}"
-        robots[origin]?.let { return it }
-        val text = try {
-            send(Request.Builder().url("$origin/robots.txt").header("User-Agent", AGENT).build(), minPause).use { if (it.isSuccessful) String(read(it), Charsets.UTF_8) else "" }
-        } catch (_: RemoteException) {
-            // 网络不通时不记下来：正文的请求自己会说明原因。
-            return Robots("")
+        return robots[origin] ?: askingRobots.withLock {
+            robots[origin]?.let { return it }
+            val got = try {
+                send(Request.Builder().url("$origin/robots.txt").header("User-Agent", AGENT).build(), 0L, hurry)
+            } catch (_: RemoteException) {
+                // 网络不通时不记下来：正文的请求自己会说明原因。
+                return Robots("")
+            }
+            Robots(if (got.code in 200..299) String(got.bytes, Charsets.UTF_8) else "").also { robots[origin] = it }
         }
-        return Robots(text).also { robots[origin] = it }
     }
 
     companion object {
@@ -352,6 +490,13 @@ class WebClient(private val cache: File, private val minPause: Long = 300L) {
         private const val MAX_BODY_PAGES = 50
         private const val MAX_LIST_PAGES = 100
         private const val MISSING_IN_ROW = 5
+        /** 一个网站同时最多几个请求。 */
+        const val MOST = 8
+        private const val TRIES = 3
+        private const val MAX_REST = 30_000L
+
+        /** 一章存成的文件名。 */
+        internal fun chapterFile(url: String): String = hash(url)
 
         private fun categoryUrl(page: Int, template: String) = "$CATEGORY$page:$template"
 
@@ -361,6 +506,9 @@ class WebClient(private val cache: File, private val minPause: Long = 300L) {
             return "$SCHEME://$catalogId/?u=${e(url)}&n=${e(name)}" + author?.let { "&a=${e(it)}" }.orEmpty() +
                 if (kept.isEmpty()) "" else "&v=" + e(JSONObject(kept.toSortedMap() as Map<*, *>).toString())
         }
+
+        /** [bookUrl] 那样的地址里，书自己的网址。 */
+        internal fun addressOf(bookUrl: String): String? = queryOf(bookUrl)["u"]
 
         private fun queryOf(bookUrl: String): Map<String, String> = bookUrl.substringAfter('?', "").split('&')
             .filter { '=' in it }.associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8") }

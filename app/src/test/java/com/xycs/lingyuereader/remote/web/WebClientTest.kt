@@ -5,14 +5,26 @@ import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.sun.net.httpserver.HttpServer
+import com.xycs.lingyuereader.ai.chapterExcerpt
+import com.xycs.lingyuereader.data.BookParser
+import com.xycs.lingyuereader.data.EpubParser
 import com.xycs.lingyuereader.data.Library
+import com.xycs.lingyuereader.data.TextAnchor
+import com.xycs.lingyuereader.data.TextAnchors
 import com.xycs.lingyuereader.remote.Catalog
 import com.xycs.lingyuereader.remote.CatalogKind
 import com.xycs.lingyuereader.remote.RemoteItem
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -24,6 +36,9 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.net.InetSocketAddress
 import java.util.Collections
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /** 连本机的假书站：搜索、分类、取整本、断了接着取、刷新、遇到限制时停下。 */
 @RunWith(AndroidJUnit4::class)
@@ -36,6 +51,13 @@ class WebClientTest {
     @Volatile private var broken: Pair<String, Int>? = null
     @Volatile private var newChapter = false
     @Volatile private var robots = ""
+    /** 每个请求慢多少毫秒；同时最多有几个在路上；各章是什么时候来要的。 */
+    @Volatile private var slow = 0L
+    private val inside = AtomicInteger()
+    private val most = AtomicInteger()
+    private val times = Collections.synchronizedList(mutableListOf<Long>())
+    /** 还要回绝几次“太多了”。 */
+    private val refusals = AtomicInteger()
 
     private fun page(path: String, query: String?): String? = when (path) {
         "/robots.txt" -> robots
@@ -54,18 +76,33 @@ class WebClientTest {
         "/api/key" -> "k"
         "/api/text" -> """{"text":"${query}"}"""
         "/c/4" -> """<div id="body"><p>天亮了。</p></div>"""
-        else -> null
+        // 一本长书：目录分四页，每页底下列着全部页码；正文分三页，也一次列全。
+        "/toc/long", "/toc/long2", "/toc/long3", "/toc/long4" -> {
+            val at = path.last().digitToIntOrNull() ?: 1
+            "<ul class=\"chapters\">" + (at * 10 - 9..at * 10).joinToString("") { """<li><a href="/l/$it">第${it}章</a></li>""" } + "</ul>" +
+                listOf("long", "long2", "long3", "long4").joinToString("") { """<a class="page" href="/toc/$it">页</a>""" }
+        }
+        else -> Regex("/l/(\\d+)(?:_(\\d))?").matchEntire(path)?.let { m ->
+            """<div id="body"><p>第${m.groupValues[1]}章第${m.groupValues[2].ifEmpty { "1" }}页。</p></div>""" +
+                (if (m.groupValues[1] == "7") "<a class=\"page\" href=\"/l/7_2\">2</a><a class=\"page\" href=\"/l/7_3\">3</a>" else "")
+        }
     }
 
     @Before
     fun start() {
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = Executors.newCachedThreadPool()
             createContext("/") { ex ->
                 val path = ex.requestURI.path
                 seen += path
+                most.accumulateAndGet(inside.incrementAndGet(), ::maxOf)
+                if (path.startsWith("/l/")) times += System.nanoTime() / 1_000_000
+                if (slow > 0) Thread.sleep(slow)
+                inside.decrementAndGet()
                 cookies += ex.requestHeaders.getFirst("Cookie")
                 val body = page(path, ex.requestURI.query)
-                val code = broken?.takeIf { it.first == path }?.second ?: if (body == null) 404 else 200
+                val code = broken?.takeIf { it.first == path }?.second
+                    ?: if (path.startsWith("/l/") && refusals.getAndUpdate { maxOf(0, it - 1) } > 0) 429 else if (body == null) 404 else 200
                 val bytes = body.orEmpty().toByteArray()
                 ex.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
                 ex.sendResponseHeaders(code, if (bytes.isEmpty()) -1 else bytes.size.toLong())
@@ -75,11 +112,26 @@ class WebClientTest {
         }
     }
 
-    @After fun stop() = server.stop(0)
+    @After
+    fun stop() {
+        server.stop(0)
+        (server.executor as ExecutorService).shutdownNow()
+    }
 
     private val site get() = "http://127.0.0.1:${server.address.port}"
     private fun catalog() = Catalog("w1", CatalogKind.WEB, "测试书站", site, rules = JSONObject(WebRulesTest.SOURCE).put("bookSourceUrl", site).put("header", """{"Cookie":"login=1"}""").toString())
-    private fun client() = WebClient(temp.root, minPause = 0L)
+    private fun client() = WebClient(temp.root, gap = 0L, again = 1L)
+    /** 那本长书（四十章）。 */
+    private fun long(rate: String = "") = catalog().copy(rules = JSONObject(catalog().rules).put("concurrentRate", rate).apply {
+        getJSONObject("ruleToc").put("nextTocUrl", ".page@href")
+        getJSONObject("ruleContent").put("nextContentUrl", ".page@href")
+    }.toString())
+    private fun longUrl() = WebClient.bookUrl("w1", "$site/toc/long", "夜航", "顾长风")
+    private fun emptyShelf(): Library {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        File(context.filesDir, "books").deleteRecursively()
+        return Library(context)
+    }
     private fun WebClient.book() = runBlocking { search(catalog(), "渡灯").items.single() as RemoteItem.Book }
 
     @Test
@@ -101,8 +153,6 @@ class WebClientTest {
 
     @Test
     fun wholeBookGoesToTheShelfAndRefreshOnlyFetchesNewChapters() {
-        val context: Context = ApplicationProvider.getApplicationContext()
-        File(context.filesDir, "books").deleteRecursively()
         val client = client()
         val file = client.book().files.single()
         val steps = mutableListOf<Pair<Int, Int>>()
@@ -110,7 +160,7 @@ class WebClientTest {
         assertEquals(WebClient.Taken(3, 0, 1), taken)
         assertEquals(3 to 3, steps.last())
 
-        val library = Library(context)
+        val library = emptyShelf()
         library.remote = { client.open(it, listOf(catalog())) }
         val entry = library.add(listOf(Library.Picked(Uri.parse(file.url), file.name)), null)
         assertEquals("渡灯", entry.title)
@@ -161,7 +211,113 @@ class WebClientTest {
         broken = null
         seen.clear()
         runBlocking { client.take(catalog(), url) }
-        assertEquals(listOf("/c/2", "/c/3"), seen.filter { it.startsWith("/c/") })
+        assertTrue("手上那章取完才停，停下的接着取：$seen", "/c/2" in seen && "/c/1" !in seen)
+    }
+
+    /** 边看边取：上架时一章正文都不取；读哪章取哪章，断了网还能读；下载整本时读过的不再取，换上以后正文一样。 */
+    @Test
+    fun readsWithoutDownloadingThenBecomesAWholeBook() {
+        val client = client()
+        val file = client.book().files.single()
+        val library = emptyShelf()
+        library.remote = { url -> client.open(url, listOf(catalog()), online = library.fromWeb(url)?.let(library::online) != null) }
+        runBlocking { client.begin(catalog(), file.url) }
+        val entry = library.add(listOf(Library.Picked(Uri.parse(file.url), file.name)), null)
+        assertTrue("$seen", seen.none { it.startsWith("/c/") })
+        val book = library.online(entry)!!
+        val content = library.content(entry)
+        assertEquals(listOf("第一章 河灯", "第二章 夜雨", "第三章 渡口"), content.chapters.map { it.title })
+        assertTrue(content.chapters.all { it.pending })
+        assertEquals("这一章还没取来。", content.chapters[1].blocks.single().plainText)
+        assertTrue("字数先估着，不是说明那几个字", content.chapters.all { it.charCount > 100 })
+        assertEquals("AI 也不把说明当正文", "", chapterExcerpt(content.chapters[1], 1_000))
+        assertEquals(TextAnchor(), TextAnchors.capture(content.chapters[1], 0, 0))
+        assertEquals("只搜取来了的", 0, BookParser.search(content, "还没取来").size)
+
+        runBlocking { client.chapter(catalog(), book.outline, 1, book.folder, hurry = true) }
+        assertEquals("手上打开着的这份也读得到", listOf("雨下了一夜。", "船没有来。"), content.chapters[1].blocks.map { it.plainText })
+        assertEquals(1, book.fetched())
+        val again = Library(ApplicationProvider.getApplicationContext()).content(entry)
+        assertEquals(listOf(true, false, true), again.chapters.map { it.pending })
+        val online = again.chapters[1].blocks
+
+        // 从备份恢复：来源地址没带上，再从书源打开时接回原来那本，不多出一本。
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val index = File(context.filesDir, "books/index.json")
+        index.writeText(JSONArray(index.readText()).apply { getJSONObject(0).getJSONArray("sources").getJSONObject(0).put("uri", "") }.toString())
+        assertEquals(null, library.fromWeb(file.url))
+        assertTrue("开始读" in library.content(library.list().single()).chapters[0].blocks.single().plainText)
+        assertEquals(entry.id, library.reconnect(file.url)?.id)
+        assertEquals(entry.id, library.fromWeb(file.url)?.id)
+
+        // 有新章节：只更新目录，取过的还在。
+        newChapter = true
+        seen.clear()
+        assertEquals(1, library.refresh(entry).changed)
+        assertTrue("$seen", seen.none { it.startsWith("/c/") })
+        val now = library.list().single()
+        assertEquals(listOf(true, false, true, true), library.content(now).chapters.map { it.pending })
+        assertEquals("目录没变就什么也不换", 0, library.refresh(now).changed)
+
+        assertEquals(4, runBlocking { client.take(catalog(), file.url, library.online(now)!!.folder) }.chapters)
+        assertTrue("读过的不再取：$seen", "/c/2" !in seen && "/c/4" in seen)
+        assertEquals(1, library.refresh(now).changed)
+        assertEquals(null, library.online(now))
+        val whole = library.content(library.list().single())
+        assertEquals(4, whole.chapters.size)
+        assertTrue(whole.chapters.none { it.pending })
+        assertEquals("换成整本，正文一字不差", online, whole.chapters[1].blocks)
+        assertFalse(book.folder.exists())
+    }
+
+    /** 四十章一起取：同时不超过说好的个数，也确实一起；目录、正文列全了页码的按次序接。 */
+    @Test
+    fun downloadsSeveralChaptersAtOnceInOrder() {
+        slow = 20
+        val taken = runBlocking { client().take(long(), longUrl()) }
+        assertEquals(WebClient.Taken(40, 0, 0), taken)
+        assertTrue("同时有 ${most.get()} 个", most.get() in 4..WebClient.MOST)
+        val book = EpubParser.parse(temp.root.walk().single { it.name.startsWith("book-") }, "")
+        assertEquals((1..40).map { "第${it}章" }, book.chapters.map { it.title })
+        assertEquals(listOf("第7章第1页。", "第7章第2页。", "第7章第3页。"), book.chapters[6].blocks.map { it.plainText })
+    }
+
+    @Test
+    fun keepsTheSourcesOwnPaceAndBacksOffWhenRefused() {
+        val outline = runBlocking { client().run { begin(long(), longUrl()) } }
+        assertEquals(40, outline.chapters.size)
+        // 书源说隔 60 毫秒：几章一起要，也一个一个隔开。
+        val keep = temp.newFolder()
+        val client = client()
+        val started = System.nanoTime() / 1_000_000
+        runBlocking { (0..4).map { i -> async { client.chapter(long("60"), outline, i, keep, hurry = false) } }.awaitAll() }
+        assertTrue("五章至少隔开四次：${times.max() - started}", times.max() - started >= 4 * 60)
+        // 回绝两次以后接着取，不丢这一章。
+        refusals.set(2)
+        runBlocking { client().chapter(long(), outline, 9, keep, hurry = true) }
+        assertEquals("第10章第1页。", File(keep, WebClient.chapterFile("$site/l/10")).readText())
+        refusals.set(100)
+        val e = runCatching { runBlocking { client().chapter(long(), outline, 10, keep, hurry = true) } }.exceptionOrNull()
+        assertTrue(e?.message, "请求太多" in e!!.message!!)
+    }
+
+    /** 下载占满了位子：读者正等着的那一章先走。 */
+    @Test
+    fun theChapterBeingReadGoesFirst() = runBlocking {
+        val gate = SiteGate(most = 1, gap = 0L)
+        val order = mutableListOf<String>()
+        gate.enter(hurry = false, pause = 0L)
+        val waiting = launch { gate.enter(hurry = false, pause = 0L); order += "下载"; gate.leave() }
+        yield()
+        // 急的多一个位子，占着；再来一个急的，也排在下载前面。
+        gate.enter(hurry = true, pause = 0L)
+        val reader = launch { gate.enter(hurry = true, pause = 0L); order += "正在读"; gate.leave() }
+        yield()
+        assertTrue(order.isEmpty())
+        gate.leave()
+        gate.leave()
+        joinAll(waiting, reader)
+        assertEquals(listOf("正在读", "下载"), order)
     }
 
     @Test

@@ -77,6 +77,12 @@ object AiPrompts {
         var first = true
         while (ch >= 0 && used < limit) {
             val chapter = content.chapters[ch]
+            // 边看边取的书里没取来的章，没有正文可给。
+            if (chapter.pending) {
+                first = false
+                ch--
+                continue
+            }
             val blocks = chapter.blocks
             val last = if (first) pos.block.coerceIn(-1, blocks.lastIndex) else blocks.lastIndex
             var b = last
@@ -158,6 +164,7 @@ class BookIndex private constructor(
             val last = pos.chapter.coerceAtMost(content.chapters.lastIndex)
             for (ch in 0..last) {
                 val chapter = content.chapters[ch]
+                if (chapter.pending) continue
                 val blocks = chapter.blocks
                 val end = if (ch == last) pos.block.coerceAtMost(blocks.lastIndex) else blocks.lastIndex
                 val buf = StringBuilder()

@@ -41,7 +41,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** 返回栈在 SavedStateHandle 里的键。 */
@@ -158,10 +160,15 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     /** 导入书、从别的应用打开。 */
     val imports = ImportModel(app, viewModelScope, dispatchers.io, clock, library, registry, shelf, jumps, ::showMessage)
 
+    private val web = WebClient(File(app.cacheDir, "webbook"))
+
+    /** 网页书源的书边看边取。 */
+    val online: OnlineModel = OnlineModel(viewModelScope, dispatchers.io, web, library, registry, shelf, reading, { catalogs }, jumps, ::showMessage)
+
     /** 书源（OPDS、WebDAV、网页书源）。 */
-    val catalogs = CatalogModel(
-        viewModelScope, dispatchers.default, CatalogStore(app), WebClient(File(app.cacheDir, "webbook")), registry,
-        importBooks = { files, title -> imports.importBooks(files, merge = false, title = title) }, ::showMessage,
+    val catalogs: CatalogModel = CatalogModel(
+        viewModelScope, dispatchers.default, CatalogStore(app), web, registry,
+        importBooks = { files, title -> imports.importBooks(files, merge = false, title = title) }, online, ::showMessage,
     ).also { library.remote = it::open }
 
     /** 净化与分章规则。 */
@@ -326,6 +333,10 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
                 shelf.change(id) { it.copy(progress = progress, openedAt = clock.stamp()) }
                 reading.heard(id, progress)
             }
+        }
+        // 边看边取的书听到哪章，也取到哪章：听书时不一定开着阅读页。
+        viewModelScope.launch {
+            ReadAloud.state.map { s -> s?.let { it.bookId to it.chapterIndex } }.distinctUntilChanged().collect { at -> at?.let { (id, chapter) -> online.at(id, chapter) } }
         }
         if (restored.pages.isNotEmpty()) viewModelScope.launch {
             shelf.loaded.first { it }

@@ -132,7 +132,7 @@ fun CatalogsScreen(vm: AppViewModel) {
                     )
                 } else {
                     GroupedSection(
-                        footer = "点书源浏览，点“编辑”改地址和账号。来自书源的书，在书架上长按选“刷新”可以检查更新。",
+                        footer = "点书源浏览，点“编辑”改地址和账号。来自书源的书，在书籍详情里可以检查更新。",
                     ) {
                         catalogs.forEach { cat ->
                             iconRow {
@@ -340,6 +340,8 @@ fun CatalogBrowseScreen(vm: AppViewModel, screen: Screen.CatalogBrowse) {
     val shelf by vm.shelf.books.collectAsStateWithLifecycle()
     val downloading by vm.catalogs.downloading.collectAsStateWithLifecycle()
     val chapters by vm.catalogs.chapters.collectAsStateWithLifecycle()
+    val online by vm.online.books.collectAsStateWithLifecycle()
+    val opening by vm.online.opening.collectAsStateWithLifecycle()
     val snackbar = rememberAppMessages(vm)
     val url = screen.url.ifEmpty { catalog?.url?.trim().orEmpty() }
     var page by remember(url) { mutableStateOf(catalog?.let { vm.catalogs.cachedPage(it.id, url) }) }
@@ -486,6 +488,9 @@ fun CatalogBrowseScreen(vm: AppViewModel, screen: Screen.CatalogBrowse) {
                                     downloading = item.files.any { it.url == downloading },
                                     onOpen = { detail = item },
                                     onDownload = { vm.catalogs.download(file, item.title.takeIf { !dav }) },
+                                    // 网页书源的书不用先下载：点了就读。
+                                    onRead = { vm.online.start(file, item.title) }.takeIf { catalog.kind == CatalogKind.WEB },
+                                    opening = opening == file.url,
                                     modifier = motion,
                                 )
                             }
@@ -526,7 +531,12 @@ fun CatalogBrowseScreen(vm: AppViewModel, screen: Screen.CatalogBrowse) {
                     shelfUrls = shelf.flatMap { e -> e.sources.mapNotNull { it.uri } }.toSet(),
                     downloading = downloading,
                     chapters = chapters,
-                    onStop = { vm.catalogs.stopDownload() }.takeIf { catalog?.kind == CatalogKind.WEB },
+                    web = WebActions(
+                        online = book.files.first().url in online,
+                        opening = opening == book.files.first().url,
+                        onRead = { vm.online.start(book.files.first(), book.title) },
+                        onStop = vm.catalogs::stopDownload,
+                    ).takeIf { catalog?.kind == CatalogKind.WEB },
                     onDownload = { f -> vm.catalogs.download(f, book.title.takeIf { catalog?.kind != CatalogKind.WEBDAV }) },
                 )
             }
@@ -590,6 +600,10 @@ private fun BookRow(
     downloading: Boolean,
     onOpen: () -> Unit,
     onDownload: () -> Unit,
+    /** 网页书源的书：直接读。别的书源的书为空，只能下载。 */
+    onRead: (() -> Unit)?,
+    /** 正在取它的目录。 */
+    opening: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val c = LocalGroupedColors.current
@@ -610,7 +624,11 @@ private fun BookRow(
             val meta = details(item)
             if (meta.isNotEmpty()) Text(meta, color = c.tertiary, fontSize = TypeScale.Footnote, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        DownloadPill(inShelf, downloading, onClick = onDownload)
+        when {
+            onRead == null -> DownloadPill(inShelf, downloading, onClick = onDownload)
+            opening -> Box(Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp), contentAlignment = Alignment.Center) { Spinner(size = 18.dp) }
+            else -> PillButton(if (inShelf) "接着读" else "开始读", onClick = onRead, style = PillStyle.Tinted)
+        }
     }
 }
 
@@ -724,10 +742,38 @@ private fun Cover(item: RemoteItem.Book, vm: AppViewModel, catalogUrl: String, m
     }
 }
 
+/** 网页书源的一本书能做什么：[online] 在书架上边看边取；[opening] 正在取目录。 */
+private class WebActions(val online: Boolean, val opening: Boolean, val onRead: () -> Unit, val onStop: () -> Unit)
+
+/** 网页书源的书：主要的是直接读，整本下载是另一件事，两样可以一起。 */
+@Composable
+private fun WebBookActions(web: WebActions, inShelf: Boolean, downloading: Boolean, chapters: Pair<Int, Int>?, onDownload: () -> Unit) {
+    val c = LocalGroupedColors.current
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(contentAlignment = Alignment.CenterStart) {
+            PrimaryButton(if (web.opening) "正在取目录" else if (inShelf) "接着读" else "开始读", onClick = web.onRead, enabled = !web.opening)
+            if (web.opening) Spinner(Modifier.padding(start = 16.dp))
+        }
+        when {
+            downloading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                PillButton("停止下载", onClick = web.onStop, style = PillStyle.Tinted)
+                Spinner()
+                Text(chapters?.let { (done, all) -> "已取 $done / $all 章" } ?: "正在取目录", color = c.secondary, fontSize = TypeScale.Caption)
+            }
+            !inShelf || web.online -> PillButton("下载整本", onClick = onDownload, style = PillStyle.Tinted)
+        }
+        Text(
+            if (inShelf && !web.online) "整本已在书架，没有网也能读。"
+            else "开始读：读到哪章取哪章，后面几章先备好，读过的没有网也能再读。\n下载整本：几章一起取，取的时候请留在灵阅里；停下后再点会接着取。",
+            color = c.secondary, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine,
+        )
+    }
+}
+
 /** 书的详情面板：封面、书名、作者、简介，每个格式一个下载按钮。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BookDetail(book: RemoteItem.Book, vm: AppViewModel, catalogUrl: String, shelfUrls: Set<String>, downloading: String?, chapters: Pair<Int, Int>?, onStop: (() -> Unit)?, onDownload: (RemoteFile) -> Unit) {
+private fun BookDetail(book: RemoteItem.Book, vm: AppViewModel, catalogUrl: String, shelfUrls: Set<String>, downloading: String?, chapters: Pair<Int, Int>?, web: WebActions?, onDownload: (RemoteFile) -> Unit) {
     val c = LocalGroupedColors.current
     Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.Top) {
@@ -746,22 +792,19 @@ private fun BookDetail(book: RemoteItem.Book, vm: AppViewModel, catalogUrl: Stri
         // 第一个格式用主按钮，其余格式一排淡色胶囊；下载中、已在书架的不能点。
         val label = { f: RemoteFile ->
             when {
-                onStop != null && f.url in shelfUrls -> "已在书架"
-                onStop != null && f.url != downloading -> "下载整本"
                 f.url in shelfUrls -> "${f.label} 已在书架"
-                f.url == downloading && chapters != null -> "正在取第 ${minOf(chapters.first + 1, chapters.second)} / ${chapters.second} 章"
                 f.url == downloading -> "正在下载 ${f.label}"
                 else -> "下载 ${f.label}"
             }
         }
         val first = book.files.first()
+        if (web != null) {
+            WebBookActions(web, inShelf = first.url in shelfUrls, downloading = first.url == downloading, chapters) { onDownload(first) }
+            return@Column
+        }
         Box(contentAlignment = Alignment.CenterStart) {
             PrimaryButton(label(first), onClick = { onDownload(first) }, enabled = first.url !in shelfUrls && first.url != downloading)
             if (first.url == downloading) Spinner(Modifier.padding(start = 16.dp))
-        }
-        if (onStop != null && first.url !in shelfUrls) {
-            if (first.url == downloading) PillButton("停止下载", onClick = onStop, style = PillStyle.Tinted)
-            else Text("按章从网站上取，一次一章，长的书要好几分钟；请留在灵阅里。停下后再点会接着取。", color = c.secondary, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine)
         }
         if (book.files.size > 1) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -21,6 +21,7 @@ import com.xycs.lingyuereader.MainActivity
 import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.remote.CatalogStore
 import com.xycs.lingyuereader.remote.web.WebRulesTest
+import com.xycs.lingyuereader.data.PageMode
 import com.xycs.lingyuereader.testing.ComposeUi
 import org.json.JSONArray
 import org.json.JSONObject
@@ -35,30 +36,40 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.net.InetSocketAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
-/** 导入“阅读”书源：先看说明，粘贴，挑一个添加；进去搜书，下载整本进书架。 */
+/** 导入“阅读”书源：先看说明，粘贴，挑一个添加；进去搜书，不下载直接读，读到没取成的一章重试，再下载整本。 */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36], qualifiers = "w411dp-h891dp")
 class WebSourceUiTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private lateinit var server: HttpServer
+    /** 第一章先扣着；第二章先不让看。 */
+    private val first = CountDownLatch(1)
+    @Volatile private var closed = true
 
     private val seed = object : ExternalResource() {
         override fun before() {
             server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+                executor = Executors.newCachedThreadPool()
                 createContext("/") { ex ->
                     val body = when (ex.requestURI.path) {
                         "/search" -> """<div class="book"><a href="/b">渡灯</a><span class="by">林月</span><p class="intro">一条河，一盏灯，两代摆渡人。</p></div>"""
                         "/b" -> """<a id="toc" href="/toc">目录</a>"""
                         "/toc" -> """<ul class="chapters"><li><a href="/c/1">第一章 河灯</a></li><li><a href="/c/2">第二章 夜雨</a></li></ul>"""
-                        "/c/1", "/c/2" -> """<div id="body"><p>沈默提着灯，沿着河走。</p></div>"""
+                        "/c/1" -> """<div id="body"><p>沈默提着灯，沿着河走。</p></div>""".also { first.await(30, TimeUnit.SECONDS) }
+                        "/c/2" -> """<div id="body"><p>老周在渡口等着，雨下了一夜。</p></div>"""
                         else -> ""
                     }
                     val bytes = body.toByteArray()
                     ex.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
-                    ex.sendResponseHeaders(if (bytes.isEmpty()) 404 else 200, if (bytes.isEmpty()) -1 else bytes.size.toLong())
-                    ex.responseBody.use { it.write(bytes) }
+                    val code = if (closed && ex.requestURI.path == "/c/2") 403 else if (bytes.isEmpty()) 404 else 200
+                    ex.sendResponseHeaders(code, if (code != 200) -1 else bytes.size.toLong())
+                    ex.responseBody.use { if (code == 200) it.write(bytes) }
                 }
                 start()
             }
@@ -66,7 +77,11 @@ class WebSourceUiTest {
             context.getSharedPreferences(CatalogStore.FILE, Context.MODE_PRIVATE).edit().clear().commit()
         }
 
-        override fun after() = server.stop(0)
+        override fun after() {
+            first.countDown()
+            server.stop(0)
+            (server.executor as ExecutorService).shutdownNow()
+        }
     }
     private val compose = createAndroidComposeRule<MainActivity>()
 
@@ -79,7 +94,7 @@ class WebSourceUiTest {
     }
 
     @Test
-    fun importsASourceThenDownloadsABookFromIt() {
+    fun importsASourceThenReadsABookWithoutDownloading() {
         val ui = ComposeUi(compose)
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         val site = "http://127.0.0.1:${server.address.port}"
@@ -115,12 +130,39 @@ class WebSourceUiTest {
         ui.click("林月")
         ui.waitForText("下载整本")
         shot("book")
-        ui.click("下载整本")
-        ui.waitFor { vm.shelf.books.value.size == 1 }
+
+        // 不下载，直接读：取了目录就打开，第一章还在路上时说一声，来了就换上。
+        ui.inDialog { click("开始读") }
+        ui.waitForText("正在取这一章")
         val book = vm.shelf.books.value.single()
-        assertEquals("渡灯", book.title)
-        assertEquals(2, book.chapterCount)
-        ui.waitForText("已在书架", substring = false)
+        assertEquals("渡灯" to 2, book.title to book.chapterCount)
+        shot("reading-wait")
+        first.countDown()
+        ui.waitForText("沈默提着灯")
+        ui.waitForGone("正在取这一章")
+        shot("reading")
+
+        // 翻页模式也一样：换成翻页，后面那章没来时照样能读这一章。
+        compose.runOnUiThread { vm.settings.update { it.copy(pageMode = PageMode.SLIDE) } }
+        ui.waitForText("沈默提着灯")
+
+        // 第二章网站不让看：说明原因；能看了，重试就来。
+        compose.runOnUiThread { vm.open(Screen.Reader(book.id, chapterIndex = 1)) }
+        ui.waitForText("这一章没取成")
+        ui.waitForText("不绕过")
+        shot("reading-failed")
+        closed = false
+        ui.click("重试")
+        ui.waitForText("老周在渡口等着")
+        ui.waitForGone("这一章没取成")
+
+        compose.runOnUiThread { vm.open(Screen.Detail(book.id)) }
+        ui.waitForText("边看边取 · 共 2 章，取了 2 章")
+        shot("detail")
+        ui.click("下载整本")
+        ui.waitFor { vm.online.books.value.isEmpty() }
+        ui.waitForText("从原文件刷新")
+        assertEquals(book.id, vm.shelf.books.value.single().id)
         assertTrue(CatalogStore(context).webAgreed)
     }
 }

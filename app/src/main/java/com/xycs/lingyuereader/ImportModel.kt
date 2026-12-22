@@ -187,7 +187,7 @@ class ImportModel(
                 shelf.load()
                 entry.onSuccess {
                     if (!jumps.restartFrom(from, Screen.Reader(it.id))) message("《${it.title}》已在书架上")
-                    else if (changedSource) message("原文件有改动，打开的是书架上的版本；要更新可在书架长按这本书选“刷新”")
+                    else if (changedSource) message("原文件有改动，打开的是书架上的版本；要更新可在书籍详情里选“从原文件刷新”")
                 }.onFailure { message("打不开 ${picked.single().name}：${it.message ?: "读取失败"}") }
             }
         }

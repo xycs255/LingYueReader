@@ -24,6 +24,7 @@ import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.data.BookEntry
 import com.xycs.lingyuereader.data.BookFormat
+import com.xycs.lingyuereader.remote.RemoteFile
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
@@ -46,12 +47,16 @@ fun DetailScreen(vm: AppViewModel, bookId: String) {
     ) { padding ->
         val c = LocalGroupedColors.current
         if (entry == null) return@SubPageScaffold
+        // 边看边取的书：取过几章、共几章。
+        val fetched by remember(entry.id) { vm.online.fetched(entry) }.collectAsStateWithLifecycle(null)
+        val downloading by vm.catalogs.downloading.collectAsStateWithLifecycle()
+        val chapters by vm.catalogs.chapters.collectAsStateWithLifecycle()
         LazyColumn(
             Modifier.fillMaxSize().overScrollVertical(),
             contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp),
             overscrollEffect = null,
         ) {
-            item { Header(entry, vm) }
+            item { Header(entry, vm, fetched) }
             entry.description?.let { text ->
                 item {
                     GroupedSection(header = "简介") {
@@ -71,8 +76,14 @@ fun DetailScreen(vm: AppViewModel, bookId: String) {
                     if (entry.format in setOf(BookFormat.TXT, BookFormat.MARKDOWN, BookFormat.MIXED)) {
                         row { NavRow("净化与分章") { vm.open(Screen.BookRules(entry.id)) } }
                     }
+                    val web = entry.sources.singleOrNull()?.takeIf { fetched != null }
+                    if (web != null) {
+                        val url = web.uri.orEmpty()
+                        if (downloading == url) row { ActionRow("停止下载（已取 ${chapters?.first ?: 0} / ${chapters?.second ?: fetched?.second} 章）") { vm.catalogs.stopDownload() } }
+                        else row { ActionRow("下载整本") { vm.catalogs.download(RemoteFile(url, web.name, "整本"), entry.title) } }
+                    }
                     if (entry.sources.any { it.uri != null }) {
-                        row { ActionRow("从原文件刷新") { vm.shelf.refresh(entry) } }
+                        row { ActionRow(if (web != null) "更新目录" else "从原文件刷新") { vm.shelf.refresh(entry, updated = "目录更新了".takeIf { web != null }) } }
                     }
                     row { ActionRow("分组…") { dialogs.grouping = true } }
                     row { ActionRow("重命名") { dialogs.renaming = true } }
@@ -87,7 +98,7 @@ fun DetailScreen(vm: AppViewModel, bookId: String) {
 }
 
 @Composable
-private fun Header(entry: BookEntry, vm: AppViewModel) {
+private fun Header(entry: BookEntry, vm: AppViewModel, fetched: Pair<Int, Int>?) {
     val c = LocalGroupedColors.current
     Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 20.dp)) {
         // 封面在左、书名作者进度在右：一眼看全，不用把一张大封面摆在正中占掉半屏。
@@ -100,7 +111,9 @@ private fun Header(entry: BookEntry, vm: AppViewModel) {
                 Text(entry.title, color = c.label, fontSize = TypeScale.Title, lineHeight = TypeScale.TitleLine, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 entry.author?.let { Text(it, color = c.secondary, fontSize = TypeScale.Body, modifier = Modifier.padding(top = 4.dp)) }
                 Text(
-                    "${entry.format.label} · ${entry.chapterCount} 章 · 约 ${wordCount(entry.charCount)}",
+                    // 边看边取的书架上只有目录，字数说不准。
+                    fetched?.let { (done, all) -> "边看边取 · 共 $all 章，取了 $done 章" }
+                        ?: "${entry.format.label} · ${entry.chapterCount} 章 · 约 ${wordCount(entry.charCount)}",
                     color = c.secondary,
                     fontSize = TypeScale.Caption,
                     modifier = Modifier.padding(top = 10.dp),

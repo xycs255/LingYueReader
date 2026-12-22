@@ -9,6 +9,7 @@ import com.xycs.lingyuereader.remote.web.WebClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -171,7 +172,8 @@ class ShelfModel(
 
     // ---------- 一本书 ----------
 
-    fun refresh(entry: BookEntry) {
+    /** [updated]：换上了新内容时怎么说。 */
+    fun refresh(entry: BookEntry, updated: String? = null): Job? =
         registry.launch(scope, TaskKind.REFRESH, entry.title) {
             val result = withContext(io) { runCatching { library.refresh(entry) } }
             load()
@@ -182,13 +184,12 @@ class ShelfModel(
                         it.failed > 0 && entry.sources.any { s -> s.uri?.let { u -> u.startsWith("http") || u.startsWith("${WebClient.SCHEME}://") } == true } -> "有 ${it.failed} 份文件没能从书源重新下载（网络不通，或文件已移走）"
                         it.failed > 0 -> "有 ${it.failed} 份文件无法从原位置读取（授权可能已失效），请重新导入"
                         it.changed == 0 -> "已是最新"
-                        else -> "已更新 ${it.changed} 份文件"
+                        else -> updated ?: "已更新 ${it.changed} 份文件"
                     }
                 },
                 onFailure = { "刷新失败：${it.message}" },
             ))
         }
-    }
 
     fun rename(entry: BookEntry, title: String) {
         if (title.isBlank()) return

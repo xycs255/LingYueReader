@@ -93,6 +93,7 @@ class TranslationModel(
             }
             try {
                 previous?.join() // 上一次停下时可能还有一批正在存
+                if (chapter.pending) throw AiException("这一章还没取来，等正文出来再译")
                 val batches = withContext(io) {
                     val left = remaining(AiTranslate.read(library.bookFile(book.entry.id, AiTranslate.FILE)), chapterIndex, chapter, target)
                     AiTranslate.batches(chinese.convert(book.sourceContent, settings.reader.value.chineseConvert).chapters[chapterIndex].blocks) { it in left }

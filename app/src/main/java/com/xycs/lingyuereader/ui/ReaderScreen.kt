@@ -147,6 +147,8 @@ private fun Reader(
 
     val aloud by ReadAloud.state.collectAsStateWithLifecycle()
     val listening = aloud?.takeIf { it.bookId == entry.id }
+    // 边看边取的书：读到哪章取哪章。
+    LaunchedEffect(entry.id, place.chapterIndex, sourceContent.edition) { vm.online.at(entry.id, place.chapterIndex) }
     SystemBars(darkBackground = palette.isDark, hidden = settings.fullscreen && !overlays.state.menu)
 
     val turner = remember { Turner() }
@@ -190,6 +192,7 @@ private fun Reader(
         // 选区两端的把手：盖在正文上面，段末那一行下方的把手也按得到。
         selected?.takeIf { it.handles }?.let { SelectionHandles(tracker, it, palette.accent) }
         PressRingOverlay(touch.ring, palette.accent)
+        OnlineChapterNotice(vm, place, entry.id, palette, Modifier.align(Alignment.Center))
         ReaderOverlayHost(
             vm, overlays, place, entry, aloud, settings, palette, loaded.styles, tracker, selected, images,
             autoLines, insets, nightCause, reviewBook,

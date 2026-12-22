@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
  * - 导入书：有任何一件动书架、动文件的（[busy]）就不开，不能两边一起写；
  * - 书源下载：同上，再加上一次只下一本；
  * - 生成预览：同一部作品一次一件（见 [Task.key]），别的作品可以同时；
+ * - 边看边取的书取目录：一次一本，又点了别的就停下手上这本；
  * - 下载、导入模型：离线语音、本机 AI 各自一次一件。取消了、正在停的不挡新的，新的等它真的停下再开始（它可能还在写同一个文件）；
  * - 自动备份：一次一件，悄悄做，不算忙；
  * - 其余的（刷新、整理、备份、恢复、导出……）不挑，可以同时。
@@ -41,6 +42,7 @@ enum class TaskKind(
     EXPORT_PACK("导出设定包"),
     PREVIEW("生成预览"),
     DOWNLOAD("从书源下载", busy = false, cancellable = true),
+    OPEN_WEB("取目录", busy = false, cancellable = true, queuesAfterCancel = true),
     AUTO_BACKUP("自动备份", busy = false),
     VOICE_MODEL("安装离线语音", busy = false, cancellable = true, queuesAfterCancel = true),
     DEVICE_MODEL("安装本机模型", busy = false, cancellable = true, queuesAfterCancel = true);
@@ -51,7 +53,7 @@ enum class TaskKind(
         DOWNLOAD -> other.kind.busy || other.kind == DOWNLOAD
         PREVIEW -> other.kind == PREVIEW && other.key == key
         AUTO_BACKUP -> other.kind == AUTO_BACKUP
-        VOICE_MODEL, DEVICE_MODEL -> other.kind == this && !other.stopping
+        OPEN_WEB, VOICE_MODEL, DEVICE_MODEL -> other.kind == this && !other.stopping
         else -> false
     }
 }

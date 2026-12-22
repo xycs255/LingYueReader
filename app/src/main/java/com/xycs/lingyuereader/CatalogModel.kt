@@ -10,6 +10,7 @@ import com.xycs.lingyuereader.remote.Catalog
 import com.xycs.lingyuereader.remote.CatalogKind
 import com.xycs.lingyuereader.remote.CatalogStore
 import com.xycs.lingyuereader.remote.RemoteClient
+import com.xycs.lingyuereader.remote.RemoteException
 import com.xycs.lingyuereader.remote.RemoteFile
 import com.xycs.lingyuereader.remote.RemoteItem
 import com.xycs.lingyuereader.remote.RemotePage
@@ -25,7 +26,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.InputStream
+
+/** 书架上边看边取的书；[OnlineModel] 给 [CatalogModel] 用的那一面。 */
+interface WebShelf {
+    /** 来源是 [url] 的那本正边看边取时，取过的章节放在哪；不在书架上、已经是整本的为空。要读盘。 */
+    fun keep(url: String): File?
+
+    /** 整本取好了：把书架上那本换成整本的。 */
+    suspend fun complete(url: String): Job?
+}
 
 /** 书源（OPDS、WebDAV、网页书源）：设了哪些、一页页翻、封面、下载。[importBooks] 把下载的文件当本地导入收进书架（见 [ImportModel.importBooks]）。 */
 class CatalogModel(
@@ -36,6 +47,7 @@ class CatalogModel(
     private val web: WebClient,
     private val registry: TaskRegistry,
     private val importBooks: (List<Library.Picked>, String?) -> Job?,
+    private val online: WebShelf,
     private val message: (String?) -> Unit,
 ) {
     private val _list = MutableStateFlow(store.load())
@@ -51,7 +63,7 @@ class CatalogModel(
     /** 正在从书源下载的文件地址。 */
     val downloading: StateFlow<String?> = registry.view { list -> list.firstOrNull { it.kind == TaskKind.DOWNLOAD }?.key }
 
-    /** 正在下载的网页书源的书取到第几章、共几章；还没读出目录、或下载的是整份文件时为空。 */
+    /** 正在下载的网页书源的书取好几章、共几章；还没读出目录、或下载的是整份文件时为空。 */
     private val _chapters = MutableStateFlow<Pair<Int, Int>?>(null)
     val chapters: StateFlow<Pair<Int, Int>?> = _chapters.asStateFlow()
 
@@ -123,7 +135,10 @@ class CatalogModel(
     }
 
     /** 打开书源里的一个文件（下载和本地导入走同一条路，见 [Library.remote]）。 */
-    fun open(url: String): InputStream = if (url.startsWith("${WebClient.SCHEME}://")) web.open(url, _list.value) else remote.open(url)
+    fun open(url: String): InputStream = if (url.startsWith("${WebClient.SCHEME}://")) web.open(url, _list.value, online.keep(url) != null) else remote.open(url)
+
+    /** 一本书（来源地址是 [url]）的网页书源；删掉了的为空。 */
+    fun webSource(url: String): Catalog? = url.removePrefix("${WebClient.SCHEME}://").substringBefore('/').let { id -> _list.value.firstOrNull { it.id == id } }
 
     /** “测试连接”：打开首页，回来就说明地址和账号都对。 */
     suspend fun test(c: Catalog): String {
@@ -191,12 +206,13 @@ class CatalogModel(
             return
         }
         registry.launch(scope, TaskKind.DOWNLOAD, title ?: file.name, key = file.url) {
-            // 网页书源的书先一章章取齐（要好几分钟，不占着书架），再当一份文件收进书架。
+            // 网页书源的书先把各章取齐（长的要几分钟，不占着书架），再当一份文件收进书架；正边看边取的那本换成整本。
             val taken = if (file.url.startsWith("${WebClient.SCHEME}://")) takeWeb(file) ?: return@launch else null
-            importBooks(listOf(Library.Picked(Uri.parse(file.url), file.name)), title)?.join()
+            (if (taken != null && withContext(worker) { online.keep(file.url) } != null) online.complete(file.url)
+            else importBooks(listOf(Library.Picked(Uri.parse(file.url), file.name)), title))?.join()
             if (taken != null && (taken.missing > 0 || taken.paid > 0)) {
                 message(listOfNotNull(
-                    taken.missing.takeIf { it > 0 }?.let { "有 $it 章没取到正文，过些时候长按这本书选“刷新”再试" },
+                    taken.missing.takeIf { it > 0 }?.let { "有 $it 章没取到正文，过些时候在这本书的详情里选“从原文件刷新”再试" },
                     taken.paid.takeIf { it > 0 }?.let { "跳过了 $it 章付费的" },
                 ).joinToString("；"))
             }
@@ -205,8 +221,9 @@ class CatalogModel(
 
     /** 取一本网页书源的书；出错时说明原因，给空。 */
     private suspend fun takeWeb(file: RemoteFile): WebClient.Taken? = try {
-        val id = file.url.removePrefix("${WebClient.SCHEME}://").substringBefore('/')
-        _list.value.firstOrNull { it.id == id }?.let { c -> web.take(c, file.url) { done, all -> _chapters.value = done to all } }
+        val catalog = webSource(file.url) ?: throw RemoteException("这本书的书源已经删除")
+        val keep = withContext(worker) { online.keep(file.url) }
+        web.take(catalog, file.url, keep) { done, all -> _chapters.value = done to all }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

@@ -200,6 +200,8 @@ object BookParser {
         if (q.isEmpty()) return emptyList()
         val hits = mutableListOf<SearchHit>()
         content.chapters.forEachIndexed { ci, chapter ->
+            // 边看边取的书只搜取来了的章节。
+            if (chapter.pending) return@forEachIndexed
             chapter.blocks.forEachIndexed { bi, block ->
                 if (!shouldContinue()) return hits
                 // 搜索结果的字位须与阅读页去掉加粗标记后的坐标一致。表格不可按字定位，退回块首。

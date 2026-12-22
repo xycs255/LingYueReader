@@ -40,12 +40,25 @@ class Chapter private constructor(
     private val strong: List<Block>?,
     private val loader: (() -> List<Block>)?,
     private val knownCharCount: Int?,
+    /** 边看边取的书：正文取来了没有；别的书为空。 */
+    private val arrived: (() -> Boolean)?,
 ) {
     constructor(title: String, blocks: List<Block>, number: Int? = null, part: Int = 0) :
-        this(title, number, part, blocks, null, null)
+        this(title, number, part, blocks, null, null, null)
 
-    constructor(title: String, number: Int?, part: Int, charCount: Int, loader: () -> List<Block>) :
-        this(title, number, part, null, loader, charCount)
+    constructor(title: String, number: Int?, part: Int, charCount: Int, arrived: (() -> Boolean)? = null, loader: () -> List<Block>) :
+        this(title, number, part, null, loader, charCount, arrived)
+
+    @Volatile
+    private var here = arrived == null
+
+    /** 正文还没从网上取来：这时 [blocks] 只有一句说明，取来以后再读就是正文。 */
+    val pending: Boolean get() = !here && !arrived!!().also { if (it) here = true }
+
+    /** 正文没来时有人读过（多半正显示着那句说明）：取来以后要换上。 */
+    @Volatile
+    internal var readTooEarly = false
+        private set
 
     @Volatile
     private var soft: java.lang.ref.SoftReference<List<Block>>? = null
@@ -54,6 +67,8 @@ class Chapter private constructor(
         get() {
             strong?.let { return it }
             soft?.get()?.let { return it }
+            // 说明不留在内存里：下次再读，正文也许就来了。
+            if (pending) return loader!!.invoke().also { readTooEarly = true }
             synchronized(this) {
                 soft?.get()?.let { return it }
                 val loaded = loader!!.invoke()
@@ -72,7 +87,7 @@ class Chapter private constructor(
     /** 换个标题、对正文做一次变换（如繁简转换），仍然按需加载；字数不变。 */
     fun mapped(newTitle: String, transform: (List<Block>) -> List<Block>): Chapter {
         val known = knownCharCount ?: return Chapter(newTitle, transform(blocks), number, part)
-        return Chapter(newTitle, number, part, known) { transform(blocks) }
+        return Chapter(newTitle, number, part, known, arrived) { transform(blocks) }
     }
 }
 
