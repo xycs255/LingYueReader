@@ -55,7 +55,7 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 fun ReadAloudVoiceScreen(vm: AppViewModel) {
     val offline by vm.offlineVoiceState.collectAsStateWithLifecycle()
     val ai by vm.aiConfig.collectAsStateWithLifecycle()
-    val settings by vm.settings.collectAsStateWithLifecycle()
+    val settings by vm.settings.reader.collectAsStateWithLifecycle()
     val systemVoices by ReadAloud.systemVoices.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val engine = ReadAloudVoices.engine(offline.config, offline.installed, ai)

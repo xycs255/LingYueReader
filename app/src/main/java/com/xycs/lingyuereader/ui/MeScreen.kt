@@ -88,10 +88,10 @@ internal object RowIconColors {
 @Composable
 fun MeScreen(vm: AppViewModel) {
     val dicts by vm.dictSettings.collectAsStateWithLifecycle()
-    val shelf by vm.shelf.collectAsStateWithLifecycle()
+    val shelf by vm.shelf.books.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
-    val settings by vm.settings.collectAsStateWithLifecycle()
-    val appearance by vm.appearance.collectAsStateWithLifecycle()
+    val settings by vm.settings.reader.collectAsStateWithLifecycle()
+    val appearance by vm.settings.appearance.collectAsStateWithLifecycle()
     val auto by vm.autoBackup.collectAsStateWithLifecycle()
     val ai by vm.aiConfig.collectAsStateWithLifecycle()
     val offline by vm.offlineVoiceState.collectAsStateWithLifecycle()

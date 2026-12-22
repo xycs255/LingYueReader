@@ -54,7 +54,7 @@ import top.yukonga.miuix.kmp.basic.Text
 internal fun BoxScope.ReaderFooter(vm: AppViewModel, overlays: ReaderOverlays, place: ReadingPlace, settings: ReaderSettings, palette: ReaderPalette) {
     val pos = place.pos
     val chapter = place.chapter
-    val readingStats by vm.readingStats.collectAsStateWithLifecycle()
+    val readingStats by vm.stats.days.collectAsStateWithLifecycle()
     val speed = remember(readingStats) { ReadingStats.charsPerMinute(readingStats) }
     val chapterLeft = remember(pos.fraction, chapter, speed) {
         val minutes = (1f - pos.fraction.coerceIn(0f, 1f)) * chapter.charCount / speed

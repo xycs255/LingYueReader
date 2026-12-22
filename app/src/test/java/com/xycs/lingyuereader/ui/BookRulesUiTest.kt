@@ -158,7 +158,7 @@ class BookRulesUiTest {
             compose.onNodeWithText("保存并重新分章").assertIsNotEnabled()
 
             // 绕过界面硬存：保存失败，“忙”照样结束，书的规则没变。
-            val entry = vm.shelf.value.single()
+            val entry = vm.shelf.books.value.single()
             compose.runOnUiThread { vm.saveRules(entry, TextRules(toc = slow)) }
             ui.waitFor(what = "保存失败、忙结束") { !vm.busy.value && !File(context.filesDir, "books").listFiles().orEmpty().any { it.name.startsWith(".rules-") } }
             compose.waitForIdle()
@@ -172,7 +172,7 @@ class BookRulesUiTest {
     @Test
     fun savingRulesDoesNotPopAScreenOpenedMeanwhile() {
         waitForText("测试书")
-        val entry = vm.shelf.value.single()
+        val entry = vm.shelf.books.value.single()
         // 规则页之上又打开了详情页：整理完不能把详情页弹掉。
         compose.runOnUiThread {
             vm.open(Screen.BookRules("b1"))

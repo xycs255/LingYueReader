@@ -225,15 +225,11 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     val messages = AppMessages(viewModelScope)
 
     private val library = com.xycs.lingyuereader.data.SharedLibrary.get(app)
-    /**
-     * 书签、批注、进度、分组的写盘排成一队，一个写完再写下一个。各开一个 IO 协程并行写时，
-     * 先拍的旧快照可能最后落盘，把刚加的批注盖掉（跨段划线一次加好几条时就会丢）。
-     */
-    private val disk = dispatchers.io.limitedParallelism(1)
+    private val writes = WriteQueue(viewModelScope, dispatchers.io, ::showMessage)
     private val vocabulary = Vocabulary(java.io.File(app.filesDir, "vocabulary.json"), clock)
-    private val stats = ReadingStats(java.io.File(app.filesDir, "stats.json"))
-    private val _stats = MutableStateFlow<Map<java.time.LocalDate, DayStats>>(emptyMap())
-    val readingStats: StateFlow<Map<java.time.LocalDate, DayStats>> = _stats.asStateFlow()
+    private val statsStore = ReadingStats(java.io.File(app.filesDir, "stats.json"))
+    /** 阅读统计。 */
+    val stats = StatsModel(viewModelScope, dispatchers.io, statsStore, ::showMessage)
     private val _vocab = MutableStateFlow<List<VocabWord>>(emptyList())
     val vocab: StateFlow<List<VocabWord>> = _vocab.asStateFlow()
     private val dictionaries = Dictionaries(app)
@@ -306,40 +302,10 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     val autoBackup: StateFlow<AutoBackup.State> = _autoBackup.asStateFlow()
 
 
-    private val _shelf = MutableStateFlow<List<BookEntry>>(emptyList())
-    val shelf: StateFlow<List<BookEntry>> = _shelf.asStateFlow()
-    /** 读书架的几次排队进行，见 [loadShelf]。要在 init 之前建好：init 里一开始就读书架。 */
-    private val shelfLoad = Mutex()
-
-    private val _shelfPrefs = MutableStateFlow(prefs.shelf())
-    val shelfPrefs: StateFlow<ShelfPrefs> = _shelfPrefs.asStateFlow()
-
-    private val _shelfQuery = MutableStateFlow("")
-    val shelfQuery: StateFlow<String> = _shelfQuery.asStateFlow()
-
-    /** 书架上实际显示的书：按搜索词过滤、按所选方式排序。 */
-    val visibleShelf: StateFlow<List<BookEntry>> = combine(_shelf, _shelfPrefs, _shelfQuery) { all, p, q ->
-        val query = q.trim()
-        val books = when (p.group) {
-            null -> all
-            ShelfPrefs.UNGROUPED -> all.filter { it.groups.isEmpty() }
-            else -> all.filter { p.group in it.groups }
-        }
-        val filtered = if (query.isEmpty()) books else books.filter {
-            it.title.contains(query, ignoreCase = true) || it.author?.contains(query, ignoreCase = true) == true
-        }
-        when (p.sort) {
-            ShelfSort.RECENT -> filtered.sortedByDescending { maxOf(it.openedAt, it.addedAt) }
-            ShelfSort.ADDED -> filtered.sortedByDescending { it.addedAt }
-            ShelfSort.TITLE -> {
-                val collator = java.text.Collator.getInstance(java.util.Locale.CHINA)
-                filtered.sortedWith { a, b -> collator.compare(a.title, b.title) }
-            }
-        }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-
-    private val _shelfLoaded = MutableStateFlow(false)
-    val shelfLoaded: StateFlow<Boolean> = _shelfLoaded.asStateFlow()
+    private val fontStore = FontStore(java.io.File(app.filesDir, "fonts"))
+    /** 阅读设置、应用外观、字体。 */
+    val settings = SettingsModel(app, viewModelScope, dispatchers.io, prefs, fontStore, library::describe, ::showMessage, convertChanged = ::reopenBook)
+    private val chinese = ChineseViews(app.assets::open)
 
     private val _openBook = MutableStateFlow<OpenBook?>(null)
     val openBook: StateFlow<OpenBook?> = _openBook.asStateFlow()
@@ -362,22 +328,28 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     private fun task(kind: TaskKind, name: String = "", key: String = "", work: suspend TaskRegistry.Handle.() -> Unit): Job? =
         registry.launch(viewModelScope, kind, name, key, work)
 
+    /** 一本书的正文变了、被移除了，阅读页、听书、搜索、返回栈跟着变。 */
+    private val bookChanges = object : BookChanges {
+        override fun contentChanged(id: String) = bookContentChanged(id)
+
+        override fun removing(id: String) {
+            if (loadingBookId == id) cancelBookLoad()
+        }
+
+        override fun removed(id: String) {
+            if (ReadAloud.state.value?.bookId == id) ReadAloud.stop()
+            if (_openBook.value?.entry?.id == id) _openBook.value = null
+            // 这本书的阅读页、详情、搜索、规则页都从返回栈里拿掉，不再返回到已删的书（一直转圈）。
+            navigator.removeIf { it.ofBook == id }
+        }
+    }
+
+    /** 书架：书、排序、分组、统计以外的改动。 */
+    val shelf = ShelfModel(viewModelScope, dispatchers.io, library, prefs, registry, writes, bookChanges, ::showMessage)
+
     /** 一次选了多个文件时，先问是分别导入还是合成一本。 */
     private val _pendingImport = MutableStateFlow<List<Library.Picked>?>(null)
     val pendingImport: StateFlow<List<Library.Picked>?> = _pendingImport.asStateFlow()
-
-    private val _settings = MutableStateFlow(prefs.settings())
-    val settings: StateFlow<ReaderSettings> = _settings.asStateFlow()
-
-    private val _appearance = MutableStateFlow(prefs.appearance())
-    val appearance: StateFlow<com.xycs.lingyuereader.data.Appearance> = _appearance.asStateFlow()
-
-    fun updateAppearance(transform: (com.xycs.lingyuereader.data.Appearance) -> com.xycs.lingyuereader.data.Appearance) {
-        val next = transform(_appearance.value)
-        if (next == _appearance.value) return
-        _appearance.value = next
-        prefs.saveAppearance(next)
-    }
 
     private val restored = SavedStack.read(saved.get<Bundle>(SAVED_STACK)?.getString(SAVED_STACK))
     private val navigator = Navigator(restored.pages)
@@ -393,25 +365,9 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     }
 
 
-    /** 返回栈里每一页搜索各自的词和结果，见 [BookSearch]。 */
-    private val searches = mutableMapOf<Screen.Search, BookSearch>()
-
-    /** [page] 这一页搜索。 */
-    fun searchOn(page: Screen.Search): BookSearch = searches.getOrPut(page) {
-        BookSearch(page.bookId, viewModelScope, dispatchers.default, books = { _shelf.value }) { entry ->
-            // 正打开着的那本直接用内存里的；别的（从结果打开过另一本书，再回来搜原来那本）从书架读。
-            _openBook.value?.takeIf { it.entry.id == entry.id }?.content ?: converted(library.content(entry), _settings.value.chineseConvert)
-        }.also { if (page.query.isNotBlank()) it.begin(page) }
-    }
-
-    /** 带着词进来的搜索页一打开就搜；书架还没读出来（进程被杀掉后回到这一页）就等读出来再搜。 */
-    private fun BookSearch.begin(page: Screen.Search) {
-        fun go() = if (page.wide) select(SearchScope.Shelf, page.query) else submit(page.query)
-        if (_shelfLoaded.value) go()
-        else viewModelScope.launch {
-            _shelfLoaded.first { it }
-            if (page in navigator.stack.value) go()
-        }
+    /** 返回栈里的搜索页。正打开着的那本直接用内存里的；别的（从结果打开过另一本书，再回来搜原来那本）从书架读。 */
+    val searches = SearchPages(viewModelScope, dispatchers.default, shelf, navigator.stack) { entry ->
+        _openBook.value?.takeIf { it.entry.id == entry.id }?.content ?: chinese.convert(library.content(entry), settings.reader.value.chineseConvert)
     }
 
     /** 从书架进搜索，直接搜 [query]。 */
@@ -423,10 +379,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     private fun toSave(screen: Screen): Screen? = when (screen) {
         // 开书向导填的、AI 起草的都只在内存里：第一步过了作品就建好了、收下的设定也存了，回到作品页接着写；没过就回首页。
         Screen.NewBook -> newBook.state.value?.workId?.let(Screen::Work)
-        // 搜索记下搜的词、看着哪一边，回来在本机重搜一遍。
-        is Screen.Search -> searches[screen]?.state?.value?.let { st ->
-            screen.copy(query = st.shown.query, wide = screen.bookId != null && st.scope == SearchScope.Shelf)
-        } ?: screen
+        is Screen.Search -> searches.toSave(screen)
         else -> screen
     }
 
@@ -435,7 +388,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
      * 书架、作品要先读出来。
      */
     private suspend fun dropDeadPages() {
-        val books = _shelf.value.mapTo(HashSet()) { it.id }
+        val books = shelf.books.value.mapTo(HashSet()) { it.id }
         val sources = _catalogs.value.mapTo(HashSet()) { it.id }
         navigator.removeIf { s ->
             when (s) {
@@ -464,39 +417,21 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         }
     }
 
-    /** 离开搜索页就停下在跑的搜索：上面压着别的页的先停着，返回时接着搜；出了返回栈的不要了。 */
-    private fun followSearches(stack: List<Screen>) {
-        searches.keys.filterNot { it in stack }.forEach { searches.remove(it)?.stop() }
-        searches.forEach { (page, search) -> if (page == stack.last()) search.resume() else search.stop() }
-    }
-
     init {
         viewModelScope.launch {
-            // 旧版的进度在书架索引里：读书架前一次性转成每本书一个进度文件（幂等，旧字段留着）。
-            // 转不了（书架只读、写不进去）也照常读书架：读的时候新文件没有就用旧字段。
-            withContext(dispatchers.io) { runCatching { library.migrateProgress() } }
-            try {
-                loadShelf()
-            } catch (error: Exception) {
-                showMessage(error.message ?: "书架读取失败；原文件已保留")
-            }
-            // 启动时没撤销完的书架事务：书架降为只读，告诉读者。
-            library.startupProblem?.let { showMessage(it) }
-            // 上次没收拾完的临时目录、无主的书目录，在后台清理。
-            launch(dispatchers.io) { runCatching { library.cleanUpLeftovers() } }
-            _shelfLoaded.value = true
+            shelf.start()
             maybeAutoBackup()
             com.xycs.lingyuereader.reminder.GoalReminder.schedule(getApplication())
         }
         viewModelScope.launch { _dictSettings.value = withContext(dispatchers.io) { dictionaries.settings() } }
         reloadVocabulary()
-        reloadStats()
+        stats.reload()
         writing.reload()
         // 翻页时合并写的进度在后台写盘：写不进去提示一次，写好了再失败才再提示（进度留在书架的队列里，稍后重试）。
         viewModelScope.launch {
             library.progressWrites.collect { error -> reportProgressWrite(error) }
         }
-        viewModelScope.launch { navigator.stack.collect { followSearches(it) } }
+        viewModelScope.launch { navigator.stack.collect { searches.follow(it) } }
         saved.setSavedStateProvider(SAVED_STACK) {
             Bundle().apply { putString(SAVED_STACK, SavedStack.write(navigator.pages.value, _homeTab.value, ::toSave)) }
         }
@@ -504,7 +439,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         viewModelScope.launch {
             ReadAloud.saved.collect { saved ->
                 val (id, progress) = saved
-                _shelf.update { list -> list.map { if (it.id == id) it.copy(progress = progress, openedAt = clock.stamp()) else it } }
+                shelf.change(id) { it.copy(progress = progress, openedAt = clock.stamp()) }
                 _openBook.update { b -> if (b?.entry?.id == id) b.copy(entry = b.entry.copy(progress = progress)) else b }
             }
         }
@@ -515,8 +450,8 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         val book = _openBook.value ?: return
         ReadAloud.start(
             getApplication(), book.entry.id, book.entry.title, book.content,
-            chapterIndex, block.coerceAtLeast(0), char, _settings.value.ttsRate,
-            _settings.value.ttsVoice.ifEmpty { null },
+            chapterIndex, block.coerceAtLeast(0), char, settings.reader.value.ttsRate,
+            settings.reader.value.ttsVoice.ifEmpty { null },
             ai = offlineVoice() ?: aiVoice(),
             saveProgress = listeningSaver(book.entry.id, book.sourceContent),
             startPaused = startPaused,
@@ -563,7 +498,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
 
     /** 系统语音选的声音（为空用引擎默认）：正在用系统语音听的，从当前这句换过去。 */
     fun setSystemVoice(name: String?) {
-        updateSettings { it.copy(ttsVoice = name.orEmpty()) }
+        settings.update { it.copy(ttsVoice = name.orEmpty()) }
         ReadAloud.state.value?.takeIf { it.aiLabel == null }?.let { ReadAloud.setVoice(name) }
     }
 
@@ -585,7 +520,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         setOfflineEnabled(engine == ReadAloudEngine.OFFLINE)
         if (engine != ReadAloudEngine.OFFLINE) saveAiConfig(aiConfig.value.let { it.copy(speech = it.speech.copy(enabled = engine == ReadAloudEngine.ONLINE)) })
         if (ReadAloud.state.value == null) return
-        ReadAloud.switchEngine(offlineVoice() ?: aiVoice(), _settings.value.ttsVoice.ifEmpty { null })
+        ReadAloud.switchEngine(offlineVoice() ?: aiVoice(), settings.reader.value.ttsVoice.ifEmpty { null })
     }
 
     /** 设置页的“试听”：用当前的 AI 朗读设置读一句。 */
@@ -611,131 +546,23 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     }
 
     fun setReadAloudRate(rate: Float) {
-        updateSettings { it.copy(ttsRate = rate) }
+        settings.update { it.copy(ttsRate = rate) }
         ReadAloud.setRate(rate)
-    }
-
-    /**
-     * 重新读书架。索引整份损坏时书架保持原样并提示（[Library] 已停止写入、保留原文件）；
-     * 个别条目读不出时照常显示其余的书，同样提示。读失败不往外抛，免得在协程里让应用崩溃。
-     * 读和写回 [_shelf] 一起排队（[shelfLoad]）：几次同时读时，先读完旧索引、却晚回到主线程的那次
-     * （比如启动时的这次赶上了“用灵阅打开”的导入）不能把刚导入后读到的书架盖回去，
-     * 否则书架上没了这本书，阅读页也找不到它、一直转圈。
-     */
-    private suspend fun loadShelf() {
-        try {
-            shelfLoad.withLock {
-                val (shelf, damaged) = withContext(dispatchers.io) { library.list() to library.damagedEntries() }
-                _shelf.value = shelf
-                if (damaged > 0) showMessage("书架索引里有 $damaged 本书的记录读不出，已暂停改动书架，原文件已保留")
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            showMessage(error.message ?: "书架读取失败；原文件已保留")
-        }
-    }
-
-    /** 写失败已经提示过的事（只在 [disk] 上读写）；同一种写入成功一次后再失败才重新提示。 */
-    private val reportedWriteFailures = HashSet<String>()
-
-    /**
-     * 后台按顺序写盘；写不进去（比如书架索引损坏、拒绝改写）时提示，不让应用崩溃。
-     * 每翻一页都存进度，同一种失败只提示一次，不刷屏。
-     */
-    private fun writeLater(what: String, block: () -> Unit) {
-        viewModelScope.launch(disk) {
-            try {
-                block()
-                synchronized(reportedWriteFailures) { reportedWriteFailures.remove(what) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                if (synchronized(reportedWriteFailures) { reportedWriteFailures.add(what) }) showMessage("${what}失败：${error.message ?: "写入出错"}")
-            }
-        }
-    }
-
-    fun setShelfQuery(query: String) {
-        _shelfQuery.value = query
-    }
-
-    fun updateShelfPrefs(transform: (ShelfPrefs) -> ShelfPrefs) {
-        _shelfPrefs.update(transform)
-        prefs.saveShelf(_shelfPrefs.value)
-    }
-
-    // ---------- 书架分组 ----------
-
-    /** 所有分组：按设定的顺序，书上有、顺序里没有的接在后面。 */
-    val shelfGroups: StateFlow<List<String>> = combine(_shelf, _shelfPrefs) { books, p ->
-        (p.groups + books.flatMap { it.groups }).distinct()
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-
-    fun selectGroup(group: String?) = updateShelfPrefs { it.copy(group = group) }
-
-    fun setBookGroups(entry: BookEntry, groups: List<String>) {
-        val clean = groups.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        updateShelfPrefs { p -> p.copy(groups = (p.groups + clean).distinct()) }
-        _shelf.update { list -> list.map { if (it.id == entry.id) it.copy(groups = clean) else it } }
-        writeLater("保存分组") { library.setGroups(entry.id, clean) }
-    }
-
-    /** 分组改名；[to] 为空即删除分组（书不删）。 */
-    fun renameGroup(from: String, to: String?) {
-        val target = to?.trim()?.takeIf { it.isNotEmpty() }
-        updateShelfPrefs { p ->
-            p.copy(
-                groups = p.groups.flatMap { if (it == from) listOfNotNull(target) else listOf(it) }.distinct(),
-                group = if (p.group == from) target else p.group,
-            )
-        }
-        _shelf.update { list ->
-            list.map { e -> if (from !in e.groups) e else e.copy(groups = e.groups.flatMap { g -> if (g == from) listOfNotNull(target) else listOf(g) }.distinct()) }
-        }
-        writeLater("修改分组") { library.renameGroup(from, target) }
-    }
-
-    /** 阅读页在前台的时长，离开或切到后台时累加。 */
-    fun reloadStats() {
-        viewModelScope.launch {
-            try {
-                _stats.value = withContext(dispatchers.io) { stats.days() }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                showMessage("阅读统计读取失败，原文件已保留：${error.message ?: "请从备份恢复"}")
-            }
-        }
     }
 
     /** 顺着往下读过的字数记进统计（攒批、口径见 [ReadingSessions]）。 */
     private fun addReadChars(chars: Long) {
         viewModelScope.launch(dispatchers.io) {
-            try {
-                stats.addChars(chars)
-                _stats.value = stats.days()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                showMessage("阅读统计保存失败，原文件已保留：${error.message ?: "写入出错"}")
-            }
+            stats.record { addChars(chars) }
         }
     }
 
     private fun addReadingTime(bookId: String, millis: Long) {
-        _shelf.update { list -> list.map { if (it.id == bookId) it.copy(readMillis = it.readMillis + millis) else it } }
+        shelf.change(bookId) { it.copy(readMillis = it.readMillis + millis) }
         viewModelScope.launch(dispatchers.io) {
             // 书架索引写不进去时，阅读统计照样记。
             runCatching { library.addReadingTime(bookId, millis) }
-            try {
-                stats.addTime(bookId, millis)
-                _stats.value = stats.days()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                showMessage("阅读统计保存失败，原文件已保留：${error.message ?: "写入出错"}")
-            }
+            stats.record { addTime(bookId, millis) }
         }
     }
 
@@ -801,7 +628,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
                 cancelled = true
             } finally {
                 try {
-                    withContext(NonCancellable) { loadShelf() }
+                    withContext(NonCancellable) { shelf.load() }
                     val message = buildString {
                         if (cancelled) append("已取消导入")
                         if (added > 0) {
@@ -827,25 +654,6 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         }
     }
 
-    fun refresh(entry: BookEntry) {
-        task(TaskKind.REFRESH, entry.title) {
-            val result = withContext(dispatchers.io) { runCatching { library.refresh(entry) } }
-            loadShelf()
-            if (result.getOrNull()?.changed?.let { it > 0 } == true) bookContentChanged(entry.id)
-            showMessage(result.fold(
-                onSuccess = {
-                    when {
-                        it.failed > 0 && entry.sources.any { s -> s.uri?.startsWith("http") == true } -> "有 ${it.failed} 份文件没能从书源重新下载（网络不通，或文件已移走）"
-                        it.failed > 0 -> "有 ${it.failed} 份文件无法从原位置读取（授权可能已失效），请重新导入"
-                        it.changed == 0 -> "已是最新"
-                        else -> "已更新 ${it.changed} 份文件"
-                    }
-                },
-                onFailure = { "刷新失败：${it.message}" },
-            ))
-        }
-    }
-
     // ---------- 净化与分章规则 ----------
 
     suspend fun bookRules(id: String): TextRules = withContext(dispatchers.io) { library.rules(id) }
@@ -860,7 +668,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
                 _openBook.value?.entry?.id, loadingBookId, ReadAloud.state.value?.bookId,
                 _summaries.value.bookId, _translate.value.bookId, _companion.value.bookId, _talk.value.bookId,
             )
-            val shelf = _shelf.value
+            val shelf = shelf.books.value
             val result = withContext(dispatchers.io) {
                 runCatching { if (library.saveGlobalRules(rules)) shelf.filter { it.id in live && library.usesGlobalRules(it) } else emptyList() }
             }
@@ -892,35 +700,11 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
                 ReadAloud.flushSaves()
             }
             val result = withContext(dispatchers.io) { runCatching { library.saveRules(entry, rules) } }
-            loadShelf()
+            shelf.load()
             if (result.isSuccess) bookContentChanged(entry.id)
             showMessage(result.fold({ "已按新规则重新整理：${it.chapters.size} 章" }, { "保存失败：${it.message}" }))
             // 整理期间读者可能已经离开规则页（比如打开了这本书）：只在这一页还在最上面时才返回。
             if (result.isSuccess && navigator.top.screen == Screen.BookRules(entry.id)) backFrom(from)
-        }
-    }
-
-    fun rename(entry: BookEntry, title: String) {
-        if (title.isBlank()) return
-        viewModelScope.launch {
-            withContext(dispatchers.io) { runCatching { library.rename(entry.id, title.trim()) } }
-                .onFailure { showMessage("改名失败：${it.message ?: "写入出错"}") }
-            loadShelf()
-        }
-    }
-
-    fun remove(entry: BookEntry) {
-        viewModelScope.launch {
-            if (loadingBookId == entry.id) cancelBookLoad()
-            val removed = withContext(dispatchers.io) { runCatching { library.remove(entry.id) } }
-            removed.onFailure { showMessage("移除失败：${it.message ?: "写入出错"}") }
-            if (removed.isSuccess) {
-                if (ReadAloud.state.value?.bookId == entry.id) ReadAloud.stop()
-                if (_openBook.value?.entry?.id == entry.id) _openBook.value = null
-                // 这本书的阅读页、详情、搜索、规则页都从返回栈里拿掉，不再返回到已删的书（一直转圈）。
-                navigator.removeIf { it.ofBook == entry.id }
-            }
-            loadShelf()
         }
     }
 
@@ -940,10 +724,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
             ensureLoaded(id)
         }
         // 放在旧正文拿掉以后：重搜不会又搜到它。
-        searches.forEach { (page, search) ->
-            search.contentChanged(id)
-            if (page == navigator.top.screen) search.resume()
-        }
+        searches.contentChanged(id)
     }
 
     private fun cancelBookLoad() {
@@ -967,7 +748,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         if (loadingBookId == bookId && bookLoadJob?.isActive == true) return
         cancelBookLoad()
         val generation = bookLoadGeneration
-        val entry = _shelf.value.firstOrNull { it.id == bookId } ?: return
+        val entry = shelf.books.value.firstOrNull { it.id == bookId } ?: return
         // 换了一本书：上一本还在跑的整理笔记、速读、翻译停下（已完成的部分已存盘），免得结果写进这本书的状态。
         if (lastBookId != null && lastBookId != bookId) {
             notesJob?.cancel()
@@ -980,11 +761,11 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         loadingBookId = bookId
         bookLoadJob = viewModelScope.launch {
             try {
-                val mode = _settings.value.chineseConvert
+                val mode = settings.reader.value.chineseConvert
                 val (loaded, marks, corruptMarks) = withContext(dispatchers.io) {
                     val source = library.content(entry)
                     // AI 译文（开了对照显示时）接在段落后面，原文字位不变。
-                    val content = AiTranslate.apply(converted(source, mode), AiTranslate.read(library.bookFile(entry.id, AiTranslate.FILE)), source)
+                    val content = AiTranslate.apply(chinese.convert(source, mode), AiTranslate.read(library.bookFile(entry.id, AiTranslate.FILE)), source)
                     val (stored, corruptMarks) = try {
                         library.marks(entry.id) to false
                     } catch (_: Library.CorruptMarksException) {
@@ -997,8 +778,8 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
                     val needsAlternates = direct.bookmarks.any { it.lost } || direct.notes.any { it.lost } ||
                         (entry.progress != null && directProgress == null)
                     val alternates = if (needsAlternates) listOf(
-                        converted(source, ChineseConvert.TO_SIMPLIFIED),
-                        converted(source, ChineseConvert.TO_TRADITIONAL),
+                        chinese.convert(source, ChineseConvert.TO_SIMPLIFIED),
+                        chinese.convert(source, ChineseConvert.TO_TRADITIONAL),
                     ) else emptyList()
                     val marks = if (direct.bookmarks.any { it.lost } || direct.notes.any { it.lost })
                         stored.resolve(source, alternates) else direct
@@ -1016,7 +797,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
                 if (_returnPoint.value != null && _returnPoint.value == readingPoint(entry)) _returnPoint.value = readingPoint(loaded.entry)
                 _openBook.value = loaded
                 // 打开时按新的全局规则重新整理过：书架上的章数跟着变。
-                if (loaded.content.chapters.size != entry.chapterCount) loadShelf()
+                if (loaded.content.chapters.size != entry.chapterCount) shelf.load()
                 if (corruptMarks) showMessage("《${entry.title}》的书签批注文件损坏，原文件已保留；已停止写入，可从备份恢复")
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1044,7 +825,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
 
         override fun progressChanged(bookId: String, progress: ReadingProgress) {
             _openBook.update { b -> if (b?.entry?.id == bookId) b.copy(entry = b.entry.copy(progress = progress)) else b }
-            _shelf.update { list -> list.map { if (it.id == bookId) it.copy(progress = progress, openedAt = clock.stamp()) else it } }
+            shelf.change(bookId) { it.copy(progress = progress, openedAt = clock.stamp()) }
         }
 
         override fun queueProgress(bookId: String, progress: ReadingProgress) = library.queueProgress(bookId, progress)
@@ -1090,14 +871,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         readingSession(bookId).flush(chapterIndex, itemIndex, itemOffset, charOffset, screenSeq)
 
     /** 存进度成功了（[error] 为空）就清掉提示过的记号；失败只在头一次提示。 */
-    private fun reportProgressWrite(error: Throwable?) {
-        if (error == null) {
-            synchronized(reportedWriteFailures) { reportedWriteFailures.remove("保存阅读进度") }
-            return
-        }
-        val report = synchronized(reportedWriteFailures) { reportedWriteFailures.add("保存阅读进度") }
-        if (report) showMessage("保存阅读进度失败：${error.message ?: "写入出错"}")
-    }
+    private fun reportProgressWrite(error: Throwable?) = writes.report("保存阅读进度", error)
 
     private fun updateMarks(transform: (Marks) -> Marks): Boolean {
         val book = _openBook.value ?: return false
@@ -1107,7 +881,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         }
         _marks.update(transform)
         val snapshot = _marks.value
-        writeLater("保存书签批注") { library.saveMarks(book.entry.id, snapshot) }
+        writes.later("保存书签批注") { library.saveMarks(book.entry.id, snapshot) }
         return true
     }
 
@@ -1143,8 +917,6 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     }
 
     fun deleteNote(id: String) { updateMarks { m -> m.copy(notes = m.notes.filterNot { it.id == id }) } }
-
-    fun bookFile(id: String, name: String): java.io.File = library.bookFile(id, name)
 
     // ---------- 书源（OPDS、WebDAV） ----------
 
@@ -1930,7 +1702,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         fun mine(change: (TranslateState) -> TranslateState) = _translate.update { if (it.bookId == book.entry.id) change(it) else it }
         translateJob = viewModelScope.launch {
             val file = library.bookFile(book.entry.id, AiTranslate.FILE)
-            val batches = withContext(dispatchers.io) { AiTranslate.batches(converted(book.sourceContent, _settings.value.chineseConvert).chapters[chapterIndex].blocks) }
+            val batches = withContext(dispatchers.io) { AiTranslate.batches(chinese.convert(book.sourceContent, settings.reader.value.chineseConvert).chapters[chapterIndex].blocks) }
             _translate.update { it.copy(bookId = book.entry.id, running = chapterIndex, progress = "0/${batches.size}", error = null) }
             val result = HashMap<Int, String>()
             try {
@@ -2565,7 +2337,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
             library.backupRoom, library.archive,
             listOf(
                 vocabularyPart(vocabulary),
-                statsPart(stats),
+                statsPart(statsStore),
                 writingPart(writing::backupReport, workStore::validateBackup) { json ->
                     // Stop old candidate writers before replacing the bytes they were working from.
                     writingAi.forget()
@@ -2597,14 +2369,10 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
                     input.use { stream -> backups.restore(stream) { restoredBooks = it.books } }
                 }
                 reloadVocabulary()
-                reloadStats()
+                stats.reload()
                 reloadDicts()
-                // 恢复可能换掉了同名的字体。
-                synchronized(fontFamilies) { fontFamilies.clear() }
-                _fonts.value = withContext(dispatchers.io) { fontStore.list() }
-                _settings.value = prefs.settings()
-                _appearance.value = prefs.appearance()
-                _shelfPrefs.value = prefs.shelf()
+                settings.reload()
+                shelf.reloadPrefs()
                 // 设置里可能换了阅读目标或提醒开关：按恢复后的设置重新排闹钟。
                 com.xycs.lingyuereader.reminder.GoalReminder.schedule(getApplication())
                 showMessage(report.message())
@@ -2624,13 +2392,13 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
                 _translate.value = TranslateState()
                 _companion.value = CompanionState()
                 try {
-                    loadShelf()
+                    shelf.load()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
                     showMessage("刷新书架失败：${error.message ?: "读取失败"}")
                 }
-                open?.let { id -> if (_shelf.value.any { it.id == id }) ensureLoaded(id) }
+                open?.let { id -> if (shelf.books.value.any { it.id == id }) ensureLoaded(id) }
                 // 恢复期间可能已经去了别的页：指着备份里没有的作品、文档的收起来。
                 dropDeadPages()
             }
@@ -2700,7 +2468,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
                             ?: library.add(picked, null)
                     }
                 }
-                loadShelf()
+                shelf.load()
                 entry.onSuccess {
                     if (!navigator.restartFrom(from, Screen.Reader(it.id))) showMessage("《${it.title}》已在书架上")
                     else if (changedSource) showMessage("原文件有改动，打开的是书架上的版本；要更新可在书架长按这本书选“刷新”")
@@ -2722,80 +2490,13 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         if (text != null) messages.post(text)
     }
 
-    fun updateSettings(transform: (ReaderSettings) -> ReaderSettings) {
-        val before = _settings.value.chineseConvert
-        val goalBefore = _settings.value.dailyGoal to _settings.value.goalReminder
-        _settings.update(transform)
-        prefs.saveSettings(_settings.value)
-        if (_settings.value.dailyGoal to _settings.value.goalReminder != goalBefore) {
-            com.xycs.lingyuereader.reminder.GoalReminder.schedule(getApplication())
+    /** 重新打开正打开着（或正在打开）的书：换了繁简转换方向。 */
+    private fun reopenBook() {
+        (_openBook.value?.entry?.id ?: loadingBookId)?.let { id ->
+            _openBook.value = null
+            cancelBookLoad()
+            ensureLoaded(id)
         }
-        // 换了繁简转换方向：重新打开当前这本书。
-        if (_settings.value.chineseConvert != before) {
-            (_openBook.value?.entry?.id ?: loadingBookId)?.let { id ->
-                _openBook.value = null
-                cancelBookLoad()
-                ensureLoaded(id)
-            }
-        }
-    }
-
-    // ---------- 字体 ----------
-
-    private val fontStore = FontStore(java.io.File(app.filesDir, "fonts"))
-    private val _fonts = MutableStateFlow(fontStore.list())
-    val fonts: StateFlow<List<String>> = _fonts.asStateFlow()
-    private val fontFamilies = HashMap<String, androidx.compose.ui.text.font.FontFamily>()
-
-    /** 导入字体并直接选用最后一个。 */
-    fun importFonts(uris: List<Uri>) {
-        if (uris.isEmpty()) return
-        viewModelScope.launch {
-            val resolver = getApplication<Application>().contentResolver
-            val results = withContext(dispatchers.io) {
-                library.describe(uris).map { p -> runCatching { fontStore.import(p.name, resolver.openInputStream(p.uri)!!) } }
-            }
-            _fonts.value = withContext(dispatchers.io) { fontStore.list() }
-            results.lastOrNull { it.isSuccess }?.getOrNull()?.let { name -> updateSettings { it.copy(font = name) } }
-            val failed = results.count { it.isFailure }
-            if (failed > 0) showMessage("有 $failed 个文件不是 TTF/OTF 字体，没有导入")
-        }
-    }
-
-    fun deleteFont(name: String) {
-        if (_settings.value.font == name) updateSettings { it.copy(font = "") }
-        synchronized(fontFamilies) { fontFamilies.remove(name) }
-        viewModelScope.launch { _fonts.value = withContext(dispatchers.io) { fontStore.delete(name); fontStore.list() } }
-    }
-
-    /** 画书摘卡片用的字体：导入的字体，或按设置用衬线/无衬线。 */
-    fun cardTypeface(settings: ReaderSettings): android.graphics.Typeface =
-        fontStore.file(settings.font)?.let { runCatching { android.graphics.Typeface.createFromFile(it) }.getOrNull() }
-            ?: if (settings.serif) android.graphics.Typeface.SERIF else android.graphics.Typeface.SANS_SERIF
-
-    /** 设置里选的导入字体；文件不在了返回空（退回内置字体）。 */
-    fun fontFamily(name: String): androidx.compose.ui.text.font.FontFamily? {
-        if (name.isEmpty()) return null
-        synchronized(fontFamilies) {
-            fontFamilies[name]?.let { return it }
-            val file = fontStore.file(name) ?: return null
-            return androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(file)).also { fontFamilies[name] = it }
-        }
-    }
-
-    private val converters = HashMap<ChineseConvert, ChineseConverter>()
-
-    /** 按设置做繁简转换；转换表第一次用到时才从安装包读出。 */
-    private fun converted(content: BookContent, mode: ChineseConvert): BookContent {
-        if (mode == ChineseConvert.NONE) return content
-        val converter = synchronized(converters) {
-            converters.getOrPut(mode) {
-                // 仓库里是 .tsv.gz，打包时 Android Gradle 插件会解压并去掉 .gz。
-                val name = if (mode == ChineseConvert.TO_TRADITIONAL) "dict/s2t.tsv" else "dict/t2s.tsv"
-                getApplication<Application>().assets.open(name).use { ChineseConverter(it) }
-            }
-        }
-        return converter.convert(content)
     }
 
     /** 把作品导出到读者选的文件。 */
@@ -2897,7 +2598,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
                 }
                 // 换到的是刷新后书里实际的章序（从书文件里读）：刷新没成功、书还是旧的，就和原来一样，不会照新顺序乱挪。
                 if (before != null) followPreviewMoves(entry, before)
-                loadShelf()
+                shelf.load()
                 bookContentChanged(entry.id)
                 val index = chapterId?.let { id -> work.chapters.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }
                 val there = openFrom(from, Screen.Reader(entry.id, chapterIndex = index), otherwise = "《${work.title}》的预览做好了，在书架的“$WORKS_GROUP”里")
@@ -2962,7 +2663,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
      * 进度、书签各换完一样就把记录改掉一样：中途写盘失败（比如磁盘满），下次预览从没换完的那一样接着补，换过的不会再换一遍。
      */
     private suspend fun followPreviewMoves(entry: BookEntry, before: PreviewOrders) {
-        withContext(disk) {
+        withContext(writes.disk) {
             // 章数和书里读出的对不上（previewChapterIds 返回空）就没法按 id 换，记录也作废，照旧按章名找。
             val after = previewChapterIds(entry)
             val titles = after?.let { runCatching { library.content(entry).chapters.map { it.title } }.getOrNull() }
@@ -3021,7 +2722,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     fun openHit(page: Screen.Search, entry: BookEntry, hit: SearchHit) {
         when {
             // 点开的那本书在详情页里被移除了，回到结果又点它。
-            _shelf.value.none { it.id == entry.id } -> showMessage("《${entry.title}》已不在书架上")
+            shelf.books.value.none { it.id == entry.id } -> showMessage("《${entry.title}》已不在书架上")
             entry.id == page.bookId -> jumpFromSearch(entry.id, hit.chapterIndex, hit.blockIndex, hit.charOffset)
             else -> {
                 val before = readingPoint(entry.id)
@@ -3034,7 +2735,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
 
     /** 这本书存着的进度（读到的地方），没读过的为空。打开着的那本用打开时按现在的正文找回过的，别的从书架上取。 */
     private fun readingPoint(bookId: String): ReturnPoint? =
-        (_openBook.value?.entry?.takeIf { it.id == bookId } ?: _shelf.value.firstOrNull { it.id == bookId })?.let(::readingPoint)
+        (_openBook.value?.entry?.takeIf { it.id == bookId } ?: shelf.books.value.firstOrNull { it.id == bookId })?.let(::readingPoint)
 
     private fun readingPoint(entry: BookEntry): ReturnPoint? = entry.progress?.let { p ->
         ReturnPoint(entry.id, p.chapterIndex, p.itemIndex - com.xycs.lingyuereader.ui.HEADER_ITEMS, p.itemOffset, p.charOffset, p.chapterTitle)
@@ -3058,7 +2759,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     // 放在类的最后：书架读得快时不等构造完就往下走，前面的字段（书源、向导……）那时可能还没有。
     init {
         if (restored.pages.isNotEmpty()) viewModelScope.launch {
-            _shelfLoaded.first { it }
+            shelf.loaded.first { it }
             dropDeadPages()
             // 阅读页打开时书架还没读出来，那一次没找到书：现在再来一次。
             (navigator.top.screen as? Screen.Reader)?.let { ensureLoaded(it.bookId) }

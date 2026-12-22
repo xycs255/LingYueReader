@@ -168,9 +168,9 @@ fun App(vm: AppViewModel = viewModel()) {
     val top = pages.last()
     BackHandler(enabled = pages.size > 1) { vm.back() }
 
-    val settings by vm.settings.collectAsStateWithLifecycle()
+    val settings by vm.settings.reader.collectAsStateWithLifecycle()
     LaunchedEffect(settings.eInk) { Effects.reduced = settings.eInk }
-    val appearance by vm.appearance.collectAsStateWithLifecycle()
+    val appearance by vm.settings.appearance.collectAsStateWithLifecycle()
     // 左右滑动的方向：进到下一层从右边进来，返回从左边进来。
     val depth = remember { object { var last = 1; var forward = true } }
     if (pages.size != depth.last) {
@@ -251,12 +251,12 @@ fun App(vm: AppViewModel = viewModel()) {
 
 @Composable
 internal fun ShelfScreen(vm: AppViewModel) {
-    val all by vm.shelf.collectAsStateWithLifecycle()
-    val shelf by vm.visibleShelf.collectAsStateWithLifecycle()
-    val shelfPrefs by vm.shelfPrefs.collectAsStateWithLifecycle()
-    val groups by vm.shelfGroups.collectAsStateWithLifecycle()
-    val query by vm.shelfQuery.collectAsStateWithLifecycle()
-    val loaded by vm.shelfLoaded.collectAsStateWithLifecycle()
+    val all by vm.shelf.books.collectAsStateWithLifecycle()
+    val shelf by vm.shelf.visible.collectAsStateWithLifecycle()
+    val shelfPrefs by vm.shelf.prefs.collectAsStateWithLifecycle()
+    val groups by vm.shelf.groups.collectAsStateWithLifecycle()
+    val query by vm.shelf.query.collectAsStateWithLifecycle()
+    val loaded by vm.shelf.loaded.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val importing by vm.importing.collectAsStateWithLifecycle()
     val pending by vm.pendingImport.collectAsStateWithLifecycle()
@@ -278,7 +278,7 @@ internal fun ShelfScreen(vm: AppViewModel) {
                 actions = {
                     BarIconButton(LingYueIcons.Search, "搜索书架", {
                         searching = !searching
-                        if (!searching) vm.setShelfQuery("")
+                        if (!searching) vm.shelf.setQuery("")
                     })
                     // “+”：从手机里选文件导入，或到书源（OPDS、WebDAV）里下载。
                     Box {
@@ -322,9 +322,9 @@ internal fun ShelfScreen(vm: AppViewModel) {
                                                 LingYueMenuItem(label, selected = index == shelfPrefs.sort.ordinal) {
                                                     moreMenu = false
                                                     if (index < ShelfSort.entries.size) {
-                                                        vm.updateShelfPrefs { it.copy(sort = ShelfSort.entries[index]) }
+                                                        vm.shelf.updatePrefs { it.copy(sort = ShelfSort.entries[index]) }
                                                     } else {
-                                                        vm.updateShelfPrefs { it.copy(list = !it.list) }
+                                                        vm.shelf.updatePrefs { it.copy(list = !it.list) }
                                                     }
                                                 }
                                             }
@@ -336,7 +336,7 @@ internal fun ShelfScreen(vm: AppViewModel) {
                         if (searching) {
                             GroupedTextField(
                                 value = query,
-                                onValueChange = vm::setShelfQuery,
+                                onValueChange = vm.shelf::setQuery,
                                 label = "搜索书名或作者",
                                 useLabelAsPlaceholder = true,
                                 singleLine = true,
@@ -512,7 +512,7 @@ private fun GroupChips(vm: AppViewModel, groups: List<String>, selected: String?
                             interactionSource = source,
                             indication = null,
                             role = Role.Button,
-                            onClick = { vm.selectGroup(value) },
+                            onClick = { vm.shelf.selectGroup(value) },
                             onLongClick = onLongClick,
                         )
                         .semantics { this.selected = on },
@@ -543,11 +543,11 @@ private fun GroupChips(vm: AppViewModel, groups: List<String>, selected: String?
             GroupedTextField(value = name, onValueChange = { name = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlineButton("删除分组", {
-                    vm.renameGroup(g, null)
+                    vm.shelf.renameGroup(g, null)
                     editing = null
                 }, Modifier.weight(1f))
                 PrimaryButton("改名", {
-                    vm.renameGroup(g, name)
+                    vm.shelf.renameGroup(g, name)
                     editing = null
                 }, Modifier.weight(1f), enabled = name.isNotBlank() && name.trim() != g)
             }
@@ -589,7 +589,7 @@ private fun ContinueReading(entry: BookEntry, vm: AppViewModel, modifier: Modifi
                     entry.title,
                     "",
                     modifier = open.track,
-                    cover = entry.cover?.let { vm.bookFile(entry.id, it) },
+                    cover = entry.cover?.let { vm.shelf.bookFile(entry.id, it) },
                     compact = true,
                 )
             }
@@ -664,7 +664,7 @@ private fun ShelfItem(entry: BookEntry, vm: AppViewModel, modifier: Modifier = M
             entry.title,
             entry.author.orEmpty(),
             modifier = open.track,
-            cover = entry.cover?.let { vm.bookFile(entry.id, it) },
+            cover = entry.cover?.let { vm.shelf.bookFile(entry.id, it) },
             onClick = open.click,
             onLongPress = {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -735,7 +735,7 @@ private fun ShelfRow(entry: BookEntry, vm: AppViewModel, modifier: Modifier = Mo
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(52.dp)) {
-                BookCover(entry.title, "", modifier = open.track, cover = entry.cover?.let { vm.bookFile(entry.id, it) }, compact = true)
+                BookCover(entry.title, "", modifier = open.track, cover = entry.cover?.let { vm.shelf.bookFile(entry.id, it) }, compact = true)
             }
             Column(Modifier.weight(1f).padding(start = 14.dp)) {
                 Text(entry.title, style = MiuixTheme.textStyles.title4, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -798,7 +798,7 @@ private fun BookMenu(entry: BookEntry, vm: AppViewModel, show: Boolean, dialogs:
 @Composable
 internal fun BookDialogs(entry: BookEntry, vm: AppViewModel, dialogs: BookDialogState, onRemoved: () -> Unit = {}) {
     if (dialogs.grouping) {
-        val all by vm.shelfGroups.collectAsStateWithLifecycle()
+        val all by vm.shelf.groups.collectAsStateWithLifecycle()
         var chosen by remember { mutableStateOf(entry.groups.toSet()) }
         var extra by remember { mutableStateOf(listOf<String>()) }
         var newName by remember { mutableStateOf("") }
@@ -838,7 +838,7 @@ internal fun BookDialogs(entry: BookEntry, vm: AppViewModel, dialogs: BookDialog
             DialogButtons(
                 onDismiss = { dialogs.grouping = false },
                 onConfirm = {
-                    vm.setBookGroups(entry, (all + extra).filter { it in chosen })
+                    vm.shelf.setGroups(entry, (all + extra).filter { it in chosen })
                     dialogs.grouping = false
                 },
                 confirmText = "确定",
@@ -852,7 +852,7 @@ internal fun BookDialogs(entry: BookEntry, vm: AppViewModel, dialogs: BookDialog
             DialogButtons(
                 onDismiss = { dialogs.renaming = false },
                 onConfirm = {
-                    vm.rename(entry, title)
+                    vm.shelf.rename(entry, title)
                     dialogs.renaming = false
                 },
                 confirmText = "确定",
@@ -869,7 +869,7 @@ internal fun BookDialogs(entry: BookEntry, vm: AppViewModel, dialogs: BookDialog
             DialogButtons(
                 onDismiss = { dialogs.removing = false },
                 onConfirm = {
-                    vm.remove(entry)
+                    vm.shelf.remove(entry)
                     dialogs.removing = false
                     onRemoved()
                 },

@@ -59,9 +59,9 @@ import java.time.temporal.TemporalAdjusters
  */
 @Composable
 fun StatsScreen(vm: AppViewModel) {
-    val days by vm.readingStats.collectAsStateWithLifecycle()
-    val shelf by vm.shelf.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { vm.reloadStats() }
+    val days by vm.stats.days.collectAsStateWithLifecycle()
+    val shelf by vm.shelf.books.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.stats.reload() }
     val today = LocalDate.now()
 
     ProvideGroupedColors {
@@ -230,7 +230,7 @@ private fun Heatmap(days: Map<LocalDate, DayStats>, today: LocalDate, weeks: Int
 @Composable
 private fun GoalSection(vm: AppViewModel, todayMinutes: Int) {
     val c = LocalGroupedColors.current
-    val settings by vm.settings.collectAsStateWithLifecycle()
+    val settings by vm.settings.reader.collectAsStateWithLifecycle()
     val goal = settings.dailyGoal
     val context = androidx.compose.ui.platform.LocalContext.current
     val askPermission = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -271,14 +271,14 @@ private fun GoalSection(vm: AppViewModel, todayMinutes: Int) {
         }
         row {
             PickerRow("每天读", listOf(0, 15, 30, 45, 60, 90).map { it to if (it == 0) "不设目标" else "$it 分钟" }, goal) { m ->
-                vm.updateSettings { it.copy(dailyGoal = m) }
+                vm.settings.update { it.copy(dailyGoal = m) }
                 if (m > 0 && settings.goalReminder) ensureNotifications()
             }
         }
         if (goal > 0) {
             row {
                 ToggleRow("晚上 ${com.xycs.lingyuereader.reminder.GoalReminder.HOUR} 点提醒", settings.goalReminder) { on ->
-                    vm.updateSettings { it.copy(goalReminder = on) }
+                    vm.settings.update { it.copy(goalReminder = on) }
                     if (on) ensureNotifications()
                 }
             }

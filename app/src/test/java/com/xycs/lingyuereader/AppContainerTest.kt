@@ -116,7 +116,7 @@ class AppContainerTest {
         val vm = AppViewModel(app)
         // 地址不会被连：请求走假通道。
         vm.saveAiConfig(AiConfig(enabled = true, preset = AiPresets.LOCAL, baseUrl = "http://127.0.0.1:9/v1", model = "chat"))
-        waitUntil { vm.shelf.value.any { it.id == entry.id } }
+        waitUntil { vm.shelf.books.value.any { it.id == entry.id } }
         vm.ensureLoaded(entry.id)
         waitUntil { vm.openBook.value?.entry?.id == entry.id }
 

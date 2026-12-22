@@ -313,7 +313,7 @@ fun CatalogEditScreen(vm: AppViewModel, catalogId: String?) {
 fun CatalogBrowseScreen(vm: AppViewModel, screen: Screen.CatalogBrowse) {
     val catalogs by vm.catalogs.collectAsStateWithLifecycle()
     val catalog = catalogs.firstOrNull { it.id == screen.catalogId }
-    val shelf by vm.shelf.collectAsStateWithLifecycle()
+    val shelf by vm.shelf.books.collectAsStateWithLifecycle()
     val downloading by vm.downloading.collectAsStateWithLifecycle()
     val snackbar = rememberAppMessages(vm)
     val url = screen.url.ifEmpty { catalog?.url?.trim().orEmpty() }

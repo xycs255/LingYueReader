@@ -249,7 +249,7 @@ private fun Modifier.pinchFontSize(vm: AppViewModel, touch: ReaderTouch, haptic:
             // 两指在捏：不让下面的列表滚动、翻页、选字。
             event.changes.forEach { it.consume() }
         }
-        touch.pinchSize?.let { size -> vm.updateSettings { it.copy(fontSize = kotlin.math.round(size)) } }
+        touch.pinchSize?.let { size -> vm.settings.update { it.copy(fontSize = kotlin.math.round(size)) } }
         touch.pinchSize = null
     }
 }

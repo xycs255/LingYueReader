@@ -37,7 +37,7 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BookRulesScreen(vm: AppViewModel, bookId: String) {
-    val shelf by vm.shelf.collectAsStateWithLifecycle()
+    val shelf by vm.shelf.books.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val tasks by vm.tasks.collectAsStateWithLifecycle()
     val here = LocalPageId.current

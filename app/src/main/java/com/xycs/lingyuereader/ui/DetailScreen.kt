@@ -36,7 +36,7 @@ import java.util.Locale
 /** 书籍详情：左封面右书名作者进度，下面整宽的“继续阅读”，再下面是简介、信息和操作几组。 */
 @Composable
 fun DetailScreen(vm: AppViewModel, bookId: String) {
-    val shelf by vm.shelf.collectAsStateWithLifecycle()
+    val shelf by vm.shelf.books.collectAsStateWithLifecycle()
     val entry = shelf.firstOrNull { it.id == bookId }
     val dialogs = remember { BookDialogState() }
 
@@ -72,7 +72,7 @@ fun DetailScreen(vm: AppViewModel, bookId: String) {
                         row { NavRow("净化与分章") { vm.open(Screen.BookRules(entry.id)) } }
                     }
                     if (entry.sources.any { it.uri != null }) {
-                        row { ActionRow("从原文件刷新") { vm.refresh(entry) } }
+                        row { ActionRow("从原文件刷新") { vm.shelf.refresh(entry) } }
                     }
                     row { ActionRow("分组…") { dialogs.grouping = true } }
                     row { ActionRow("重命名") { dialogs.renaming = true } }
@@ -94,7 +94,7 @@ private fun Header(entry: BookEntry, vm: AppViewModel) {
         // 封面左缘和下面的主按钮、卡片对齐（都离屏幕边 12dp），不再多缩进 4dp。
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(96.dp)) {
-                BookCover(entry.title, entry.author.orEmpty(), cover = entry.cover?.let { vm.bookFile(entry.id, it) })
+                BookCover(entry.title, entry.author.orEmpty(), cover = entry.cover?.let { vm.shelf.bookFile(entry.id, it) })
             }
             Column(Modifier.weight(1f).padding(start = 16.dp)) {
                 Text(entry.title, color = c.label, fontSize = TypeScale.Title, lineHeight = TypeScale.TitleLine, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)

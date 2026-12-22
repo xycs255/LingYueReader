@@ -88,7 +88,7 @@ internal fun BoxScope.ReaderBottomBars(
             paged = settings.pageMode != PageMode.SCROLL,
             palette = palette,
             onToggle = { overlays.change { toggleAutoPause() } },
-            onSpeed = { v -> vm.updateSettings { it.copy(autoScrollLines = v) } },
+            onSpeed = { v -> vm.settings.update { it.copy(autoScrollLines = v) } },
             onStop = { overlays.change { stopAutoScroll() } },
         )
     }

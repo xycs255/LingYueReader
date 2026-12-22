@@ -42,7 +42,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun ReaderScreen(vm: AppViewModel, screen: Screen.Reader) {
-    val settings by vm.settings.collectAsStateWithLifecycle()
+    val settings by vm.settings.reader.collectAsStateWithLifecycle()
     val book by vm.openBook.collectAsStateWithLifecycle()
     // 白天黑夜由应用的深浅色说了算（见 readerShownTheme）：应用是深色就换墨夜；自己开了跟随环境光的，很暗时也换、昏暗时压暗背景；日落后偏暖。
     // 墨水屏 / 省电模式：不读光线传感器，不变暖，书页纯黑白，配色不渐变。
@@ -83,7 +83,7 @@ fun ReaderScreen(vm: AppViewModel, screen: Screen.Reader) {
         snackbarHost = { AppSnackbarHost(snackbar, Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 96.dp)) },
     ) {
         val loaded = book?.takeIf { it.entry.id == screen.bookId }
-        val pageTransition = vm.appearance.collectAsStateWithLifecycle().value.transition
+        val pageTransition = vm.settings.appearance.collectAsStateWithLifecycle().value.transition
         Box(Modifier.fillMaxSize()) {
             if (loaded == null) {
                 SystemBars(darkBackground = palette.isDark, hidden = false)
@@ -163,7 +163,7 @@ private fun Reader(
 
     val loaded = rememberReaderStyles(vm, settings, palette, chinese)
     val insets = readerInsets(settings.fullscreen)
-    val images = remember(entry.id) { BookImages { name -> vm.bookFile(entry.id, name) } }
+    val images = remember(entry.id) { BookImages { name -> vm.shelf.bookFile(entry.id, name) } }
     DisposableEffect(images) { onDispose { images.close() } }
     // 滚动模式几章同在屏幕上，选的不一定是眼前这章的字；别的翻页方式只管正开着的这一章。
     val selected = rememberSelected(vm)?.takeIf { settings.pageMode == PageMode.SCROLL || it.chapter == place.chapterIndex }

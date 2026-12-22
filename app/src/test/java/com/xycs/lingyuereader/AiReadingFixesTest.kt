@@ -96,7 +96,7 @@ class AiReadingFixesTest {
         val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
         val vm = AppViewModel(app)
         vm.saveAiConfig(aiConfig())
-        waitUntil { vm.shelf.value.any { it.id == entry.id } }
+        waitUntil { vm.shelf.books.value.any { it.id == entry.id } }
         vm.ensureLoaded(entry.id)
         waitUntil { vm.openBook.value?.entry?.id == entry.id }
         return vm to entry.id
@@ -173,7 +173,7 @@ class AiReadingFixesTest {
     @Test
     fun sharingTextWithTheSameTitleTwiceImportsTheNewText() {
         val vm = AppViewModel(app)
-        waitUntil { vm.shelfLoaded.value }
+        waitUntil { vm.shelf.loaded.value }
         fun share(body: String): String {
             vm.openSharedText(body, "杜娘的信")
             waitUntil { (vm.stack.value.lastOrNull() as? Screen.Reader) != null }
@@ -190,7 +190,7 @@ class AiReadingFixesTest {
     @Test
     fun sharingSeveralFilesFromAnotherTabShowsTheShelf() {
         val vm = AppViewModel(app)
-        waitUntil { vm.shelfLoaded.value }
+        waitUntil { vm.shelf.loaded.value }
         vm.selectTab(HomeTab.Write)
         val a = File(app.cacheDir, "沈默甲.txt").apply { writeText("第一章\n　　甲。\n") }
         val b = File(app.cacheDir, "沈默乙.txt").apply { writeText("第一章\n　　乙。\n") }

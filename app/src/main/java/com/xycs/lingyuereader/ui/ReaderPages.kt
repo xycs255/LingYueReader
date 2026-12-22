@@ -61,7 +61,7 @@ internal class LoadedStyles(val styles: ReaderStyles, val pending: Boolean)
 
 @Composable
 internal fun rememberReaderStyles(vm: AppViewModel, settings: ReaderSettings, palette: ReaderPalette, chinese: Boolean): LoadedStyles {
-    val customFont = remember(settings.font) { vm.fontFamily(settings.font) }
+    val customFont = remember(settings.font) { vm.settings.fontFamily(settings.font) }
     // 注音要读字表，后台准备好再用。结果记着是为哪个开关读的：刚打开注音、字表还没读完时算“还在准备”；
     // 读不出字表时不注音，照常排版（不然阅读页一直空着）。
     val pinyinLoad by produceState<Pair<Boolean, com.xycs.lingyuereader.dict.PinyinAnnotator?>?>(null, settings.pinyin) {
@@ -281,11 +281,11 @@ private fun VerticalPages(
     val chapterIndex = place.chapterIndex
     // 竖排画字用的字体：导入的字体要读整个文件，到后台读；内置字体不读文件，直接给。
     var verticalFace by remember(settings.font, settings.serif) {
-        mutableStateOf(if (settings.font.isEmpty()) vm.cardTypeface(settings) else null)
+        mutableStateOf(if (settings.font.isEmpty()) vm.settings.cardTypeface(settings) else null)
     }
     val io = readerIo()
     LaunchedEffect(settings.font, settings.serif) {
-        if (verticalFace == null) verticalFace = withContext(io) { vm.cardTypeface(settings) }
+        if (verticalFace == null) verticalFace = withContext(io) { vm.settings.cardTypeface(settings) }
     }
     // 注音的字表、导入的字体还在后台读：读好之前不排版，免得先按没有拼音、别的字体分一次页，到了再分一次，页码对不上。
     val typeface = verticalFace

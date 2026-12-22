@@ -73,8 +73,8 @@ class SettingsNoReflowUiTest {
         val before = topOf("第5段")
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         compose.runOnUiThread {
-            vm.updateSettings { it.copy(brightness = 0.3f) }
-            vm.updateSettings { it.copy(ttsRate = 1.4f) }
+            vm.settings.update { it.copy(brightness = 0.3f) }
+            vm.settings.update { it.copy(ttsRate = 1.4f) }
         }
         compose.waitForIdle()
         assertEquals(before, topOf("第5段"), 0.5f)

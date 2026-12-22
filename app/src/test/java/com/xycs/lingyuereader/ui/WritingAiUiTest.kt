@@ -268,7 +268,7 @@ class WritingAiUiTest {
             items!!.map { it.title to it.asChapters }.sortedBy { it.first },
         )
 
-        val appearance = vm.appearance.value
+        val appearance = vm.settings.appearance.value
         compose.runOnUiThread {
             compose.activity.setContent { LingYueTheme(appearance) { WorkPackScreen(vm, workId, initialPreview = items) } }
         }

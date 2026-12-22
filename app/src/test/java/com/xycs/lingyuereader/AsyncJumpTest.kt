@@ -62,7 +62,7 @@ class AsyncJumpTest {
 
     private fun start(): AppViewModel = AppViewModel(app).also { vm ->
         models += vm
-        until("书架和作品读出来") { vm.shelfLoaded.value && vm.writing.loaded.value }
+        until("书架和作品读出来") { vm.shelf.loaded.value && vm.writing.loaded.value }
     }
 
     @Test
@@ -73,7 +73,7 @@ class AsyncJumpTest {
         vm.open(Screen.Theme)
         until("导入完说一声") { vm.messages.last.value.orEmpty().contains("《新书》已在书架上") }
         assertEquals(listOf(Screen.Shelf, Screen.Theme), vm.stack.value)
-        assertEquals(2, vm.shelf.value.size)
+        assertEquals(2, vm.shelf.books.value.size)
         assertFalse(vm.busy.value)
         // 没走开的照旧直接打开。
         vm.back()
@@ -98,13 +98,13 @@ class AsyncJumpTest {
         val vm = start()
         vm.open(Screen.BookRules(book.id))
         val rules = library.rules(book.id)
-        vm.saveRules(vm.shelf.value.single(), rules)
+        vm.saveRules(vm.shelf.books.value.single(), rules)
         // 退出去又进来：是新的一页，不能被上一次保存关掉。
         vm.back()
         vm.open(Screen.BookRules(book.id))
         until("存好") { vm.messages.last.value.orEmpty().contains("重新整理") && !vm.busy.value }
         assertEquals(listOf(Screen.Shelf, Screen.BookRules(book.id)), vm.stack.value)
-        vm.saveRules(vm.shelf.value.single(), rules)
+        vm.saveRules(vm.shelf.books.value.single(), rules)
         until("还在这一页：存好就返回") { vm.stack.value.size == 1 }
     }
 

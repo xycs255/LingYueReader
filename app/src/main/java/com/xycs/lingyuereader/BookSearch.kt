@@ -11,6 +11,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -150,6 +151,52 @@ class BookSearch(
                     )
                 }
             }
+        }
+    }
+}
+
+/** 返回栈里每一页搜索各自的词和结果（见 [BookSearch]）。[content] 取一本书的正文，[stack] 是返回栈。 */
+class SearchPages(
+    private val scope: CoroutineScope,
+    private val worker: CoroutineDispatcher,
+    private val shelf: ShelfModel,
+    private val stack: StateFlow<List<Screen>>,
+    private val content: (BookEntry) -> BookContent,
+) {
+    private val searches = mutableMapOf<Screen.Search, BookSearch>()
+
+    /** [page] 这一页搜索。 */
+    fun on(page: Screen.Search): BookSearch = searches.getOrPut(page) {
+        BookSearch(page.bookId, scope, worker, books = { shelf.books.value }, content = content)
+            .also { if (page.query.isNotBlank()) it.begin(page) }
+    }
+
+    /** 带着词进来的搜索页一打开就搜；书架还没读出来（进程被杀掉后回到这一页）就等读出来再搜。 */
+    private fun BookSearch.begin(page: Screen.Search) {
+        fun go() = if (page.wide) select(SearchScope.Shelf, page.query) else submit(page.query)
+        if (shelf.loaded.value) go()
+        else scope.launch {
+            shelf.loaded.first { it }
+            if (page in stack.value) go()
+        }
+    }
+
+    /** 这一页存成什么（见 [SavedStack]）：记下搜的词、看着哪一边，回来在本机重搜一遍。 */
+    fun toSave(page: Screen.Search): Screen.Search = searches[page]?.state?.value?.let { st ->
+        page.copy(query = st.shown.query, wide = page.bookId != null && st.scope == SearchScope.Shelf)
+    } ?: page
+
+    /** 离开搜索页就停下在跑的搜索：上面压着别的页的先停着，返回时接着搜；出了返回栈的不要了。 */
+    fun follow(stack: List<Screen>) {
+        searches.keys.filterNot { it in stack }.forEach { searches.remove(it)?.stop() }
+        searches.forEach { (page, search) -> if (page == stack.last()) search.resume() else search.stop() }
+    }
+
+    /** [id] 这本书的正文换过了：搜到它的都从头搜，正看着的那一页现在就搜。 */
+    fun contentChanged(id: String) {
+        searches.forEach { (page, search) ->
+            search.contentChanged(id)
+            if (page == stack.value.last()) search.resume()
         }
     }
 }

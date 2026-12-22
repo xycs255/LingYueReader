@@ -93,7 +93,7 @@ class ShelfAndSettingsUiTest {
      */
     private fun gridStillShownAfterSwitchingToList(): Boolean {
         compose.mainClock.autoAdvance = false
-        compose.runOnUiThread { vm.updateShelfPrefs { it.copy(list = true) } }
+        compose.runOnUiThread { vm.shelf.updatePrefs { it.copy(list = true) } }
         var frames = 0
         while (count("未读 · 1 章") == 0) {
             compose.mainClock.advanceTimeByFrame()
@@ -110,11 +110,11 @@ class ShelfAndSettingsUiTest {
         // 平时：列表淡入时网格还在淡出（原地淡出淡入）。
         assertTrue("列表和网格互换时应当淡出淡入，不是一下子换掉", gridStillShownAfterSwitchingToList())
         compose.mainClock.autoAdvance = true
-        compose.runOnUiThread { vm.updateShelfPrefs { it.copy(list = false) } }
+        compose.runOnUiThread { vm.shelf.updatePrefs { it.copy(list = false) } }
         compose.waitUntil(5_000) { count("未读 · 1 章") == 0 && count("未读") == 1 }
 
         // 墨水屏 / 省电：直接换，网格不留着淡出。
-        compose.runOnUiThread { vm.updateSettings { it.copy(eInk = true) } }
+        compose.runOnUiThread { vm.settings.update { it.copy(eInk = true) } }
         compose.waitUntil(5_000) { Effects.noMotion }
         compose.waitForIdle()
         assertTrue("减少动效时列表和网格应当直接换", !gridStillShownAfterSwitchingToList())
@@ -129,7 +129,7 @@ class ShelfAndSettingsUiTest {
             assertTrue("$where 的“⋯”触控区至少 48dp", bounds.right - bounds.left >= 48.dp && bounds.bottom - bounds.top >= 48.dp)
         }
         assertTarget("网格")
-        compose.runOnUiThread { vm.updateShelfPrefs { it.copy(list = true) } }
+        compose.runOnUiThread { vm.shelf.updatePrefs { it.copy(list = true) } }
         compose.waitUntil(5_000) { count("未读 · 1 章") == 1 && compose.onAllNodesWithContentDescription("操作").fetchSemanticsNodes().size == 1 }
         assertTarget("列表")
         compose.onNodeWithContentDescription("操作").performClick()
@@ -175,7 +175,7 @@ class ShelfAndSettingsUiTest {
         waitForText("渡口夜话")
         // 深色 + 琥珀强调色：强调色很浅，写死的白字叠上去只有 2:1 左右。
         compose.runOnUiThread {
-            vm.updateAppearance { Appearance(mode = ThemeMode.DARK, accent = Appearance.ACCENTS[1]) }
+            vm.settings.updateAppearance { Appearance(mode = ThemeMode.DARK, accent = Appearance.ACCENTS[1]) }
             vm.open(Screen.Detail("b1"))
         }
         waitForText("开始阅读")

@@ -53,12 +53,12 @@ internal fun ReaderPanels(
     val aiSession by vm.ai.collectAsStateWithLifecycle()
     val summaryState by vm.summaries.collectAsStateWithLifecycle()
     LaunchedEffect(entry.id) { vm.loadSummaries() }
-    val readingStats by vm.readingStats.collectAsStateWithLifecycle()
+    val readingStats by vm.stats.days.collectAsStateWithLifecycle()
     val speed = remember(readingStats) { ReadingStats.charsPerMinute(readingStats) }
     var catalogDescending by rememberSaveable(entry.id) { mutableStateOf(false) }
 
     // 面板的强调色：没在“主题设置”里挑过强调色、也没开 Monet 时，跟着书页走（纸白朱砂、墨夜琥珀）；挑过就用挑的。
-    val appearance by vm.appearance.collectAsStateWithLifecycle()
+    val appearance by vm.settings.appearance.collectAsStateWithLifecycle()
     val appTint = if (appearance.accent != 0 || appearance.monet) MiuixTheme.colorScheme.primary else palette.accent
     ReaderSidebar(
         show = sheet == ReaderSheet.Catalog,
@@ -114,10 +114,10 @@ internal fun ReaderPanels(
         background = readerGroupedColors(palette, appTint).background,
         onDismissRequest = { dismiss(ReaderLayer.SHEET) },
     ) {
-        val fonts by vm.fonts.collectAsStateWithLifecycle()
+        val fonts by vm.settings.fonts.collectAsStateWithLifecycle()
         key(lastSettings.more) {
             SettingsSheet(
-                settings, palette, vm::updateSettings, fonts, vm::importFonts, vm::deleteFont, ambient,
+                settings, palette, vm.settings::update, fonts, vm.settings::importFonts, vm.settings::deleteFont, ambient,
                 tint = appTint,
                 startWithMore = lastSettings.more,
                 onDone = { overlays.closeSheet() },
@@ -197,7 +197,7 @@ internal fun ReaderPanels(
         onDismissRequest = { dismiss(ReaderLayer.SHEET) },
     ) {
         lastCard?.let { c ->
-            val typeface = remember(settings.font, settings.serif) { vm.cardTypeface(settings) }
+            val typeface = remember(settings.font, settings.serif) { vm.settings.cardTypeface(settings) }
             QuoteCardSheet(c, typeface, palette, appTint, onMessage = vm::showMessage)
         }
     }

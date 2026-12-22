@@ -74,7 +74,7 @@ class WritingImportPreviewUiTest {
             PackImport.classify("第二卷/细纲.md", "沈默在对岸。"),
             PackImport.classify("人物档案.md", "林月、沈默"),
         )
-        val appearance = vm.appearance.value
+        val appearance = vm.settings.appearance.value
         vm.writing.loadPack(workId)
         compose.runOnUiThread {
             compose.activity.setContent { LingYueTheme(appearance) { WorkPackScreen(vm, workId, initialPreview = items) } }
@@ -98,7 +98,7 @@ class WritingImportPreviewUiTest {
             PackImport.classify("第一卷/细纲.md", "林月守渡口。"),
             PackImport.classify("杂记.md", "随手记的。"),
         )
-        val appearance = vm.appearance.value
+        val appearance = vm.settings.appearance.value
         vm.writing.loadPack(workId)
         compose.runOnUiThread {
             compose.activity.setContent { LingYueTheme(appearance) { WorkPackScreen(vm, workId, initialPreview = items) } }
@@ -135,7 +135,7 @@ class WritingImportPreviewUiTest {
     fun markdownImportShowsItsRelativePathAndExcerptAndAllowsRetitling() {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         val item = PackImport.classify("第一卷/人物/杜娘.md", "# 杜娘\n\n她守着渡口客栈，知道渡船晚到。")
-        val appearance = vm.appearance.value
+        val appearance = vm.settings.appearance.value
         vm.writing.loadPack(workId)
         compose.runOnUiThread {
             compose.activity.setContent { LingYueTheme(appearance) { WorkPackScreen(vm, workId, initialPreview = listOf(item)) } }
@@ -158,7 +158,7 @@ class WritingImportPreviewUiTest {
     fun blankMarkdownCannotBeSelectedOverAnExistingDocument() {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         val item = PackImport.classify("人物档案.md", "  \n  ")
-        val appearance = vm.appearance.value
+        val appearance = vm.settings.appearance.value
         vm.writing.loadPack(workId)
         compose.runOnUiThread {
             compose.activity.setContent { LingYueTheme(appearance) { WorkPackScreen(vm, workId, initialPreview = listOf(item)) } }

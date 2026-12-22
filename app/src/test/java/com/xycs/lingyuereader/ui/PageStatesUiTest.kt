@@ -54,7 +54,7 @@ class PageStatesUiTest {
         workId = store.create("渡灯").id
         docId = store.addPackDoc(workId, PackKind.CHARACTER, "林月", "撑船的人。").id
         controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        ui.waitFor { vm.writing.loaded.value && vm.shelfLoaded.value }
+        ui.waitFor { vm.writing.loaded.value && vm.shelf.loaded.value }
     }
 
     @After
@@ -70,7 +70,7 @@ class PageStatesUiTest {
         controller.pause().stop().saveInstanceState(state).destroy()
         controller = Robolectric.buildActivity(MainActivity::class.java).setup(state)
         assertTrue("是新的 ViewModel", old !== vm)
-        ui.waitFor { vm.writing.loaded.value && vm.shelfLoaded.value }
+        ui.waitFor { vm.writing.loaded.value && vm.shelf.loaded.value }
     }
 
     private fun open(screen: Screen) = compose.runOnUiThread { vm.open(screen) }

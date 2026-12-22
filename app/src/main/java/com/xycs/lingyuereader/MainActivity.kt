@@ -36,7 +36,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val appearance by vm.appearance.collectAsStateWithLifecycle()
+            val appearance by vm.settings.appearance.collectAsStateWithLifecycle()
             val stack by vm.stack.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val dark = when (appearance.mode) {

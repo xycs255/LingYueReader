@@ -69,7 +69,7 @@ class NavigationRestoreTest {
 
     private fun start(saved: SavedStateHandle = SavedStateHandle()): AppViewModel = AppViewModel(app, saved).also { vm ->
         models += vm
-        until("书架和作品读出来") { vm.shelfLoaded.value && vm.writing.loaded.value }
+        until("书架和作品读出来") { vm.shelf.loaded.value && vm.writing.loaded.value }
     }
 
     /** 系统杀掉进程：[vm] 的保存状态写出来，交给新的一个。 */
@@ -119,7 +119,7 @@ class NavigationRestoreTest {
         val reader = back.stack.value.last() as Screen.Reader
         assertEquals("不回到当初跳去的那一章，也不再亮一下", listOf(null, null, false), listOf(reader.chapterIndex, reader.blockIndex, reader.highlight))
         assertEquals(1, back.openBook.value!!.entry.progress!!.chapterIndex)
-        assertEquals(1, back.shelf.value.size)
+        assertEquals(1, back.shelf.books.value.size)
     }
 
     @Test
@@ -170,11 +170,11 @@ class NavigationRestoreTest {
         val vm = start(saved)
         vm.openShelfSearch("渡口")
         val page = vm.stack.value.last() as Screen.Search
-        until("搜完") { vm.searchOn(page).state.value.shown.let { it.total == 1 && !it.running } }
-        vm.searchOn(page).submit("林月")
+        until("搜完") { vm.searches.on(page).state.value.shown.let { it.total == 1 && !it.running } }
+        vm.searches.on(page).submit("林月")
         val back = start(killed(saved, vm))
         val now = back.stack.value.last() as Screen.Search
-        until("回来照最后搜的词重搜") { back.searchOn(now).state.value.shown.let { it.query == "林月" && it.found == 1 && !it.running } }
+        until("回来照最后搜的词重搜") { back.searches.on(now).state.value.shown.let { it.query == "林月" && it.found == 1 && !it.running } }
     }
 
     @Test

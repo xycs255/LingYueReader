@@ -45,7 +45,7 @@ internal fun autoPageMillis(linesPerPage: Float, lines: Float): Long =
 /** 自动滚动每分钟几行：自己调过的用调的，没调过按个人阅读速度估。 */
 @Composable
 internal fun autoScrollLines(vm: AppViewModel, settings: ReaderSettings): Float {
-    val readingStats by vm.readingStats.collectAsStateWithLifecycle()
+    val readingStats by vm.stats.days.collectAsStateWithLifecycle()
     return settings.autoScrollLines.takeIf { it > 0f }
         ?: autoScrollLinesFor(ReadingStats.charsPerMinute(readingStats), charsPerLine = 16f)
 }

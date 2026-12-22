@@ -92,7 +92,7 @@ class PreviewMoveTest {
     @Test
     fun movingAChapterKeepsThePreviewOnTheChapterBeingRead() {
         val vm = AppViewModel(app).also { models += it }
-        waitUntil("书架没有加载") { vm.shelfLoaded.value }
+        waitUntil("书架没有加载") { vm.shelf.loaded.value }
         val start = vm.stack.value.size
         val bookId = preview(vm, start)
         // 读到下卷的“第一章”（全书第 3 章），在那里加一个书签。
@@ -150,7 +150,7 @@ class PreviewMoveTest {
     @Test
     fun previewingTwiceInARowMovesOnlyOnce() {
         val vm = AppViewModel(app).also { models += it }
-        waitUntil("书架没有加载") { vm.shelfLoaded.value }
+        waitUntil("书架没有加载") { vm.shelf.loaded.value }
         val start = vm.stack.value.size
         val bookId = preview(vm, start)
         readLowerFirstThenMove(vm, bookId)
@@ -170,7 +170,7 @@ class PreviewMoveTest {
         com.xycs.lingyuereader.tts.ReadAloud.resetForTest()
         try {
             val vm = AppViewModel(app).also { models += it }
-            waitUntil("书架没有加载") { vm.shelfLoaded.value }
+            waitUntil("书架没有加载") { vm.shelf.loaded.value }
             val start = vm.stack.value.size
             val bookId = preview(vm, start)
             readLowerFirstThenMove(vm, bookId)

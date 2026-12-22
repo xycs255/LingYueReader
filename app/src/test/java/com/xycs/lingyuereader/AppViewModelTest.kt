@@ -69,11 +69,11 @@ class AppViewModelTest {
         assertTrue(block >= 0)
         val char = sourceChapter.blocks[block].displayText!!.indexOf(sourceWord)
         val vm = AppViewModel(app)
-        waitUntilReady { vm.shelf.value.any { it.id == entry.id } }
+        waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
         vm.ensureLoaded(entry.id)
         waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
 
-        vm.updateSettings { it.copy(chineseConvert = mode) }
+        vm.settings.update { it.copy(chineseConvert = mode) }
         waitUntilReady { vm.openBook.value?.content?.chapters?.single()?.blocks?.any { block ->
             block.displayText?.contains(convertedWord) == true
         } == true }
@@ -87,18 +87,18 @@ class AppViewModelTest {
 
         // 新 ViewModel 相当于重新启动后从磁盘加载书架、设置与书签。
         val restartedInConvertedMode = AppViewModel(app)
-        waitUntilReady { restartedInConvertedMode.shelf.value.any { it.id == entry.id } }
+        waitUntilReady { restartedInConvertedMode.shelf.books.value.any { it.id == entry.id } }
         restartedInConvertedMode.ensureLoaded(entry.id)
         waitUntilReady { restartedInConvertedMode.openBook.value?.entry?.id == entry.id }
         assertFalse(restartedInConvertedMode.marks.value.bookmarks.single().lost)
         assertEquals(char, restartedInConvertedMode.marks.value.bookmarks.single().charOffset)
 
-        vm.updateSettings { it.copy(chineseConvert = ChineseConvert.NONE) }
+        vm.settings.update { it.copy(chineseConvert = ChineseConvert.NONE) }
         waitUntilReady { vm.openBook.value?.content?.chapters?.single()?.title == title }
         assertFalse(vm.marks.value.bookmarks.single().lost)
         assertEquals(char, vm.marks.value.bookmarks.single().charOffset)
         val restartedInOriginalMode = AppViewModel(app)
-        waitUntilReady { restartedInOriginalMode.shelf.value.any { it.id == entry.id } }
+        waitUntilReady { restartedInOriginalMode.shelf.books.value.any { it.id == entry.id } }
         restartedInOriginalMode.ensureLoaded(entry.id)
         waitUntilReady { restartedInOriginalMode.openBook.value?.entry?.id == entry.id }
         assertFalse(restartedInOriginalMode.marks.value.bookmarks.single().lost)
@@ -171,7 +171,7 @@ class AppViewModelTest {
 
         assertTrue(vm.messages.last.value.orEmpty().contains("但附加数据恢复失败"))
         assertFalse(vm.busy.value)
-        assertEquals(entry.id, vm.shelf.value.single().id)
+        assertEquals(entry.id, vm.shelf.books.value.single().id)
         assertEquals(ReaderSettings().fontSize, Prefs(app).settings().fontSize, 0f)
     }
 
@@ -193,8 +193,8 @@ class AppViewModelTest {
         val damagedIndex = index.readBytes()
 
         val vm = AppViewModel(app)
-        waitUntilReady { vm.shelf.value.isNotEmpty() }
-        assertEquals(listOf(good.id), vm.shelf.value.map { it.id })
+        waitUntilReady { vm.shelf.books.value.isNotEmpty() }
+        assertEquals(listOf(good.id), vm.shelf.books.value.map { it.id })
         assertTrue(vm.messages.last.value.orEmpty().contains("读不出"))
         vm.messages.clearLast()
 
@@ -205,11 +205,11 @@ class AppViewModelTest {
         waitUntilReady { library.list().single().progress?.charOffset == 1 }
         assertEquals(null, vm.messages.last.value)
         // 改书架索引的写入（这里是分组）被拒绝：提示，不崩溃。
-        vm.setBookGroups(vm.shelf.value.single(), listOf("在读"))
+        vm.shelf.setGroups(vm.shelf.books.value.single(), listOf("在读"))
         waitUntilReady { vm.messages.last.value.orEmpty().contains("保存分组失败") }
         // 同一种失败只提示一次。
         vm.messages.clearLast()
-        vm.setBookGroups(vm.shelf.value.single(), listOf("想读"))
+        vm.shelf.setGroups(vm.shelf.books.value.single(), listOf("想读"))
         Thread.sleep(200)
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertEquals(null, vm.messages.last.value)
@@ -229,11 +229,11 @@ class AppViewModelTest {
         file.writeText("第一章 起\n　　正文。\n第二章 续\n　　作者追更了。\n")
 
         val vm = AppViewModel(app)
-        waitUntilReady { vm.shelf.value.any { it.id == entry.id } }
+        waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
         vm.openExternal(listOf(uri))
         waitUntilReady { (vm.stack.value.lastOrNull() as? Screen.Reader)?.bookId == entry.id }
         assertTrue(vm.messages.last.value.orEmpty().contains("原文件有改动"))
-        assertEquals(1, vm.shelf.value.size)
+        assertEquals(1, vm.shelf.books.value.size)
     }
 
     /** 改了对所有书生效的规则：正打开着的书马上换成新的正文，书架上的章数跟着变；不用它的书不动。 */
@@ -245,14 +245,14 @@ class AppViewModelTest {
         val source = File(app.cacheDir, "渡灯.txt").apply { writeText("第一章 渡口\n　　广告。\n第二章 过河\n　　林月来了。\n") }
         val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
         val vm = AppViewModel(app)
-        waitUntilReady { vm.shelf.value.any { it.id == entry.id } }
+        waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
         vm.ensureLoaded(entry.id)
         waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
 
         var saved = false
         vm.saveGlobalRules(listOf(ReplaceRule("广告。"))) { saved = true }
         waitUntilReady { saved && vm.openBook.value?.content?.chapters?.size == 1 }
-        waitUntilReady { vm.shelf.value.single().chapterCount == 1 }
+        waitUntilReady { vm.shelf.books.value.single().chapterCount == 1 }
         assertTrue(vm.messages.last.value.orEmpty().contains("各书下次打开时重新整理"))
 
         library.saveRules(library.list().single(), TextRules(skipGlobal = true))
@@ -283,7 +283,7 @@ class AppViewModelTest {
         val source = File(app.cacheDir, "landing.txt").apply { writeText("第一章 起\n　　一。\n第二章 承\n　　二。\n　　三。\n") }
         val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
         val vm = AppViewModel(app)
-        waitUntilReady { vm.shelf.value.any { it.id == entry.id } }
+        waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
         vm.ensureLoaded(entry.id)
         waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
 
@@ -307,13 +307,13 @@ class AppViewModelTest {
         val source = File(app.cacheDir, "search-offset.txt").apply { writeText("第一章 起\n　　前文目标。后文目标。\n") }
         val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
         val vm = AppViewModel(app)
-        waitUntilReady { vm.shelf.value.any { it.id == entry.id } }
+        waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
         vm.ensureLoaded(entry.id)
         waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
         vm.open(Screen.Reader(entry.id))
         val page = Screen.Search(entry.id)
         vm.open(page)
-        val search = vm.searchOn(page)
+        val search = vm.searches.on(page)
         search.submit("目标")
         assertEquals("目标", search.state.value.shown.query)
         // 短查询可能在下一条断言前完成；只验证最终结果，不依赖后台调度时序。
@@ -335,7 +335,7 @@ class AppViewModelTest {
         assertFalse(search.state.value.shown.running)
         assertEquals(0, search.state.value.shown.found)
 
-        vm.openHit(page, vm.shelf.value.single(), second)
+        vm.openHit(page, vm.shelf.books.value.single(), second)
         assertEquals(second.charOffset, (vm.stack.value.last() as Screen.Reader).char)
     }
 
@@ -353,7 +353,7 @@ class AppViewModelTest {
         val reading = add("渡灯", "第一章 柳岸\n　　沈默撑船。\n第二章 渡口\n　　林月提着灯。\n第三章 夜航\n　　船过了桥。\n")
         val other = add("夜渡", "第一章 起\n　　老周点灯。\n")
         val vm = AppViewModel(app)
-        waitUntilReady { vm.shelf.value.size == 2 }
+        waitUntilReady { vm.shelf.books.value.size == 2 }
         vm.ensureLoaded(reading.id)
         waitUntilReady { vm.openBook.value?.entry?.id == reading.id }
         // 原来是跳到第三章开始读的，到了以后存过进度。
@@ -362,7 +362,7 @@ class AppViewModelTest {
         vm.saveProgress(2, 1, 0, 0)
         val page = Screen.Search(reading.id)
         vm.open(page)
-        val search = vm.searchOn(page)
+        val search = vm.searches.on(page)
         search.submit("灯")
         search.select(SearchScope.Shelf, "灯")
         waitUntilReady { SearchScope.entries.none { search.state.value.of(it).running } }
@@ -380,7 +380,7 @@ class AppViewModelTest {
 
         vm.back()
         assertEquals(page, vm.stack.value.last())
-        assertTrue("还是原来那一页搜索", vm.searchOn(page) === search)
+        assertTrue("还是原来那一页搜索", vm.searches.on(page) === search)
         assertEquals(results, search.state.value)
         assertTrue("下面原来那本照旧从进度读起，不跳回当初的跳转目标", vm.landedOn(reader))
 
@@ -408,7 +408,7 @@ class AppViewModelTest {
         // 存进度以后书重新分过章：存着的章号已经不对，靠章名和原文找回。
         library.saveProgress(half.id, ReadingProgress(0, chapter.title, block + 1, 0, char, TextAnchors.capture(chapter, block, char)))
         val vm = AppViewModel(app)
-        waitUntilReady { vm.shelf.value.size == 2 }
+        waitUntilReady { vm.shelf.books.value.size == 2 }
         vm.ensureLoaded(reading.id)
         waitUntilReady { vm.openBook.value?.entry?.id == reading.id }
         val reader = Screen.Reader(reading.id)
@@ -418,7 +418,7 @@ class AppViewModelTest {
         vm.markJump(ReturnPoint(reading.id, 0, 0, 0, 0, "第一章 柳岸"))
         val page = Screen.Search(reading.id)
         vm.open(page)
-        val search = vm.searchOn(page)
+        val search = vm.searches.on(page)
         search.select(SearchScope.Shelf, "点灯")
         waitUntilReady { !search.state.value.shown.running }
         val book = search.state.value.shown.books.single()
@@ -446,7 +446,7 @@ class AppViewModelTest {
         vm.back()
         vm.openShelfSearch("点灯")
         val fromShelf = vm.stack.value.last() as Screen.Search
-        waitUntilReady { !vm.searchOn(fromShelf).state.value.shown.running }
+        waitUntilReady { !vm.searches.on(fromShelf).state.value.shown.running }
         vm.openHit(fromShelf, book.entry, book.hits.single())
         assertEquals(point, vm.returnPoint.value)
         vm.jumpBack()
@@ -467,7 +467,7 @@ class AppViewModelTest {
         val marks = library.bookFile(entry.id, "marks.json")
         marks.writeText("{broken")
         val vm = AppViewModel(app)
-        waitUntilReady { vm.shelf.value.any { it.id == entry.id } }
+        waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
         vm.ensureLoaded(entry.id)
         waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
         assertTrue(vm.messages.last.value.orEmpty().contains("书签批注文件损坏"))
@@ -495,9 +495,9 @@ class AppViewModelTest {
         val progressFile = library.bookFile(entry.id, "progress.json")
 
         val vm = AppViewModel(app)
-        waitUntilReady { vm.shelfLoaded.value }
+        waitUntilReady { vm.shelf.loaded.value }
         assertTrue("启动时转成了进度文件", progressFile.isFile)
-        assertEquals(3, vm.shelf.value.single().progress?.charOffset)
+        assertEquals(3, vm.shelf.books.value.single().progress?.charOffset)
         vm.ensureLoaded(entry.id)
         waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
 
@@ -527,7 +527,7 @@ class AppViewModelTest {
         val source = File(app.cacheDir, "immediate-exit.txt").apply { writeText("第一章 起\n　　甲乙丙丁戊己。\n") }
         val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
         val vm = AppViewModel(app)
-        waitUntilReady { vm.shelf.value.any { it.id == entry.id } }
+        waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
         vm.ensureLoaded(entry.id)
         waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
         val oldPage = Screen.Reader(entry.id, 0, 0)
@@ -554,7 +554,7 @@ class AppViewModelTest {
         val source = File(app.cacheDir, "busy-flush.txt").apply { writeText("第一章 起\n　　甲乙丙丁戊己。\n") }
         val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
         val vm = AppViewModel(app)
-        waitUntilReady { vm.shelf.value.any { it.id == entry.id } }
+        waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
         vm.ensureLoaded(entry.id)
         waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
         val page = Screen.Reader(entry.id, 0, 0)
@@ -589,7 +589,7 @@ class AppViewModelTest {
         val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
         val table = library.bookFile(entry.id, "ai-characters.json").apply { writeText("{broken") }
         val vm = AppViewModel(app)
-        waitUntilReady { vm.shelf.value.any { it.id == entry.id } }
+        waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
         vm.ensureLoaded(entry.id)
         waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
         vm.loadCharacters(0, 0, 2)
@@ -646,7 +646,7 @@ class AppViewModelTest {
         assertTrue(message, message.contains("已恢复 1 本书"))
         assertTrue(message, message.contains("附加数据恢复失败") && message.contains("生词本"))
         assertFalse(message, message.contains("阅读统计"))
-        assertEquals(listOf(entry.id), vm.shelf.value.map { it.id })
+        assertEquals(listOf(entry.id), vm.shelf.books.value.map { it.id })
         assertEquals(120_000L, com.xycs.lingyuereader.data.ReadingStats(stats).days().getValue(java.time.LocalDate.of(2026, 10, 23)).millis)
         assertEquals("""{"days":[]}""", File(app.filesDir, "stats.json.damaged").readText())
         assertEquals(30, Prefs(app).settings().dailyGoal)
@@ -692,7 +692,7 @@ class AppViewModelTest {
             val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
             library.saveRules(entry, TextRules())
             val vm = AppViewModel(app)
-            waitUntilReady { vm.shelf.value.any { it.id == entry.id } }
+            waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
             vm.ensureLoaded(entry.id)
             waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
             vm.startReadAloud(0, 10 * same.size, 0, startPaused = true)
@@ -723,10 +723,10 @@ class AppViewModelTest {
         val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
         library.saveRules(entry, TextRules())
         val vm = AppViewModel(app)
-        waitUntilReady { vm.shelf.value.any { it.id == entry.id } }
+        waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
         val page = Screen.Search()
         vm.open(page)
-        val search = vm.searchOn(page)
+        val search = vm.searches.on(page)
         search.submit("纸鸢")
         fun at() = search.state.value.shown.takeIf { !it.running }?.books?.singleOrNull()?.hits?.single()?.blockIndex
         waitUntilReady { at() == 20 * same.size }
@@ -768,7 +768,7 @@ class AppViewModelTest {
             val file = File(app.cacheDir, "listening-restore.zip").apply { outputStream().use { library.backup(it, JSONObject()) } }
 
             val vm = AppViewModel(app)
-            waitUntilReady { vm.shelf.value.any { it.id == entry.id } }
+            waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
             vm.ensureLoaded(entry.id)
             waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
             vm.startReadAloud(0, 2, 0, startPaused = true)
