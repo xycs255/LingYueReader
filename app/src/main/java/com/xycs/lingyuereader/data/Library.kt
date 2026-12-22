@@ -391,8 +391,8 @@ class Library(private val context: Context) {
         runCatching {
             synchronized(this) {
                 val entry = index.read().first.firstOrNull { it.id == id } ?: return
-                // 等锁的时候书可能又换过，按现在的正文算。
-                val now = contents.content(entry)
+                // 等锁的时候书可能又换过，按现在的缓存算。只看缓存、不重新整理：刚交出去的那本书还要从现在的缓存里按需读各章。
+                val now = contents.cached(entry) ?: return
                 val (chapters, chars) = now.chapters.size to now.charCount
                 if (chapters == 0 || chapters == entry.chapterCount && chars == entry.charCount) return
                 update { list -> list.map { if (it.id == id) it.copy(chapterCount = chapters, charCount = chars) else it } }

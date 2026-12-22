@@ -19,15 +19,20 @@ internal class BookContentStore(
      */
     fun content(entry: BookEntry, rebuilt: () -> Unit = {}): BookContent {
         val dir = File(root, entry.id)
-        fun cached() = BookCache.read(File(dir, CACHE), fingerprint(dir, entry.sources, globalFor(rulesIn(dir), entry.sources)))
-        cached()?.let { return it }
+        cached(entry)?.let { return it }
         var built = false
         // 同一本书只许一处重建（全书架搜索和打开书可能同时触发）：两处一起写缓存、清插图目录会把对方的弄坏。
         val content = synchronized(buildLocks.getOrPut(dir.path) { Any() }) {
-            cached() ?: build(dir, entry.sources).also { built = true }
+            cached(entry) ?: build(dir, entry.sources).also { built = true }
         }
         if (built) rebuilt()
         return content
+    }
+
+    /** 还有效的缓存；没有或过期时为空，不重新整理。 */
+    fun cached(entry: BookEntry): BookContent? {
+        val dir = File(root, entry.id)
+        return BookCache.read(File(dir, CACHE), fingerprint(dir, entry.sources, globalFor(rulesIn(dir), entry.sources)))
     }
 
     private val buildLocks = ConcurrentHashMap<String, Any>()

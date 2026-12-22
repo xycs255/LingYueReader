@@ -176,4 +176,25 @@ class GlobalRulesTest {
         rules.merge(packed)
         assertEquals(listOf(ReplaceRule("林月", "杜娘"), ReplaceRule("广告"), ReplaceRule("本机")), rules.read())
     }
+
+    /**
+     * 刚整理好、等着改书架章数的时候规则又变了：交出来的那本书按需从缓存读各章，这时不能把缓存换成另一份，
+     * 不然读到的是错位的字节。
+     */
+    @Test
+    fun recountingDoesNotReplaceTheCacheUnderTheReader() {
+        val book = import("渡灯.txt", (1..30).joinToString("") { "第${it}章 渡口\n　　广告。林月点了第${it}盏灯。\n　　沈默来了。\n" })
+        library.saveGlobalRules(listOf(ReplaceRule("广告。")))
+        val target = entry(book.id)
+        var content: BookContent? = null
+        val reader = Thread { content = library.content(target) }
+        synchronized(library) {
+            reader.start()
+            while (reader.state != Thread.State.BLOCKED) Thread.sleep(5)
+            library.globalRules.write(listOf(ReplaceRule("广告。林月点了", "很长很长的一段话".repeat(9))))
+        }
+        reader.join()
+        assertEquals("林月点了第29盏灯。", content!!.chapters[28].blocks[0].plainText)
+        assertTrue(text(book.id).startsWith("很长很长"))
+    }
 }
