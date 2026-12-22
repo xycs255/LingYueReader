@@ -20,10 +20,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -71,6 +73,8 @@ class TalkModel(
         // 只看存过的时不显示“正在写”：读者没点生成。
         _state.value = TalkState(book.entry.id, key, loading = !cachedOnly)
         job = coroutines.launch {
+            // 停下以后迟到的结果、错误不写回来（同 [StudyModel]）。
+            fun mine(change: (TalkState) -> TalkState) { if (isActive) _state.update(change) }
             val file = library.bookFile(book.entry.id, AiTalk.FILE)
             try {
                 val cached = if (regenerate) null else withContext(io) { AiTalk.read(file)[key] }
@@ -85,17 +89,18 @@ class TalkModel(
                     val answer = assistant.complete(aiBook, AiTalk.prompt(style, scope, chapter.title, text), AnswerLength.LONG)
                     val parsed = AiTalk.parse(answer, style)?.copy(at = clock.now()) ?: throw AiException("AI 没有按格式写稿，请重试")
                     // 存不下也先给读者听（已经花了钱），只说一声下次要重新生成。
-                    withContext(io) { runCatching { AiTalk.write(file, AiTalk.load(file) + (key to parsed)) } }.onFailure { e ->
+                    withContext(NonCancellable + io) { runCatching { AiTalk.write(file, AiTalk.load(file) + (key to parsed)) } }.onFailure { e ->
                         saveError = "讲书稿没能保存（${e.message ?: e.javaClass.simpleName}），下次打开要重新生成"
                     }
                     parsed
                 }
-                _state.update { it.copy(talk = talk, loading = false, error = saveError) }
+                mine { it.copy(talk = talk, loading = false, error = saveError) }
                 _player.value = TalkPlayer(app, talkVoices(style)).also { p -> p.load(talk.lines.map { it.speaker to it.text }) }
             } catch (e: CancellationException) {
+                mine { it.copy(loading = false) }
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(loading = false, error = (e as? AiException)?.message ?: "生成失败：${e.message}") }
+                mine { it.copy(loading = false, error = (e as? AiException)?.message ?: "生成失败：${e.message}") }
             }
         }
     }
@@ -140,6 +145,13 @@ class TalkModel(
 
     /** 这本书的正文变了：停下，稿子重读。 */
     fun contentChanged(id: String) {
-        if (_state.value.bookId == id) { stop(); _state.value = TalkState() }
+        if (_state.value.bookId == id) reset()
+    }
+
+    /** 换了书，或书架整个换过了（从备份恢复）：写稿、播放都停下，稿子重读。 */
+    fun reset() {
+        job?.cancel()
+        stop()
+        _state.value = TalkState()
     }
 }

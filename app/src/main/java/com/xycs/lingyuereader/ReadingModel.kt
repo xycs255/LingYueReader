@@ -154,7 +154,7 @@ class ReadingModel(
         cancelLoad()
         val mine = generation
         val entry = shelf.books.value.firstOrNull { it.id == bookId } ?: return
-        // 换了一本书：上一本还在跑的整理笔记、速读、翻译停下（已完成的部分已存盘），免得结果写进这本书的状态。
+        // 换了一本书：上一本还在跑的 AI 任务停下（已完成的部分已存盘），免得结果写进这本书的状态。
         if (lastBookId != null && lastBookId != bookId) bookSwitched()
         lastBookId = bookId
         textReplaced()

@@ -8,9 +8,12 @@ import com.xycs.lingyuereader.ai.AiPresets
 import com.xycs.lingyuereader.ai.AiStore
 import com.xycs.lingyuereader.ai.AiTranslate
 import com.xycs.lingyuereader.ai.TranslateTarget
+import com.xycs.lingyuereader.ai.Translations
 import com.xycs.lingyuereader.data.FontStore
 import com.xycs.lingyuereader.testing.FakeAiTransport
+import com.xycs.lingyuereader.testing.Held
 import com.xycs.lingyuereader.testing.waitUntil
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,6 +23,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 
 @RunWith(AndroidJUnit4::class)
@@ -32,14 +36,19 @@ class TranslationModelTest {
     private var reloads = 0
     @Volatile private var release: CountDownLatch? = null
     private var answer = "[[1]] First.\n[[2]] Second."
-    private val ai = FakeAiTransport({ answer }, beforePiece = { _, _ -> release?.await() })
+    @Volatile private var failing = false
+    private val ai = FakeAiTransport({ answer }, beforePiece = { _, _ ->
+        release?.await()
+        if (failing) throw IOException("连接断开")
+    })
     private val assistant = AiAssistant(
         bench.scope,
         AiStore(bench.app).apply { save(AiConfig(enabled = true, preset = AiPresets.LOCAL, baseUrl = "http://127.0.0.1:9/v1", model = "chat")) },
         AiClient(ai),
     ) { id, name -> bench.library.bookFile(id, name) }
-    private val translation = TranslationModel(
-        bench.scope, bench.io, bench.library,
+    private val translation = model(bench.io)
+    private fun model(io: CoroutineDispatcher) = TranslationModel(
+        bench.scope, io, bench.library,
         SettingsModel(bench.app, bench.scope, bench.io, bench.prefs, FontStore(File(bench.app.filesDir, "fonts")), bench.library::describe, bench.message, convertChanged = {}),
         ChineseViews(bench.app.assets::open), assistant, opened, reload = { reloads++ }, bench.message,
     )
@@ -93,5 +102,57 @@ class TranslationModelTest {
         waitUntil("上一次停下") { translation.translate(0, TranslateTarget.ENGLISH); ai.requests.size > 1 }
         waitUntil("译完") { bench.said.isNotEmpty() }
         assertEquals(1, bench.said.size)
+    }
+
+    @Test
+    fun resettingStopsTheTranslationAndLateAnswersOrErrorsDoNotComeBack() {
+        for (fail in listOf(false, true)) {
+            val gate = CountDownLatch(1).also { release = it }
+            failing = fail
+            ai.requests.clear()
+            waitUntil("上一次停下") { translation.translate(0, TranslateTarget.ENGLISH); ai.requests.isNotEmpty() }
+            translation.reset()
+            assertEquals(TranslateState(), translation.state.value)
+            gate.countDown()
+            Thread.sleep(300)
+            assertEquals(TranslateState(), translation.state.value)
+            assertTrue("${bench.said}", bench.said.isEmpty())
+            assertEquals(0, reloads)
+        }
+    }
+
+    @Test
+    fun whatWasReadOrSavedForTheLastBookIsNotShownInTheNewOne() {
+        AiTranslate.write(file, Translations(chapters = mapOf(0 to ("第一章 起" to mapOf(1 to "First.")))))
+        val io = Held()
+        val slow = model(io)
+        fun switch() {
+            opened.value = OpenBook(other, bench.library.content(other))
+            slow.reset()
+            io.runAll()
+            assertTrue(slow.state.value.translations.chapters.isEmpty())
+            assertEquals("打开着的是别的书，不重新加载", 0, reloads)
+            opened.value = OpenBook(entry, bench.library.content(entry))
+            slow.reset()
+        }
+        slow.load()
+        switch()
+        slow.setShown(false)
+        switch()
+        assertFalse("改的照样存进原来那本", AiTranslate.read(file).show)
+    }
+
+    @Test
+    fun anAnswerAlreadyInHandIsSavedEvenIfStoppedRightThen() {
+        val io = Held()
+        val slow = model(io)
+        slow.translate(0, TranslateTarget.ENGLISH)
+        io.runAll() // 分好批，发出去
+        waitUntil("回答到了，等着写盘") { io.count == 1 }
+        slow.cancel()
+        assertNull("停下就是停下", slow.state.value.running)
+        io.runAll()
+        assertTrue("First." in AiTranslate.read(file).chapters.getValue(0).second.values)
+        assertTrue("没译完就停下的不提示译完", bench.said.isEmpty())
     }
 }

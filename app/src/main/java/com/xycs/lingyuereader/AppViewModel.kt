@@ -138,10 +138,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     val reading: ReadingModel = ReadingModel(
         viewModelScope, container.appScope, dispatchers.io, clock, library, shelf, stats, settings, chinese, marks, writes, navigator,
         show = ::replaceTop, back = { back() },
-        bookSwitched = {
-            study.stop()
-            translation.cancel()
-        },
+        bookSwitched = ::resetBookAi,
         textReplaced = { words.letGo() },
         textRedrawn = { before, now -> words.textRedrawn(before, now) },
         ::showMessage,
@@ -259,7 +256,11 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
 
     /** 从备份恢复时，各块重读自己的那份，打开着的书重新加载。 */
     private val restoreSteps = object : RestoreSteps {
-        override fun starting() = reading.cancelLoad()
+        override fun starting() {
+            reading.cancelLoad()
+            // 先停下，免得换书架的工夫把旧结果写进恢复来的书里。
+            resetBookAi()
+        }
 
         override suspend fun restored() {
             vocabulary.reload()
@@ -275,8 +276,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
             // 恢复可能换掉了正在听、正在看的书：停下听书，打开着的书在书架重新读好后重新加载。
             ReadAloud.stop()
             val open = reading.close()
-            study.reset()
-            translation.reset()
+            resetBookAi()
             try {
                 shelf.load()
             } catch (cancelled: CancellationException) {
@@ -349,6 +349,13 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         reading.contentChanged(id)
         // 放在旧正文拿掉以后：重搜不会又搜到它。
         searches.contentChanged(id)
+    }
+
+    /** 换了书、从备份恢复：上一本的速读、伴读、人物表、笔记、翻译、讲书都停下，状态清掉重读。 */
+    private fun resetBookAi() {
+        study.reset()
+        translation.reset()
+        talk.reset()
     }
 
     /** 备份的各个部件：要多备份一样，在这里登记一个（见 [BackupPart]）。 */

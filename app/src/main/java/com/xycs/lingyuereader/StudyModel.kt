@@ -21,10 +21,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -78,24 +80,41 @@ class StudyModel(
     private val opened: StateFlow<OpenBook?>,
     private val marks: MarksModel,
 ) {
-    /** 换了一本书：在跑的停下，已完成的部分已存盘。不停的话结果会写进新打开这本书的状态。 */
-    fun stop() {
-        notesJob?.cancel()
-        summaryJob?.cancel()
-        characterJob?.cancel()
-    }
+    // 停下以后，各任务迟到的结果、错误都不再改状态（它们改状态前先看 isActive），免得写进别的书或已清空的状态；
+    // 已经拿到手的回答照样存盘（NonCancellable），读者的钱不白花。
 
-    /** 这本书的正文变了：按章号记着的速读、伴读清掉重读。 */
-    fun contentChanged(id: String) {
-        if (_summaries.value.bookId == id) { summaryJob?.cancel(); _summaries.value = SummaryState() }
-        if (_companion.value.bookId == id) _companion.value = CompanionState()
-    }
-
-    /** 书架整个换过了（从备份恢复）：速读、伴读重读。 */
+    /** 换了书，或书架整个换过了（从备份恢复）：在跑的都停下，状态清掉重读。 */
     fun reset() {
+        resetSummaries()
+        resetCompanion()
+        characterJob?.cancel()
+        _characters.value = CharacterState()
+        notesJob?.cancel()
+        _notes.value = NotesState()
+    }
+
+    /**
+     * 这本书的正文变了：按章号记着的速读、伴读停下、清掉重读；人物表停下，表留着，打开时按新正文重算还差多少。
+     * 读书笔记只看划线批注，和章号、段号无关，照常整理完。
+     */
+    fun contentChanged(id: String) {
+        if (_summaries.value.bookId == id) resetSummaries()
+        if (_companion.value.bookId == id) resetCompanion()
+        if (_characters.value.bookId == id) cancelCharacters()
+    }
+
+    private fun resetSummaries() {
+        summaryJob?.cancel()
         _summaries.value = SummaryState()
+    }
+
+    private fun resetCompanion() {
+        companionJob?.cancel()
         _companion.value = CompanionState()
     }
+
+    /** 从盘上读回来时还是不是这本书的这份原文：读的工夫换了书、换了正文就不要了；只是切了繁简、开关了译文的照样要。 */
+    private fun stillOpen(book: OpenBook) = opened.value?.sourceContent === book.sourceContent
 
     // ---------- 读书笔记 ----------
 
@@ -109,7 +128,8 @@ class StudyModel(
         scope.launch {
             val file = library.bookFile(book.entry.id, AiStudy.NOTES_FILE)
             val (text, at) = withContext(io) { if (file.isFile) file.readText() to file.lastModified() else "" to 0L }
-            _notes.value = NotesState(book.entry.id, text, at = at, hasMarks = marks.all.value.notes.isNotEmpty())
+            // 读的工夫已经开始整理了，也不盖掉正在写的。
+            if (stillOpen(book) && !_notes.value.loading) _notes.value = NotesState(book.entry.id, text, at = at, hasMarks = marks.all.value.notes.isNotEmpty())
         }
     }
 
@@ -124,20 +144,21 @@ class StudyModel(
         val aiBook = book.forAi()
         _notes.value = NotesState(book.entry.id, "", loading = true, hasMarks = true)
         notesJob = scope.launch {
+            fun mine(change: (NotesState) -> NotesState) { if (isActive) _notes.update(change) }
             try {
-                val text = assistant.complete(aiBook, AiStudy.notes(book.entry.title, written), AnswerLength.LONG, whole = false, onEnd = { end -> _notes.update { if (it.bookId == book.entry.id) it.copy(error = end.note) else it } }) { piece ->
-                    _notes.update { if (it.bookId == book.entry.id) it.copy(text = it.text + piece) else it }
+                val text = assistant.complete(aiBook, AiStudy.notes(book.entry.title, written), AnswerLength.LONG, whole = false, onEnd = { end -> mine { it.copy(error = end.note) } }) { piece ->
+                    mine { it.copy(text = it.text + piece) }
                 }
                 val file = library.bookFile(book.entry.id, AiStudy.NOTES_FILE)
                 // 存不下也先给读者看（已经花了钱），上次整理的原样留着，说一声。
-                val saveError = withContext(io) { runCatching { AiFiles.write(file, text) } }.exceptionOrNull()
+                val saveError = withContext(NonCancellable + io) { runCatching { AiFiles.write(file, text) } }.exceptionOrNull()
                     ?.let { "笔记没能保存（${it.message ?: it.javaClass.simpleName}），下次打开要重新整理" }
-                _notes.update { if (it.bookId == book.entry.id) it.copy(text = text, loading = false, at = clock.now(), error = listOfNotNull(it.error, saveError).joinToString("；").ifEmpty { null }) else it }
+                mine { it.copy(text = text, loading = false, at = clock.now(), error = listOfNotNull(it.error, saveError).joinToString("；").ifEmpty { null }) }
             } catch (e: CancellationException) {
-                _notes.update { if (it.bookId == book.entry.id) it.copy(loading = false) else it }
+                mine { it.copy(loading = false) }
                 throw e
             } catch (e: Exception) {
-                _notes.update { if (it.bookId == book.entry.id) it.copy(loading = false, error = (e as? AiException)?.message ?: "整理失败：${e.message}") else it }
+                mine { it.copy(loading = false, error = (e as? AiException)?.message ?: "整理失败：${e.message}") }
             }
         }
     }
@@ -153,7 +174,8 @@ class StudyModel(
         if (_summaries.value.bookId == book.entry.id) return
         scope.launch {
             val map = withContext(io) { AiSummaries.valid(book.content, AiSummaries.read(library.bookFile(book.entry.id, AiSummaries.FILE))) }
-            _summaries.value = SummaryState(book.entry.id, map)
+            // 读的工夫已经开始生成了：并进去，不盖掉进度和新生成的。
+            if (stillOpen(book)) _summaries.update { if (it.bookId == book.entry.id) it.copy(summaries = map + it.summaries) else SummaryState(book.entry.id, map) }
         }
     }
 
@@ -177,19 +199,21 @@ class StudyModel(
         val book = opened.value ?: return
         if (summaryJob?.isActive == true || indices.isEmpty()) return
         val aiBook = book.forAi()
-        // 结果只写回这本书的状态：生成期间换了一本书，不能把这本的摘要显示到那本上。
-        fun mine(change: (SummaryState) -> SummaryState) = _summaries.update { if (it.bookId == book.entry.id) change(it) else it }
+        // 先记下是哪本书的：还在分批时正文变了，也认得出要停下。
+        _summaries.update { if (it.bookId == book.entry.id) it else SummaryState(book.entry.id) }
         summaryJob = scope.launch {
+            // 结果只写回这本书的状态：生成期间换了一本书，不能把这本的摘要显示到那本上。
+            fun mine(change: (SummaryState) -> SummaryState) { if (isActive) _summaries.update(change) }
             val file = library.bookFile(book.entry.id, AiSummaries.FILE)
             val packs = withContext(io) { AiSummaries.packs(book.content, indices) }
-            _summaries.update { it.copy(bookId = book.entry.id, running = true, error = null, progress = "0/${indices.size}") }
+            mine { it.copy(running = true, error = null, progress = "0/${indices.size}") }
             var done = 0
             try {
                 packs.forEach { pack ->
                     val got = AiSummaries.parse(assistant.complete(aiBook, AiSummaries.prompt(pack), AnswerLength.SHORT, job = AiJob.CHAPTER_GIST), pack)
                     // 存不下就停：接着生成的也存不下，白花钱。
                     try {
-                        withContext(io) {
+                        withContext(NonCancellable + io) {
                             val stored = AiSummaries.load(file).toMutableMap()
                             got.forEach { (i, text) -> stored[i] = book.content.chapters[i].title to text }
                             AiSummaries.write(file, stored)
@@ -212,6 +236,7 @@ class StudyModel(
 
     fun cancelSummaries() {
         summaryJob?.cancel()
+        _summaries.update { it.copy(running = false, progress = null) }
     }
 
     // ---------- AI 伴读 ----------
@@ -228,6 +253,7 @@ class StudyModel(
         companionJob?.cancel()
         _companion.value = CompanionState(book.entry.id, chapterIndex, loading = true)
         companionJob = scope.launch {
+            fun mine(change: (CompanionState) -> CompanionState) { if (isActive) _companion.update(change) }
             val file = library.bookFile(book.entry.id, AiCompanion.FILE)
             try {
                 val cached = if (regenerate) null else withContext(io) { AiCompanion.read(file)[chapterIndex]?.takeIf { it.first == chapter.title }?.second }
@@ -238,16 +264,17 @@ class StudyModel(
                     val answer = assistant.complete(aiBook, AiCompanion.prompt(chapter.title, text, previous), AnswerLength.MEDIUM)
                     val parsed = AiCompanion.parse(answer) ?: throw AiException("AI 没有按格式回答，请重试")
                     // 存不下也先显示（已经花了钱），只说一声下次要重新生成。
-                    withContext(io) { runCatching { AiCompanion.write(file, AiCompanion.load(file) + (chapterIndex to (chapter.title to parsed))) } }.onFailure { e ->
+                    withContext(NonCancellable + io) { runCatching { AiCompanion.write(file, AiCompanion.load(file) + (chapterIndex to (chapter.title to parsed))) } }.onFailure { e ->
                         saveError = "伴读没能保存（${e.message ?: e.javaClass.simpleName}），下次打开要重新生成"
                     }
                     parsed
                 }
-                _companion.update { it.copy(data = data, loading = false, error = saveError) }
+                mine { it.copy(data = data, loading = false, error = saveError) }
             } catch (e: CancellationException) {
+                mine { it.copy(loading = false) }
                 throw e
             } catch (e: Exception) {
-                _companion.update { it.copy(loading = false, error = (e as? AiException)?.message ?: "生成失败：${e.message}") }
+                mine { it.copy(loading = false, error = (e as? AiException)?.message ?: "生成失败：${e.message}") }
             }
         }
     }
@@ -270,7 +297,7 @@ class StudyModel(
                     } else null
                     table to pending
                 }
-                if (opened.value?.entry?.id != book.entry.id) return@launch
+                if (!stillOpen(book)) return@launch
                 _characters.update {
                     val base = if (it.bookId == book.entry.id) it else CharacterState(bookId = book.entry.id)
                     base.copy(
@@ -283,7 +310,7 @@ class StudyModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (opened.value?.entry?.id == book.entry.id) {
+                if (stillOpen(book)) {
                     _characters.value = CharacterState(book.entry.id, error = "人物表读取失败，原文件已保留：${error.message ?: "请检查文件"}")
                 }
             }
@@ -295,7 +322,9 @@ class StudyModel(
         val book = opened.value ?: return
         if (characterJob?.isActive == true) return
         val aiBook = book.forAi()
+        _characters.update { if (it.bookId == book.entry.id) it else CharacterState(book.entry.id) }
         characterJob = scope.launch {
+            fun mine(change: (CharacterState) -> CharacterState) { if (isActive) _characters.update(change) }
             val file = library.bookFile(book.entry.id, AiCharacters.FILE)
             try {
                 val initial = withContext(io) { AiCharacters.read(file) }
@@ -303,29 +332,30 @@ class StudyModel(
                 val chunks = withContext(io) {
                     AiCharacters.chunks(book.content, table?.let { ReadPos(it.chapter, it.block, it.char) }, ReadPos(chapterIndex, block, char))
                 }
-                _characters.value = CharacterState(book.entry.id, table, running = true, pendingChars = chunks.sumOf { it.text.length }, pendingChunks = chunks.size)
+                mine { CharacterState(book.entry.id, table, running = true, pendingChars = chunks.sumOf { it.text.length }, pendingChunks = chunks.size) }
                 chunks.forEachIndexed { i, chunk ->
-                    _characters.update { it.copy(progress = "正在整理第 ${i + 1}/${chunks.size} 段") }
+                    mine { it.copy(progress = "正在整理第 ${i + 1}/${chunks.size} 段") }
                     val answer = assistant.complete(aiBook, AiCharacters.prompt(table?.characters.orEmpty(), chunk.text), AnswerLength.LONG, job = AiJob.CHARACTERS)
                     val list = AiCharacters.parse(answer)
                     val next = CharacterTable(list, chunk.end.chapter, chunk.end.block, clock.now(), chunk.end.char)
-                    withContext(io) { AiCharacters.write(file, next) }
+                    withContext(NonCancellable + io) { AiCharacters.write(file, next) }
                     table = next
                     val rest = chunks.drop(i + 1)
-                    _characters.update { it.copy(table = next, pendingChars = rest.sumOf { c -> c.text.length }, pendingChunks = rest.size) }
+                    mine { it.copy(table = next, pendingChars = rest.sumOf { c -> c.text.length }, pendingChunks = rest.size) }
                 }
-                _characters.update { it.copy(running = false, progress = null, error = null) }
+                mine { it.copy(running = false, progress = null, error = null) }
             } catch (e: CancellationException) {
-                _characters.update { it.copy(running = false, progress = null) }
+                mine { it.copy(running = false, progress = null) }
                 throw e
             } catch (e: Exception) {
-                _characters.update { it.copy(running = false, progress = null, error = (e as? AiException)?.message ?: "整理失败：${e.message}") }
+                mine { it.copy(running = false, progress = null, error = (e as? AiException)?.message ?: "整理失败：${e.message}") }
             }
         }
     }
 
     fun cancelCharacters() {
         characterJob?.cancel()
+        _characters.update { it.copy(running = false, progress = null) }
     }
 
     /** 查词时认出人名：这本书的人物表里有这个名字或别称。 */

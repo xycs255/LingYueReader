@@ -13,10 +13,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -50,7 +52,9 @@ class TranslationModel(
         if (_state.value.bookId == book.entry.id) return
         scope.launch {
             val t = withContext(io) { AiTranslate.read(library.bookFile(book.entry.id, AiTranslate.FILE)) }
-            _state.value = TranslateState(book.entry.id, t)
+            // 读的工夫换了书、换了正文就不要了。
+            if (opened.value?.sourceContent !== book.sourceContent) return@launch
+            _state.update { if (it.bookId == book.entry.id) it.copy(translations = t) else TranslateState(book.entry.id, t) }
         }
     }
 
@@ -64,11 +68,14 @@ class TranslationModel(
         if (job?.isActive == true) return
         val aiBook = book.forAi()
         val chapter = book.sourceContent.chapters.getOrNull(chapterIndex) ?: return
-        fun mine(change: (TranslateState) -> TranslateState) = _state.update { if (it.bookId == book.entry.id) change(it) else it }
+        // 先记下是哪本书的：还在分批时正文变了，也认得出要停下。
+        _state.update { if (it.bookId == book.entry.id) it else TranslateState(book.entry.id) }
         job = scope.launch {
+            // 停下以后迟到的结果、错误不写回来（同 [StudyModel]）。
+            fun mine(change: (TranslateState) -> TranslateState) { if (isActive) _state.update(change) }
             val file = library.bookFile(book.entry.id, AiTranslate.FILE)
             val batches = withContext(io) { AiTranslate.batches(chinese.convert(book.sourceContent, settings.reader.value.chineseConvert).chapters[chapterIndex].blocks) }
-            _state.update { it.copy(bookId = book.entry.id, running = chapterIndex, progress = "0/${batches.size}", error = null) }
+            mine { it.copy(running = chapterIndex, progress = "0/${batches.size}", error = null) }
             val result = HashMap<Int, String>()
             try {
                 batches.forEachIndexed { i, batch ->
@@ -79,7 +86,7 @@ class TranslationModel(
                 val hashes = result.keys.associateWith { b -> AiTranslate.hash(chapter.blocks.getOrNull(b)) }
                 // 存不下就算没译成：不能提示“已翻译”，旧译文原样留着。
                 val next = try {
-                    withContext(io) {
+                    withContext(NonCancellable + io) {
                         val current = AiTranslate.load(file)
                         current.copy(
                             show = true, target = target,
@@ -105,6 +112,7 @@ class TranslationModel(
 
     fun cancel() {
         job?.cancel()
+        _state.update { it.copy(running = null, progress = null) }
     }
 
     /** 显示或隐藏译文（不删）。 */
@@ -122,18 +130,20 @@ class TranslationModel(
                 message("译文设置没能保存：${e.message ?: e.javaClass.simpleName}")
                 return@launch
             }
-            _state.update { it.copy(bookId = book.entry.id, translations = next) }
-            if (opened.value != null) reload()
+            // 存的工夫换了书：那本的译文不能写进这本的状态，也不用重新加载这本。
+            _state.update { if (it.bookId == book.entry.id) it.copy(translations = next) else it }
+            if (opened.value?.entry?.id == book.entry.id) reload()
         }
     }
 
     /** 这本书的正文变了：停下，译文重读。 */
     fun contentChanged(id: String) {
-        if (_state.value.bookId == id) { job?.cancel(); _state.value = TranslateState() }
+        if (_state.value.bookId == id) reset()
     }
 
-    /** 书架整个换过了（从备份恢复）：译文重读。 */
+    /** 换了书，或书架整个换过了（从备份恢复）：停下，译文重读。 */
     fun reset() {
+        job?.cancel()
         _state.value = TranslateState()
     }
 }

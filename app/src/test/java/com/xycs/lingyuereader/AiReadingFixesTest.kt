@@ -36,6 +36,8 @@ import org.robolectric.annotation.LooperMode
 import java.io.File
 import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /** 阅读 AI、本机模型、分享进来的文字：审查里查出的几处问题。 */
@@ -56,6 +58,7 @@ class AiReadingFixesTest {
         app.getSharedPreferences("reader", Context.MODE_PRIVATE).edit().clear().commit()
         app.getSharedPreferences("ai", Context.MODE_PRIVATE).edit().clear().commit()
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = Executors.newCachedThreadPool() // 几个请求能同时等着
             createContext("/v1/chat/completions") { ex ->
                 val body = JSONObject(ex.requestBody.readBytes().decodeToString())
                 val messages = body.getJSONArray("messages")
@@ -149,6 +152,47 @@ class AiReadingFixesTest {
         assertTrue(vm.translation.state.value.error!!.contains("没能保存"))
         assertFalse("不能提示已翻译", vm.messages.last.value.orEmpty().contains("已翻译"))
         assertEquals("旧译文原样留着", before, file.readText())
+    }
+
+    /** 换了书、从备份恢复：伴读、讲书也停下、清掉，迟到的回答不写回来。 */
+    @Test
+    fun companionAndTalkStopWhenAnotherBookOpensOrABackupIsRestored() {
+        val (vm, id) = openBook()
+        val other = Library(app).let { library ->
+            library.add(library.describe(listOf(Uri.fromFile(File(app.cacheDir, "ai-fixes-2.txt").apply { writeText("第一章 渡口\n　　老周点灯。\n") }))), null)
+        }
+        vm.imports.openExternal(listOf(Uri.fromFile(File(app.cacheDir, "ai-fixes-2.txt")))) // 书架重读，认得第二本
+        waitUntil { vm.shelf.books.value.size == 2 }
+        vm.reading.ensureLoaded(id)
+        waitUntil { vm.reading.book.value?.entry?.id == id }
+        val held = CountDownLatch(1)
+        answer = { prompt ->
+            held.await(10, TimeUnit.SECONDS)
+            if ("points" in prompt) """{"points":["林月推门"],"questions":["为什么？"]}""" else """{"title":"林月进山","lines":[{"s":0,"t":"今天讲林月。"}]}"""
+        }
+        fun ask() {
+            asked.clear()
+            vm.study.openCompanion(0)
+            vm.talk.open(0, 0, TalkScope.CHAPTER, TalkStyle.SOLO)
+            waitUntil { asked.size == 2 }
+        }
+        fun assertLetGo() {
+            assertEquals(CompanionState(), vm.study.companion.value)
+            assertEquals(TalkState(), vm.talk.state.value)
+        }
+        ask()
+        vm.reading.ensureLoaded(other.id)
+        assertLetGo()
+
+        waitUntil { vm.reading.book.value?.entry?.id == other.id }
+        ask()
+        vm.backups.restore(Uri.fromFile(File(app.cacheDir, "不是备份.zip").apply { writeText("随便写的") }))
+        waitUntil { vm.messages.last.value.orEmpty().startsWith("恢复失败") && !vm.busy.value }
+        assertLetGo()
+        held.countDown()
+        repeat(20) { Shadows.shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(10) }
+        assertLetGo()
+        assertNull(vm.talk.player.value)
     }
 
     @Test
