@@ -1,5 +1,6 @@
 package com.xycs.lingyuereader.data
 
+import com.xycs.lingyuereader.remote.web.WebClient
 import org.json.JSONArray
 import java.io.File
 
@@ -37,7 +38,7 @@ internal class LibraryBackup(
             for (k in 0 until sources.length()) {
                 val source = sources.optJSONObject(k) ?: continue
                 val uri = source.optString("uri")
-                if (uri.startsWith("http://", ignoreCase = true) || uri.startsWith("https://", ignoreCase = true)) source.put("uri", "")
+                if (uri.startsWith("http://", ignoreCase = true) || uri.startsWith("https://", ignoreCase = true) || uri.startsWith("${WebClient.SCHEME}://")) source.put("uri", "")
             }
         }
         return array.toString().toByteArray()

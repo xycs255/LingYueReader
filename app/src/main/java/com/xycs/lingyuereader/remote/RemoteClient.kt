@@ -72,6 +72,7 @@ class RemoteClient(private val catalogs: () -> List<Catalog>) {
             val name = java.net.URLDecoder.decode(folder.trimEnd('/').substringAfterLast('/'), "UTF-8")
             RemotePage(if (folder.trimEnd('/') == catalog.url.trim().trimEnd('/')) catalog.name else name, items)
         }
+        CatalogKind.WEB -> error("网页书源由 WebClient 读")
     }
 
     /** OPDS 搜索：书目给的是描述文件时先取它，找出模板。 */

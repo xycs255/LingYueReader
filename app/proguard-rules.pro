@@ -9,3 +9,6 @@
 # 闪退记录（CrashLog）里的堆栈要带行号：配合打包时生成的 mapping.txt 才查得到出错的那一行。
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# jsoup 可以换用 re2j 的正则，灵阅不带它。
+-dontwarn com.google.re2j.**

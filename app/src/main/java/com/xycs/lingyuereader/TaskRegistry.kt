@@ -40,7 +40,7 @@ enum class TaskKind(
     EXPORT_WORK("导出作品"),
     EXPORT_PACK("导出设定包"),
     PREVIEW("生成预览"),
-    DOWNLOAD("从书源下载", busy = false),
+    DOWNLOAD("从书源下载", busy = false, cancellable = true),
     AUTO_BACKUP("自动备份", busy = false),
     VOICE_MODEL("安装离线语音", busy = false, cancellable = true, queuesAfterCancel = true),
     DEVICE_MODEL("安装本机模型", busy = false, cancellable = true, queuesAfterCancel = true);

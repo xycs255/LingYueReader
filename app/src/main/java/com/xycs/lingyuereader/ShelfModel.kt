@@ -5,6 +5,7 @@ import com.xycs.lingyuereader.data.Library
 import com.xycs.lingyuereader.data.Prefs
 import com.xycs.lingyuereader.data.ShelfPrefs
 import com.xycs.lingyuereader.data.ShelfSort
+import com.xycs.lingyuereader.remote.web.WebClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -178,7 +179,7 @@ class ShelfModel(
             message(result.fold(
                 onSuccess = {
                     when {
-                        it.failed > 0 && entry.sources.any { s -> s.uri?.startsWith("http") == true } -> "有 ${it.failed} 份文件没能从书源重新下载（网络不通，或文件已移走）"
+                        it.failed > 0 && entry.sources.any { s -> s.uri?.let { u -> u.startsWith("http") || u.startsWith("${WebClient.SCHEME}://") } == true } -> "有 ${it.failed} 份文件没能从书源重新下载（网络不通，或文件已移走）"
                         it.failed > 0 -> "有 ${it.failed} 份文件无法从原位置读取（授权可能已失效），请重新导入"
                         it.changed == 0 -> "已是最新"
                         else -> "已更新 ${it.changed} 份文件"

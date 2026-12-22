@@ -116,6 +116,8 @@ dependencies {
     implementation(libs.miuix.preference)
     // 书源（OPDS、WebDAV）：WebDAV 要用 PROPFIND，HttpURLConnection 不支持。
     implementation(libs.okhttp)
+    // 网页书源：按规则从网页里取书名、目录、正文（MIT）。
+    implementation(libs.jsoup)
     // 离线语音：sherpa-onnx 引擎（Apache-2.0），模型由读者按需下载；模型包是 .tar.bz2，用 commons-compress 解。
     implementation(variantOf(libs.sherpa.onnx) { artifactType("aar") })
     // 本机（离线）模型：MediaPipe 的 LLM 推理（Apache-2.0），模型由读者按需下载或导入。

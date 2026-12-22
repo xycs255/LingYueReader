@@ -3,12 +3,13 @@ package com.xycs.lingyuereader.data
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.xycs.lingyuereader.remote.web.WebClient
 import java.io.File
 import java.io.InputStream
 
 /** 书的来源：系统文件选择器给的地址、书源的下载地址。把它们复制成书目录里的副本，按大小上限和剩余空间把关。 */
 internal class BookSources(private val context: Context) {
-    /** 来自书源（OPDS、WebDAV）的书：来源地址是 http(s)，由书源客户端下载。没设时这类地址打不开。 */
+    /** 来自书源的书：来源地址是 http(s)（OPDS、WebDAV）或 webbook（网页书源），由书源客户端下载。没设时这类地址打不开。 */
     var remote: ((String) -> InputStream)? = null
 
     class TooLargeException(message: String) : IllegalArgumentException(message)
@@ -23,7 +24,7 @@ internal class BookSources(private val context: Context) {
     }.getOrNull()
 
     private fun open(uri: Uri): InputStream? =
-        if (uri.scheme == "http" || uri.scheme == "https") requireNotNull(remote) { "书源不可用" }(uri.toString())
+        if (uri.scheme == "http" || uri.scheme == "https" || uri.scheme == WebClient.SCHEME) requireNotNull(remote) { "书源不可用" }(uri.toString())
         else context.contentResolver.openInputStream(uri)
 
     fun copy(uri: Uri, name: String, target: File, checkCancelled: () -> Unit = {}, limit: Long = importLimit(name)): File {

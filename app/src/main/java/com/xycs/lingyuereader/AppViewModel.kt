@@ -31,6 +31,7 @@ import com.xycs.lingyuereader.dict.Dictionaries
 import com.xycs.lingyuereader.dict.DictionaryBackup
 import com.xycs.lingyuereader.reminder.GoalReminder
 import com.xycs.lingyuereader.remote.CatalogStore
+import com.xycs.lingyuereader.remote.web.WebClient
 import com.xycs.lingyuereader.tts.OfflineModelFiles
 import com.xycs.lingyuereader.tts.OfflineVoiceStore
 import com.xycs.lingyuereader.tts.ReadAloud
@@ -157,9 +158,9 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     /** 导入书、从别的应用打开。 */
     val imports = ImportModel(app, viewModelScope, dispatchers.io, clock, library, registry, shelf, jumps, ::showMessage)
 
-    /** 书源（OPDS、WebDAV）。 */
+    /** 书源（OPDS、WebDAV、网页书源）。 */
     val catalogs = CatalogModel(
-        viewModelScope, dispatchers.default, CatalogStore(app), registry,
+        viewModelScope, dispatchers.default, CatalogStore(app), WebClient(File(app.cacheDir, "webbook")), registry,
         importBooks = { files, title -> imports.importBooks(files, merge = false, title = title) }, ::showMessage,
     ).also { library.remote = it::open }
 

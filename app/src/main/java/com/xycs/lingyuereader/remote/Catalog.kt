@@ -6,10 +6,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-/** 书源的种类：电子书目录的开放标准 OPDS，或放着书的 WebDAV 文件夹。 */
-enum class CatalogKind(val label: String) {
-    OPDS("OPDS 书目"),
-    WEBDAV("WebDAV 文件夹"),
+/** 书源的种类：电子书目录的开放标准 OPDS，放着书的 WebDAV 文件夹，或读者导入的“阅读”格式网页书源。[short] 用在并排选的地方。 */
+enum class CatalogKind(val label: String, val short: String) {
+    OPDS("OPDS 书目", "OPDS"),
+    WEBDAV("WebDAV 文件夹", "WebDAV"),
+    WEB("阅读书源", "阅读书源"),
 }
 
 /** 一个书源：地址，需要时带用户名和密码（HTTP Basic 认证）。 */
@@ -20,6 +21,8 @@ data class Catalog(
     val url: String,
     val username: String = "",
     val password: String = "",
+    /** 网页书源的规则（“阅读”格式的 JSON），见 [com.xycs.lingyuereader.remote.web.WebSource]；别的种类为空。 */
+    val rules: String = "",
 ) {
     /** 地址以 http:// 开头又填了密码：密码会明文传输。 */
     val insecure: Boolean get() = url.trim().startsWith("http://", ignoreCase = true) && (username.isNotEmpty() || password.isNotEmpty())
@@ -30,6 +33,7 @@ data class Catalog(
     internal fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("kind", kind.name).put("name", name).put("url", url)
         .put("username", username).put("password", password)
+        .apply { if (rules.isNotEmpty()) put("rules", rules) }
 
     internal companion object {
         fun fromJson(o: JSONObject): Catalog? = runCatching {
@@ -40,6 +44,7 @@ data class Catalog(
                 url = o.getString("url"),
                 username = o.optString("username"),
                 password = o.optString("password"),
+                rules = o.optString("rules"),
             )
         }.getOrNull()
     }
@@ -53,6 +58,7 @@ object CatalogPresets {
     fun hint(kind: CatalogKind): String = when (kind) {
         CatalogKind.OPDS -> "Calibre-web：http://地址:8083/opds\nKomga：http://地址:25600/opds/v1.2/catalog\nKavita：在 Kavita 的用户设置里复制 OPDS 地址（带密钥，不用填密码）"
         CatalogKind.WEBDAV -> "Nextcloud：https://地址/remote.php/dav/files/用户名/\n坚果云：https://dav.jianguoyun.com/dav/（密码填“应用密码”）\nAlist：http://地址:5244/dav/"
+        CatalogKind.WEB -> ""
     }
 }
 
@@ -71,6 +77,11 @@ class CatalogStore(context: Context) {
     fun save(list: List<Catalog>) {
         sp.edit { putString("list", JSONArray().apply { list.forEach { put(it.toJson()) } }.toString()) }
     }
+
+    /** 读者看过网页书源的说明、答应只读有权读的内容。 */
+    var webAgreed: Boolean
+        get() = sp.getBoolean("webAgreed", false)
+        set(value) = sp.edit { putBoolean("webAgreed", value) }
 
     companion object {
         /** 备份规则（res/xml/backup_rules.xml、data_extraction_rules.xml）按这个文件名排除。 */

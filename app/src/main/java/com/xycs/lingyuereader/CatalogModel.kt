@@ -13,21 +13,27 @@ import com.xycs.lingyuereader.remote.RemoteClient
 import com.xycs.lingyuereader.remote.RemoteFile
 import com.xycs.lingyuereader.remote.RemoteItem
 import com.xycs.lingyuereader.remote.RemotePage
+import com.xycs.lingyuereader.remote.web.WebClient
+import com.xycs.lingyuereader.remote.web.WebSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.InputStream
 
-/** 书源（OPDS、WebDAV）：设了哪些、一页页翻、封面、下载。[importBooks] 把下载的文件当本地导入收进书架（见 [ImportModel.importBooks]）。 */
+/** 书源（OPDS、WebDAV、网页书源）：设了哪些、一页页翻、封面、下载。[importBooks] 把下载的文件当本地导入收进书架（见 [ImportModel.importBooks]）。 */
 class CatalogModel(
     private val scope: CoroutineScope,
     /** 解封面用的线程。 */
     private val worker: CoroutineDispatcher,
     private val store: CatalogStore,
+    private val web: WebClient,
     private val registry: TaskRegistry,
     private val importBooks: (List<Library.Picked>, String?) -> Job?,
     private val message: (String?) -> Unit,
@@ -45,6 +51,62 @@ class CatalogModel(
     /** 正在从书源下载的文件地址。 */
     val downloading: StateFlow<String?> = registry.view { list -> list.firstOrNull { it.kind == TaskKind.DOWNLOAD }?.key }
 
+    /** 正在下载的网页书源的书取到第几章、共几章；还没读出目录、或下载的是整份文件时为空。 */
+    private val _chapters = MutableStateFlow<Pair<Int, Int>?>(null)
+    val chapters: StateFlow<Pair<Int, Int>?> = _chapters.asStateFlow()
+
+    /** 导入网页书源：从一段 JSON 里认出来的，[picked] 是要添加的那些。没有正在导入的为空。 */
+    data class WebImport(val found: List<WebSource.Found>, val picked: Set<Int>)
+
+    private val _webImport = MutableStateFlow<WebImport?>(null)
+    val webImport: StateFlow<WebImport?> = _webImport.asStateFlow()
+    private val _webAgreed = MutableStateFlow(store.webAgreed)
+    val webAgreed: StateFlow<Boolean> = _webAgreed.asStateFlow()
+
+    fun agreeWeb(agreed: Boolean) {
+        store.webAgreed = agreed
+        _webAgreed.value = agreed
+    }
+
+    /** 认一段书源 JSON（粘贴的，或文件里的）。只有几个时先都勾上，一大包时一个都不勾，让读者自己挑。 */
+    fun readWeb(text: suspend () -> String) {
+        scope.launch {
+            try {
+                val found = withContext(worker) { WebSource.read(text()) }.take(MAX_WEB_FOUND)
+                val usable = found.indices.filter { found[it].problem == null }
+                _webImport.value = WebImport(found, if (usable.size <= 3) usable.toSet() else emptySet())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message(e.message ?: "读不出书源")
+            }
+        }
+    }
+
+    fun pickWeb(index: Int) = _webImport.update { it?.copy(picked = if (index in it.picked) it.picked - index else it.picked + index) }
+
+    /** 添加勾上的网页书源，返回加上了没有；同一个网站已经有的换成新的规则。 */
+    fun addWeb(): Boolean {
+        val import = _webImport.value ?: return false
+        if (!_webAgreed.value || import.picked.isEmpty()) return false
+        var list = _list.value
+        import.picked.sorted().map { import.found[it] }.forEach { f ->
+            val old = list.firstOrNull { it.kind == CatalogKind.WEB && it.url == f.url && it.name == f.name }
+            list = if (old != null) list.map { if (it.id == old.id) it.copy(rules = f.rules) else it }
+            else list + Catalog(kind = CatalogKind.WEB, name = f.name, url = f.url, rules = f.rules)
+        }
+        if (list.count { it.kind == CatalogKind.WEB } > MAX_WEB) {
+            message("网页书源最多放 $MAX_WEB 个，先删掉不用的")
+            return false
+        }
+        _list.value = list
+        store.save(list)
+        synchronized(pages) { pages.clear() }
+        message("已添加 ${import.picked.size} 个书源")
+        _webImport.value = null
+        return true
+    }
+
     fun save(c: Catalog) {
         val list = _list.value
         val next = if (list.any { it.id == c.id }) list.map { if (it.id == c.id) c else it } else list + c
@@ -54,16 +116,22 @@ class CatalogModel(
     }
 
     fun remove(id: String) {
+        if (_list.value.any { it.id == id && it.kind == CatalogKind.WEB }) scope.launch { withContext(worker) { web.forget(id) } }
         val next = _list.value.filterNot { it.id == id }
         _list.value = next
         store.save(next)
     }
 
     /** 打开书源里的一个文件（下载和本地导入走同一条路，见 [Library.remote]）。 */
-    fun open(url: String): InputStream = remote.open(url)
+    fun open(url: String): InputStream = if (url.startsWith("${WebClient.SCHEME}://")) web.open(url, _list.value) else remote.open(url)
 
     /** “测试连接”：打开首页，回来就说明地址和账号都对。 */
     suspend fun test(c: Catalog): String {
+        if (c.kind == CatalogKind.WEB) {
+            val home = web.page(c, c.url)
+            val first = home.items.firstOrNull() as? RemoteItem.Folder ?: return "规则能用，但没有分类可以试：进去搜一本书看看"
+            return "连接正常：「${first.title}」里有 ${web.page(c, first.url).items.size} 本书"
+        }
         val probe = RemoteClient { _list.value.filterNot { it.id == c.id } + c }
         val page = probe.page(c, c.url.trim())
         val books = page.items.count { it is RemoteItem.Book }
@@ -81,18 +149,21 @@ class CatalogModel(
     suspend fun page(catalog: Catalog, url: String, fresh: Boolean = false): RemotePage {
         val key = "${catalog.id}|$url"
         if (!fresh) cachedPage(catalog.id, url)?.let { return it }
-        return remote.page(catalog, url).also { synchronized(pages) { pages[key] = it } }
+        return fetch(catalog, url).also { synchronized(pages) { pages[key] = it } }
     }
+
+    private suspend fun fetch(catalog: Catalog, url: String): RemotePage = if (catalog.kind == CatalogKind.WEB) web.page(catalog, url) else remote.page(catalog, url)
 
     /** OPDS 分页：取下一页，接在后面。 */
     suspend fun more(catalog: Catalog, url: String, page: RemotePage): RemotePage {
         val next = page.next ?: return page
-        val more = remote.page(catalog, next)
+        val more = fetch(catalog, next)
         val seen = page.items.mapTo(HashSet()) { it.key }
         return page.copy(items = page.items + more.items.filter { seen.add(it.key) }, next = more.next).also { synchronized(pages) { pages["${catalog.id}|$url"] = it } }
     }
 
-    suspend fun search(page: RemotePage, query: String): RemotePage = remote.search(page, query)
+    suspend fun search(catalog: Catalog, page: RemotePage, query: String): RemotePage =
+        if (catalog.kind == CatalogKind.WEB) web.search(catalog, query) else remote.search(page, query)
 
     /** 封面缩略图；取不到时为空。 */
     suspend fun cover(url: String): ImageBitmap? {
@@ -120,7 +191,36 @@ class CatalogModel(
             return
         }
         registry.launch(scope, TaskKind.DOWNLOAD, title ?: file.name, key = file.url) {
+            // 网页书源的书先一章章取齐（要好几分钟，不占着书架），再当一份文件收进书架。
+            val taken = if (file.url.startsWith("${WebClient.SCHEME}://")) takeWeb(file) ?: return@launch else null
             importBooks(listOf(Library.Picked(Uri.parse(file.url), file.name)), title)?.join()
+            if (taken != null && (taken.missing > 0 || taken.paid > 0)) {
+                message(listOfNotNull(
+                    taken.missing.takeIf { it > 0 }?.let { "有 $it 章没取到正文，过些时候长按这本书选“刷新”再试" },
+                    taken.paid.takeIf { it > 0 }?.let { "跳过了 $it 章付费的" },
+                ).joinToString("；"))
+            }
         }
+    }
+
+    /** 取一本网页书源的书；出错时说明原因，给空。 */
+    private suspend fun takeWeb(file: RemoteFile): WebClient.Taken? = try {
+        val id = file.url.removePrefix("${WebClient.SCHEME}://").substringBefore('/')
+        _list.value.firstOrNull { it.id == id }?.let { c -> web.take(c, file.url) { done, all -> _chapters.value = done to all } }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        message(e.message ?: "下载失败")
+        null
+    } finally {
+        _chapters.value = null
+    }
+
+    /** 停止正在下载的一本；网页书源取过的章节留着，再点下载会接着取。 */
+    fun stopDownload() = registry.cancel(TaskKind.DOWNLOAD)
+
+    private companion object {
+        const val MAX_WEB = 100
+        const val MAX_WEB_FOUND = 2_000
     }
 }
