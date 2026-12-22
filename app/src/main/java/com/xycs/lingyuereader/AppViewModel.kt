@@ -1039,7 +1039,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     /** 读到哪、存进度、时长字数、“回到刚才”都在会话里定（[ReadingSession]），这里只接上书架、统计和换页。 */
     private val readingHost = object : ReadingHost {
         override fun openBook(bookId: String) = _openBook.value?.takeIf { it.entry.id == bookId }
-        override fun page(bookId: String) = _stack.value.filterIsInstance<Screen.Reader>().lastOrNull { it.bookId == bookId }
+        override fun page(bookId: String) = navigator.stack.value.filterIsInstance<Screen.Reader>().lastOrNull { it.bookId == bookId }
         override fun show(page: Screen.Reader) = replaceTop(page)
 
         override fun progressChanged(bookId: String, progress: ReadingProgress) {
