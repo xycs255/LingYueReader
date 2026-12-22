@@ -964,7 +964,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         // 放在旧正文拿掉以后：重搜不会又搜到它。
         searches.forEach { (page, search) ->
             search.contentChanged(id)
-            if (page == _stack.value.last()) search.resume()
+            if (page == navigator.top.screen) search.resume()
         }
     }
 
