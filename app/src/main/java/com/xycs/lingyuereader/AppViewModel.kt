@@ -4,7 +4,9 @@ import androidx.core.net.toUri
 import androidx.core.content.edit
 import android.app.Application
 import android.net.Uri
+import android.os.Bundle
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.xycs.lingyuereader.data.BookContent
 import com.xycs.lingyuereader.data.ChineseConvert
@@ -128,6 +130,9 @@ import java.util.UUID
 /** 预览的作品在书架上的分组。 */
 const val WORKS_GROUP = "我的作品"
 
+/** 返回栈在 SavedStateHandle 里的键。 */
+private const val SAVED_STACK = "stack"
+
 /** 预览书目录里记着进度、书签按哪份章序记的（换算没做完时才有），见 [AppViewModel.previewWork]。 */
 private const val PREVIEW_ORDER = "preview-order.json"
 
@@ -214,7 +219,11 @@ data class OpenBook(
     val chinese: Boolean = true,
 )
 
-class AppViewModel(app: Application) : AndroidViewModel(app) {
+/**
+ * [saved] 由系统替应用存着：进程在后台被杀掉、再从最近任务回来时，返回栈和首页标签在里面（见 [SavedStack]）；
+ * 从最近任务里划掉再打开是全新的启动，里面是空的。
+ */
+class AppViewModel(app: Application, private val saved: SavedStateHandle = SavedStateHandle()) : AndroidViewModel(app) {
 
     /** 时钟、后台线程、AI 通道、应用级协程（见 [AppContainer]）。 */
     private val container = AppContainer.of(app)
@@ -379,12 +388,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.saveAppearance(next)
     }
 
-    private val navigator = Navigator()
+    private val restored = SavedStack.read(saved.get<Bundle>(SAVED_STACK)?.getString(SAVED_STACK))
+    private val navigator = Navigator(restored.pages)
     /** 返回栈：每页带着自己的 id，见 [Navigator]。 */
     val pages: StateFlow<List<NavPage>> = navigator.pages
     val stack: StateFlow<List<Screen>> = navigator.stack
 
-    private val _homeTab = MutableStateFlow(HomeTab.Shelf)
+    private val _homeTab = MutableStateFlow(restored.tab)
     val homeTab: StateFlow<HomeTab> = _homeTab.asStateFlow()
 
     fun selectTab(tab: HomeTab) {
@@ -400,14 +410,67 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         BookSearch(page.bookId, viewModelScope, dispatchers.default, books = { _shelf.value }) { entry ->
             // 正打开着的那本直接用内存里的；别的（从结果打开过另一本书，再回来搜原来那本）从书架读。
             _openBook.value?.takeIf { it.entry.id == entry.id }?.content ?: converted(library.content(entry), _settings.value.chineseConvert)
+        }.also { if (page.query.isNotBlank()) it.begin(page) }
+    }
+
+    /** 带着词进来的搜索页一打开就搜；书架还没读出来（进程被杀掉后回到这一页）就等读出来再搜。 */
+    private fun BookSearch.begin(page: Screen.Search) {
+        fun go() = if (page.wide) select(SearchScope.Shelf, page.query) else submit(page.query)
+        if (_shelfLoaded.value) go()
+        else viewModelScope.launch {
+            _shelfLoaded.first { it }
+            if (page in navigator.stack.value) go()
         }
     }
 
     /** 从书架进搜索，直接搜 [query]。 */
     fun openShelfSearch(query: String) {
-        val page = Screen.Search()
-        open(page)
-        searchOn(page).submit(query)
+        open(Screen.Search(query = query))
+    }
+
+    /** 返回栈里的一页存成什么（见 [SavedStack]）；只在内存里的内容恢复不了，退到合理的上一层。 */
+    private fun toSave(screen: Screen): Screen? = when (screen) {
+        // 开书向导填的、AI 起草的都只在内存里：第一步过了作品就建好了、收下的设定也存了，回到作品页接着写；没过就回首页。
+        Screen.NewBook -> newBook.state.value?.workId?.let(Screen::Work)
+        // 搜索记下搜的词、看着哪一边，回来在本机重搜一遍。
+        is Screen.Search -> searches[screen]?.state?.value?.let { st ->
+            screen.copy(query = st.shown.query, wide = screen.bookId != null && st.scope == SearchScope.Shelf)
+        } ?: screen
+        else -> screen
+    }
+
+    /**
+     * 返回栈里指着已经没有了的东西的页都拿掉：书、作品、章、文档、书源在应用不在时删掉了，或从备份恢复换掉了。
+     * 书架、作品要先读出来。
+     */
+    private suspend fun dropDeadPages() {
+        val books = _shelf.value.mapTo(HashSet()) { it.id }
+        val sources = _catalogs.value.mapTo(HashSet()) { it.id }
+        navigator.removeIf { s ->
+            when (s) {
+                is Screen.CatalogBrowse -> s.catalogId !in sources
+                is Screen.CatalogEdit -> s.catalogId != null && s.catalogId !in sources
+                else -> s.ofBook?.let { it !in books } ?: false
+            }
+        }
+        if (navigator.stack.value.none { it.ofWork != null }) return
+        writing.loaded.first { it }
+        fun gone(workId: String, chapterId: String) = writing.work(workId)?.chapter(chapterId) == null
+        navigator.removeIf { s ->
+            when (s) {
+                is Screen.Editor -> gone(s.workId, s.chapterId)
+                is Screen.WorkHistory -> writing.work(s.workId) == null || (s.docId == null && gone(s.workId, s.chapterId))
+                else -> s.ofWork?.let { writing.work(it) == null } ?: false
+            }
+        }
+        navigator.stack.value.forEach { s ->
+            val (workId, docId) = when (s) {
+                is Screen.PackDoc -> s.workId to s.docId
+                is Screen.WorkHistory -> s.workId to (s.docId ?: return@forEach)
+                else -> return@forEach
+            }
+            if (!writing.hasDoc(workId, docId)) navigator.removeIf { it == s }
+        }
     }
 
     /** 离开搜索页就停下在跑的搜索：上面压着别的页的先停着，返回时接着搜；出了返回栈的不要了。 */
@@ -443,6 +506,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             library.progressWrites.collect { error -> reportProgressWrite(error) }
         }
         viewModelScope.launch { navigator.stack.collect { followSearches(it) } }
+        saved.setSavedStateProvider(SAVED_STACK) {
+            Bundle().apply { putString(SAVED_STACK, SavedStack.write(navigator.pages.value, _homeTab.value, ::toSave)) }
+        }
         // 听书存下的进度（由 ReadAloud 写盘，界面关了也照存）：这里只更新内存里的书架，打开书时从那里读起。
         viewModelScope.launch {
             ReadAloud.saved.collect { saved ->
@@ -2612,6 +2678,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     showMessage("刷新书架失败：${error.message ?: "读取失败"}")
                 }
                 open?.let { id -> if (_shelf.value.any { it.id == id }) ensureLoaded(id) }
+                // 恢复期间可能已经去了别的页：指着备份里没有的作品、文档的收起来。
+                dropDeadPages()
             }
         }
     }
@@ -3033,6 +3101,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 等后台做完了再返回上一页，[page] 同 [openFrom]。 */
     fun backFrom(page: Long?, otherwise: String? = null): Boolean = from(page, otherwise) { back() }
+
+    // 放在类的最后：书架读得快时不等构造完就往下走，前面的字段（书源、向导……）那时可能还没有。
+    init {
+        if (restored.pages.isNotEmpty()) viewModelScope.launch {
+            _shelfLoaded.first { it }
+            dropDeadPages()
+            // 阅读页打开时书架还没读出来，那一次没找到书：现在再来一次。
+            (navigator.top.screen as? Screen.Reader)?.let { ensureLoaded(it.bookId) }
+        }
+    }
 }
 
 /** 本机模型的状态：装好了哪些（[sizes] 占多大地方）、正在做的下载或导入、出错的原因。 */

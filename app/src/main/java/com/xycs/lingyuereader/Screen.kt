@@ -23,9 +23,14 @@ sealed interface Screen {
         /** 每次跳转都不同：再跳一次同样的目标（比如在目录里点本章，回到章首）也算新的一页，会真的跳过去。 */
         val seq: Long = pageSeq.incrementAndGet(),
     ) : Screen
-    /** 搜索正文：从阅读页进来带着正在读的书（[bookId]），能在“本书 / 书架”间切换；从书架进来为空，只搜书架。 */
+    /**
+     * 搜索正文：从阅读页进来带着正在读的书（[bookId]），能在“本书 / 书架”间切换；从书架进来为空，只搜书架。
+     * [query] 是一进来就搜的词（书架上点“在正文里搜索”、进程被杀掉后回到这一页），[wide] 为真时先看“书架”那一边。
+     */
     data class Search(
         val bookId: String? = null,
+        val query: String = "",
+        val wide: Boolean = false,
         /** 每次进来都是新的一页：从结果打开别的书、在那本书里又进搜索，两页各有各的词和结果。 */
         val seq: Long = pageSeq.incrementAndGet(),
     ) : Screen

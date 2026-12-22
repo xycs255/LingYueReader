@@ -52,7 +52,8 @@ fun SearchScreen(vm: AppViewModel, page: Screen.Search) {
     // 记住这一份：返回时这一页还在滑走，栈里已经没有它了，不能又去建一份空的。
     val search = remember(page) { vm.searchOn(page) }
     val state by search.state.collectAsStateWithLifecycle()
-    var query by remember(page) { mutableStateOf(state.shown.query) }
+    // 书架还没读出来、词还没开始搜时（进程被杀掉后回到这一页）先显示带进来的词。
+    var query by remember(page) { mutableStateOf(state.shown.query.ifEmpty { page.query }) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     // 两个范围各记各的滚动位置，切回来还在原处。

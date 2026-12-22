@@ -108,5 +108,9 @@ class NavigatorTest {
         val back = Navigator(listOf(NavPage(4, Screen.WorkPack("w")), NavPage(9, Screen.Theme), NavPage(9, Screen.Ai), NavPage(0, Screen.Catalogs), NavPage(12, Screen.Shelf)))
         assertEquals("重复的 id、占了首页的 id、多余的首页都不要", listOf(NavPage(0, Screen.Shelf), NavPage(4, Screen.WorkPack("w")), NavPage(9, Screen.Theme)), back.pages.value)
         assertTrue(back.open(Screen.Ai) > 9)
+        // 阅读页换新 id：界面替旧 id 存着的滚动位置不能用在它身上。
+        val reading = Navigator(listOf(NavPage(3, Screen.Reader("渡灯")), NavPage(5, Screen.Detail("渡灯"))))
+        assertEquals(5, reading.here)
+        assertTrue(reading.pages.value[1].id > 5)
     }
 }

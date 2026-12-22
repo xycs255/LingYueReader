@@ -21,7 +21,7 @@ data class NavPage(val id: Long, val screen: Screen)
  *
  * 只在主线程上改。
  */
-class Navigator(restored: List<NavPage> = emptyList()) {
+class Navigator(/** 上次存下的各页（见 [SavedStack]），首页不用在里面。 */ restored: List<NavPage> = emptyList()) {
 
     private var lastId = HOME.id
 
@@ -43,7 +43,8 @@ class Navigator(restored: List<NavPage> = emptyList()) {
         val seen = hashSetOf(HOME.id)
         val kept = restored.filter { it.screen != Screen.Shelf && it.id > HOME.id && seen.add(it.id) }
         lastId = kept.maxOfOrNull { it.id } ?: HOME.id
-        if (kept.isNotEmpty()) set(listOf(HOME) + kept)
+        // 阅读页换新 id：它总按存着的进度重新排（应用不在时后台可能还在听书、往后读了），不要界面存的旧页号、旧滚动位置。
+        if (kept.isNotEmpty()) set(listOf(HOME) + kept.map { if (it.screen is Screen.Reader) page(it.screen) else it })
     }
 
     private fun set(pages: List<NavPage>) {
