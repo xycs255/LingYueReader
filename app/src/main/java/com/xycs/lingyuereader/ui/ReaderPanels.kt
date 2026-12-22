@@ -51,8 +51,8 @@ internal fun ReaderPanels(
     val marks by vm.marks.all.collectAsStateWithLifecycle()
     val aiConfig by vm.ai.config.collectAsStateWithLifecycle()
     val aiSession by vm.ai.session.collectAsStateWithLifecycle()
-    val summaryState by vm.summaries.collectAsStateWithLifecycle()
-    LaunchedEffect(entry.id) { vm.loadSummaries() }
+    val summaryState by vm.study.summaries.collectAsStateWithLifecycle()
+    LaunchedEffect(entry.id) { vm.study.loadSummaries() }
     val readingStats by vm.stats.days.collectAsStateWithLifecycle()
     val speed = remember(readingStats) { ReadingStats.charsPerMinute(readingStats) }
     var catalogDescending by rememberSaveable(entry.id) { mutableStateOf(false) }
@@ -93,9 +93,9 @@ internal fun ReaderPanels(
                 running = summaryState.running,
                 progress = summaryState.progress,
                 error = summaryState.error,
-                estimate = { r -> vm.summaryTargets(r, place.chapterIndex).let { it.size to vm.summarySize(it) } },
-                onStart = { r -> vm.buildSummaries(vm.summaryTargets(r, place.chapterIndex)) },
-                onCancel = vm::cancelSummaries,
+                estimate = { r -> vm.study.summaryTargets(r, place.chapterIndex).let { it.size to vm.study.summarySize(it) } },
+                onStart = { r -> vm.study.buildSummaries(vm.study.summaryTargets(r, place.chapterIndex)) },
+                onCancel = vm.study::cancelSummaries,
             ) else null,
             sidebar = true,
             sortDescending = catalogDescending,

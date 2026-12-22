@@ -139,7 +139,7 @@ private fun Reader(
     nightCause: NightCause?,
 ) {
     // 人物表在本机：打开书时读进来，查词时认人名。
-    LaunchedEffect(entry.id) { vm.loadCharacters() }
+    LaunchedEffect(entry.id) { vm.study.loadCharacters() }
     val overlays = remember { ReaderOverlays() }
     val session = remember(screen) { vm.reading.session(entry.id) }
     val place = rememberReadingPlace(session, screen, entry, content, sourceContent, beforeLeaving = overlays::closeMenu)

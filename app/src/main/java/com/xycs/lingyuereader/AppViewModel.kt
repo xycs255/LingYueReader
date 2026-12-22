@@ -241,11 +241,8 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         viewModelScope, container.appScope, dispatchers.io, clock, library, shelf, stats, settings, chinese, marks, writes, navigator,
         show = ::replaceTop, back = { back() },
         bookSwitched = {
-            // 已完成的部分已存盘；不停的话结果会写进新打开这本书的状态。
-            notesJob?.cancel()
-            summaryJob?.cancel()
-            translateJob?.cancel()
-            characterJob?.cancel()
+            study.stop()
+            translation.cancel()
         },
         ::showMessage,
     )
@@ -275,7 +272,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         live = {
             setOfNotNull(
                 reading.book.value?.entry?.id, reading.loadingId, ReadAloud.state.value?.bookId,
-                _summaries.value.bookId, _translate.value.bookId, _companion.value.bookId, _talk.value.bookId,
+                study.summaries.value.bookId, translation.state.value.bookId, study.companion.value.bookId, talk.state.value.bookId,
             )
         },
         contentChanged = ::bookContentChanged, ::showMessage,
@@ -304,6 +301,18 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     val vocabulary = VocabularyModel(viewModelScope, dispatchers.io, clock, vocabularyStore, assistant, ::showMessage)
     /** 在正文里选字、查词。 */
     val words = WordsModel(viewModelScope, dispatchers.io, dictStore, vocabulary, marks, assistant, reading.book, ::showMessage)
+
+    // ---------- AI 帮着读 ----------
+
+    /** 读书笔记、速读、伴读、人物表。 */
+    val study = StudyModel(viewModelScope, dispatchers.io, clock, library, assistant, reading.book, marks)
+    /** 讲书。 */
+    val talk = TalkModel(app, viewModelScope, dispatchers.io, clock, library, assistant, ai, voices, reading.book)
+    /** 整章翻译。 */
+    val translation = TranslationModel(
+        viewModelScope, dispatchers.io, library, settings, chinese, assistant, reading.book,
+        reload = { if (reading.book.value != null) reading.reopen() }, ::showMessage,
+    )
 
     /** 从书架进搜索，直接搜 [query]。 */
     fun openShelfSearch(query: String) {
@@ -386,10 +395,9 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
      */
     private fun bookContentChanged(id: String) {
         if (ReadAloud.state.value?.bookId == id) ReadAloud.stop()
-        if (_summaries.value.bookId == id) { summaryJob?.cancel(); _summaries.value = SummaryState() }
-        if (_translate.value.bookId == id) { translateJob?.cancel(); _translate.value = TranslateState() }
-        if (_companion.value.bookId == id) _companion.value = CompanionState()
-        if (_talk.value.bookId == id) { stopTalk(); _talk.value = TalkState() }
+        study.contentChanged(id)
+        translation.contentChanged(id)
+        talk.contentChanged(id)
         reading.contentChanged(id)
         // 放在旧正文拿掉以后：重搜不会又搜到它。
         searches.contentChanged(id)
@@ -437,481 +445,10 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     fun editorTabsTipShown() {
         editorTips.edit { putBoolean("tabs_tip", true) }
     }
-    private fun aiBook(): AiBook? = reading.book.value?.let { AiBook(it.entry.id, it.entry.title, it.entry.author, it.content) }
-
-    // ---------- 读书笔记 ----------
-
-    /** AI 整理的读书笔记：上次生成的（存在书目录里）、生成中边出边显示。 */
-    data class NotesState(
-        val bookId: String? = null,
-        val text: String = "",
-        val loading: Boolean = false,
-        val error: String? = null,
-        val at: Long = 0L,
-        /** 这本书有没有划线批注（没有就没法整理）。 */
-        val hasMarks: Boolean = false,
-    )
-
-    private val _readingNotes = MutableStateFlow(NotesState())
-    val readingNotes: StateFlow<NotesState> = _readingNotes.asStateFlow()
-    private var notesJob: Job? = null
-
-    fun loadReadingNotes() {
-        val book = reading.book.value ?: return
-        if (_readingNotes.value.bookId == book.entry.id && _readingNotes.value.loading) return
-        viewModelScope.launch {
-            val file = library.bookFile(book.entry.id, AiStudy.NOTES_FILE)
-            val (text, at) = withContext(dispatchers.io) { if (file.isFile) file.readText() to file.lastModified() else "" to 0L }
-            _readingNotes.value = NotesState(book.entry.id, text, at = at, hasMarks = marks.all.value.notes.isNotEmpty())
-        }
-    }
-
-    fun buildReadingNotes() {
-        val book = reading.book.value ?: return
-        val written = marks.markdown()
-        if (marks.all.value.notes.isEmpty() || written.isNullOrBlank()) {
-            _readingNotes.update { it.copy(error = "这本书还没有划线和批注") }
-            return
-        }
-        notesJob?.cancel()
-        val aiBook = aiBook() ?: return
-        _readingNotes.value = NotesState(book.entry.id, "", loading = true, hasMarks = true)
-        notesJob = viewModelScope.launch {
-            try {
-                val text = assistant.complete(aiBook, AiStudy.notes(book.entry.title, written), AnswerLength.LONG, whole = false) { piece ->
-                    _readingNotes.update { if (it.bookId == book.entry.id) it.copy(text = it.text + piece) else it }
-                }
-                val file = library.bookFile(book.entry.id, AiStudy.NOTES_FILE)
-                withContext(dispatchers.io) { runCatching { file.writeText(text) } }
-                _readingNotes.update { if (it.bookId == book.entry.id) it.copy(text = text, loading = false, at = clock.now()) else it }
-            } catch (e: CancellationException) {
-                _readingNotes.update { if (it.bookId == book.entry.id) it.copy(loading = false) else it }
-                throw e
-            } catch (e: Exception) {
-                _readingNotes.update { if (it.bookId == book.entry.id) it.copy(loading = false, error = (e as? AiException)?.message ?: "整理失败：${e.message}") else it }
-            }
-        }
-    }
-
-    // ---------- 章节速读 ----------
-
-    /** 速读：这本书各章的摘要（章名对得上的）、正在生成时的进度。 */
-    data class SummaryState(
-        val bookId: String? = null,
-        val summaries: Map<Int, String> = emptyMap(),
-        val running: Boolean = false,
-        val progress: String? = null,
-        val error: String? = null,
-    )
-
-    private val _summaries = MutableStateFlow(SummaryState())
-    val summaries: StateFlow<SummaryState> = _summaries.asStateFlow()
-    private var summaryJob: Job? = null
-
-    fun loadSummaries() {
-        val book = reading.book.value ?: return
-        if (_summaries.value.bookId == book.entry.id) return
-        viewModelScope.launch {
-            val map = withContext(dispatchers.io) { AiSummaries.valid(book.content, AiSummaries.read(library.bookFile(book.entry.id, AiSummaries.FILE))) }
-            _summaries.value = SummaryState(book.entry.id, map)
-        }
-    }
-
-    /** 要速读哪些章：读过的、从当前起接下来 10 章、全书；已有摘要的不再生成。 */
-    fun summaryTargets(range: SummaryRange, chapterIndex: Int): List<Int> {
-        val book = reading.book.value ?: return emptyList()
-        val all = book.content.chapters.indices
-        val wanted = when (range) {
-            SummaryRange.READ -> 0..chapterIndex
-            SummaryRange.NEXT -> chapterIndex..(chapterIndex + 9).coerceAtMost(all.last)
-            SummaryRange.ALL -> all
-        }
-        val have = _summaries.value.takeIf { it.bookId == book.entry.id }?.summaries.orEmpty()
-        return wanted.filter { it !in have }
-    }
-
-    /** 这些章大约多少字。 */
-    fun summarySize(indices: List<Int>): Int = reading.book.value?.let { AiSummaries.size(it.content, indices) } ?: 0
-
-    fun buildSummaries(indices: List<Int>) {
-        val book = reading.book.value ?: return
-        if (summaryJob?.isActive == true || indices.isEmpty()) return
-        val aiBook = aiBook() ?: return
-        // 结果只写回这本书的状态：生成期间换了一本书，不能把这本的摘要显示到那本上。
-        fun mine(change: (SummaryState) -> SummaryState) = _summaries.update { if (it.bookId == book.entry.id) change(it) else it }
-        summaryJob = viewModelScope.launch {
-            val file = library.bookFile(book.entry.id, AiSummaries.FILE)
-            val packs = withContext(dispatchers.io) { AiSummaries.packs(book.content, indices) }
-            _summaries.update { it.copy(bookId = book.entry.id, running = true, error = null, progress = "0/${indices.size}") }
-            var done = 0
-            try {
-                packs.forEach { pack ->
-                    val got = AiSummaries.parse(assistant.complete(aiBook, AiSummaries.prompt(pack), AnswerLength.SHORT), pack)
-                    // 存不下就停：接着生成的也存不下，白花钱。
-                    try {
-                        withContext(dispatchers.io) {
-                            val stored = AiSummaries.load(file).toMutableMap()
-                            got.forEach { (i, text) -> stored[i] = book.content.chapters[i].title to text }
-                            AiSummaries.write(file, stored)
-                        }
-                    } catch (e: java.io.IOException) {
-                        throw AiException("速读没能保存（${e.message ?: e.javaClass.simpleName}），已停止生成")
-                    }
-                    done += pack.chapters.size
-                    mine { it.copy(summaries = it.summaries + got, progress = "$done/${indices.size}") }
-                }
-                mine { it.copy(running = false, progress = null) }
-            } catch (e: CancellationException) {
-                mine { it.copy(running = false, progress = null) }
-                throw e
-            } catch (e: Exception) {
-                mine { it.copy(running = false, progress = null, error = (e as? AiException)?.message ?: "生成失败：${e.message}") }
-            }
-        }
-    }
-
-    fun cancelSummaries() {
-        summaryJob?.cancel()
-    }
-
-    // ---------- AI 讲书 ----------
-
-    /** 讲书：讲哪部分、什么形式、稿子（没生成时为空）、生成中、出错。 */
-    data class TalkState(
-        val bookId: String? = null,
-        val key: String = "",
-        val talk: Talk? = null,
-        val loading: Boolean = false,
-        val error: String? = null,
-    )
-
-    private val _talk = MutableStateFlow(TalkState())
-    val talk: StateFlow<TalkState> = _talk.asStateFlow()
-    private val _talkPlayer = MutableStateFlow<TalkPlayer?>(null)
-    val talkPlayer: StateFlow<TalkPlayer?> = _talkPlayer.asStateFlow()
-    private var talkJob: Job? = null
-
-    /**
-     * 打开讲书稿：存过的直接用，没有（或要重新生成）就让 AI 写。
-     * [cachedOnly]：面板打开、换范围或形式时只看存过的，没有就等读者点“生成”，不自动发请求花钱。
-     */
-    fun openTalk(chapterIndex: Int, block: Int, scope: TalkScope, style: TalkStyle, regenerate: Boolean = false, char: Int = Int.MAX_VALUE, cachedOnly: Boolean = false) {
-        val book = reading.book.value ?: return
-        val chapter = book.content.chapters.getOrNull(chapterIndex) ?: return
-        val aiBook = aiBook() ?: return
-        // A saved “read so far” script must never be replayed at an earlier position.
-        val key = AiTalk.key(scope, style, chapterIndex, chapter.title) +
-            if (scope == TalkScope.READ) "-$block-$char" else ""
-        if (!regenerate && _talk.value.key == key && _talk.value.bookId == book.entry.id && (_talk.value.talk != null || _talk.value.loading)) return
-        talkJob?.cancel()
-        stopTalk()
-        // 只看存过的时不显示“正在写”：读者没点生成。
-        _talk.value = TalkState(book.entry.id, key, loading = !cachedOnly)
-        talkJob = viewModelScope.launch {
-            val file = library.bookFile(book.entry.id, AiTalk.FILE)
-            try {
-                val cached = if (regenerate) null else withContext(dispatchers.io) { AiTalk.read(file)[key] }
-                if (cached == null && cachedOnly) return@launch
-                var saveError: String? = null
-                val talk = cached ?: run {
-                    val text = withContext(dispatchers.io) {
-                        if (scope == TalkScope.CHAPTER) chapterExcerpt(chapter, AiTalk.LIMIT)
-                        else AiPrompts.recentText(book.content, ReadPos(chapterIndex, block, char), AiTalk.LIMIT)
-                    }
-                    if (text.isBlank()) throw AiException("还没读到正文")
-                    val answer = assistant.complete(aiBook, AiTalk.prompt(style, scope, chapter.title, text), AnswerLength.LONG)
-                    val parsed = AiTalk.parse(answer, style)?.copy(at = clock.now()) ?: throw AiException("AI 没有按格式写稿，请重试")
-                    // 存不下也先给读者听（已经花了钱），只说一声下次要重新生成。
-                    withContext(dispatchers.io) { runCatching { AiTalk.write(file, AiTalk.load(file) + (key to parsed)) } }.onFailure { e ->
-                        saveError = "讲书稿没能保存（${e.message ?: e.javaClass.simpleName}），下次打开要重新生成"
-                    }
-                    parsed
-                }
-                _talk.update { it.copy(talk = talk, loading = false, error = saveError) }
-                _talkPlayer.value = TalkPlayer(getApplication(), talkVoices(style)).also { p -> p.load(talk.lines.map { it.speaker to it.text }) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _talk.update { it.copy(loading = false, error = (e as? AiException)?.message ?: "生成失败：${e.message}") }
-            }
-        }
-    }
-
-    /** 讲书用的声音：开了离线语音就用它，AI 朗读设好了就用服务商的（对谈时搭档换一个，尽量男女搭配），否则系统语音。 */
-    private fun talkVoices(style: TalkStyle): TalkPlayer.Ai? {
-        voices.offlineVoice()?.let { v ->
-            return TalkPlayer.Ai(v, listOf(v.voice, partnerVoice(style, v.voice, v.voices.map { it.name to it.label })))
-        }
-        val c = ai.config.value
-        // 听书声音里选了“系统语音”（关了 AI 朗读）时，讲书也不用付费的 AI 语音。
-        if (!c.speechReady) return null
-        val sp = c.speech
-        val voice = AiVoice(sp.label, sp.voices.map { VoiceOption(it.first, it.second) }, sp.voice, fingerprint = { v -> sp.fingerprint(v) }, fetch = { v, text -> assistant.speech(text, v, sp) })
-        return TalkPlayer.Ai(voice, listOf(sp.voice, partnerVoice(style, sp.voice, sp.voices)))
-    }
-
-    /** 对谈时搭档的声音：和主讲异性的第一个，没有就换一个，只有一个声音就同一个。 */
-    private fun partnerVoice(style: TalkStyle, main: String, voices: List<Pair<String, String>>): String {
-        if (style != TalkStyle.DUO) return main
-        val female = "女" in voices.firstOrNull { it.first == main }?.second.orEmpty()
-        val others = voices.filter { it.first != main }
-        return (others.firstOrNull { if (female) "男" in it.second else "女" in it.second } ?: others.firstOrNull())?.first ?: main
-    }
-
-    /** 讲书开始播放：先停下听书，免得两个声音一起响。 */
-    fun playTalk(from: Int? = null) {
-        val player = _talkPlayer.value ?: return
-        ReadAloud.state.value?.takeIf { it.playing }?.let { ReadAloud.pause() }
-        if (from != null) player.play(from) else player.toggle()
-    }
-
-    fun stopTalk() {
-        _talkPlayer.value?.release()
-        _talkPlayer.value = null
-    }
-
-    // ---------- AI 伴读 ----------
-
-    /** 伴读：哪一章、要点和思考题（没生成时为空）、生成中、出错。 */
-    data class CompanionState(
-        val bookId: String? = null,
-        val chapter: Int = -1,
-        val data: ChapterCompanion? = null,
-        val loading: Boolean = false,
-        val error: String? = null,
-    )
-
-    private val _companion = MutableStateFlow(CompanionState())
-    val companion: StateFlow<CompanionState> = _companion.asStateFlow()
-    private var companionJob: Job? = null
-
-    /** 打开某章的伴读：存过的直接显示，没有就生成。 */
-    fun openCompanion(chapterIndex: Int, regenerate: Boolean = false) {
-        val book = reading.book.value ?: return
-        val chapter = book.content.chapters.getOrNull(chapterIndex) ?: return
-        val aiBook = aiBook() ?: return
-        companionJob?.cancel()
-        _companion.value = CompanionState(book.entry.id, chapterIndex, loading = true)
-        companionJob = viewModelScope.launch {
-            val file = library.bookFile(book.entry.id, AiCompanion.FILE)
-            try {
-                val cached = if (regenerate) null else withContext(dispatchers.io) { AiCompanion.read(file)[chapterIndex]?.takeIf { it.first == chapter.title }?.second }
-                var saveError: String? = null
-                val data = cached ?: run {
-                    val previous = _summaries.value.takeIf { it.bookId == book.entry.id }?.summaries?.get(chapterIndex - 1)
-                    val text = withContext(dispatchers.io) { chapterExcerpt(chapter, AiCompanion.LIMIT) }
-                    val answer = assistant.complete(aiBook, AiCompanion.prompt(chapter.title, text, previous), AnswerLength.MEDIUM)
-                    val parsed = AiCompanion.parse(answer) ?: throw AiException("AI 没有按格式回答，请重试")
-                    // 存不下也先显示（已经花了钱），只说一声下次要重新生成。
-                    withContext(dispatchers.io) { runCatching { AiCompanion.write(file, AiCompanion.load(file) + (chapterIndex to (chapter.title to parsed))) } }.onFailure { e ->
-                        saveError = "伴读没能保存（${e.message ?: e.javaClass.simpleName}），下次打开要重新生成"
-                    }
-                    parsed
-                }
-                _companion.update { it.copy(data = data, loading = false, error = saveError) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _companion.update { it.copy(loading = false, error = (e as? AiException)?.message ?: "生成失败：${e.message}") }
-            }
-        }
-    }
-
-    // ---------- 整章翻译 ----------
-
-    /** 翻译的状态：这本书的译文、正在翻译哪章、进度、出错。 */
-    data class TranslateState(
-        val bookId: String? = null,
-        val translations: Translations = Translations(),
-        val running: Int? = null,
-        val progress: String? = null,
-        val error: String? = null,
-    )
-
-    private val _translate = MutableStateFlow(TranslateState())
-    val translate: StateFlow<TranslateState> = _translate.asStateFlow()
-    private var translateJob: Job? = null
-
-    fun loadTranslations() {
-        val book = reading.book.value ?: return
-        if (_translate.value.bookId == book.entry.id) return
-        viewModelScope.launch {
-            val t = withContext(dispatchers.io) { AiTranslate.read(library.bookFile(book.entry.id, AiTranslate.FILE)) }
-            _translate.value = TranslateState(book.entry.id, t)
-        }
-    }
-
-    /** 默认译成什么：看这一章正文以什么文字为主。 */
-    fun defaultTranslateTarget(chapterIndex: Int): TranslateTarget =
-        reading.book.value?.let { AiTranslate.defaultTarget(it.sourceContent, chapterIndex) } ?: TranslateTarget.CHINESE
-
-    /** 翻译一章：分批发，全部译完存盘，再按对照显示重新排版（回到读到的位置）。 */
-    fun translateChapter(chapterIndex: Int, target: TranslateTarget) {
-        val book = reading.book.value ?: return
-        if (translateJob?.isActive == true) return
-        val aiBook = aiBook() ?: return
-        val chapter = book.sourceContent.chapters.getOrNull(chapterIndex) ?: return
-        fun mine(change: (TranslateState) -> TranslateState) = _translate.update { if (it.bookId == book.entry.id) change(it) else it }
-        translateJob = viewModelScope.launch {
-            val file = library.bookFile(book.entry.id, AiTranslate.FILE)
-            val batches = withContext(dispatchers.io) { AiTranslate.batches(chinese.convert(book.sourceContent, settings.reader.value.chineseConvert).chapters[chapterIndex].blocks) }
-            _translate.update { it.copy(bookId = book.entry.id, running = chapterIndex, progress = "0/${batches.size}", error = null) }
-            val result = HashMap<Int, String>()
-            try {
-                batches.forEachIndexed { i, batch ->
-                    mine { it.copy(progress = "${i}/${batches.size}") }
-                    val answer = assistant.complete(aiBook, AiTranslate.prompt(batch, target), AnswerLength.LONG, feature = com.xycs.lingyuereader.ai.AiFeature.TRANSLATE)
-                    result.putAll(AiTranslate.parse(answer, batch))
-                }
-                val hashes = result.keys.associateWith { b -> AiTranslate.hash(chapter.blocks.getOrNull(b)) }
-                // 存不下就算没译成：不能提示“已翻译”，旧译文原样留着。
-                val next = try {
-                    withContext(dispatchers.io) {
-                        val current = AiTranslate.load(file)
-                        current.copy(
-                            show = true, target = target,
-                            chapters = current.chapters + (chapterIndex to (chapter.title to result)),
-                            hashes = current.hashes + (chapterIndex to hashes),
-                        ).also { AiTranslate.write(file, it) }
-                    }
-                } catch (e: java.io.IOException) {
-                    throw AiException("译文没能保存（${e.message ?: e.javaClass.simpleName}），本章没有翻译成功")
-                }
-                mine { it.copy(translations = next, running = null, progress = null) }
-                val missing = batches.sumOf { it.size } - result.size
-                showMessage(if (missing > 0) "已翻译本章，有 $missing 段没译出来" else "已翻译本章")
-                if (reading.book.value?.entry?.id == book.entry.id) reading.reopen()
-            } catch (e: CancellationException) {
-                mine { it.copy(running = null, progress = null) }
-                throw e
-            } catch (e: Exception) {
-                mine { it.copy(running = null, progress = null, error = (e as? AiException)?.message ?: "翻译失败：${e.message}") }
-            }
-        }
-    }
-
-    fun cancelTranslate() {
-        translateJob?.cancel()
-    }
-
-    /** 显示或隐藏译文（不删）。 */
-    fun setShowTranslation(show: Boolean) = updateTranslations { it.copy(show = show) }
-
-    fun deleteTranslation(chapterIndex: Int) = updateTranslations { it.copy(chapters = it.chapters - chapterIndex, hashes = it.hashes - chapterIndex) }
-
-    private fun updateTranslations(transform: (Translations) -> Translations) {
-        val book = reading.book.value ?: return
-        viewModelScope.launch {
-            val file = library.bookFile(book.entry.id, AiTranslate.FILE)
-            val next = try {
-                withContext(dispatchers.io) { transform(AiTranslate.load(file)).also { AiTranslate.write(file, it) } }
-            } catch (e: java.io.IOException) {
-                showMessage("译文设置没能保存：${e.message ?: e.javaClass.simpleName}")
-                return@launch
-            }
-            _translate.update { it.copy(bookId = book.entry.id, translations = next) }
-            if (reading.book.value != null) reading.reopen()
-        }
-    }
-
-    // ---------- 人物表 ----------
-
-    /** 人物表的状态：表（没整理过时为空）、正在整理时的进度、出错、读到处还有多少字没整理。 */
-    data class CharacterState(
-        val bookId: String? = null,
-        val table: CharacterTable? = null,
-        val running: Boolean = false,
-        val progress: String? = null,
-        val error: String? = null,
-        val pendingChars: Int = 0,
-        val pendingChunks: Int = 0,
-    )
-
-    private val _characters = MutableStateFlow(CharacterState())
-    val characters: StateFlow<CharacterState> = _characters.asStateFlow()
-    private var characterJob: Job? = null
-
-    /** 读这本书的人物表（打开书、打开人物表时调用）；[chapterIndex]、[block] 给出时顺便算还有多少没整理。 */
-    fun loadCharacters(chapterIndex: Int? = null, block: Int? = null, char: Int = Int.MAX_VALUE) {
-        val book = reading.book.value ?: return
-        viewModelScope.launch {
-            try {
-                val (table, pending) = withContext(dispatchers.io) {
-                    val table = AiCharacters.read(library.bookFile(book.entry.id, AiCharacters.FILE))
-                    val pending = if (chapterIndex != null && block != null) {
-                        AiCharacters.chunks(book.content, table?.let { ReadPos(it.chapter, it.block, it.char) }, ReadPos(chapterIndex, block, char))
-                    } else null
-                    table to pending
-                }
-                if (reading.book.value?.entry?.id != book.entry.id) return@launch
-                _characters.update {
-                    val base = if (it.bookId == book.entry.id) it else CharacterState(bookId = book.entry.id)
-                    base.copy(
-                        table = if (base.running) base.table else table,
-                        pendingChars = pending?.sumOf { c -> c.text.length } ?: base.pendingChars,
-                        pendingChunks = pending?.size ?: base.pendingChunks,
-                        error = null,
-                    )
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                if (reading.book.value?.entry?.id == book.entry.id) {
-                    _characters.value = CharacterState(book.entry.id, error = "人物表读取失败，原文件已保留：${error.message ?: "请检查文件"}")
-                }
-            }
-        }
-    }
-
-    /** 整理人物表：从上次整理到的地方到读者读到的地方，分段发，每段整理完就存盘。 */
-    fun buildCharacters(chapterIndex: Int, block: Int, char: Int = Int.MAX_VALUE) {
-        val book = reading.book.value ?: return
-        if (characterJob?.isActive == true) return
-        val aiBook = aiBook() ?: return
-        characterJob = viewModelScope.launch {
-            val file = library.bookFile(book.entry.id, AiCharacters.FILE)
-            try {
-                val initial = withContext(dispatchers.io) { AiCharacters.read(file) }
-                var table = initial
-                val chunks = withContext(dispatchers.io) {
-                    AiCharacters.chunks(book.content, table?.let { ReadPos(it.chapter, it.block, it.char) }, ReadPos(chapterIndex, block, char))
-                }
-                _characters.value = CharacterState(book.entry.id, table, running = true, pendingChars = chunks.sumOf { it.text.length }, pendingChunks = chunks.size)
-                chunks.forEachIndexed { i, chunk ->
-                    _characters.update { it.copy(progress = "正在整理第 ${i + 1}/${chunks.size} 段") }
-                    val answer = assistant.complete(aiBook, AiCharacters.prompt(table?.characters.orEmpty(), chunk.text), AnswerLength.LONG)
-                    val list = AiCharacters.parse(answer)
-                    val next = CharacterTable(list, chunk.end.chapter, chunk.end.block, clock.now(), chunk.end.char)
-                    withContext(dispatchers.io) { AiCharacters.write(file, next) }
-                    table = next
-                    val rest = chunks.drop(i + 1)
-                    _characters.update { it.copy(table = next, pendingChars = rest.sumOf { c -> c.text.length }, pendingChunks = rest.size) }
-                }
-                _characters.update { it.copy(running = false, progress = null, error = null) }
-            } catch (e: CancellationException) {
-                _characters.update { it.copy(running = false, progress = null) }
-                throw e
-            } catch (e: Exception) {
-                _characters.update { it.copy(running = false, progress = null, error = (e as? AiException)?.message ?: "整理失败：${e.message}") }
-            }
-        }
-    }
-
-    fun cancelCharacters() {
-        characterJob?.cancel()
-    }
-
-    /** 查词时认出人名：这本书的人物表里有这个名字或别称。 */
-    fun characterFor(word: String): BookCharacter? {
-        val s = _characters.value
-        if (s.bookId != reading.book.value?.entry?.id) return null
-        return s.table?.find(word)
-    }
-
     override fun onCleared() {
         getApplication<Application>().unregisterComponentCallbacks(trimMemory)
         voices.release()
-        _talkPlayer.value?.release()
+        talk.release()
         super.onCleared()
     }
 
@@ -1045,9 +582,8 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
                 // 恢复可能换掉了正在听、正在看的书：停下听书，打开着的书在书架重新读好后重新加载。
                 ReadAloud.stop()
                 val open = reading.close()
-                _summaries.value = SummaryState()
-                _translate.value = TranslateState()
-                _companion.value = CompanionState()
+                study.reset()
+                translation.reset()
                 try {
                     shelf.load()
                 } catch (cancelled: CancellationException) {

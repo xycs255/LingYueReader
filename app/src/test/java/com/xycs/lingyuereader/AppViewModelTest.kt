@@ -592,9 +592,9 @@ class AppViewModelTest {
         waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
         vm.reading.ensureLoaded(entry.id)
         waitUntilReady { vm.reading.book.value?.entry?.id == entry.id }
-        vm.loadCharacters(0, 0, 2)
-        waitUntilReady { vm.characters.value.error != null }
-        assertTrue(vm.characters.value.error.orEmpty().contains("读取失败"))
+        vm.study.loadCharacters(0, 0, 2)
+        waitUntilReady { vm.study.characters.value.error != null }
+        assertTrue(vm.study.characters.value.error.orEmpty().contains("读取失败"))
         assertEquals("{broken", table.readText())
     }
 

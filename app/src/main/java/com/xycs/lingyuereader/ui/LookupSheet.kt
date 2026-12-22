@@ -97,8 +97,8 @@ internal fun LookupSheet(
     val gloss = aiGloss?.takeIf { it.word == lookup.word }?.turn
     val ai = AiGlossState(aiReady.ready, gloss, vm.words::askGloss)
     // 人物表里有这个名字：顶上显示人物卡（本机数据，不联网）。
-    val characters by vm.characters.collectAsStateWithLifecycle()
-    val person = remember(lookup.word, characters) { vm.characterFor(lookup.word) }
+    val characters by vm.study.characters.collectAsStateWithLifecycle()
+    val person = remember(lookup.word, characters) { vm.study.characterFor(lookup.word) }
     ProvideReaderColors(palette, tint) {
         val c = LocalGroupedColors.current
         // 先是一张小卡片：词、读音、头几条释义、原句；“完整释义”再展开成整页（各本词典、微调选区、相关词语）。

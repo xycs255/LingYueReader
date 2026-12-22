@@ -109,29 +109,29 @@ class AiReadingFixesTest {
         answer = { """{"title":"林月进山","lines":[{"s":0,"t":"今天讲林月。"},{"s":1,"t":"她去了哪？"}]}""" }
 
         // 打开面板、换形式：没存过稿子就什么也不发。
-        vm.openTalk(0, 0, TalkScope.CHAPTER, TalkStyle.DUO, cachedOnly = true)
-        vm.openTalk(0, 0, TalkScope.CHAPTER, TalkStyle.SOLO, cachedOnly = true)
-        waitUntil { !vm.talk.value.loading }
+        vm.talk.open(0, 0, TalkScope.CHAPTER, TalkStyle.DUO, cachedOnly = true)
+        vm.talk.open(0, 0, TalkScope.CHAPTER, TalkStyle.SOLO, cachedOnly = true)
+        waitUntil { !vm.talk.state.value.loading }
         Thread.sleep(200)
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertTrue("没点生成不能发请求", asked.isEmpty())
-        assertNull(vm.talk.value.talk)
-        assertNull(vm.talk.value.error)
+        assertNull(vm.talk.state.value.talk)
+        assertNull(vm.talk.state.value.error)
 
         // 存过的直接打开。
         val file = Library(app).bookFile(id, AiTalk.FILE)
         AiTalk.write(file, mapOf(AiTalk.key(TalkScope.CHAPTER, TalkStyle.DUO, 0, title) to Talk("存过的稿", listOf(TalkLine(0, "存过的一句。")), at = 1)))
-        vm.openTalk(0, 0, TalkScope.CHAPTER, TalkStyle.DUO, cachedOnly = true)
-        waitUntil { vm.talk.value.talk != null }
-        assertEquals("存过的稿", vm.talk.value.talk!!.title)
+        vm.talk.open(0, 0, TalkScope.CHAPTER, TalkStyle.DUO, cachedOnly = true)
+        waitUntil { vm.talk.state.value.talk != null }
+        assertEquals("存过的稿", vm.talk.state.value.talk!!.title)
         assertTrue(asked.isEmpty())
 
         // 读者点了“生成”才写。
-        vm.openTalk(0, 0, TalkScope.CHAPTER, TalkStyle.SOLO)
-        waitUntil { vm.talk.value.talk != null && !vm.talk.value.loading }
-        assertEquals("林月进山", vm.talk.value.talk!!.title)
+        vm.talk.open(0, 0, TalkScope.CHAPTER, TalkStyle.SOLO)
+        waitUntil { vm.talk.state.value.talk != null && !vm.talk.state.value.loading }
+        assertEquals("林月进山", vm.talk.state.value.talk!!.title)
         assertEquals(1, asked.size)
-        vm.stopTalk()
+        vm.talk.stop()
     }
 
     @Test
@@ -144,9 +144,9 @@ class AiReadingFixesTest {
         answer = { "[[1]] 第一章 林月\n[[2]] Lin Yue pushed the bamboo door open.\n[[3]] Shen Mo swept the yard." }
         File(file.parentFile, file.name + ".tmp").mkdir() // 写临时文件的位置被占住
         vm.messages.clearLast()
-        vm.translateChapter(0, TranslateTarget.ENGLISH)
-        waitUntil { vm.translate.value.error != null }
-        assertTrue(vm.translate.value.error!!.contains("没能保存"))
+        vm.translation.translate(0, TranslateTarget.ENGLISH)
+        waitUntil { vm.translation.state.value.error != null }
+        assertTrue(vm.translation.state.value.error!!.contains("没能保存"))
         assertFalse("不能提示已翻译", vm.messages.last.value.orEmpty().contains("已翻译"))
         assertEquals("旧译文原样留着", before, file.readText())
     }

@@ -120,9 +120,9 @@ class AppContainerTest {
         vm.reading.ensureLoaded(entry.id)
         waitUntil { vm.reading.book.value?.entry?.id == entry.id }
 
-        vm.translateChapter(0, TranslateTarget.ENGLISH)
-        waitUntil { vm.translate.value.running == null && vm.translate.value.translations.chapters.containsKey(0) }
-        val translated = vm.translate.value.translations.chapters.getValue(0).second
+        vm.translation.translate(0, TranslateTarget.ENGLISH)
+        waitUntil { vm.translation.state.value.running == null && vm.translation.state.value.translations.chapters.containsKey(0) }
+        val translated = vm.translation.state.value.translations.chapters.getValue(0).second
         assertTrue("译文：$translated", "Lin Yue pushed the bamboo door open." in translated.values)
         assertEquals("已翻译本章", vm.messages.last.value)
         assertEquals(1, fake.requests.size)
