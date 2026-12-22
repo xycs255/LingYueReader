@@ -174,6 +174,18 @@ object OpenFrom {
     /** 点开时那张封面的底色（生成的封面才有）：阅读页放大时先是这个颜色，再褪成纸色。由 [takeCoverTint] 取走，只用一次。 */
     var coverTint: Color? = null
 
+    /** 刚从书架上点开的那本，书架再露面时由 [movedAbove] 取走，只用一次。 */
+    var opened: String? = null
+
+    /**
+     * 从阅读页退回书架：刚读的那本排到前面去了、在书架停着的地方（第 [firstVisible] 项）上面，看不见——
+     * 为真时书架回到顶上，好让阅读页缩回它的封面；还看得见的就停在原处。[ids] 是书架现在的次序，前面有 [headers] 项不是书。
+     */
+    fun movedAbove(ids: List<String>, headers: Int, firstVisible: Int): Boolean {
+        val i = ids.indexOf(opened ?: return false).also { opened = null }
+        return i >= 0 && i + headers < firstVisible
+    }
+
     fun set(bookId: String, bounds: Rect, windowWidth: Float, windowHeight: Float) {
         if (windowWidth <= 0f || windowHeight <= 0f) return
         this.bookId = bookId

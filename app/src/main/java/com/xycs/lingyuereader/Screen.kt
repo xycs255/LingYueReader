@@ -59,15 +59,13 @@ sealed interface Screen {
     /**
      * 一部作品的故事账本；从编辑器进来时带着 [chapterId]，直接翻到这一章。[promises] 为真时打开“伏笔”标签
      * （原来单独的“伏笔”页并进了这里：该回收了、还没回收、已回收、来源文档）。
-     * [tab] 是指定打开哪个标签（LedgerVisualTab 的名字），[person] 是“只看谁”：离开账本去别的页时把当时的标签和筛选写回来
-     * （[AppViewModel.keepState]），返回时照着恢复，不回到入口的默认。
+     * [tab] 是指定打开哪个标签（LedgerVisualTab 的名字）。都只管头一次打开：之后翻到哪个标签、只看谁由这一页自己存着，返回时照旧。
      */
     data class WorkLedger(
         val workId: String,
         val chapterId: String? = null,
         val promises: Boolean = false,
         val tab: String? = null,
-        val person: String? = null,
     ) : Screen
     /**
      * 设定包里的一份文档。[draft] 不为空时打开就让 AI 按这句要求起草（新建对话框里勾了“让 AI 起草”）；

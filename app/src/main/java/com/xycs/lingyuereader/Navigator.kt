@@ -88,13 +88,6 @@ class Navigator(restored: List<NavPage> = emptyList()) {
         return swap(pages[i], reader).also { set(pages.take(i) + it) }.id
     }
 
-    /** 上面压着别的页时，把下面那一页的参数换成它离开时的样子（见 [AppViewModel.keepState]）；最上面一页不换。 */
-    fun amendBelow(old: Screen, now: Screen) {
-        val pages = _pages.value
-        val i = pages.indexOfLast { it.screen == old }
-        if (i in 0 until pages.lastIndex) set(pages.toMutableList().also { it[i] = it[i].copy(screen = now) })
-    }
-
     /** 把没有意义了的页（书、作品已经删掉）从栈里拿掉；首页一直在。返回拿掉了几页。 */
     fun removeIf(gone: (Screen) -> Boolean): Int {
         val pages = _pages.value

@@ -6,6 +6,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,6 +24,19 @@ class MotionTest {
         val cy = (OpenFrom.pivotY + s * (0.5f - OpenFrom.pivotY)) * 2000f
         assertEquals(cover.center.x, cx, 0.5f)
         assertEquals(cover.center.y, cy, 0.5f)
+    }
+
+    /** 退回书架：刚读的那本排到前面、看不见了才回到顶上；看得见的、没读过书的都停在原处。 */
+    @Test
+    fun theShelfOnlyGoesBackToTheTopWhenTheBookJustReadHasMovedAbove() {
+        val ids = listOf("渡灯", "夜航", "旧书", "废稿")
+        OpenFrom.opened = "渡灯"
+        assertTrue(OpenFrom.movedAbove(ids, headers = 1, firstVisible = 3))
+        assertFalse("只管刚读完回来的这一次", OpenFrom.movedAbove(ids, headers = 1, firstVisible = 3))
+        OpenFrom.opened = "旧书"
+        assertFalse("还在停着的地方", OpenFrom.movedAbove(ids, headers = 1, firstVisible = 3))
+        OpenFrom.opened = "不在这个分组里"
+        assertFalse(OpenFrom.movedAbove(ids, headers = 0, firstVisible = 3))
     }
 
     @After

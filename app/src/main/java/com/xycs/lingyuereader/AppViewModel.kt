@@ -3001,14 +3001,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         navigator.landInReader(Screen.Reader(bookId, chapterIndex, blockIndex, char = charOffset, highlight = true))
     }
 
-    /**
-     * 一页上面又压了一页、这一页的界面被收掉时，把它当时的状态写回栈里的那一项（[old] 换成 [now]），返回时照着重建。
-     * 只换不在栈顶的那一项：已经返回（弹出栈）的不再写回；还在栈顶（比如转屏）时界面自己存着，不用换。
-     */
-    fun keepState(old: Screen, now: Screen) {
-        if (old != now) navigator.amendBelow(old, now)
-    }
-
     fun back(): Boolean {
         val reading = navigator.top.screen is Screen.Reader
         return navigator.back().also { if (it && reading) _returnPoint.value = null }
