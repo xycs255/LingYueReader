@@ -44,6 +44,8 @@ internal fun BoxScope.ReaderOverlayHost(
         }
     }
     LaunchedEffect(aloud == null) { if (aloud == null) overlays.change { listeningEnded() } }
+    val selecting = vm.words.selection.collectAsStateWithLifecycle().value != null
+    LaunchedEffect(selecting) { if (!selecting) overlays.change { selectionEnded() } }
     // 面板自己也接返回键（miuix 的面板、侧栏的窗口，设置面板里还要先退回上一页），比这里后登记、先轮到，关的是同一层；
     // 这里接住没有自己处理的（大图）。菜单开着时不拦，直接离开这本书。
     val onTop = overlays.state.backCloses(lookup = lookup != null, ai = aiSession != null)

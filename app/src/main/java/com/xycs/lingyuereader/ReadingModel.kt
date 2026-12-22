@@ -54,7 +54,7 @@ class ReadingModel(
     private val back: () -> Unit,
     /** 换了一本书：上一本还在跑的 AI 任务停下（见 [ensureLoaded]）。 */
     private val bookSwitched: () -> Unit,
-    /** 手上的正文要换掉了（换了书，或同一本重新加载）：按章号、段号记着的选区放掉。 */
+    /** 手上的正文要换掉了（换了书，或同一本重新加载、换个样子显示）：按章号、段号记着的选区放掉。 */
     private val textReplaced: () -> Unit,
     private val message: (String?) -> Unit,
 ) {
@@ -76,6 +76,7 @@ class ReadingModel(
         loadJob?.cancel()
         loadJob = null
         loadingId = null
+        viewJob?.cancel()
     }
 
     /** 放下打开着的、正在打开的书，返回是哪本。 */
@@ -86,9 +87,43 @@ class ReadingModel(
         return open
     }
 
-    /** 重新打开正打开着（或正在打开）的书：正文、排版要变时。回到读到的位置。 */
-    fun reopen() {
-        if (_book.value != null || loadingId != null) close()?.let(::ensureLoaded)
+    /** 原文 [source] 按设置显示成什么样、像不像中文（见 [OpenBook.chinese]）：转繁简，AI 译文（开了对照显示时）接在段落后面，原文字位不变。在后台线程上调。 */
+    private fun shownAs(id: String, source: BookContent, mode: ChineseConvert): Pair<BookContent, Boolean> {
+        val content = AiTranslate.apply(chinese.convert(source, mode), AiTranslate.read(library.bookFile(id, AiTranslate.FILE)), source)
+        return content to looksChinese(content.chapters.firstOrNull()?.blocks.orEmpty())
+    }
+
+    private var viewJob: Job? = null
+
+    /**
+     * 打开着的书原文没变，只是换个样子显示（切繁简、译文增删或开关）：好了才换上，途中旧正文照样显示、照样能读能记，
+     * 阅读页（连同开着的设置面板）不拆。又换了一次的以最后一次为准；换了书、原文作废重新加载时不再换。
+     * 原文是同一份，进度、批注的章、段、字都接着用；读到哪接着读见 [ReadingSession.place]。
+     */
+    fun refreshView() {
+        val open = _book.value
+        if (open == null) {
+            // 头一次还没加载完：按新的设置重来。
+            loadingId?.let { cancelLoad(); ensureLoaded(it) }
+            return
+        }
+        viewJob?.cancel()
+        viewJob = scope.launch {
+            val mode = settings.reader.value.chineseConvert
+            try {
+                val (content, chinese) = withContext(io) {
+                    // 正在读的那章先读好，换上时不用再等。
+                    shownAs(open.entry.id, open.sourceContent, mode).also { (c, _) -> c.chapters.getOrNull(open.entry.progress?.chapterIndex ?: 0)?.blocks }
+                }
+                if (_book.value?.sourceContent !== open.sourceContent) return@launch
+                textReplaced()
+                _book.update { it?.copy(content = content, chinese = chinese) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                message("正文没能换过来：${error.message ?: "读取失败"}")
+            }
+        }
     }
 
     /** 这本书的正文变了：打开着（或正在打开）就重新加载。 */
@@ -127,8 +162,7 @@ class ReadingModel(
                 val mode = settings.reader.value.chineseConvert
                 val (loaded, marks, corruptMarks) = withContext(io) {
                     val source = library.content(entry)
-                    // AI 译文（开了对照显示时）接在段落后面，原文字位不变。
-                    val content = AiTranslate.apply(chinese.convert(source, mode), AiTranslate.read(library.bookFile(entry.id, AiTranslate.FILE)), source)
+                    val (content, looksChinese) = shownAs(entry.id, source, mode)
                     val (stored, corruptMarks) = try {
                         library.marks(entry.id) to false
                     } catch (_: Library.CorruptMarksException) {
@@ -150,8 +184,7 @@ class ReadingModel(
                     // 在这里一次定好，阅读页起点（ReadingSession.kt 的 startOf）就不必在界面线程上再读正文找一遍。
                     val progress = directProgress ?: entry.progress?.let { TextAnchors.rebaseProgress(source, it, alternates) }
                         ?: entry.progress?.let { ReadingPositions.fallback(source, it) }
-                    val chinese = looksChinese(content.chapters.firstOrNull()?.blocks.orEmpty())
-                    Triple(OpenBook(if (progress != null) entry.copy(progress = progress) else entry, content, source, chinese), marks, corruptMarks)
+                    Triple(OpenBook(if (progress != null) entry.copy(progress = progress) else entry, content, source, looksChinese), marks, corruptMarks)
                 }
                 if (mine != generation) return@launch
                 this@ReadingModel.marks.opened(marks, corruptBookId = if (corruptMarks) entry.id else null)

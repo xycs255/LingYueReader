@@ -64,6 +64,12 @@ class ReaderOverlaysTest {
         assertSame("别的面板不受影响", catalog, catalog.listeningEnded())
     }
 
+    @Test fun noteOnASelectionClosesWhenTheSelectionIsGone() {
+        assertNull(none.open(ReaderSheet.MultiNote).selectionEnded().sheet)
+        val settings = none.open(ReaderSheet.Settings(more = true))
+        assertSame("设置面板不受影响：切繁简时它开着", settings, settings.selectionEnded())
+    }
+
     @Test fun backClosesTheTopLayerOnly() {
         val all = ReaderOverlayState(menu = true, sheet = ReaderSheet.Catalog, aiTool = AiTool.NOTES, footnote = "n1", zoomed = "a.png", autoScroll = true)
         var state = all

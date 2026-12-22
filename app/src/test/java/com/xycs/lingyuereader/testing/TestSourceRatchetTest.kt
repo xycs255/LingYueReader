@@ -25,7 +25,6 @@ class TestSourceRatchetTest {
         "ui/AutoScrollUiTest.kt" to 7,
         "ui/BookRulesUiTest.kt" to 8,
         "ui/CatalogBrowseUiTest.kt" to 2,
-        "ui/ChineseConvertUiTest.kt" to 8,
         "ui/CrashLogUiTest.kt" to 6,
         "ui/CrossSelectionUiTest.kt" to 5,
         "ui/DictionaryUiTest.kt" to 12,

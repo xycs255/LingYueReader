@@ -6,6 +6,7 @@ import com.xycs.lingyuereader.data.BookEntry
 import com.xycs.lingyuereader.data.BookFormat
 import com.xycs.lingyuereader.data.Chapter
 import com.xycs.lingyuereader.data.ReadingProgress
+import com.xycs.lingyuereader.data.displayText
 import kotlinx.coroutines.Job
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -75,6 +76,33 @@ class ReadingSessionTest {
         // 再跳一次第一章是新的一页：真的跳过去。
         place.jump(0, 1, highlight = false)
         assertEquals(at(0, 1), openPage().initial)
+    }
+
+    @Test fun anotherViewOfTheSameTextGoesOnFromTheVeryPlaceBeingRead() {
+        host.stack += Screen.Reader("b1", 0, 1)
+        val place = openPage()
+        // 刚从跳转的地方翻走，还没停稳、没存过，就切了繁简。
+        place.moveTo(at(1, 1, 3, 0.4f))
+        val shown = lamp.copy(chapters = lamp.chapters.map { it.withBlocks(it.blocks) })
+        fun rebuilt(source: BookContent, before: ReadingPlace) =
+            session.place(host.stack.last(), host.book!!.entry, shown, source, BookWeights(shown), before)
+        val next = rebuilt(lamp, place)
+        assertEquals(at(1, 1, 3, 0.4f), next.initial)
+        assertTrue(next.settled)
+        // 旧的那份收尾存的，和新的那份是同一处。
+        session.pause(place)
+        assertEquals(1 to 3, host.book!!.entry.progress!!.let { it.chapterIndex to it.charOffset })
+        // 停在接在段落后面的译文里：回到这一段原文的末尾，译文收起来也还在这一段。
+        val length = lamp.chapters[1].blocks[1].displayText!!.length
+        next.moveTo(at(1, 1, length + 20))
+        assertEquals(at(1, 1, length), rebuilt(lamp, next).initial)
+        // 原文换了（改了净化规则）：段号对不上，按打开书时重新定位过的进度来。
+        next.moveTo(at(2, 0, 9))
+        assertEquals(at(1, 1, 3), rebuilt(lamp.copy(), next).initial)
+        // 从章末翻进来、还没排好的：照旧停在章末。
+        host.stack[0] = Screen.Reader("b1", 0, null, fromEnd = true)
+        val end = openPage()
+        assertTrue(rebuilt(lamp, end).fromEnd)
     }
 
     @Test fun jumpsRememberTheFirstPlaceUntilReadOn() {

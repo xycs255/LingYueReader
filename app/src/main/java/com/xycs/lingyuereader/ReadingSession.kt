@@ -175,12 +175,17 @@ internal class ReadingSession(val bookId: String, private val all: ReadingSessio
     /**
      * 打开阅读页、跳转、重新加载正文（切繁简、改净化规则、补译文）之后从哪读起，见 [startOf]。
      * 已经在 [page] 那里读过、存过进度，就接着存下的进度读，不再回到当初跳转的地方。
+     * [before] 是正文换掉之前那一份：还是这一页、原文也还是同一份（切繁简、开关译文），就从眼前的位置接着读，刚翻过去还没存的也算。
      */
-    fun place(page: Screen.Reader, entry: BookEntry, content: BookContent, source: BookContent, weights: BookWeights, beforeLeaving: () -> Unit = {}): ReadingPlace {
-        val landed = landedOn(page.seq)
+    fun place(
+        page: Screen.Reader, entry: BookEntry, content: BookContent, source: BookContent, weights: BookWeights,
+        before: ReadingPlace? = null, beforeLeaving: () -> Unit = {},
+    ): ReadingPlace {
+        val here = before?.takeIf { it.page == page.seq && it.source === source && it.settled }?.pos?.let { inSource(it, source) }
+        val landed = here != null || landedOn(page.seq)
         return ReadingPlace(
-            this, page.seq, content,
-            initial = startOf(page, entry, source, landed),
+            this, page.seq, content, source,
+            initial = here ?: startOf(page, entry, source, landed),
             // 往回翻进上一章时停在章末；只在刚翻过来、还没存过进度时算数。之后在这一章里往回翻了几页再重建
             // （旋转屏幕、进搜索再返回、切繁简），按存下的进度恢复，不再跳到章末。
             fromEnd = page.fromEnd && !landed,
@@ -309,6 +314,12 @@ internal fun startOf(screen: Screen.Reader, entry: BookEntry, sourceContent: Boo
     return Position(index, block + HEADER_ITEMS, if (p.anchor.text.isEmpty()) p.itemOffset else 0, char)
 }
 
+/** [pos] 落在接在段落后面的译文里时，收回到这一段原文的末尾：译文可能就要收起来。有文字的段落按字恢复，不用旧排版的像素偏移（同 [startOf]）。 */
+private fun inSource(pos: Position, source: BookContent): Position {
+    val text = source.chapters.getOrNull(pos.chapter)?.takeIf { it.isLoaded }?.blocks?.getOrNull(pos.block)?.displayText ?: return pos
+    return pos.copy(offset = 0, char = pos.char.coerceIn(0, text.length))
+}
+
 /**
  * 各章在全书里占多少：把位置换算成“读到第几个字”、全书读了几分之几。
  * 漫画、PDF 没有文字（字数都是 0）：按章算进度，每章一份，不然全书进度永远是 0%。
@@ -343,6 +354,8 @@ internal class ReadingPlace(
     /** 是返回栈里的哪一页（[Screen.Reader.seq]）。 */
     val page: Long,
     val content: BookContent,
+    /** 没做繁简转换、不带译文的原文；[content] 只是它换个样子显示。 */
+    val source: BookContent,
     /** 从哪开始读。 */
     val initial: Position,
     /** 往回翻进上一章，停在章末。 */

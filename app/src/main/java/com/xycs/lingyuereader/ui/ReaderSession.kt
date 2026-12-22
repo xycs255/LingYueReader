@@ -26,13 +26,15 @@ internal fun rememberReadingPlace(
     beforeLeaving: () -> Unit,
 ): ReadingPlace {
     val weights = remember(content) { BookWeights(content) }
-    return remember(session, screen, content) { session.place(screen, entry, content, sourceContent, weights, beforeLeaving) }
+    val last = remember { arrayOfNulls<ReadingPlace>(1) }
+    return remember(session, screen, content) { session.place(screen, entry, content, sourceContent, weights, last[0], beforeLeaving).also { last[0] = it } }
 }
 
 /** 存进度、记阅读时长和字数。单独成一块：位置一直在变，只重组这里。 */
 @Composable
 internal fun RunSession(session: ReadingSession, place: ReadingPlace, listening: ReadAloudState?, onListeningMoved: suspend (chapter: Int, block: Int?) -> Unit) {
-    DisposableEffect(session) {
+    // 正文换了一份（切繁简、开关译文）也重新起算：各章字数可能变了，不能把差出来的算成读过的。
+    DisposableEffect(session, place.content) {
         session.enter(listening?.chapterIndex)
         onDispose {}
     }

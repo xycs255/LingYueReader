@@ -9,18 +9,23 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.MainActivity
+import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.data.BookParser
 import com.xycs.lingyuereader.data.Bookmark
 import com.xycs.lingyuereader.data.Marks
 import com.xycs.lingyuereader.data.TextAnchors
 import com.xycs.lingyuereader.data.displayText
+import com.xycs.lingyuereader.testing.ComposeUi
+import com.xycs.lingyuereader.testing.Timeouts
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -82,38 +87,42 @@ class ChineseConvertUiTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
     }
 
-    private fun showReaderMenu() {
-        // 转换模式会重新载入正文，底栏在旧面板退出和新正文显示之间可能被重建。
-        repeat(4) {
-            compose.waitForIdle()
-            if (compose.onAllNodesWithText("目录").fetchSemanticsNodes().isNotEmpty()) return
-            compose.onRoot().performTouchInput { click(center) }
-        }
-        compose.onNodeWithText("目录").fetchSemanticsNode()
+    private val ui = ComposeUi(compose, Timeouts.SHORT)
+
+    private val stack get() = ViewModelProvider(compose.activity)[AppViewModel::class.java].stack.value
+
+    /** 点正文中间叫出菜单；阅读页还没接好点按时那一下会落空，没出来就再点。 */
+    private fun openFromMenu(item: String) = ui.click(item) { compose.onRoot().performTouchInput { click(center) } }
+
+    private fun back() {
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
     }
 
+    /** 切繁简：正文就在面板底下换，面板停在原来那一页，可以接着调；返回键一层层退出面板，最后还在这本书里。 */
     private fun chooseConversion(option: String, expectedBody: String) {
-        showReaderMenu()
-        compose.onNodeWithText("更多").performClick()
+        openFromMenu("更多")
         waitForText("更多设置")
         // 繁简在“繁简与注音”二级页里。
-        compose.onNodeWithText("繁简与注音").performScrollTo().performClick()
-        compose.onNodeWithText(option).performScrollTo().performClick()
+        ui.click("繁简与注音", scroll = true)
+        ui.click(option, scroll = true)
         waitForText(expectedBody)
+        compose.waitForIdle()
+        compose.onNodeWithText(option).assertExists("切完繁简，面板该还停在这一页")
         // 从“更多”进来时栈底是“外观”：第一次返回回到更多设置，第二次回外观首页，第三次关面板。
-        compose.activity.onBackPressedDispatcher.onBackPressed()
-        compose.waitForIdle()
-        compose.activity.onBackPressedDispatcher.onBackPressed()
-        compose.waitForIdle()
-        compose.activity.onBackPressedDispatcher.onBackPressed()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("更多设置").fetchSemanticsNodes().isEmpty() }
+        back()
+        waitForText("更多设置")
+        back()
+        waitForText("外观")
+        back()
+        ui.waitForGone("外观")
+        assertTrue("返回先关面板，书还开着：$stack", stack.last() is Screen.Reader)
+        waitForText(expectedBody)
     }
 
     private fun jumpViaBookmark(excerpt: String, expectedBody: String, expectedChapter: String) {
-        showReaderMenu()
-        compose.onNodeWithText("目录").performClick()
-        waitForText("书签 1")
-        compose.onNodeWithText("书签 1").performClick()
+        openFromMenu("目录")
+        ui.click("书签 1")
         compose.onNode(hasText(excerpt, substring = true) and hasClickAction()).performClick()
         waitForText(expectedBody)
         waitForText(expectedChapter)
@@ -124,11 +133,9 @@ class ChineseConvertUiTest {
         waitForText("测试书")
         compose.onAllNodesWithText("测试书")[0].performClick()
         waitForText("她的头发很长")
-        compose.onRoot().performTouchInput { click(center) }
-        compose.onNodeWithText("更多").performClick()
-        compose.onNodeWithText("繁简与注音").performScrollTo().performClick()
-        waitForText("简转繁")
-        compose.onNodeWithText("简转繁").performScrollTo().performClick()
+        openFromMenu("更多")
+        ui.click("繁简与注音", scroll = true)
+        ui.click("简转繁", scroll = true)
         waitForText("她的頭髮很長，後來皇后也來了。")
         waitForText("第一章 開端")
     }

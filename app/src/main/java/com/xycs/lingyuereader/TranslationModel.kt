@@ -29,7 +29,7 @@ data class TranslateState(
     val error: String? = null,
 )
 
-/** 整章翻译：译打开着的书（[opened]）的一章，和原文对照显示。[reload]：译文变了，打开着的书重新加载。 */
+/** 整章翻译：译打开着的书（[opened]）的一章，和原文对照显示。[reload]：译文变了，打开着的书跟着换。 */
 class TranslationModel(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,

@@ -89,7 +89,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
 
     private val fontStore = FontStore(File(app.filesDir, "fonts"))
     /** 阅读设置、应用外观、字体。 */
-    val settings = SettingsModel(app, viewModelScope, dispatchers.io, prefs, fontStore, library::describe, ::showMessage, convertChanged = { reading.reopen() })
+    val settings = SettingsModel(app, viewModelScope, dispatchers.io, prefs, fontStore, library::describe, ::showMessage, convertChanged = { reading.refreshView() })
     private val chinese = ChineseViews(app.assets::open)
 
     /** 后台在忙的事都登记在这里：在忙什么、能不能再开一件、取消，见 [TaskRegistry]。 */
@@ -212,7 +212,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     /** 整章翻译。 */
     val translation = TranslationModel(
         viewModelScope, dispatchers.io, library, settings, chinese, assistant, reading.book,
-        reload = { if (reading.book.value != null) reading.reopen() }, ::showMessage,
+        reload = { reading.refreshView() }, ::showMessage,
     )
 
     // ---------- 写作 ----------

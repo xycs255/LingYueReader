@@ -20,7 +20,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** 阅读设置、应用外观、导入的字体。[convertChanged]：换了繁简转换方向，打开着的书要重新打开。 */
+/** 阅读设置、应用外观、导入的字体。[convertChanged]：换了繁简转换方向，打开着的书要跟着换。 */
 class SettingsModel(
     private val app: Application,
     private val scope: CoroutineScope,
