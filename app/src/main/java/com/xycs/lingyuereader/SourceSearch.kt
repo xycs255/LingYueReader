@@ -92,7 +92,7 @@ data class SourceSearch(
         private const val FAR = 4
 
         /** 比书名、作者时不管空格、标点和大小写。 */
-        private fun plain(s: String) = s.filter(Char::isLetterOrDigit).lowercase()
+        internal fun plain(s: String) = s.filter(Char::isLetterOrDigit).lowercase()
 
         /** 同名同作者的算同一本。 */
         fun keyOf(title: String, author: String?): String = plain(title) + "|" + plain(author.orEmpty())
@@ -183,9 +183,9 @@ class SourceSearchModel(
         _state.value = null
     }
 
-    private companion object {
+    companion object {
         /** 同时搜几个书源：各是各的网站，不会挤到一家。 */
-        const val AT_ONCE = 16
-        const val MOST_HISTORY = 20
+        internal const val AT_ONCE = 16
+        private const val MOST_HISTORY = 20
     }
 }

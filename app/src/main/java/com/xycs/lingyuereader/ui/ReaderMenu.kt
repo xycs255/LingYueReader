@@ -211,6 +211,12 @@ private fun MenuTopBar(
                                 vm.open(Screen.BookRules(entry.id))
                             }
                         }
+                        if (entry.fromWebSource) {
+                            LingYueMenuItem("换源", selected = false) {
+                                more = false
+                                overlays.change { open(ReaderSheet.SwitchSource) }
+                            }
+                        }
                         LingYueMenuItem("书籍详情", selected = false) {
                             more = false
                             vm.open(Screen.Detail(entry.id))

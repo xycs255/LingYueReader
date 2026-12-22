@@ -7,8 +7,13 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.sun.net.httpserver.HttpServer
 import com.xycs.lingyuereader.ai.chapterExcerpt
 import com.xycs.lingyuereader.data.BookParser
+import com.xycs.lingyuereader.data.ChapterMatch
 import com.xycs.lingyuereader.data.EpubParser
 import com.xycs.lingyuereader.data.Library
+import com.xycs.lingyuereader.data.MarkColor
+import com.xycs.lingyuereader.data.Marks
+import com.xycs.lingyuereader.data.Note
+import com.xycs.lingyuereader.data.ReadingProgress
 import com.xycs.lingyuereader.data.TextAnchor
 import com.xycs.lingyuereader.data.TextAnchors
 import com.xycs.lingyuereader.remote.Catalog
@@ -72,6 +77,8 @@ class WebClientTest {
 
     private fun page(path: String, query: String?): String? = when (path) {
         "/m/toc" -> """<ul class="chapters"><li><a href="/m/1">第一章</a></li><li><a href="/m/2">第二章</a><i class="vip">付费</i><b class="paid">true</b></li><li><a href="/m/3">第三章</a><i class="vip">付费</i></li></ul>"""
+        "/x/toc" -> """<ul class="chapters"><li><a href="/x/0">写在前面</a></li><li><a href="/x/1">第1章 河灯</a></li><li><a href="/x/2">第2章 夜雨</a></li><li><a href="/x/3">第3章 渡口</a></li></ul>"""
+        "/x/2" -> """<div id="body"><p>另一家的夜雨。</p></div>"""
         "/m/1" -> if (member) """<div id="body"><p>沈默提着灯，走到了渡口。</p></div>""" else """<div id="body"><p>沈默提着灯……</p></div>"""
         "/m/2" -> """<div id="body"><p>买过的一章。</p></div>"""
         "/robots.txt" -> robots
@@ -338,6 +345,42 @@ class WebClientTest {
         assertTrue(whole.chapters.none { it.pending })
         assertEquals("换成整本，正文一字不差", online, whole.chapters[1].blocks)
         assertFalse(book.folder.exists())
+    }
+
+    /** 换源：换到目录不一样的另一家。以前读过的留着旧正文，正读着的起用新的；进度、划线、分组跟着走。 */
+    @Test
+    fun switchesToAnotherSourceKeepingProgressAndNotes() {
+        val client = client()
+        val file = client.book().files.single()
+        val library = emptyShelf()
+        library.remote = { url -> client.open(url, listOf(catalog(), catalog().copy(id = "w2")), online = true) }
+        val outline = runBlocking { client.begin(catalog(), file.url) }
+        val entry = library.add(listOf(Library.Picked(Uri.parse(file.url), file.name)), null)
+        library.setGroups(entry.id, listOf("常读"))
+        val book = library.online(entry)!!
+        runBlocking { listOf(0, 1).forEach { client.chapter(catalog(), outline, it, book.folder, hurry = true) } }
+        library.saveMarks(entry.id, Marks(notes = listOf(Note("n", 0, "第一章 河灯", 0, 0, 2, "沈默", "", MarkColor.entries.first(), 0L))))
+        library.saveProgress(entry.id, ReadingProgress(1, "第二章 夜雨", 1, 0))
+
+        val other = WebClient.bookUrl("w2", "$site/x/toc", "渡灯", "林月")
+        val ready = temp.newFolder()
+        val new = runBlocking { client.begin(catalog(), other) }
+        runBlocking { client.chapter(catalog(), new, 2, ready, hurry = true) }
+        seen.clear()
+        val moved = library.switchSource(library.list().single(), Library.Picked(Uri.parse(other), file.name), ready, ::ChapterMatch)
+        assertEquals(other to 4, moved.sources.single().uri to moved.chapterCount)
+        assertEquals(listOf("常读"), moved.groups)
+        assertEquals(2 to "第2章 夜雨", library.list().single().progress!!.let { it.chapterIndex to it.chapterTitle })
+        val content = library.content(moved)
+        assertEquals("读过的旧章留着，正读的用新的，没读的等着取", listOf(true, false, false, true), content.chapters.map { it.pending })
+        assertEquals("沈默提着灯。", content.chapters[1].blocks[0].plainText)
+        assertEquals("另一家的夜雨。", content.chapters[2].blocks[0].plainText)
+        assertEquals(1 to false, library.marks(entry.id).resolve(content).notes.single().let { it.chapterIndex to it.lost })
+        assertTrue("$seen", seen.isEmpty())
+        // 坏的来源换不过去，书还是原来那本。
+        assertTrue(runCatching { library.switchSource(moved, Library.Picked(Uri.parse("webbook://gone/?u=x&n=y"), "y.epub"), ready, ::ChapterMatch) }.isFailure)
+        assertEquals(other, library.list().single().sources.single().uri)
+        assertEquals(1, library.list().size)
     }
 
     /** 四十章一起取：同时不超过说好的个数，也确实一起；目录、正文列全了页码的按次序接。 */

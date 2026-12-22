@@ -36,7 +36,7 @@ import top.yukonga.miuix.kmp.basic.Text
 
 /** 边看边取的书翻到了还没取来的一章：正在取，或没取成的原因和“重试”。取来了就收起，正文已经换上。 */
 @Composable
-internal fun OnlineChapterNotice(vm: AppViewModel, place: ReadingPlace, bookId: String, palette: ReaderPalette, modifier: Modifier) {
+internal fun OnlineChapterNotice(vm: AppViewModel, place: ReadingPlace, bookId: String, palette: ReaderPalette, modifier: Modifier, onSwitch: () -> Unit) {
     val chapter = place.chapter
     var waiting by remember(chapter) { mutableStateOf(false) }
     LaunchedEffect(chapter) {
@@ -75,11 +75,14 @@ internal fun OnlineChapterNotice(vm: AppViewModel, place: ReadingPlace, bookId: 
             ) {
                 Text("这一章没取成", color = palette.text, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium)
                 Text(text, color = palette.secondary, fontSize = TypeScale.Caption, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
-                Row(
-                    Modifier.padding(top = 4.dp).clip(Radius.Full).clickable(role = Role.Button) { vm.online.at(bookId, place.chapterIndex) }
-                        .heightIn(min = 48.dp).padding(horizontal = 24.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) { Text("重试", color = palette.accent, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium) }
+                Row(Modifier.padding(top = 4.dp)) {
+                    listOf("重试" to { vm.online.at(bookId, place.chapterIndex) }, "换源" to onSwitch).forEach { (label, act) ->
+                        Row(
+                            Modifier.clip(Radius.Full).clickable(role = Role.Button, onClick = act).heightIn(min = 48.dp).padding(horizontal = 24.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) { Text(label, color = palette.accent, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium) }
+                    }
+                }
             }
         }
     }

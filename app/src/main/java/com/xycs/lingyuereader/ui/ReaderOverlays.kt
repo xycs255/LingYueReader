@@ -36,6 +36,8 @@ internal sealed interface ReaderSheet {
     data object MultiNote : ReaderSheet
     data class Card(val content: QuoteCardContent) : ReaderSheet
     data object ReadAloud : ReaderSheet
+    /** 换源：网页书源的书才有。 */
+    data object SwitchSource : ReaderSheet
 }
 
 /** 会盖住书页、接返回键的浮层，从上到下。 */

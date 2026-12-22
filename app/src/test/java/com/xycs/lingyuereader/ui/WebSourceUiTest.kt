@@ -30,6 +30,7 @@ import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.remote.Catalog
 import com.xycs.lingyuereader.remote.CatalogKind
 import com.xycs.lingyuereader.remote.CatalogStore
+import com.xycs.lingyuereader.remote.web.WebClient
 import com.xycs.lingyuereader.remote.web.WebRulesTest
 import com.xycs.lingyuereader.data.PageMode
 import com.xycs.lingyuereader.testing.ComposeUi
@@ -184,15 +185,21 @@ class WebSourceUiTest {
         ui.waitForText("登录网站")
         assertTrue(CookieManager.getInstance().getCookie(site).isNullOrEmpty())
 
-        // 第二章网站不让看：说明原因；能看了，重试就来。
-        compose.runOnUiThread { vm.open(Screen.Reader(book.id, chapterIndex = 1)) }
+        // 第二章网站不让看：说明原因，可以换源；那家也取不到这一章就不换，书还在。能看了，换过去接着读。
+        compose.runOnUiThread { vm.catalogs.save(source("b", "桥头书站")); vm.open(Screen.Reader(book.id, chapterIndex = 1)) }
         ui.waitForText("这一章没取成")
-        ui.waitForText("不绕过")
         shot("reading-failed")
+        ui.click("换源")
+        ui.waitForText("2 个书源有《渡灯》")
+        shot("switch")
+        ui.click("桥头书站")
+        ui.waitForText("没换成：这个书源取不到你读到的这一章", substring = true)
+        assertEquals(source, WebClient.catalogOf(vm.shelf.books.value.single().sources.single().uri!!))
         closed = false
-        ui.click("重试")
+        ui.click("桥头书站")
         ui.waitForText("老周在渡口等着")
         ui.waitForGone("这一章没取成")
+        assertEquals("b" to 1, vm.shelf.books.value.single().let { WebClient.catalogOf(it.sources.single().uri!!) to it.progress!!.chapterIndex })
 
         compose.runOnUiThread { vm.open(Screen.Detail(book.id)) }
         ui.waitForText("边看边取 · 共 2 章，取了 2 章")

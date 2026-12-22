@@ -631,6 +631,9 @@ class WebClient(
         /** [bookUrl] 那样的地址里，书自己的网址。 */
         internal fun addressOf(bookUrl: String): String? = queryOf(bookUrl)["u"]
 
+        /** [bookUrl] 那样的地址是哪个书源的；不是网页书源的书时为空。 */
+        internal fun catalogOf(bookUrl: String): String? = if (bookUrl.startsWith("$SCHEME://")) bookUrl.removePrefix("$SCHEME://").substringBefore('/') else null
+
         private fun queryOf(bookUrl: String): Map<String, String> = bookUrl.substringAfter('?', "").split('&')
             .filter { '=' in it }.associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8") }
 

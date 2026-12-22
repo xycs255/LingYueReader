@@ -188,6 +188,10 @@ internal fun ReaderPanels(
             overlays.closeSheet()
         }
     }
+    SwitchSourceSheet(
+        vm, entry, show = sheet == ReaderSheet.SwitchSource, background = readerGroupedColors(palette, appTint).background,
+        colors = { content -> ProvideReaderColors(palette, appTint, content) },
+    ) { dismiss(ReaderLayer.SHEET) }
     // 书摘卡片：收起动画期间还显示原来的内容。
     var lastCard by remember { mutableStateOf<QuoteCardContent?>(null) }
     (sheet as? ReaderSheet.Card)?.let { lastCard = it.content }

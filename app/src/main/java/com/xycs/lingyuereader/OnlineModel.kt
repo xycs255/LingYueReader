@@ -53,7 +53,7 @@ class OnlineModel(
     val books: StateFlow<Map<String, String>> = shelf.books
         .map { list -> list.filter { it.sources.singleOrNull()?.uri?.startsWith("${WebClient.SCHEME}://") == true } }
         // 翻页只改进度，不用重看；换成整本以后字数会变。
-        .distinctUntilChanged { a, b -> a.map { it.id to it.charCount } == b.map { it.id to it.charCount } }
+        .distinctUntilChanged { a, b -> a.map { Triple(it.id, it.charCount, it.sources) } == b.map { Triple(it.id, it.charCount, it.sources) } }
         .map { list -> list.filter { library.online(it) != null }.associate { it.sources.single().uri!! to it.id } }
         .flowOn(io).stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
@@ -116,6 +116,14 @@ class OnlineModel(
                 if (some.any { (bookId to it) in _failed.value }) break
             }
         }
+    }
+
+    /** 换了书源：原来那家正在取的、没取成的都不算了，按新目录从头看。 */
+    fun switched(bookId: String) {
+        ahead?.cancel()
+        running.filterKeys { it.first == bookId }.values.toList().forEach { it.cancel() }
+        _failed.update { all -> all.filterKeys { it.first != bookId } }
+        arrivals.update { it + 1 }
     }
 
     private suspend fun fetch(entry: BookEntry, book: OnlineBook, chapter: Int, hurry: Boolean): Job? {

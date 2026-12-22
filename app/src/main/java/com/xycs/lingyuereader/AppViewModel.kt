@@ -166,6 +166,11 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
 
     /** 网页书源的书边看边取。 */
     val online: OnlineModel = OnlineModel(viewModelScope, dispatchers.io, web, library, registry, shelf, reading, { catalogs }, jumps, ::showMessage)
+    /** 换源。 */
+    val switching = SwitchSourceModel(
+        viewModelScope, dispatchers.io, web, library, app.cacheDir, sources = { catalogs.list.value }, search = web::search,
+        moved = { entry -> online.switched(entry.id); shelf.load(); bookContentChanged(entry.id) }, message = ::showMessage,
+    )
 
     /** 书源（OPDS、WebDAV、网页书源）。 */
     val catalogs: CatalogModel = CatalogModel(
