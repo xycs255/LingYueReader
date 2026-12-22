@@ -22,7 +22,8 @@ class WebRulesTest {
     )
     private val json = WebRules.parse("""{"data":{"books":[{"id":7,"name":"渡灯","tags":["灯","河"]},{"id":8,"name":"夜航","tags":[]}],"next":null}}""", base)
 
-    private fun text(rule: String, node: Any = html) = WebRules.text(node, rule, base)
+    private val rules = WebRules(WebScript(WebSource(JSONObject(SOURCE))))
+    private fun text(rule: String, node: Any = html) = rules.text(node, rule, base)
 
     @Test
     fun defaultRulesPickByClassTagIdAndIndex() {
@@ -48,39 +49,40 @@ class WebRulesTest {
         assertEquals("林月", text("class.list@tag.span.0@text##作者："))
         assertEquals("[林月]", text("class.list@tag.span.0@text##作者：(.+)##[$1]"))
         assertEquals("林月", text("class.list@text##作者：(\\S{2})##$1###"))
-        val items = WebRules.list(html, "class.list@tag.li%%id.top@tag.a")
+        val items = rules.list(html, "class.list@tag.li%%id.top@tag.a")
         assertEquals(listOf("渡灯", "首页"), items.take(2).map { text("tag.a@text", it).ifEmpty { text("text", it) } })
-        assertEquals("旧巷", text("tag.a@text", WebRules.list(html, "-class.list@tag.li").first()))
+        assertEquals("旧巷", text("tag.a@text", rules.list(html, "-class.list@tag.li").first()))
         // XPath 从条目里相对地取，不跑到整页去。
-        assertEquals("夜航", text("./a/text()", WebRules.list(html, "//ul/li")[1]))
+        assertEquals("夜航", text("./a/text()", rules.list(html, "//ul/li")[1]))
     }
 
     @Test
     fun jsonPathAndTemplates() {
-        val books = WebRules.list(json, "$.data.books[*]")
+        val books = rules.list(json, "$.data.books[*]")
         assertEquals(2, books.size)
-        assertEquals(2, WebRules.list(json, "$.data.books").size)
+        assertEquals(2, rules.list(json, "$.data.books").size)
         assertEquals("渡灯", text("$.name", books[0]))
         assertEquals("渡灯", text("name", books[0]))
         assertEquals("灯\n河", text("$.tags", books[0]))
         assertEquals("渡灯\n夜航", text("$..name", json))
         assertEquals("夜航", text("$.data.books[-1].name", json))
         assertEquals("", text("$.data.next", json))
-        assertEquals("https://books.example/api/7?from=$base", WebRules.url(books[0], "/api/{{$.id}}?from={{baseUrl}}", base))
+        assertEquals("https://books.example/api/7?from=$base", rules.url(books[0], "/api/{{$.id}}?from={{baseUrl}}", base))
         assertEquals("/api/8", text("/api/{$.id}", books[1]))
     }
 
     @Test
     fun addressesResolveAndRejectOtherSchemes() {
-        assertEquals("https://books.example/list/b/3", WebRules.url(html, "class.list@tag.a.2@href", base))
+        assertEquals("https://books.example/list/b/3", rules.url(html, "class.list@tag.a.2@href", base))
         assertEquals("", WebRules.absolute(base, "javascript:void(0)"))
         assertEquals("", WebRules.absolute(base, "file:///data/data"))
     }
 
     @Test
-    fun scriptsAreRefusedNotGuessed() {
-        listOf("<js>result</js>", "tag.a@href@js:result", "{{java.get('a')}}", "@get:{id}", ":<a href=\"(.*?)\">").forEach { assertNotNull(it, WebRules.unsupported(it)) }
-        listOf("class.a@text", "{{$.id}}/{{baseUrl}}", "@css:a:nth-child(2)@href", "").forEach { assertNull(it, WebRules.unsupported(it)) }
+    fun rulesNeedingMoreThanLingYueGivesAreRefused() {
+        listOf("<js>java.webView(null, baseUrl, '')</js>", "tag.a@href@js:java.aesBase64DecodeToString(result, k, t, iv)", "{{Packages.java.io.File('/')}}", ":<a href=\"(.*?)\">")
+            .forEach { assertNotNull(it, WebRules.unsupported(it)) }
+        listOf("class.a@text", "{{$.id}}/{{baseUrl}}", "@css:a:nth-child(2)@href", "", "<js>result</js>", "tag.a@href@js:result", "{{java.get('a')}}", "@get:{id}").forEach { assertNull(it, WebRules.unsupported(it)) }
     }
 
     @Test
@@ -95,7 +97,7 @@ class WebRulesTest {
         assertEquals("gbk", gbk.charset)
         assertEquals(mapOf("Referer" to "https://books.example"), gbk.headers)
         assertEquals("""{"k":"渡 灯"}""", build("""/s,{"method":"POST","body":"{\"k\":\"{{key}}\"}"}""").post)
-        assertNotNull(WebUrls.unsupported("/s?k={{java.encodeURI(key)}}"))
+        assertNotNull(WebUrls.unsupported("/s?k={{java.webView(key)}}"))
         assertNotNull(WebUrls.unsupported("""/s,{"webView":true}"""))
         assertTrue(WebUrls.hasPages("/l<,/2>"))
         assertFalse(WebUrls.hasPages("/s?q={{key}}"))
@@ -106,12 +108,12 @@ class WebRulesTest {
         fun source(change: JSONObject.() -> Unit = {}) = JSONObject(SOURCE).apply(change)
         fun problem(change: JSONObject.() -> Unit) = WebSource.read(source(change).toString()).single().problem
         assertNull(problem {})
-        assertEquals("要运行脚本", problem { getJSONObject("ruleContent").put("content", "@js:java.aes(result)") })
+        assertEquals("要用解密", problem { getJSONObject("ruleContent").put("content", "@js:java.aesDecode(result)") })
         assertEquals("要打开网页视图", problem { getJSONObject("ruleContent").put("webJs", "1") })
         assertTrue(problem { put("bookSourceType", 1) }!!.startsWith("不是文字书源"))
         assertTrue(problem { remove("ruleToc") }!!.startsWith("没有写目录"))
         // 封面、作者的规则用不了不要紧，当作没有。
-        assertNull(problem { getJSONObject("ruleSearch").put("coverUrl", "@js:x") })
+        assertNull(problem { getJSONObject("ruleSearch").put("coverUrl", "@js:java.webView(x)") })
         // 规则对象存成字符串的导出也认。
         assertNull(problem { put("ruleToc", getJSONObject("ruleToc").toString()) })
 
@@ -120,7 +122,7 @@ class WebRulesTest {
         assertThrows(RemoteException::class.java) { WebSource.read("legado://import/bookSource?src=x") }
         assertThrows(RemoteException::class.java) { WebSource.read("随便一段字") }
         // 别人的登录状态不带。
-        assertEquals(setOf("Referer"), WebSource(source { put("header", """{"Cookie":"a=1","Authorization":"x","Referer":"https://a"}""") }).headers.keys)
+        assertEquals(setOf("Referer"), WebSource(source { put("header", """{"Cookie":"a=1","Authorization":"x","Referer":"https://a"}""") }).headers(rules).keys)
         assertEquals(500L, WebSource(source { put("concurrentRate", "2/1000") }).pause)
     }
 

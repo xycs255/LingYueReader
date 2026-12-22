@@ -229,7 +229,7 @@
     书有封面、作者、简介和可下载的格式，书目支持时可以搜索，分页的书目滚到底自动加载；
   - **WebDAV 文件夹**：NAS、Nextcloud、坚果云、Alist 等，列出子文件夹和灵阅能读的书（大小、修改时间），可以筛选；
   - **“阅读”书源**：导入开源软件“阅读”3.0 格式的书源 JSON（粘贴或选文件），在灵阅里搜索、按章下载整本，断了能接着取。
-    灵阅**不附带、不推荐任何网页书源**，不登录、不运行脚本、不绕过付费和验证，遵守网站的 robots.txt；
+    灵阅**不附带、不推荐任何网页书源**，不登录、不绕过付费和验证，遵守网站的 robots.txt；
     只用来读公版、免费授权或你自己有权读的内容，用之前请看[说明与相关法规](docs/book-source-law.md)；
   - 点“下载”后和本地导入一样进书架；书架上长按“刷新”会从原地址重新下载，内容变了才更新，进度和批注照旧；
   - 需要登录的填用户名和密码（HTTP Basic 认证），只发给书源所在的那台服务器；密码只存在本机，不进任何备份。
@@ -336,7 +336,7 @@
 | `ai/` | AI 助手：服务商设置（`AiConfig`）、OpenAI 兼容与 Anthropic 接口的流式请求（`AiClient`）、提示词与读过部分的检索（`AiPrompts`）、面板状态（`AiAssistant`） |
 | `ui/AiScreen.kt`、`ui/AiSheet.kt` | AI 服务设置页、阅读页的 AI 面板 |
 | `remote/` | 书源：书源设置（`Catalog`）、OPDS 与 WebDAV 解析（`Remote.kt`）、带认证的请求（`RemoteClient`） |
-| `remote/web/` | “阅读”格式的网页书源：读书源（`WebSource`）、取值规则（`WebRules`）、取网页和整本书（`WebClient`）、拼 EPUB（`WebEpub`） |
+| `remote/web/` | “阅读”格式的网页书源：读书源（`WebSource`）、取值规则（`WebRules`）、关起来运行的脚本（`WebScript`）、取网页和整本书（`WebClient`）、拼 EPUB（`WebEpub`） |
 | `ui/CatalogScreens.kt`、`ui/WebSourceImport.kt` | 书源列表、添加 / 编辑书源、浏览与下载；导入“阅读”书源和法规说明 |
 | `ui/` | Jetpack Compose + miuix 界面 |
 
@@ -381,5 +381,8 @@
 [Apache Commons Compress](https://commons.apache.org/proper/commons-compress/)（Apache License 2.0）。
 语音模型不随安装包分发，由读者从 sherpa-onnx 的发布页下载：Kokoro-82M v1.1-zh（© hexgrad，Apache License 2.0）、
 MeloTTS（© MyShell.ai，MIT）。
+
+“阅读”书源用到两个库：[jsoup](https://jsoup.org/) 1.21.2（© Jonathan Hedley，[MIT](https://jsoup.org/license)）解析网页；
+[Rhino](https://github.com/mozilla/rhino) 1.7.15.1（© Mozilla 等，[MPL 2.0](https://www.mozilla.org/MPL/2.0/)，未经修改，源码见其仓库）运行书源里的脚本。
 
 导入的 MDict 词典归其原作者所有，灵阅只在本机读取，不做分发。

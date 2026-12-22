@@ -49,6 +49,10 @@ class WebClientTest {
         "/c/1_2" -> """<div id="body"><p>河面起了雾。</p></div><a id="next" href="/c/2">下一章</a>"""
         "/c/2" -> """<div id="body">雨下了一夜。<br>船没有来。</div>"""
         "/c/3" -> """<div id="body"><p>老周在渡口等着。</p></div>"""
+        "/api/find" -> """{"books":[{"id":5,"name":"旧巷","by":"老周"},{"id":6,"name":"夜航","by":"沈默"}]}"""
+        "/api/toc" -> """{"list":[{"cid":"x","t":"第一章"},{"cid":"y","t":"第二章"}]}"""
+        "/api/key" -> "k"
+        "/api/text" -> """{"text":"${query}"}"""
         "/c/4" -> """<div id="body"><p>天亮了。</p></div>"""
         else -> null
     }
@@ -124,6 +128,27 @@ class WebClientTest {
         assertEquals(1, library.refresh(entry).changed)
         assertEquals(listOf("/c/4"), seen.filter { it.startsWith("/c/") })
         assertEquals(4, library.list().single().chapterCount)
+    }
+
+    /** 接口站：目录、正文都靠脚本和变量拼出来，正文里还要另取一次。 */
+    @Test
+    fun scriptedSourceDownloadsAWholeBook() = runBlocking {
+        val rules = JSONObject(WebRulesTest.SOURCE).put("bookSourceUrl", site).put("exploreUrl", "@js:JSON.stringify([{title: '脚本分类', url: '/list/1'}])")
+            .put("header", "@js:JSON.stringify({'X-From': baseUrl, 'Cookie': 'a=1'})")
+            .put("searchUrl", "@js:'/api/find?q=' + java.encodeURI(key)")
+            .put("ruleSearch", JSONObject("""{"bookList":"$.books","name":"$.name","author":"$.by","bookUrl":"@put:{\"bid\":\"$.id\"}/api/toc?b={{$.id}}"}"""))
+            .put("ruleBookInfo", JSONObject())
+            .put("ruleToc", JSONObject("""{"chapterList":"<js>JSON.parse(result).list</js>","chapterName":"$.t","chapterUrl":"@js:java.put('cid', result.cid); '/api/text?c=' + result.cid"}"""))
+            .put("ruleContent", JSONObject("""{"content":"$.text@js:result + '|' + java.get('bid') + java.get('cid') + java.ajax('/api/key') + '|' + chapter.title + '|' + book.name"}"""))
+        val catalog = catalog().copy(rules = rules.toString())
+        val client = client()
+        assertEquals("脚本分类", (client.page(catalog, site).items.single() as RemoteItem.Folder).title)
+        val book = client.search(catalog, "巷").items.first() as RemoteItem.Book
+        assertEquals("旧巷" to "老周", book.title to book.author)
+        assertEquals(WebClient.Taken(2, 0, 0), client.take(catalog, book.files.single().url))
+        val chapters = temp.root.walk().filter { it.isFile && it.extension == "" }.map { it.readText() }.sorted().toList()
+        assertEquals(listOf("c=x|5xk|第一章|旧巷", "c=y|5yk|第二章|旧巷"), chapters)
+        assertTrue("不带登录状态", cookies.all { it == null })
     }
 
     @Test

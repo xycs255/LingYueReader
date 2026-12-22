@@ -84,7 +84,7 @@ class WebSourceUiTest {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         val site = "http://127.0.0.1:${server.address.port}"
         val good = JSONObject(WebRulesTest.SOURCE).put("bookSourceUrl", site).put("exploreUrl", "")
-        val scripted = JSONObject(WebRulesTest.SOURCE).put("bookSourceName", "要脚本的书站").put("bookSourceUrl", "https://script.example").put("searchUrl", "@js:1").put("exploreUrl", "")
+        val scripted = JSONObject(WebRulesTest.SOURCE).put("bookSourceName", "要网页视图的书站").put("bookSourceUrl", "https://script.example").put("searchUrl", "@js:java.webView(key)").put("exploreUrl", "")
         (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("", JSONArray().put(good).put(scripted).toString()))
 
         ui.waitForText("书架还是空的")
@@ -102,7 +102,7 @@ class WebSourceUiTest {
         ui.waitForEnabled("从剪贴板粘贴")
         ui.click("从剪贴板粘贴")
         ui.waitForText("能用的 1 个，已选 1 个")
-        ui.waitForText("要运行脚本 · script.example")
+        ui.waitForText("要打开网页视图或填验证码 · script.example")
         shot("import-found")
         ui.click("添加")
 

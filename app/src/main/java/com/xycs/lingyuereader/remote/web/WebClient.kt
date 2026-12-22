@@ -7,6 +7,7 @@ import com.xycs.lingyuereader.remote.RemoteItem
 import com.xycs.lingyuereader.remote.RemotePage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -22,6 +23,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -34,6 +36,8 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -41,7 +45,7 @@ import kotlin.coroutines.resumeWithException
  * 按“阅读”格式的书源读网页：搜索、分类、目录、正文。整本取完后拼成一份 EPUB，照普通的书进书架。
  *
  * 像一个守规矩的读者那样取：一次只发一个请求、之间留间隔（[minPause]），遵守网站的 robots.txt，
- * 不带 Cookie 和登录状态；遇到登录、付费、验证码就停下说明，不绕过去。
+ * 不带 Cookie 和登录状态；遇到登录、付费、验证码就停下说明，不绕过去。书源的脚本取网页也走这里，守同样的规矩。
  * 取过的章节存在缓存（[cache]）里，中断后接着取，刷新时只取新的。
  */
 class WebClient(private val cache: File, private val minPause: Long = 300L) {
@@ -52,7 +56,19 @@ class WebClient(private val cache: File, private val minPause: Long = 300L) {
     /** 刚取完、等着收进书架的书。 */
     private val ready = ConcurrentHashMap<String, File>()
 
-    private class Page(val url: String, val node: Any)
+    private class Page(val url: String, val node: WebBody)
+
+    /** 一次浏览、搜索或取书：书源，加上这一次里脚本共用的变量。 */
+    private inner class Session(catalog: Catalog, job: Job?) {
+        val source = source(catalog)
+        // 脚本里取网页要等结果：在原来的线程上等，跟着 [job] 一起取消。
+        val script = WebScript(source, fetch = { r -> runBlocking(job ?: EmptyCoroutineContext) { ask(this@Session, r) } }, cancelled = { job?.isActive == false })
+        val rules get() = script.rules
+
+        suspend fun fetch(request: WebRequest): Page = ask(this, request).let { script.page = it.body; Page(it.url, WebBody(it.body, it.url)) }
+        /** 规则取出来的地址，可能带着请求方式。 */
+        suspend fun fetch(url: String): Page = fetch(WebUrls.direct(url, source.url, script))
+    }
 
     /** 一本书取下来的结果：几章没取到正文、跳过几章付费的。 */
     data class Taken(val chapters: Int, val missing: Int, val paid: Int)
@@ -61,79 +77,101 @@ class WebClient(private val cache: File, private val minPause: Long = 300L) {
 
     /** 书源里的一页：[url] 是书源的地址（列出分类），或分类页的 [categoryUrl]。 */
     suspend fun page(catalog: Catalog, url: String): RemotePage = withContext(Dispatchers.IO) {
-        val source = source(catalog)
+        val session = Session(catalog, coroutineContext[Job])
+        val source = session.source
+        val categories = source.categories(session.rules)
         val searching = SEARCHABLE.takeIf { source.canSearch }
         if (!url.startsWith(CATEGORY)) {
-            return@withContext RemotePage(catalog.name, source.categories.map { RemoteItem.Folder(it.title, categoryUrl(1, it.url)) }, searchTemplate = searching)
+            return@withContext RemotePage(catalog.name, categories.map { RemoteItem.Folder(it.title, categoryUrl(1, it.url)) }, searchTemplate = searching)
         }
         val number = url.removePrefix(CATEGORY).substringBefore(':').toInt()
         val template = url.removePrefix(CATEGORY).substringAfter(':')
-        val page = fetch(source, WebUrls.build(template, source.url, page = number))
-        val items = books(catalog.id, source.exploreRules, page)
+        val page = session.fetch(WebUrls.build(template, source.url, session.script, page = number))
+        val items = books(catalog.id, source.exploreRules, page, session.script)
         RemotePage(
-            source.categories.firstOrNull { it.url == template }?.title ?: catalog.name, items,
+            categories.firstOrNull { it.url == template }?.title ?: catalog.name, items,
             next = categoryUrl(number + 1, template).takeIf { items.isNotEmpty() && number < MAX_LIST_PAGES && WebUrls.hasPages(template) },
         )
     }
 
     suspend fun search(catalog: Catalog, query: String): RemotePage = withContext(Dispatchers.IO) {
-        val source = source(catalog)
+        val session = Session(catalog, coroutineContext[Job])
+        val source = session.source
         if (!source.canSearch) throw RemoteException("这个书源不支持搜索")
-        val page = fetch(source, WebUrls.build(source.searchUrl, source.url, key = query.trim()))
-        RemotePage("搜索：${query.trim()}", books(catalog.id, source.searchRules, page), searchTemplate = SEARCHABLE)
+        val page = session.fetch(WebUrls.build(source.searchUrl, source.url, session.script, key = query.trim()))
+        RemotePage("搜索：${query.trim()}", books(catalog.id, source.searchRules, page, session.script), searchTemplate = SEARCHABLE)
     }
 
     private fun source(catalog: Catalog): WebSource {
-        val source = runCatching { WebSource(org.json.JSONObject(catalog.rules)) }.getOrElse { throw RemoteException("这个书源的规则坏了，请重新添加") }
+        val source = runCatching { WebSource(JSONObject(catalog.rules)) }.getOrElse { throw RemoteException("这个书源的规则坏了，请重新添加") }
         source.problem?.let { throw RemoteException("这个书源$it，灵阅不支持") }
         return source
     }
 
-    private fun books(catalogId: String, rules: WebSource.BookRules, page: Page): List<RemoteItem.Book> = WebRules.list(page.node, rules.list).mapNotNull { node ->
-        val name = WebRules.text(node, rules.name, page.url).oneLine()
-        val url = WebRules.url(node, rules.url, page.url)
-        if (name.isEmpty() || url.isEmpty()) return@mapNotNull null
-        val author = WebRules.text(node, rules.author, page.url).author()
-        RemoteItem.Book(
-            title = name,
-            author = author,
-            summary = plain(WebRules.text(node, rules.intro, page.url)).joinToString("\n").ifEmpty { null },
-            cover = WebRules.url(node, rules.cover, page.url).ifEmpty { null },
-            files = listOf(RemoteFile(bookUrl(catalogId, url, name, author), "${name.replace(Regex("""[\\/:*?"<>|]"""), " ").trim()}.epub", "整本")),
-        )
+    private fun books(catalogId: String, rules: WebSource.BookRules, page: Page, script: WebScript): List<RemoteItem.Book> {
+        val r = script.rules
+        return r.list(page.node, rules.list, page.url).mapNotNull { node ->
+            // 列表里存的变量（@put、java.put）跟着这本书走，取书时还要用。
+            val (book, kept) = script.own {
+                val name = r.text(node, rules.name, page.url).oneLine()
+                val url = r.url(node, rules.url, page.url)
+                if (name.isEmpty() || url.isEmpty()) return@own null
+                RemoteItem.Book(
+                    title = name,
+                    author = r.text(node, rules.author, page.url).author(),
+                    summary = plain(r.text(node, rules.intro, page.url)).joinToString("\n").ifEmpty { null },
+                    cover = r.url(node, rules.cover, page.url).ifEmpty { null },
+                    files = emptyList(),
+                ) to url
+            }
+            val (item, url) = book ?: return@mapNotNull null
+            item.copy(files = listOf(RemoteFile(bookUrl(catalogId, url, item.title, item.author, kept), "${item.title.replace(Regex("""[\\/:*?"<>|]"""), " ").trim()}.epub", "整本")))
+        }
     }
 
     // ---------- 取一本书 ----------
 
     /** 取整本书，存成一份 EPUB，等 [open] 来拿。[progress] 报“第几章 / 共几章”。 */
     suspend fun take(catalog: Catalog, bookUrl: String, progress: (Int, Int) -> Unit = { _, _ -> }): Taken = withContext(Dispatchers.IO) {
-        val source = source(catalog)
+        val session = Session(catalog, coroutineContext[Job])
+        val source = session.source
+        val rules = session.rules
+        val script = session.script
         val address = queryOf(bookUrl)
         val start = address["u"] ?: throw RemoteException("书的地址不对")
-        val first = fetch(source, WebRequest(start))
-        val info = if (source.infoInit.isEmpty()) first.node else WebRules.list(first.node, source.infoInit).firstOrNull() ?: first.node
-        val title = address["n"].orEmpty().ifEmpty { WebRules.text(info, source.infoName, first.url).oneLine() }.ifEmpty { "未命名" }
-        val author = WebRules.text(info, source.infoAuthor, first.url).author() ?: address["a"]
-        val intro = plain(WebRules.text(info, source.infoIntro, first.url))
-        val tocUrl = WebRules.url(info, source.tocUrl, first.url).ifEmpty { first.url }
+        address["v"]?.let { v -> runCatching { JSONObject(v) }.getOrNull()?.let { o -> o.keys().forEach { script.variables[it] = o.optString(it) } } }
+        script.book = mapOf("name" to address["n"].orEmpty(), "author" to address["a"].orEmpty(), "bookUrl" to start, "origin" to source.url)
+        val first = session.fetch(start)
+        val info = if (source.infoInit.isEmpty()) first.node else rules.list(first.node, source.infoInit, first.url).firstOrNull() ?: first.node
+        val title = address["n"].orEmpty().ifEmpty { rules.text(info, source.infoName, first.url).oneLine() }.ifEmpty { "未命名" }
+        val author = rules.text(info, source.infoAuthor, first.url).author() ?: address["a"]
+        val intro = plain(rules.text(info, source.infoIntro, first.url))
+        val tocUrl = rules.url(info, source.tocUrl, first.url).ifEmpty { first.url }
+        script.book += mapOf("name" to title, "author" to author.orEmpty(), "tocUrl" to tocUrl)
         var paid = 0
+        val kept = HashMap<String, Map<String, String>>()
         val chapters = LinkedHashMap<String, String>()
         val pages = ArrayDeque(listOf(tocUrl))
         val seen = hashSetOf(tocUrl)
         while (pages.isNotEmpty()) {
             val at = pages.removeFirst()
-            val page = if (at == start || at == first.url) first else fetch(source, WebRequest(at))
-            WebRules.list(page.node, source.chapterList).forEach { node ->
-                val url = WebRules.url(node, source.chapterUrl, page.url)
-                val name = WebRules.text(node, source.chapterName, page.url).oneLine()
+            val page = if (at == start || at == first.url) first else session.fetch(at)
+            script.page = page.node.text
+            rules.list(page.node, source.chapterList, page.url).forEach { node ->
+                val (found, set) = script.own {
+                    val url = rules.url(node, source.chapterUrl, page.url)
+                    val name = rules.text(node, source.chapterName, page.url).oneLine()
+                    Triple(url, name, url.isNotEmpty() && source.paid.isNotEmpty() && rules.text(node, source.paid, page.url).let { it.isNotEmpty() && it != "false" && it != "0" && it != "null" })
+                }
+                val (url, name, locked) = found
                 when {
                     url.isEmpty() -> Unit
-                    source.paid.isNotEmpty() && WebRules.text(node, source.paid, page.url).let { it.isNotEmpty() && it != "false" && it != "0" && it != "null" } -> paid++
-                    else -> chapters.putIfAbsent(url, name.ifEmpty { "第 ${chapters.size + 1} 章" })
+                    locked -> paid++
+                    chapters.putIfAbsent(url, name.ifEmpty { "第 ${chapters.size + 1} 章" }) == null -> if (set.isNotEmpty()) kept[url] = set
                 }
             }
             if (chapters.size > MAX_CHAPTERS) throw RemoteException("目录超过 $MAX_CHAPTERS 章，没有下载")
-            if (seen.size < MAX_TOC_PAGES) WebRules.urls(page.node, source.nextToc, page.url).filter(seen::add).forEach(pages::addLast)
+            if (seen.size < MAX_TOC_PAGES) rules.urls(page.node, source.nextToc, page.url).filter(seen::add).forEach(pages::addLast)
         }
         if (chapters.isEmpty()) throw RemoteException(if (paid > 0) "这本书的章节都要付费，灵阅不下载" else "没有取出目录：网站可能改版了，这个书源要更新")
 
@@ -146,14 +184,20 @@ class WebClient(private val cache: File, private val minPause: Long = 300L) {
             progress(i, chapters.size)
             val file = File(folder, hash(url))
             if (!file.isFile) {
+                script.chapter = mapOf("title" to name, "url" to url, "index" to "$i")
+                val before = HashMap(script.variables)
+                kept[url]?.let(script.variables::putAll)
                 val lines = try {
-                    body(source, url, urls)
+                    body(session, url, urls)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Missing) {
                     emptyList()
                 } catch (e: Exception) {
                     throw RemoteException("取到第 ${i + 1} 章时停下了：${e.message}。前面的已经存着，再点一次下载会接着取")
+                } finally {
+                    script.variables.clear()
+                    script.variables.putAll(before)
                 }
                 if (lines.isEmpty()) {
                     missing++
@@ -194,16 +238,18 @@ class WebClient(private val cache: File, private val minPause: Long = 300L) {
     private fun cacheOf(catalogId: String) = File(cache, hash(catalogId))
 
     /** 一章的正文，一段一行；分成几页的接起来。[chapters] 是目录里的地址：“下一页”指到下一章时就停。 */
-    private suspend fun body(source: WebSource, url: String, chapters: Set<String>): List<String> {
+    private suspend fun body(session: Session, url: String, chapters: Set<String>): List<String> {
+        val source = session.source
+        val rules = session.rules
         val seen = hashSetOf(url)
         val lines = ArrayList<String>()
         var next: String? = url
         while (next != null) {
-            val page = fetch(source, WebRequest(next))
-            lines += plain(WebRules.text(page.node, source.body, page.url))
-            next = WebRules.url(page.node, source.nextBody, page.url).takeIf { it.isNotEmpty() && it !in chapters && seen.size < MAX_BODY_PAGES && seen.add(it) }
+            val page = session.fetch(next)
+            lines += plain(rules.text(page.node, source.body, page.url))
+            next = rules.url(page.node, source.nextBody, page.url).takeIf { it.isNotEmpty() && it !in chapters && seen.size < MAX_BODY_PAGES && seen.add(it) }
         }
-        return if (source.bodyReplace.isEmpty()) lines else plain(WebRules.replace(lines.joinToString("\n"), source.bodyReplace))
+        return if (source.bodyReplace.isEmpty()) lines else plain(rules.replace(lines.joinToString("\n"), source.bodyReplace))
     }
 
     // ---------- 请求 ----------
@@ -211,10 +257,11 @@ class WebClient(private val cache: File, private val minPause: Long = 300L) {
     /** 这一页本来就没有（404、410）：少这一章，不让整本书停下。 */
     private class Missing : IOException("找不到这一页")
 
-    private suspend fun fetch(source: WebSource, request: WebRequest): Page {
+    private suspend fun ask(session: Session, request: WebRequest): WebAnswer {
+        val source = session.source
         val url = request.url.substringBefore('#').toHttpUrlOrNull() ?: throw RemoteException("地址不对：${request.url}")
         if (!robotsOf(url).allows(url)) throw RemoteException("这个网站的 robots.txt 不允许程序读取这一页，灵阅照做")
-        val headers = source.headers + request.headers
+        val headers = source.headers(session.rules) + request.headers
         val built = Request.Builder().url(url).apply {
             header("User-Agent", AGENT)
             headers.forEach { (k, v) -> header(k, v) }
@@ -234,7 +281,7 @@ class WebClient(private val cache: File, private val minPause: Long = 300L) {
             val bytes = read(r)
             val charset = charsetOf(request.charset) ?: r.body?.contentType()?.charset() ?: sniff(bytes) ?: Charsets.UTF_8
             val at = r.request.url.toString()
-            Page(at, WebRules.parse(String(bytes, charset), at))
+            WebAnswer(at, String(bytes, charset), r.code, r.headers.toMap() - setOf("Set-Cookie", "set-cookie"))
         }
     }
 
@@ -308,10 +355,11 @@ class WebClient(private val cache: File, private val minPause: Long = 300L) {
 
         private fun categoryUrl(page: Int, template: String) = "$CATEGORY$page:$template"
 
-        /** 书在书架上记的来源：哪个书源、书的网址、书名和作者。 */
-        internal fun bookUrl(catalogId: String, url: String, name: String, author: String?): String {
+        /** 书在书架上记的来源：哪个书源、书的网址、书名和作者，还有列表规则给它存的变量。 */
+        internal fun bookUrl(catalogId: String, url: String, name: String, author: String?, kept: Map<String, String> = emptyMap()): String {
             fun e(s: String) = URLEncoder.encode(s, "UTF-8")
-            return "$SCHEME://$catalogId/?u=${e(url)}&n=${e(name)}" + author?.let { "&a=${e(it)}" }.orEmpty()
+            return "$SCHEME://$catalogId/?u=${e(url)}&n=${e(name)}" + author?.let { "&a=${e(it)}" }.orEmpty() +
+                if (kept.isEmpty()) "" else "&v=" + e(JSONObject(kept.toSortedMap() as Map<*, *>).toString())
         }
 
         private fun queryOf(bookUrl: String): Map<String, String> = bookUrl.substringAfter('?', "").split('&')

@@ -12,3 +12,12 @@
 
 # jsoup 可以换用 re2j 的正则，灵阅不带它。
 -dontwarn com.google.re2j.**
+
+# 书源脚本：Rhino 按名字找自己的类，脚本按名字调用网页元素的方法，都不能改名或删掉。桌面才有的部分不带。
+-keep class !org.mozilla.javascript.tools.**,org.mozilla.javascript.** { *; }
+-keep class org.jsoup.nodes.** { public *; }
+-keep class org.jsoup.select.Elements { public *; }
+-keep class org.jsoup.select.Nodes { public *; }
+-dontwarn java.beans.**
+-dontwarn javax.lang.model.**
+-dontwarn org.mozilla.javascript.tools.**

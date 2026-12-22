@@ -82,7 +82,7 @@ internal fun WebSourceImport(vm: AppViewModel, padding: PaddingValues, kindRow: 
         item {
             GroupedSection(
                 header = "导入",
-                footer = "认“阅读”3.0 格式的 JSON。灵阅不执行书源里的脚本，要脚本、登录或网页视图的用不了。",
+                footer = "认“阅读”3.0 格式的 JSON。书源里的脚本关在灵阅里运行，碰不到你的文件和别的应用；要登录、网页视图或解密的用不了。",
             ) {
                 row {
                     ActionRow("从剪贴板粘贴", enabled = agreed, disabledHint = if (!agreed) "先看说明，打开上面的开关" else null) {

@@ -13,48 +13,70 @@ import java.net.URI
  * “阅读”书源的取值规则：从网页或 JSON 里取出一组条目、一段文字、一个地址。
  *
  * 认的写法：默认规则（`class.item.0@tag.a@text`）、`@css:`、XPath、JSONPath，`&&` `||` `%%` 组合，
- * 末尾的 `##正则##替换`，以及 `{{$.id}}` 这样的拼接。脚本（`<js>`、`@js:`）不执行，见 [unsupported]。
- * 节点（[Any]）是网页的 [Element]，或 JSON 的 [JSONObject]、[JSONArray]、值。
+ * 末尾的 `##正则##替换`，`{{$.id}}` 这样的拼接，`@put` / `@get` 变量，以及接在前后的脚本（`<js>`、`@js:`，见 [WebScript]）。
+ * 节点（[Any]）是网页的 [Element]，JSON 的 [JSONObject]、[JSONArray]，或还没解析的文字。
  */
-internal object WebRules {
-    /** 一页内容：像 JSON 就按 JSON，其余当网页。 */
-    fun parse(body: String, url: String): Any {
-        val head = body.trimStart('\uFEFF', ' ', '\n', '\r', '\t')
-        if (head.startsWith("{") || head.startsWith("[")) {
-            runCatching { JSONTokener(head).nextValue() }.getOrNull()?.takeIf { it is JSONObject || it is JSONArray }?.let { return it }
-        }
-        return Jsoup.parse(body, url)
-    }
-
-    /** 这条规则灵阅用不了的原因；能用时为空。 */
-    fun unsupported(rule: String): String? = when {
-        rule.isBlank() -> null
-        rule.contains("<js>", true) || rule.contains("@js:", true) || rule.contains("java.") -> "要运行脚本"
-        rule.contains("@put:", true) || rule.contains("@get:", true) -> "要用变量（@put / @get）"
-        rule.trimStart('-', '+', ' ').startsWith(":") -> "用正则列表规则"
-        rule.contains("[?(") -> "用 JSONPath 筛选式"
-        template.findAll(rule).any { val e = it.groupValues[1].trim(); e != "baseUrl" && !isRule(e) } -> "要运行脚本"
-        else -> null
-    }
-
+internal class WebRules(private val script: WebScript? = null) {
     /** 一组条目：搜索结果、目录。规则前加 `-` 时倒过来。 */
-    fun list(node: Any, rule: String): List<Any> {
+    fun list(node: Any, rule: String, base: String = ""): List<Any> {
         val r = rule.trim()
         if (r.isEmpty()) return emptyList()
-        val found = combine(r.trimStart('-', '+')) { nodes(node, it) }
+        var now: Any = node
+        steps(r.trimStart('-', '+')).forEach { step ->
+            now = if (step.script) run(step.text, now, node, base) else combine(vars(now, step.text, base)) { nodes(parsed(now, base), it) }
+        }
+        val found = when (val v = if (now is String || now is WebBody) parsed(now, base) else now) {
+            is List<*> -> v.filterNotNull()
+            is JSONArray -> JsonPath.find(v, "$")
+            is String -> emptyList()
+            else -> listOf(v)
+        }
         return if (r.startsWith("-")) found.reversed() else found
     }
 
     /** 一段文字，多处匹配时一处一行。[base] 是当前页地址。 */
     fun text(node: Any, rule: String, base: String): String {
-        val (body, replace) = cut(rule.trim())
+        val all = steps(rule.trim())
+        if (all.size == 1 && !all[0].script) return one(node, all[0].text, base)
+        return value(all.fold(node) { now, step -> if (step.script) run(step.text, now, node, base) else one(now, step.text, base) }).trim()
+    }
+
+    /** [now] 是上一段的结果，[node] 是整条规则取自的内容（脚本里 `java.getString` 从它取）。 */
+    private fun run(code: String, now: Any, node: Any, base: String): Any =
+        (script ?: throw RemoteException("这里不能运行脚本")).run(code, now, base, content = node)
+
+    /** 脚本给出的文字接着用规则取时，先解析成网页或 JSON。 */
+    private fun parsed(node: Any, base: String): Any = when (node) {
+        is WebBody -> node.node
+        is String -> parse(node, base)
+        is List<*> -> if (node.isNotEmpty() && node.all { it is Element }) Element("div").apply { node.forEach { appendChild((it as Element).clone()) } } else JSONArray(node)
+        else -> node
+    }
+
+    /** `@put:{"名":"规则"}` 存变量、去掉自己；`@get:{名}` 换成变量的值。 */
+    private fun vars(node: Any, rule: String, base: String): String {
+        if (!rule.contains("@put:", true) && !rule.contains("@get:", true)) return rule
+        val left = putRule.replace(rule) { m ->
+            runCatching { JSONObject(m.groupValues[1]) }.getOrNull()?.let { o -> o.keys().forEach { k -> script?.variables?.put(k, text(node, o.optString(k), base)) } }
+            ""
+        }
+        return getRule.replace(left) { m -> script?.variables?.get(m.groupValues[1].trim()).orEmpty() }.trim()
+    }
+
+    /** 不带脚本的一段规则。 */
+    private fun one(raw: Any, rule: String, base: String): String {
+        val node = parsed(raw, base)
+        // 整条只是一个变量：它的值就是结果，不再当规则。
+        getRule.matchEntire(rule.trim())?.let { return script?.variables?.get(it.groupValues[1].trim()).orEmpty() }
+        val (body, replace) = cut(vars(node, rule, base).trim())
         if (body.isEmpty() && replace == null) return ""
-        val raw = when {
-            body.isEmpty() -> if (node is Element) node.text() else value(node)
+        val found = when {
+            // 只有替换：拿上一步的文字（或条目自己的文字）来换。
+            body.isEmpty() -> if (raw is String) raw else if (node is Element) node.text() else value(node)
             template.containsMatchIn(body) || oldTemplate.containsMatchIn(body) -> fill(node, body, base)
             else -> combine(body) { strings(node, it) }.filter { it.isNotBlank() }.joinToString("\n")
         }
-        return (replace?.apply(raw) ?: raw).trim()
+        return (replace?.apply(found) ?: found).trim()
     }
 
     /** 一个地址：取第一处，换成绝对地址；取不到为空串。 */
@@ -63,21 +85,7 @@ internal object WebRules {
     fun urls(node: Any, rule: String, base: String): List<String> =
         text(node, rule, base).lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.map { absolute(base, it) }.filter { it.isNotEmpty() }.distinct().toList()
 
-    /** 相对地址换成绝对地址；不是 http(s) 的（javascript:、data:）给空串。 */
-    fun absolute(base: String, href: String): String {
-        val h = href.trim()
-        if (h.startsWith("http://", true) || h.startsWith("https://", true)) return h
-        if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(h)) return ""
-        return runCatching { URI(base).resolve(h.replace(" ", "%20")).toString() }.getOrDefault("").takeIf { it.startsWith("http") }.orEmpty()
-    }
-
     // ---------- 拆规则 ----------
-
-    private val template = Regex("""\{\{(.*?)\}\}""", RegexOption.DOT_MATCHES_ALL)
-    /** 旧写法：只有一层花括号的 JSONPath。 */
-    private val oldTemplate = Regex("""\{(\$\.[^{}]+)\}""")
-
-    private fun isRule(e: String) = e.startsWith("$.") || e.startsWith("$[") || e.startsWith("//") || e.startsWith("@")
 
     private fun fill(node: Any, body: String, base: String): String {
         val once = template.replace(body) { m ->
@@ -85,7 +93,7 @@ internal object WebRules {
             when {
                 e == "baseUrl" -> base
                 isRule(e) -> text(node, e, base)
-                else -> throw RemoteException("这个书源要运行脚本，灵阅不执行")
+                else -> value(run(e, node, node, base))
             }
         }
         return oldTemplate.replace(once) { m -> text(node, m.groupValues[1], base) }
@@ -103,7 +111,12 @@ internal object WebRules {
     }
 
     private fun cut(rule: String): Pair<String, Replace?> {
-        val parts = rule.split("##")
+        // `{{}}` 里的脚本可能也有 ##，不在那里切。
+        val inside = template.findAll(rule).map { it.range }.toList()
+        val parts = ArrayList<String>()
+        var from = 0
+        Regex("##").findAll(rule).filter { m -> inside.none { m.range.first in it } }.forEach { parts += rule.substring(from, it.range.first); from = it.range.last + 1 }
+        parts += rule.substring(from)
         if (parts.size == 1) return rule to null
         return parts[0].trim() to Replace(parts[1], parts.getOrElse(2) { "" }, parts.size > 3)
     }
@@ -189,6 +202,9 @@ internal object WebRules {
     private fun value(v: Any?): String = when (v) {
         null, JSONObject.NULL -> ""
         is JSONArray -> (0 until v.length()).joinToString("\n") { value(v.opt(it)) }
+        is List<*> -> v.joinToString("\n") { value(it) }
+        is Element -> v.outerHtml()
+        is WebBody -> v.text
         else -> v.toString()
     }
 
@@ -235,6 +251,67 @@ internal object WebRules {
         val not = (b?.groupValues?.get(2) ?: d!!.groupValues[2]) == "!"
         return if (not) all.filterIndexed { i, _ -> i !in at } else at.mapNotNull { all.getOrNull(it) }
     }
+
+    /** 一条规则里的一段：[script] 为真时是脚本。 */
+    private class Step(val text: String, val script: Boolean)
+
+    companion object {
+        private val template = Regex("""\{\{(.*?)\}\}""", RegexOption.DOT_MATCHES_ALL)
+        /** 旧写法：只有一层花括号的 JSONPath。 */
+        private val oldTemplate = Regex("""\{(\$\.[^{}]+)\}""")
+        private val scripts = Regex("""<js>(.*?)</js>|@js:(.*)""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        private val putRule = Regex("""@put:(\{[^{}]*\})""", RegexOption.IGNORE_CASE)
+        private val getRule = Regex("""@get:\{([^{}]*)\}""", RegexOption.IGNORE_CASE)
+
+        private fun isRule(e: String) = e.startsWith("$.") || e.startsWith("$[") || e.startsWith("//") || e.startsWith("@")
+
+        /** 按脚本切开：`规则<js>脚本</js>规则`、`规则@js:脚本到末尾`，前一段的结果交给后一段。 */
+        private fun steps(rule: String): List<Step> {
+            val out = ArrayList<Step>()
+            var from = 0
+            scripts.findAll(rule).forEach { m ->
+                rule.substring(from, m.range.first).trim().takeIf { it.isNotEmpty() }?.let { out += Step(it, false) }
+                out += Step(m.groupValues[1].ifEmpty { m.groupValues[2] }, true)
+                from = m.range.last + 1
+            }
+            rule.substring(from).trim().takeIf { it.isNotEmpty() || out.isEmpty() }?.let { out += Step(it, false) }
+            return out
+        }
+
+        /** 一页内容：像 JSON 就按 JSON，其余当网页。 */
+        fun parse(body: String, url: String): Any {
+            val head = body.trimStart('\uFEFF', ' ', '\n', '\r', '\t')
+            if (head.startsWith("{") || head.startsWith("[")) {
+                runCatching { JSONTokener(head).nextValue() }.getOrNull()?.takeIf { it is JSONObject || it is JSONArray }?.let { return it }
+            }
+            return Jsoup.parse(body, url)
+        }
+
+        /** 这条规则灵阅用不了的原因；能用时为空。 */
+        fun unsupported(rule: String): String? = steps(rule).firstNotNullOfOrNull { s ->
+            when {
+                s.script -> WebScript.missing(s.text)
+                s.text.trimStart('-', '+', ' ').startsWith(":") -> "用正则列表规则"
+                s.text.contains("[?(") -> "用 JSONPath 筛选式"
+                else -> template.findAll(s.text).map { it.groupValues[1].trim() }.filterNot(::isRule).firstNotNullOfOrNull(WebScript::missing)
+            }
+        }
+
+        /** 相对地址换成绝对地址；不是 http(s) 的（javascript:、data:）给空串。 */
+        fun absolute(base: String, href: String): String {
+            val h = href.trim()
+            // `地址,{"method":"POST"}`：只换前面的地址，后面的请求方式原样留着。
+            WebUrls.optionAt(h)?.let { at -> return absolute(base, h.substring(0, at)).let { if (it.isEmpty()) "" else it + h.substring(at) } }
+            if (h.startsWith("http://", true) || h.startsWith("https://", true)) return h
+            if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(h)) return ""
+            return runCatching { URI(base).resolve(h.replace(" ", "%20")).toString() }.getOrDefault("").takeIf { it.startsWith("http") }.orEmpty()
+        }
+    }
+}
+
+/** 一页的原文。脚本要原文，规则要解析好的，各取所需。 */
+internal class WebBody(val text: String, url: String) {
+    val node: Any by lazy { WebRules.parse(text, url) }
 }
 
 /** JSONPath 里书源常用的那些：`$.a.b`、`['a']`、`[0]`、`[-1]`、`[0:3]`、`[*]`、`..a`；不带 `$` 的直接当字段名。 */

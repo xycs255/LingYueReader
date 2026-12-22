@@ -16,7 +16,7 @@ data class WebCategory(val title: String, val url: String)
 /**
  * 一个“阅读”（Legado）格式的网页书源：一段 JSON，写着某个网站怎么搜索、目录和正文在网页的哪里。
  *
- * 只取不用登录、不用脚本就能读的部分：Cookie、登录、验证码、网页视图和解密都不支持，
+ * 只取不用登录就能读的部分。书源里的脚本可以运行（见 [WebScript]）；Cookie、登录、验证码、网页视图和解密不支持，
  * 用到它们的书源在导入时就说明用不了（[problem]），不会试着绕过去。
  */
 class WebSource internal constructor(private val json: JSONObject) {
@@ -24,6 +24,8 @@ class WebSource internal constructor(private val json: JSONObject) {
     /** 网站地址；有的书源在后面用 `#` 写备注，去掉。 */
     val url: String = json.optString("bookSourceUrl").trim().substringBefore('#').trimEnd('/')
     val searchUrl: String = text("searchUrl")
+    /** 各条规则的脚本共用的函数。 */
+    val library: String = text("jsLib")
 
     private fun text(key: String): String = if (json.isNull(key)) "" else json.optString(key).trim()
 
@@ -73,22 +75,39 @@ class WebSource internal constructor(private val json: JSONObject) {
     val bodyReplace = content.rule("replaceRegex")
 
     /** 正文规则变了，以前存着的章节就不能再用。 */
-    val bodyKey: String get() = listOf(url, body, nextBody, bodyReplace).joinToString("\n")
+    val bodyKey: String get() = listOf(url, body, nextBody, bodyReplace, library).joinToString("\n")
 
     val canSearch: Boolean get() = searchUrl.isNotEmpty() && searchRules.list.isNotEmpty() && WebUrls.unsupported(searchUrl) == null && searchRules.needed.none { WebRules.unsupported(it) != null }
 
-    /** 分类：`名字::地址` 一行一个（或用 && 隔开），或 JSON 数组。 */
-    val categories: List<WebCategory> by lazy {
-        val raw = text("exploreUrl")
-        if (raw.isEmpty() || exploreRules.needed.any { it.isEmpty() || WebRules.unsupported(it) != null }) return@lazy emptyList()
+    private val exploreUrl: String = text("exploreUrl").takeIf { it.isNotEmpty() && WebRules.unsupported(it.takeIf(::scripted).orEmpty()) == null && exploreRules.needed.none { r -> r.isEmpty() || WebRules.unsupported(r) != null } }.orEmpty()
+    val canExplore: Boolean get() = exploreUrl.isNotEmpty() && (scripted(exploreUrl) || parseCategories(exploreUrl).isNotEmpty())
+
+    private fun scripted(s: String) = s.startsWith("@js:", true) || s.startsWith("<js>", true)
+
+    private var categoryList: List<WebCategory>? = null
+
+    /** 分类。有的书源用脚本算出来，所以要给 [rules]；算过一次就记着。 */
+    internal fun categories(rules: WebRules): List<WebCategory> = categoryList
+        ?: parseCategories(if (scripted(exploreUrl)) rules.text("", exploreUrl, url) else exploreUrl).also { categoryList = it }
+
+    /** `名字::地址` 一行一个（或用 && 隔开），或 JSON 数组。 */
+    private fun parseCategories(raw: String): List<WebCategory> {
         val all = if (raw.startsWith("[")) {
             runCatching { JSONArray(raw) }.getOrNull()?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { WebCategory(it.optString("title").trim(), it.optString("url").trim()) } }.orEmpty()
         } else raw.split(Regex("\\n|&&")).map { WebCategory(it.substringBefore("::").trim(), it.substringAfter("::", "").trim()) }
-        all.filter { it.title.isNotEmpty() && it.url.isNotEmpty() && WebUrls.unsupported(it.url) == null }
+        return all.filter { it.title.isNotEmpty() && it.url.isNotEmpty() && WebUrls.unsupported(it.url) == null }
     }
 
-    /** 固定的请求头。Cookie 和 Authorization 是别人的登录状态，去掉。 */
-    val headers: Map<String, String> = runCatching { JSONObject(text("header").ifEmpty { "{}" }) }.getOrDefault(JSONObject()).let(::plainHeaders)
+    private var headerMap: Map<String, String>? = null
+
+    /** 固定的请求头，也可能要用脚本算。Cookie 和 Authorization 是别人的登录状态，去掉。 */
+    internal fun headers(rules: WebRules): Map<String, String> {
+        headerMap?.let { return it }
+        // 脚本里又取网页时，先不带这些头，免得绕回来。
+        headerMap = emptyMap()
+        val raw = text("header").let { if (scripted(it)) rules.text("", it, url) else it }
+        return runCatching { JSONObject(raw.ifEmpty { "{}" }) }.getOrDefault(JSONObject()).let(::plainHeaders).also { headerMap = it }
+    }
 
     /** 书源要求的请求间隔（毫秒）：`1500`，或 `次数/毫秒`。 */
     val pause: Long = text("concurrentRate").let { r ->
@@ -102,10 +121,11 @@ class WebSource internal constructor(private val json: JSONObject) {
             json.optInt("bookSourceType", 0) != 0 -> "不是文字书源（有声、漫画或文件）"
             json.has("ruleSearchList") || json.has("ruleBookContent") -> "是旧版（2.0）格式"
             chapterList.isEmpty() || chapterUrl.isEmpty() || body.isEmpty() -> "没有写目录或正文的规则"
+            library.isNotEmpty() && WebScript.missing(library) != null -> WebScript.missing(library)
             else -> listOf(infoInit, tocUrl, chapterList, chapterName, chapterUrl, nextToc, paid, body, nextBody, bodyReplace)
                 .firstNotNullOfOrNull(WebRules::unsupported)
                 ?: if (listOf("webJs", "sourceRegex").any { content.rule(it).isNotEmpty() }) "要打开网页视图"
-                else if (!canSearch && categories.isEmpty()) (WebUrls.unsupported(searchUrl) ?: searchRules.needed.firstNotNullOfOrNull(WebRules::unsupported) ?: "没有能用的搜索或分类")
+                else if (!canSearch && !canExplore) (WebUrls.unsupported(searchUrl) ?: searchRules.needed.firstNotNullOfOrNull(WebRules::unsupported) ?: "没有能用的搜索或分类")
                 else null
         }
     }
@@ -138,38 +158,69 @@ class WebSource internal constructor(private val json: JSONObject) {
     }
 }
 
-/** 书源里的地址模板：`{{key}}`、`{{page}}`、`<第一页,其余页>`，后面可以跟一段 JSON 说明怎么请求。 */
+/** 书源里的地址模板：`{{key}}`、`{{page}}`、`<第一页,其余页>`，可以夹脚本，后面可以跟一段 JSON 说明怎么请求。 */
 internal object WebUrls {
     private val hole = Regex("""\{\{(.*?)\}\}""")
     private val pages = Regex("""<([^<>]*)>""")
     private val options = Regex(""",\s*\{(?!\{)""")
 
     fun unsupported(template: String): String? = when {
-        template.contains("<js>", true) || template.contains("@js:", true) || template.contains("java.") -> "要运行脚本"
-        hole.findAll(template).any { val e = it.groupValues[1].trim(); e != "key" && Arithmetic(e, 1).value() == null } -> "要运行脚本"
-        option(template)?.let { it.optBoolean("webView") || it.optString("webView") == "true" || it.has("webJs") || it.has("js") } == true -> "要打开网页视图"
-        else -> null
+        option(template)?.let { it.optBoolean("webView") || it.optString("webView") == "true" || it.has("webJs") } == true -> "要打开网页视图"
+        else -> WebScript.missing(template)
     }
+
+    /** 地址后面那段请求方式（`,{…}`）从哪里开始；没有时为空。 */
+    fun optionAt(url: String): Int? = options.find(url)?.range?.first?.takeIf { option(url) != null }
 
     private fun option(template: String): JSONObject? = options.find(template)?.let { runCatching { JSONObject(template.substring(it.range.first + 1)) }.getOrNull() }
 
     fun hasPages(template: String): Boolean = pages.containsMatchIn(template) || template.contains("searchPage") || hole.findAll(template).any { "page" in it.groupValues[1] }
 
-    fun build(template: String, base: String, key: String = "", page: Int = 1): WebRequest {
+    private val scripts = Regex("""<js>(.*?)</js>|@js:(.*)""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+
+    /** 先跑夹在地址里的脚本：每段拿到前面拼出来的地址（result），后面的 `@result` 换成它的结果。 */
+    private fun scripted(raw: String, base: String, script: WebScript?, extra: Map<String, Any>): String {
+        if (!scripts.containsMatchIn(raw)) return raw
+        var now = ""
+        var from = 0
+        fun plain(s: String) { if (s.isNotBlank()) now = s.trim().replace("@result", now) }
+        scripts.findAll(raw).forEach { m ->
+            plain(raw.substring(from, m.range.first))
+            now = script!!.run(m.groupValues[1].ifEmpty { m.groupValues[2] }, now, base, extra).toString()
+            from = m.range.last + 1
+        }
+        plain(raw.substring(from))
+        return now
+    }
+
+    /** 地址里直接写着的中文、空格按 [charset] 转义；已经转过的不动。 */
+    private fun escape(s: String, charset: String?): String =
+        Regex("[^\\x21-\\x7e]+").replace(s) { URLEncoder.encode(it.value, charset ?: "UTF-8").replace("+", "%20") }
+
+    /** 规则或脚本给出的地址：已经是真的地址，不再填 `{{}}` 和页码，只认后面那段请求方式。 */
+    fun direct(url: String, base: String, script: WebScript? = null): WebRequest = request(url, base, script, emptyMap(), "") { s, _ -> s }
+
+    fun build(raw: String, base: String, script: WebScript? = null, key: String = "", page: Int = 1): WebRequest {
+        val extra = mapOf<String, Any>("key" to key, "page" to page)
+        val template = scripted(raw, base, script, extra)
+        fun fill(s: String, k: String) = hole.replace(pages.replace(s) { m -> m.groupValues[1].split(',').let { it.getOrElse(page - 1) { _ -> it.last() }.trim() } }) { m ->
+            val e = m.groupValues[1].trim()
+            if (e == "key") k else Arithmetic(e, page).value()?.toString() ?: (script ?: throw RemoteException("这里不能运行脚本")).run(e, "", base, extra).toString()
+        }.replace("searchKey", k).replace("searchPage", page.toString())
+        return request(template, base, script, extra, key, ::fill)
+    }
+
+    private fun request(template: String, base: String, script: WebScript?, extra: Map<String, Any>, key: String, fill: (String, String) -> String): WebRequest {
         unsupported(template)?.let { throw RemoteException("这个地址$it，灵阅不支持") }
         val o = option(template)
         val charset = o?.optString("charset")?.takeIf { it.isNotBlank() && runCatching { Charset.forName(it) }.isSuccess }
         val encoded = URLEncoder.encode(key, charset ?: "UTF-8")
-        fun fill(s: String, k: String) = hole.replace(pages.replace(s) { m -> m.groupValues[1].split(',').let { it.getOrElse(page - 1) { _ -> it.last() }.trim() } }) { m ->
-            val e = m.groupValues[1].trim()
-            if (e == "key") k else Arithmetic(e, page).value().toString()
-        }.replace("searchKey", k).replace("searchPage", page.toString())
-
         val url = fill(if (o == null) template else template.substring(0, options.find(template)!!.range.first), encoded).trim()
+            .let { u -> o?.optString("js")?.takeIf { it.isNotBlank() }?.let { script?.run(it, u, base, extra)?.toString() } ?: u }.let { escape(it, charset) }
         val post = if (o?.optString("method").equals("POST", true)) {
-            val body = o!!.optString("body")
+            val body = o!!.opt("body")?.takeIf { it != JSONObject.NULL }?.toString().orEmpty()
             // JSON 的正文里，关键字按 JSON 字符串转义；表单里按编码转义。
-            fill(body, if (body.trimStart().startsWith("{") || body.trimStart().startsWith("[")) JSONObject.quote(key).drop(1).dropLast(1) else encoded)
+            if (body.trimStart().startsWith("{") || body.trimStart().startsWith("[")) fill(body, JSONObject.quote(key).drop(1).dropLast(1)) else escape(fill(body, encoded), charset)
         } else null
         val headers = (o?.optJSONObject("headers") ?: o?.optString("headers")?.let { runCatching { JSONObject(it) }.getOrNull() })?.let(WebSource::plainHeaders).orEmpty()
         return WebRequest(WebRules.absolute("$base/", url).ifEmpty { throw RemoteException("书源里的地址不对：$url") }, post, charset, headers)
