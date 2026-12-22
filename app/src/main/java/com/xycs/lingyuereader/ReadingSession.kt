@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 /*
  * 阅读会话：一本书从打开到离开的一份。读到哪、从哪跳走与“回到刚才”、停稳后存进度、离开马上写、
- * 阅读时长和字数、跟着听书换章都在这里定；写盘、换页这些事交给 [ReadingHost]（由 AppViewModel 接上），所以不起界面也能测。
+ * 阅读时长和字数、跟着听书换章都在这里定；写盘、换页这些事交给 [ReadingHost]（由 [ReadingModel] 接上），所以不起界面也能测。
  *
  * [ReadingSessions] 管全应用只有一份的事（“回到刚才”、哪一页说了算），[ReadingSession] 是一本书的，
  * [ReadingPlace] 是这本书里一次打开或跳转之后读到的地方。都只在主线程上用。
@@ -284,7 +284,7 @@ internal class ReadingSession(val bookId: String, private val all: ReadingSessio
  * 打开阅读页时从哪读起：刚跳过去（目录、书签、换章）时用跳转的目标；已经在那里读过、存过进度
  * （[landed]）之后再重建阅读页（返回、旋转屏幕、换繁简），就用存下的进度，不再回到跳转的地方。
  *
- * 存下的进度在打开书时已在后台按章名、锚点重新定位过（[AppViewModel.ensureLoaded]），之后存的都是阅读页报的位置，
+ * 存下的进度在打开书时已在后台按章名、锚点重新定位过（[ReadingModel.ensureLoaded]），之后存的都是阅读页报的位置，
  * 章、段、字都对得上这份正文：这里只认章序，不再读正文找锚点（界面线程上读正文要读盘）。
  * 段、字只在本章已在内存时收一下范围，不在时交给各阅读模式排版时再收。
  */
