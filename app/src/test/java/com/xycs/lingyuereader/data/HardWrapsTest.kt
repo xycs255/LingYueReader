@@ -135,6 +135,20 @@ class HardWrapsTest {
         assertTrue(!TextRules(joinLines = true).isEmpty)
     }
 
+    /** 分段靠空格的书里，写满的末行后面紧跟顶格的节号、小标题：上一句说完了、下面又短又没有句读，不是折下来的。 */
+    @Test
+    fun shortUnpunctuatedLinesAfterAFinishedSentenceStayApart() {
+        val layout = HardWraps.Layout(70, HardWraps.Paragraphs.INDENTED)
+        val full = "　　" + "灯".repeat(32) + "。"
+        for (next in listOf("9", "夜雨", "二〇二六年十月")) {
+            assertEquals(listOf(full, next), HardWraps.join(sequenceOf(full to false, next to false), layout).map { it.first }.toList())
+        }
+        // 真折下来的还接：一句话的尾巴带着句读；上一行话没说完的，短也接。
+        assertEquals(listOf(full + "他走了。"), HardWraps.join(sequenceOf(full to false, "他走了。" to false), layout).map { it.first }.toList())
+        val open = "　　" + "灯".repeat(33)
+        assertEquals(listOf(open + "灭了"), HardWraps.join(sequenceOf(open to false, "灭了" to false), layout).map { it.first }.toList())
+    }
+
     companion object {
         private const val WORDS = "渡口的灯灭了又亮林月提着灯走过石桥沈默在后面跟着老周把船撑到对岸杜娘说河水今年来得早顾长风没有回头雪落在他的肩上夜里起了雾谁也看不清路"
 

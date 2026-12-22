@@ -122,9 +122,12 @@ internal object HardWraps {
         // 折下来的可能只剩一两个标点（“。”和后引号），那不是分隔线。
         val tail = rest.length <= 3 && rest.all { it in CLOSING }
         if (!tail && SEPARATOR.matches(rest) || SEPARATOR.matches(line.trim()) || LIST_ITEM.containsMatchIn(rest)) return false
+        val end = line.trimEnd().last()
+        // 上一句说完了，下面这行很短又没有句读：一段话的末行总有句读收尾，这是顶格的节号、小标题、落款。
+        if (end in SENTENCE_END && widthOf(rest) * 2 < layout.width && rest.last() !in CLOSING && rest.last() !in SENTENCE_END) return false
         // 段首空格、空行分段的，顶格的下一行就是接着写。两样都没有时，一段正好写满一行也看不出来：
         // 上一行像一句话说完了、或下一行像另起一句对话，就不接。
-        return layout.paragraphs != Paragraphs.NONE || line.trimEnd().last() !in SENTENCE_END && rest[0] !in OPENING
+        return layout.paragraphs != Paragraphs.NONE || end !in SENTENCE_END && rest[0] !in OPENING
     }
 
     private fun factsOf(line: String): Int {
