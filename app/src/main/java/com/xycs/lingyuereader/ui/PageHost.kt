@@ -15,6 +15,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import com.xycs.lingyuereader.NavPage
 import com.xycs.lingyuereader.Screen
 
@@ -28,7 +30,8 @@ val LocalPageId = staticCompositionLocalOf<Long?> { null }
  * 返回栈里每一页各有自己的可保存状态和生命周期：
  * - 上面压了别的页、返回回来，列表滚到哪、哪几项展开着、表单里填到一半的字（`rememberSaveable` 存的）都还在；
  *   离开（出了返回栈）就清掉。同一份状态跟着 Activity 一起存，进程被系统杀掉后回来也在；
- * - 一离场（返回、上面压了新页）马上收到 ON_PAUSE，不等换页动画放完：存进度、停计时赶在动画开头。
+ * - 一离场（返回、上面压了新页）马上收到 ON_PAUSE，不等换页动画放完：存进度、停计时赶在动画开头；
+ *   返回键也马上不归它管，动画没放完就按返回，关的是新的那一页。
  *
  * 阅读页例外，压到下面就不留：它总按存着的进度重新排（中间可能换了字号、翻页方式），留着旧的页号、滚动位置反而会落错地方。
  */
@@ -49,7 +52,11 @@ internal class PageStates(private val holder: SaveableStateHolder, private val k
         if (page.screen is Screen.Reader) DisposableEffect(page.id) { onDispose { holder.removeState(page.id) } }
         PageLifecycle(active) {
             holder.SaveableStateProvider(page.id) {
-                CompositionLocalProvider(LocalPageId provides page.id, content = content)
+                CompositionLocalProvider(
+                    LocalPageId provides page.id,
+                    LocalNavigationEventDispatcherOwner provides rememberNavigationEventDispatcherOwner(enabled = active),
+                    content = content,
+                )
             }
         }
     }

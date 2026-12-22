@@ -14,6 +14,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xycs.lingyuereader.AppViewModel
+import com.xycs.lingyuereader.HomeTab
 import com.xycs.lingyuereader.MainActivity
 import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.data.PackKind
@@ -141,5 +142,20 @@ class PageStatesUiTest {
         compose.waitForIdle()
         assertTrue("进程重来过，也不再起草", !ui.exists(hasText("没写入", substring = true)) && !ui.exists(hasText("生成中", substring = true)))
         assertEquals(Screen.PackDoc(workId, docId), vm.stack.value.last())
+    }
+
+    /** 换页动画还没放完就按返回：接返回的是新的那一页，不是正在退下去的那一页。 */
+    @Test
+    fun backDuringTheTransitionBelongsToTheNewPage() {
+        compose.runOnUiThread { vm.selectTab(HomeTab.Write) }
+        ui.waitForText("渡灯")
+        compose.mainClock.autoAdvance = false
+        open(Screen.WorkAi(workId))
+        repeat(4) { compose.mainClock.advanceTimeByFrame() }
+        back()
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(listOf<Screen>(Screen.Shelf), vm.stack.value)
+        assertEquals("回到原来那一栏", HomeTab.Write, vm.homeTab.value)
     }
 }
