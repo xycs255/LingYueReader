@@ -2637,6 +2637,11 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
             cancelBookLoad()
             var restoredBooks: Int? = null
             try {
+                // 正在听书：先停下、把听到的位置存好再换书架。不然停下时存的那一次会落在恢复后面，把恢复来的进度盖掉。
+                if (ReadAloud.state.value != null) {
+                    ReadAloud.stop()
+                    ReadAloud.flushSaves()
+                }
                 val report = withContext(dispatchers.io) {
                     val input = getApplication<Application>().contentResolver.openInputStream(uri)
                         ?: throw IllegalArgumentException("无法读取备份文件")

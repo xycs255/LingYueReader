@@ -752,4 +752,37 @@ class AppViewModelTest {
             file.deleteRecursively()
         }
     }
+
+    /** 正听着（暂停也算）时恢复备份：先停下存好再换书，停下时存的旧位置不能盖掉恢复来的进度。 */
+    @Test
+    fun restoringWhileListeningKeepsTheRestoredProgress() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        File(app.filesDir, "books").deleteRecursively()
+        com.xycs.lingyuereader.tts.ReadAloud.resetForTest()
+        try {
+            val library = SharedLibrary.get(app)
+            val source = File(app.cacheDir, "渡灯.txt").apply { writeText("第一章 渡口\n" + (1..9).joinToString("\n") { "　　林月点了第${it}盏灯。" }) }
+            val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
+            val chapter = library.content(entry).chapters[0]
+            library.saveProgress(entry.id, ReadingProgress(0, chapter.title, 8, 0, 0, TextAnchors.capture(chapter, 7, 0)))
+            val file = File(app.cacheDir, "listening-restore.zip").apply { outputStream().use { library.backup(it, JSONObject()) } }
+
+            val vm = AppViewModel(app)
+            waitUntilReady { vm.shelf.value.any { it.id == entry.id } }
+            vm.ensureLoaded(entry.id)
+            waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
+            vm.startReadAloud(0, 2, 0, startPaused = true)
+            waitUntilReady { com.xycs.lingyuereader.tts.ReadAloud.state.value?.current != null }
+
+            vm.restore(Uri.fromFile(file))
+            waitUntilReady { vm.messages.last.value.orEmpty().contains("已恢复 1 本书") && !vm.busy.value }
+            runBlocking { com.xycs.lingyuereader.tts.ReadAloud.flushSaves() }
+            waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
+            assertEquals(8, library.list().single().progress!!.itemIndex)
+            assertEquals(8, vm.openBook.value!!.entry.progress!!.itemIndex)
+        } finally {
+            com.xycs.lingyuereader.tts.ReadAloud.stop()
+            com.xycs.lingyuereader.tts.ReadAloud.resetForTest()
+        }
+    }
 }
