@@ -1093,7 +1093,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val marks = if (direct.bookmarks.any { it.lost } || direct.notes.any { it.lost })
                         stored.resolve(source, alternates) else direct
                     // 原文都找不到（章被删了、整段被净化掉）：退到原章原段或原章序那一章的开头（见 ReadingPositions.fallback）。
-                    // 在这里一次定好，阅读页起点（ReaderScreen 的 startOf）就不必在界面线程上再读正文找一遍。
+                    // 在这里一次定好，阅读页起点（ReadingPlace 的 startOf）就不必在界面线程上再读正文找一遍。
                     val progress = directProgress ?: entry.progress?.let { TextAnchors.rebaseProgress(source, it, alternates) }
                         ?: entry.progress?.let { ReadingPositions.fallback(source, it) }
                     val chinese = com.xycs.lingyuereader.ui.looksChinese(content.chapters.firstOrNull()?.blocks.orEmpty())
@@ -1208,7 +1208,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 原样留在旧字段，免得按段首取的锚点把它挪到段首（见 ProgressFile.storable）。
         val anchor = if (itemOffset > 0) com.xycs.lingyuereader.data.TextAnchor() else TextAnchors.capture(chapter, itemIndex - 1, charOffset)
         val progress = ReadingProgress(chapterIndex, chapter.title, itemIndex, itemOffset, charOffset, anchor)
-        // 跳转的目标已经到了、存过进度：之后重建阅读页就从进度读起（见 ReaderScreen 的 startOf）。
+        // 跳转的目标已经到了、存过进度：之后重建阅读页就从进度读起（见 ReadingPlace 的 startOf）。
         (_stack.value.lastOrNull() as? Screen.Reader)?.takeIf { it.bookId == book.entry.id && it.chapterIndex == chapterIndex }?.let { landed += it.seq }
         if (book.entry.progress == progress && !force) return null
         if (book.entry.progress != progress) {

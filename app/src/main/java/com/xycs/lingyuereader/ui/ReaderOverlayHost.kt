@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.data.BookEntry
@@ -30,8 +29,7 @@ internal fun BoxScope.ReaderOverlayHost(
     selected: Highlight?,
     images: BookImages,
     autoLines: Float,
-    topInset: Dp,
-    bottomInset: Dp,
+    insets: ReaderInsets,
     nightCause: NightCause?,
 ) {
     val listening = aloud?.takeIf { it.bookId == entry.id }
@@ -50,10 +48,10 @@ internal fun BoxScope.ReaderOverlayHost(
     val onTop = overlays.state.backCloses(lookup = lookup != null, ai = aiSession != null)
     BackHandler(enabled = onTop != null) { onTop?.let(dismiss) }
 
-    ReaderBottomBars(vm, overlays, listening, entry.id, settings, palette, autoLines, bottomInset)
+    ReaderBottomBars(vm, overlays, listening, entry.id, settings, palette, autoLines, insets.bottom)
     ReaderMenu(vm, overlays, place, entry, listening, settings, palette)
     // 操作条盖在页底的条和菜单之上。
-    SelectionActions(vm, overlays, place, entry, tracker, selected, palette, topInset, bottomInset)
+    SelectionActions(vm, overlays, place, entry, tracker, selected, palette, insets)
     BreakReminder(enabled = settings.breakReminder, paused = listening != null, palette = palette)
     overlays.state.zoomed?.let { src -> ZoomedImage(src, images) { dismiss(ReaderLayer.ZOOMED) } }
     ReaderPanels(vm, overlays, place, entry, aloud, settings, palette, styles, nightCause, dismiss)

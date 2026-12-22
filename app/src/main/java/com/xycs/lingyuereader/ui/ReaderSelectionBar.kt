@@ -29,7 +29,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.AppViewModel
@@ -51,8 +50,7 @@ internal fun SelectionActions(
     tracker: SelectionTracker,
     selected: Highlight?,
     palette: ReaderPalette,
-    topInset: Dp,
-    bottomInset: Dp,
+    insets: ReaderInsets,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -97,8 +95,8 @@ internal fun SelectionActions(
                 val gap = with(density) { 10.dp.toPx() }
                 // 起点的圆点在首行上方、终点的在末行下方，操作条让开它们。
                 val handle = with(density) { HANDLE_DOT.toPx() }
-                val minTop = with(density) { topInset.toPx() }
-                val maxBottom = constraints.maxHeight - with(density) { bottomInset.toPx() }
+                val minTop = with(density) { insets.top.toPx() }
+                val maxBottom = constraints.maxHeight - with(density) { insets.bottom.toPx() }
                 val above = barBounds.top - handle - gap - bar.height
                 val below = barBounds.bottom + handle + gap
                 val y = when {

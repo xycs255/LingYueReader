@@ -16,6 +16,7 @@ import com.xycs.lingyuereader.data.BookContent
 import com.xycs.lingyuereader.data.BookEntry
 import com.xycs.lingyuereader.data.Chapter
 import com.xycs.lingyuereader.data.displayText
+import com.xycs.lingyuereader.tts.ReadAloudState
 import kotlinx.coroutines.delay
 
 /** 当前阅读位置。正文的字符坐标不含排版缩进；像素偏移只用于读取旧版进度。 */
@@ -192,6 +193,20 @@ internal fun SaveReading(vm: AppViewModel, place: ReadingPlace, bookId: String, 
         }
         readTracker.last = at
         readTracker.at = now
+    }
+}
+
+/**
+ * 听书读进下一章时，阅读页跟着换章。只跟“正在读、并且章号真的变了”的那一下：
+ * 第一次组合（比如听书暂停着，从搜索结果跳到别的章）不把读者弹回听书所在的章。
+ */
+@Composable
+internal fun FollowListening(vm: AppViewModel, place: ReadingPlace, listening: ReadAloudState?) {
+    val heard = remember { object { var chapter = listening?.chapterIndex } }
+    LaunchedEffect(listening?.chapterIndex) {
+        val target = followListening(heard.chapter, listening?.chapterIndex, listening?.playing == true, place.chapterIndex)
+        heard.chapter = listening?.chapterIndex
+        if (target != null) vm.replaceTop(Screen.Reader(listening!!.bookId, target, listening.current?.block))
     }
 }
 

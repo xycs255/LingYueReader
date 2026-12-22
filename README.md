@@ -304,7 +304,11 @@
 | `dict/Dictionaries.kt` | 词典导入、设置与汇总查询 |
 | `tools/build_dict.py` | 由 Unihan 与 CC-CEDICT 原始数据生成内置词库 |
 | `tools/build_opencc.py` | 由 OpenCC 词典生成繁简转换表 |
-| `ui/Paginator.kt`、`ui/PagedReader.kt` | 按实际排版分页、左右翻页、横屏双页 |
+| `ui/ReaderScreen.kt`、`ui/ReadingPlace.kt` | 阅读页的入口和组装；读到哪了、存进度、跟着听书换章 |
+| `ui/ReaderPages.kt`、`ui/ReaderGestures.kt`、`ui/ReaderStatusLine.kt`、`ui/ReaderSystemEffects.kt` | 阅读页的正文区（滚动、翻页、竖排三选一）、点按选字捏合、页脚、状态栏亮度音量键 |
+| `ui/ReaderOverlays.kt`、`ui/ReaderOverlayHost.kt` | 阅读页浮层：谁和谁互斥、返回键先关谁的规则（纯逻辑），和统一画它们的宿主；菜单、页底的条、选字操作条、面板在 `ReaderMenu.kt`、`ReaderBottomBars.kt`、`ReaderSelectionBar.kt`、`ReaderPanels.kt` |
+| `ui/ChapterPaging.kt`、`ui/ChapterPager.kt` | 翻页和竖排共用的分页器：位置和页号换算、跨章（纯逻辑），预排、翻页状态、听书跟随 |
+| `ui/Paginator.kt`、`ui/PagedReader.kt` | 横排按实际排版分页、左右翻页、横屏双页 |
 | `ui/PageCurl.kt` | 仿真翻页：角跟手的位置、卷纸着色器（Android 13 起）与平折（更早的系统） |
 | `ui/VerticalReader.kt` | 竖排：按格子排版、从右往左翻页 |
 | `ui/Grouped.kt` | HyperOS（miuix）风格的卡片分组、开关、滑块、分段控件、下拉选择 |
