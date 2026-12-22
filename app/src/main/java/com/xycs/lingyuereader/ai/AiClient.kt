@@ -328,7 +328,7 @@ class AiClient(
     /** 本机模型（选了“本机模型（离线）”时用）；手机不支持时为空。 */
     var device: DeviceLlm? = null
 
-    /** 每发完一次请求（联网的），用量交给它记账（只有数字，没有内容）；在发请求的线程上调。 */
+    /** 每发完一次请求（联网的，向量、语音也算），用量交给它记账（只有数字，没有内容）；在发请求的线程上调。 */
     @Volatile
     var onUsage: ((AiUsageEvent) -> Unit)? = null
 
@@ -341,7 +341,17 @@ class AiClient(
         val cost = AiPricing.cost(config, u)
         val meter = coroutineContext[AiMeter]
         meter?.add(u, cost)
-        runCatching { onUsage?.invoke(AiUsageEvent(config, u, cost, meter)) }
+        runCatching { onUsage?.invoke(AiUsageEvent(u, cost, meter)) }
+    }
+
+    /**
+     * 向量、语音的用量：单独记在 [feature] 上（不混进外面那次问答），只记量、不估钱——[AiConfig] 里的单价是聊天模型的，不能拿来算。
+     */
+    private suspend fun reportCount(feature: AiFeature, usage: AiUsage) {
+        val meter = AiMeter(feature, coroutineContext[AiMeter]?.workId.orEmpty())
+        val cost = AiCost(unpriced = usage.requests)
+        meter.add(usage, cost)
+        runCatching { onUsage?.invoke(AiUsageEvent(usage, cost, meter)) }
     }
 
     /** 向量、语音请求的连接（不走 [transport]）：不自动跟随重定向，理由见 [HttpAiTransport]。 */
@@ -685,6 +695,7 @@ class AiClient(
                 throw AiException("向量模型：" + AiWire.error(code, err))
             }
             val o = JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+            reportCount(AiFeature.EMBED, AiUsage.openAi(o.optJSONObject("usage")) ?: AiUsage.estimate(inputs.joinToString(""), ""))
             val data = o.optJSONArray("data") ?: throw AiException("向量模型没有返回结果")
             val out = arrayOfNulls<FloatArray>(inputs.size)
             for (i in 0 until data.length()) {
@@ -737,6 +748,8 @@ class AiClient(
                 val o = runCatching { JSONObject(conn.inputStream.bufferedReader().use { it.readText() }) }.getOrNull()
                 throw AiException("语音合成：" + (o?.optJSONObject("error")?.optString("message") ?: o?.optString("message") ?: "服务商没有返回音频").take(160))
             }
+            // 开始回音频就是合成好了：后面没收完也照样花了钱。服务商不回用量，按念的字估。
+            reportCount(AiFeature.SPEECH, AiUsage.estimate(text, ""))
             if (conn.contentLengthLong > MAX_SPEECH_BYTES) throw AiException("语音合成：音频超过 20 MB，请缩短文字后重试")
             val bytes = conn.inputStream.use { input ->
                 val out = java.io.ByteArrayOutputStream()

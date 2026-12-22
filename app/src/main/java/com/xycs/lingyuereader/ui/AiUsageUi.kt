@@ -51,9 +51,11 @@ import java.time.LocalDate
 private enum class UsagePeriod(val label: String) { MONTH("本月"), QUARTER("近 90 天"), ALL("全部") }
 
 /** 用量页的数是钱还是 token：有单价的请求花了钱就按钱，全都没单价就按 token。 */
-private class UsageMeasure(val money: Boolean, val rate: Double) {
+internal class UsageMeasure(val money: Boolean, val rate: Double) {
     fun value(r: UsageRow): Double = if (money) r.cost.inCny(rate) else (r.usage.input + r.usage.output).toDouble()
-    fun label(r: UsageRow): String = if (money) "¥" + AiPricing.amount(r.cost.inCny(rate)) else AiPricing.tokens(r.usage.input + r.usage.output) + " token"
+    /** 这一格写钱：一次都没估过钱的（朗读、向量检索、没单价的模型）写 token，不写成 ¥0。 */
+    private fun priced(r: UsageRow) = money && (r.usage.isEmpty || r.cost.unpriced < r.usage.requests)
+    fun label(r: UsageRow): String = if (priced(r)) "¥" + AiPricing.amount(r.cost.inCny(rate)) else AiPricing.tokens(r.usage.input + r.usage.output) + " token"
 }
 
 /**
@@ -93,7 +95,10 @@ fun AiUsageScreen(vm: AppViewModel, workId: String?) {
                 }
                 val notes = buildList {
                     if (all.cost.usd > 0) add("美元按 1 美元 = ${AiPricing.plain(config.usdRate)} 元折算。")
-                    if (all.cost.unpriced > 0) add("有 ${all.cost.unpriced} 次请求没有单价，没算钱（在“我的 → AI 服务 → 价格”里填）。")
+                    val (counted, chat) = allRows.partition { AiFeature.of(it.feature).countOnly }
+                    val unpriced = chat.sumOf { it.cost.unpriced }
+                    if (unpriced > 0) add("有 $unpriced 次请求没有单价，没算钱（在“我的 → AI 服务 → 价格”里填）。")
+                    if (counted.isNotEmpty()) add("朗读、向量检索只记量，没算钱。")
                     if (all.usage.estimated) add("有 ${all.usage.estimatedRequests} 次服务商没返回用量，按字数估算。")
                 }
                 GroupedSection(
@@ -102,9 +107,8 @@ fun AiUsageScreen(vm: AppViewModel, workId: String?) {
                     row {
                         Column(Modifier.fillMaxWidth().padding(16.dp)) {
                             Text("今天", fontSize = TypeScale.Caption, color = c.secondary)
-                            val shown = measure.value(todayRow)
                             Text(
-                                if (measure.money) "约 ¥" + AiPricing.amount(shown) else AiPricing.tokens(shown.toLong()) + " token",
+                                measure.label(todayRow).let { if (it.startsWith("¥")) "约 $it" else it },
                                 color = c.label,
                                 fontSize = TypeScale.Display,
                                 fontWeight = FontWeight.SemiBold,
@@ -155,7 +159,7 @@ fun AiUsageScreen(vm: AppViewModel, workId: String?) {
                 }
                 GroupedSection(
                     header = "提醒与换算",
-                    footer = "花费超过提醒线时提示一次，不会自动停。用量只存在这台手机上、不进备份；向量检索、朗读、本机模型不计。",
+                    footer = "花费超过提醒线时提示一次，不会自动停。用量只存在这台手机上、不进备份；本机模型、离线语音不计。",
                 ) {
                     row {
                         PickerRow("每天花费提醒", DAILY_ALERTS.map { it to if (it == 0.0) "不提醒" else "超过 ¥${AiPricing.plain(it)}" }, config.dailyAlert.takeIf { it in DAILY_ALERTS } ?: 0.0) { v ->

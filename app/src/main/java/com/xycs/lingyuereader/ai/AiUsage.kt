@@ -111,10 +111,17 @@ enum class AiFeature(val label: String) {
     COMPANION("范本陪写"),
     ASK("问 AI"),
     TRANSLATE("翻译"),
+    /** 问这本书时的文本向量。 */
+    EMBED("向量检索"),
+    /** 听书、讲书的语音合成（联网的）。 */
+    SPEECH("AI 朗读与讲书"),
     READING("阅读的其他 AI"),
     TEST("测试连接"),
     OTHER("其他"),
     ;
+
+    /** 只记量、不估钱：没有核对过的单价，设置里的单价也只管聊天模型。 */
+    val countOnly: Boolean get() = this == EMBED || this == SPEECH
 
     companion object {
         fun of(name: String): AiFeature = entries.firstOrNull { it.name == name } ?: OTHER
@@ -144,7 +151,7 @@ class AiMeter(val feature: AiFeature, val workId: String = "") : AbstractCorouti
 }
 
 /** 一次请求的用量（交给 [AiClient.onUsage] 记账）：[meter] 为空时算“其他”。 */
-class AiUsageEvent(val config: AiConfig, val usage: AiUsage, val cost: AiCost, val meter: AiMeter?)
+class AiUsageEvent(val usage: AiUsage, val cost: AiCost, val meter: AiMeter?)
 
 /** 单价：每百万 token 多少钱（输入、缓存命中、输出），[usd] 为真是美元。[cacheWrite] 为 0 时按输入价算。 */
 data class AiPrice(val input: Double, val cached: Double, val output: Double, val usd: Boolean = false, val cacheWrite: Double = 0.0) {
