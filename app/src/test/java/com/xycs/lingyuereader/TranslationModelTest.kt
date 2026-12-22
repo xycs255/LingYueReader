@@ -97,9 +97,10 @@ class TranslationModelTest {
         translation.contentChanged(entry.id)
         gate.countDown()
         assertNull(translation.state.value.bookId)
-        // 停掉以后还能重新开始。
+        // 停掉以后马上就能重新开始，点一次就行。不能边等边点：要是正好在两次查看之间译完了，会再译一遍。
         release = null
-        waitUntil("上一次停下") { translation.translate(0, TranslateTarget.ENGLISH); ai.requests.size > 1 }
+        translation.translate(0, TranslateTarget.ENGLISH)
+        waitUntil("重新发出请求") { ai.requests.size > 1 }
         waitUntil("译完") { bench.said.isNotEmpty() }
         assertEquals(1, bench.said.size)
     }
