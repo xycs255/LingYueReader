@@ -1,6 +1,7 @@
 package com.xycs.lingyuereader.testing
 
 import android.os.Looper
+import org.junit.Assert.assertEquals
 import org.robolectric.Shadows.shadowOf
 
 /**
@@ -24,3 +25,16 @@ fun waitUntil(what: () -> String, timeout: Long = Timeouts.UI, pollMillis: Long 
 
 fun waitUntil(what: String, timeout: Long = Timeouts.UI, pollMillis: Long = 20, pumpMain: Boolean = false, condition: () -> Boolean) =
     waitUntil({ what }, timeout, pollMillis, pumpMain, condition)
+
+/**
+ * 一个 AI 请求也没发。“过一会儿也不发”里的一会儿先用 [ComposeUi.passTime] 拨过去（该发的在那时就动手了），
+ * 这里只再等请求从后台线程走到假服务商的那一小截，不把产品里停的几秒真等一遍。
+ */
+fun assertNothingSent(requests: List<*>) {
+    repeat(20) {
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("不该发请求", emptyList<Any?>(), requests.toList())
+        Thread.sleep(10)
+    }
+    assertEquals("不该发请求", emptyList<Any?>(), requests.toList())
+}

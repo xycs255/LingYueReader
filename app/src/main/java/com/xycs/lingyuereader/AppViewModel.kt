@@ -1506,7 +1506,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val writingAi = WritingAi(workStore, assistant, viewModelScope) { showMessage(it) }
         .also { it.ledgerChanged = writing::loadLedger }
     /** 写作台（写作模式 v2）：要点、待收块、选中改；请求都走 [com.xycs.lingyuereader.ai.WritingTaskRunner]。 */
-    val desk = WritingDesk(writing, com.xycs.lingyuereader.ai.WritingTaskRunner(workStore, assistant, container.clock::now), assistant, viewModelScope, container.clock::now) { showMessage(it) }
+    val desk = WritingDesk(writing, com.xycs.lingyuereader.ai.WritingTaskRunner(workStore, assistant, container.clock::now), assistant, viewModelScope, container.clock::now, container.pause) { showMessage(it) }
         .also { d ->
             // 闪退记录里说一句当时写作台在不在写正文（只说在写，不带正文）。
             CrashLog.busy = { if (d.writingIds.value.isNotEmpty()) "写作台在写" else "" }

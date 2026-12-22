@@ -293,10 +293,13 @@ class WritingDeskCheckUiTest {
         ui.inDialog { waitFor(hasContentDescription("林月：玉佩背面刻着杜字", substring = true)) }
         ui.inDialog { click("收好", scroll = true) }
         ui.waitFor(what = "收好") { store.assist(workId).synced[chapterId] != null }
-        // “收好了”的提示条盖着底栏：等它收起再点标签。
-        ui.waitForGone(hasText("收好了", substring = true))
+        // “收好了”和随后的“前情没整理成”（这里的假 AI 不会整理前情）两条提示盖着底栏：都收起了再点标签。
+        ui.waitForText("收好了")
+        ui.letMessageGo("前情没整理成")
+        ui.waitForGone("收好了")
         // 收尾以后又改了这一章。
         compose.onNodeWithContentDescription("正文").performTextReplacement(text + "\n雨停了。")
+        ui.pauseTyping()
         ui.waitFor(what = "改的存下") { store.text(workId, chapterId).endsWith("雨停了。") }
         val stale = store.staleLedger(workId, chapterId)
         assertTrue(store.ledger(workId).filter { it.text in setOf("玉佩的来历", "右臂受伤", "玉佩背面刻着杜字") }.all { it.id in stale })

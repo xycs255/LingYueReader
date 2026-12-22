@@ -38,8 +38,11 @@ class ThemeContrastTest {
 
     private data class Case(val name: String, val colors: GroupedColors)
 
-    /** 所有组合。Monet 配色要在组合里由 miuix 的 ThemeController 生成（生成函数不公开），所以先 setContent 跑一遍收集起来。 */
-    private fun cases(): List<Case> = buildList {
+    /** 所有组合：颜色只由上面这些列表决定，几条用例查的是同一份，算一次就够。 */
+    private fun cases(): List<Case> = shared ?: buildCases().also { shared = it }
+
+    /** Monet 配色要在组合里由 miuix 的 ThemeController 生成（生成函数不公开），所以先 setContent 跑一遍收集起来。 */
+    private fun buildCases(): List<Case> = buildList {
         val monet = LinkedHashMap<String, GroupedColors>()
         compose.setContent {
             for (dark in listOf(false, true)) {
@@ -188,4 +191,8 @@ class ThemeContrastTest {
     }
 
     private fun Color.luminanceOf(): Float = contrastRatio(this, Color.Black)
+
+    private companion object {
+        var shared: List<Case>? = null
+    }
 }

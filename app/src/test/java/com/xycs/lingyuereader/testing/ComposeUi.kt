@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.xycs.lingyuereader.ui.glass.DIALOG_TEST_TAG
 import org.robolectric.Shadows.shadowOf
+import java.time.Duration
 
 /**
  * 界面测试的共用动作：等、按语义点。
@@ -55,6 +56,28 @@ class ComposeUi(
         } catch (e: ComposeTimeoutException) {
             throw TestDump.attach(e, what + detail(), compose)
         }
+    }
+
+    /**
+     * 过 [millis] 毫秒：把界面的测试时钟和主线程的钟一起拨过去，不真等。
+     * “停笔 0.8 秒自动保存”“提示条过 4 秒收起”这类停一下数的是测试时钟，[waitFor] 每走一帧（16 毫秒）要真睡 10 毫秒，
+     * 干等差不多是按真时间等。拨过去只让该开始的事开始，后面写盘还在后台：照旧接一个 [waitFor] 等结果。
+     */
+    fun passTime(millis: Long) {
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(millis)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(millis))
+        compose.waitForIdle()
+    }
+
+    /** 停笔：编辑器、设定文档、口味这些边打边存的都到了该存的时候。 */
+    fun pauseTyping() = passTime(TYPING_PAUSE)
+
+    /** 提示条显示够了、自己收起。 */
+    fun letMessageGo(text: String) {
+        waitForText(text)
+        passTime(MESSAGE_SHOWN)
+        waitForGone(text)
     }
 
     fun exists(matcher: SemanticsMatcher): Boolean = compose.onAllNodes(scoped(matcher)).fetchSemanticsNodes().isNotEmpty()
@@ -152,6 +175,12 @@ class ComposeUi(
     companion object {
         /** 露出这么大一块（dp）就算能点中。 */
         private const val CLICKABLE_DP = 24f
+
+        /** 边打边存的几处最长停 800 毫秒。 */
+        private const val TYPING_PAUSE = 1_000L
+
+        /** 短提示显示 4 秒，再加收起的动画。 */
+        private const val MESSAGE_SHOWN = 5_000L
 
         /** 对话框、底部面板里的节点（GlassDialog / GlassSheet 带着这个测试标签）。 */
         val inDialogMatcher: SemanticsMatcher = hasAnyAncestor(hasTestTag(DIALOG_TEST_TAG))

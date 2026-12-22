@@ -41,6 +41,7 @@ import com.xycs.lingyuereader.data.WorkStore
 import com.xycs.lingyuereader.testing.AppIdling
 import com.xycs.lingyuereader.testing.ComposeUi
 import com.xycs.lingyuereader.testing.FakeAiTransport
+import com.xycs.lingyuereader.testing.ManualPause
 import com.xycs.lingyuereader.testing.Timeouts
 import org.json.JSONArray
 import org.json.JSONObject
@@ -90,6 +91,9 @@ class WritingDeskUiTest {
         beforePiece = { _, i -> gates[i]?.let { check(it.await(Timeouts.UI, TimeUnit.MILLISECONDS)) { "第 $i 段一直没放行" } } },
     )
 
+    /** 要点、视角停一下再存的那一停：手动放行。 */
+    private val pause = ManualPause()
+
     private val seed = object : ExternalResource() {
         override fun before() {
             val files = context.filesDir
@@ -102,7 +106,7 @@ class WritingDeskUiTest {
                 .putBoolean("enabled", true).putString("preset", "local").putString("protocol", "OPENAI")
                 .putString("baseUrl", "http://127.0.0.1:9/v1").putString("model", "test-model").commit()
             // 请求不连网：走假通道（地址不会被连）。
-            (context as LingYueApp).container = AppContainer(aiTransport = fake)
+            (context as LingYueApp).container = AppContainer(aiTransport = fake, pause = pause::pause)
             val store = WorkStore(writingDir)
             val w = store.create("渡灯记")
             workId = w.id
@@ -235,6 +239,7 @@ class WritingDeskUiTest {
         compose.onRoot().performTouchInput { click(Offset((bar.left + 50.dp).toPx(), (bar.top - 12.dp).toPx())) }
         ui.waitFor(what = "点进块里就收下") { blocks().isEmpty() && store.text(workId, chapterId) == "$text\n$answer" }
         compose.onNodeWithContentDescription("正文").performTextInput("改")
+        ui.pauseTyping()
         ui.waitFor(what = "打的字落在收下的那段里") {
             val now = store.text(workId, chapterId)
             now.length == text.length + 1 + answer.length + 1 && now.startsWith("$text\n") && now.substring(text.length + 1) != answer
@@ -330,19 +335,20 @@ class WritingDeskUiTest {
         ui.waitForText(WritingDesk.NO_POINTS)
         compose.onNodeWithContentDescription("加一条要点").performTextInput("林月到渡口，船上没人")
         ui.waitFor(hasContentDescription("第 1 条要点"))
-        ui.waitFor(what = "要点存进卡") { store.card(workId, emptyId).points?.map { it.text } == listOf("林月到渡口，船上没人") }
+        ui.waitFor(what = "要点存进卡") { pause.letGo(); store.card(workId, emptyId).points?.map { it.text } == listOf("林月到渡口，船上没人") }
         compose.onNodeWithContentDescription("加一条要点").performTextInput("停在：沈默推门进来")
         compose.onNodeWithContentDescription("第 1 条要点").performTextReplacement("林月到渡口，老周的船上没人")
         ui.waitFor(what = "改的、加的都存进卡") {
+            pause.letGo()
             store.card(workId, emptyId).points?.map { it.text } == listOf("林月到渡口，老周的船上没人", "停在：沈默推门进来")
         }
         ui.clickDescription("删掉第 2 条要点")
-        ui.waitFor(what = "删的存进卡") { store.card(workId, emptyId).points?.map { it.text } == listOf("林月到渡口，老周的船上没人") }
+        ui.waitFor(what = "删的存进卡") { pause.letGo(); store.card(workId, emptyId).points?.map { it.text } == listOf("林月到渡口，老周的船上没人") }
         // 要点下面折着“视角与伏笔”（细纲卡页删了，视角、伏笔动作、事实边界在这里改）：改了停一下存进细纲卡，要点不动。
         ui.clickDescription("视角与伏笔，没填")
         compose.onNodeWithContentDescription("视角人物").performTextInput("沈默")
         compose.onNodeWithContentDescription("伏笔动作").performTextInput("埋：铜灯底座的记号")
-        ui.waitFor(what = "视角、伏笔存进卡") { store.card(workId, emptyId).let { it.pov == "沈默" && it.moves.map { m -> m.text } == listOf("铜灯底座的记号") } }
+        ui.waitFor(what = "视角、伏笔存进卡") { pause.letGo(); store.card(workId, emptyId).let { it.pov == "沈默" && it.moves.map { m -> m.text } == listOf("铜灯底座的记号") } }
         assertEquals(listOf("林月到渡口，老周的船上没人"), store.card(workId, emptyId).points?.map { it.text })
         // 离开再回来（转屏）：还是存的那几条。
         compose.activityRule.scenario.recreate()
@@ -363,6 +369,7 @@ class WritingDeskUiTest {
         assertEquals(AiFeature.PLAN, fake.requests.single().feature)
         ui.clickDescription("第 2 个：", substring = true)
         ui.waitFor(what = "挑的走向填进要点") {
+            pause.letGo()
             store.card(workId, emptyId).points?.map { it.text } == listOf("杜娘深夜敲门，递来顾长风的信。", "停在林月拆信")
         }
         ui.waitFor(hasContentDescription("第 2 条要点"))

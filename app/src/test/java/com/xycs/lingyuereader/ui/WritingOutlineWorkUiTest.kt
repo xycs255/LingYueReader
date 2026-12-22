@@ -123,7 +123,7 @@ class WritingOutlineWorkUiTest {
 
         // 删章：这一章记进账本的有 1 条，问一起撤掉还是留着标待复核。
         store.applyLedger(workId, listOf(LedgerOp.Add(event)), "手动")
-        ui.waitForGone("已撤回")
+        ui.letMessageGo("已撤回")
         longPress()
         ui.click("删除")
         ui.inDialog { waitForText("这一章记进故事账本的 1 条：") }

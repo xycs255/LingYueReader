@@ -73,6 +73,7 @@ class WritingPlanUiTest {
         assertTrue(compose.onAllNodesWithText("已锁定", substring = true).fetchSemanticsNodes().isEmpty())
         // 打字照样进得去、存得下。
         compose.onNodeWithContentDescription("正文").performTextInput("又加一句。")
+        ui.pauseTyping()
         ui.waitFor(what = "已收尾的章存下新打的字") { "又加一句。" in store.text(workId, chapterId) }
         assertEquals(ChapterStatus.FINAL, store.get(workId)!!.chapter(chapterId)!!.status)
 

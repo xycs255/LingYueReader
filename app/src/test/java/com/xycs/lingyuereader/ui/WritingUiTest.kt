@@ -113,11 +113,13 @@ class WritingUiTest {
         compose.waitUntil(10_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("正文").performTextInput("他推开门，风雪灌进来。")
         // 停笔后自动保存。
+        ComposeUi(compose).pauseTyping()
         waitForText("11 字 · 已保存")
         // 底栏第一个标签“标点”（读屏念“快捷标点”）：点开直接是一排标点。
         compose.onNodeWithContentDescription("快捷标点").performClick()
         compose.onNodeWithContentDescription("插入「」").performClick()
         waitForText("13 字")
+        ComposeUi(compose).pauseTyping()
 
         val store = WorkStore(writingDir)
         compose.waitUntil(10_000) { store.list().singleOrNull()?.words == 13 }

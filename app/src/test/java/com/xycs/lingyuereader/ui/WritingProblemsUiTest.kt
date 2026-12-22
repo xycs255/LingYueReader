@@ -20,6 +20,8 @@ import com.xycs.lingyuereader.MainActivity
 import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.data.PackKind
 import com.xycs.lingyuereader.data.WorkStore
+import com.xycs.lingyuereader.testing.ComposeUi
+import com.xycs.lingyuereader.testing.assertNothingSent
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -134,9 +136,8 @@ class WritingProblemsUiTest {
         assertEquals(0, count("条不合规则") + count("处 AI 腔") + count("条写作建议"))
         typeTheLastStop()
         // 旧设置里写作建议开着：打了字也不发请求，处数不变。
-        Thread.sleep(1_500)
-        ShadowLooper.idleMainLooper()
-        assertTrue(prompts.isEmpty())
+        ComposeUi(compose).passTime(1_500)
+        assertNothingSent(prompts)
         waitForText("2 处问题")
 
         compose.onNodeWithText("2 处问题", substring = true).performClick()

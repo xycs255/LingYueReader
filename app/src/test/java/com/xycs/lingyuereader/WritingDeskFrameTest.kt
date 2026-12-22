@@ -11,7 +11,9 @@ import com.xycs.lingyuereader.data.PackKind
 import com.xycs.lingyuereader.data.WorkStore
 import com.xycs.lingyuereader.data.plannedCard
 import com.xycs.lingyuereader.data.withOutline
+import com.xycs.lingyuereader.testing.ManualPause
 import com.xycs.lingyuereader.testing.Timeouts
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -82,6 +84,38 @@ class WritingDeskFrameTest {
         assertTrue("等待超时：$what", condition())
     }
 
+    /** 要点、视角都是停一下再存：没到时间盘上不动，连着改几次只存最后的样子；要请求 AI 了不等，马上存。 */
+    @Test
+    fun editsWaitForAPauseAndOnlyTheLastOnesAreSaved() {
+        val pause = ManualPause()
+        (app as LingYueApp).container = AppContainer(pause = pause::pause)
+        val dir = File(app.filesDir, "writing").apply { deleteRecursively() }
+        val store = WorkStore(dir)
+        val work = store.create("渡灯")
+        val chapterId = work.chapters[0].id
+        fun saved() = store.card(work.id, chapterId)
+        fun point(text: String) = listOf(ChapterPoint("p1", text))
+        val desk = AppViewModel(app).desk
+        desk.open(work.id, chapterId)
+        settle("读出要点") { desk.points.value[WritingDesk.key(work.id, chapterId)] != null }
+
+        val before = saved()
+        listOf("林月", "林月到渡口", "林月到渡口，船上没人").forEach { desk.setPoints(work.id, chapterId, point(it)) }
+        desk.setFrame(work.id, chapterId, DeskFrame(pov = "沈默"))
+        settle("都停下来等着") { pause.asked.isNotEmpty() }
+        assertEquals("停的是 400 毫秒", setOf(WritingDesk.POINTS_SAVE_DELAY), pause.asked.toSet())
+        assertEquals("没到时间不写盘", before, saved())
+        assertEquals("界面上马上是新的", point("林月到渡口，船上没人"), desk.points.value.getValue(WritingDesk.key(work.id, chapterId)).points)
+
+        settle("到时间存的是最后一次改的") { pause.letGo(); saved().points == point("林月到渡口，船上没人") && saved().pov == "沈默" }
+
+        // 写之前：请求按存盘的卡组装，没到时间也先存上。
+        desk.setPoints(work.id, chapterId, point("老周不见了"))
+        runBlocking { desk.flushPoints(work.id, chapterId) }
+        assertEquals(point("老周不见了"), saved().points)
+    }
+
+    /** 这一条用真的“停一下”（[AppContainer] 的默认）：接上了，到时间会存。 */
     @Test
     fun theDeskShowsWhatTheCardUsesAndSavesWhatWasEdited() {
         val dir = File(app.filesDir, "writing").apply { deleteRecursively() }

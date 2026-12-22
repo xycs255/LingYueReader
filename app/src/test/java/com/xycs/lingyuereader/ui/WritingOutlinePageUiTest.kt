@@ -37,6 +37,7 @@ import com.xycs.lingyuereader.data.WorkStore
 import com.xycs.lingyuereader.testing.AppIdling
 import com.xycs.lingyuereader.testing.ComposeUi
 import com.xycs.lingyuereader.testing.FakeAiTransport
+import com.xycs.lingyuereader.testing.ManualPause
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -77,6 +78,9 @@ class WritingOutlinePageUiTest {
         }
     })
 
+    /** 要点停一下再存的那一停：手动放行。 */
+    private val pause = ManualPause()
+
     private val seed = object : ExternalResource() {
         override fun before() {
             val files = context.filesDir
@@ -90,7 +94,7 @@ class WritingOutlinePageUiTest {
                 .putBoolean("enabled", true).putString("preset", "local").putString("protocol", "OPENAI")
                 .putString("baseUrl", "http://127.0.0.1:9/v1").putString("model", "test-model").commit()
             Prefs(context).saveAppearance(Appearance(mode = ThemeMode.LIGHT, blur = false, liquidGlass = false))
-            (context as LingYueApp).container = AppContainer(aiTransport = fake)
+            (context as LingYueApp).container = AppContainer(aiTransport = fake, pause = pause::pause)
             book = DuDengBook(writingDir)
             val s = book.store
             // 第 1 章收过尾（标成已收尾，记了正文指纹）。
@@ -166,13 +170,13 @@ class WritingOutlinePageUiTest {
         scrollTo(hasContentDescription("第4章要点：还没有，点开改"))
         ui.clickDescription("第4章要点：还没有，点开改", scroll = true)
         compose.onNodeWithContentDescription("加一条要点").performTextReplacement("林月去对岸找杜娘")
-        ui.waitFor(what = "要点存进细纲卡") { store.card(workId, book.ch[3]).points.orEmpty().map { it.text } == listOf("林月去对岸找杜娘") }
+        ui.waitFor(what = "要点存进细纲卡") { pause.letGo(); store.card(workId, book.ch[3]).points.orEmpty().map { it.text } == listOf("林月去对岸找杜娘") }
         // 第 6 章的要点改过：不再标可能过时。
         scrollTo(hasContentDescription("第6章要点：林月过河去染坊找杜娘，点开改"))
         ui.clickDescription("第6章要点：林月过河去染坊找杜娘，点开改", scroll = true)
         compose.onNodeWithContentDescription("第 2 条要点").performTextReplacement("渡口的灯灭了")
         ui.waitForGone(hasContentDescription("第6章要点可能过时", substring = true))
-        ui.waitFor(what = "第 6 章存好") { store.card(workId, book.ch[5]).points.orEmpty().map { it.text } == listOf("林月过河去染坊找杜娘", "渡口的灯灭了") }
+        ui.waitFor(what = "第 6 章存好") { pause.letGo(); store.card(workId, book.ch[5]).points.orEmpty().map { it.text } == listOf("林月过河去染坊找杜娘", "渡口的灯灭了") }
         // 点章名去写作台：要点卡上就是刚改的。
         scrollTo(row(4, "未写"))
         ui.click(row(4, "未写"), scroll = true)

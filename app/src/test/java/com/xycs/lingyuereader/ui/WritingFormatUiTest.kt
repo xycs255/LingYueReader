@@ -20,6 +20,7 @@ import com.xycs.lingyuereader.MainActivity
 import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.data.ChapterStatus
 import com.xycs.lingyuereader.data.WorkStore
+import com.xycs.lingyuereader.testing.ComposeUi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -113,6 +114,7 @@ class WritingFormatUiTest {
         compose.onNodeWithContentDescription("正文").performTextInputSelection(TextRange(text.length))
         compose.onNodeWithContentDescription("正文").performTextInput("杜娘也来了。")
         val typed = "${text}杜娘也来了。"
+        ComposeUi(compose).pauseTyping()
         waitFor { store.text(workId, chapterId) == typed }
         // 正文与今日统计先后落盘；正文可见时统计仍可能是旧值。
         waitFor { today() == 6 }
@@ -129,6 +131,7 @@ class WritingFormatUiTest {
 
         val formatted = "林月说：\"老周，你来了……\"\n沈默没说话。杜娘也来了。"
         waitFor { body() == formatted }
+        ComposeUi(compose).pauseTyping()
         waitFor { store.text(workId, chapterId) == formatted }
         // 写进正文前存了一个历史版本；排版改的不算码字数。
         assertEquals(versions + 1, store.history(workId, chapterId).size)
@@ -138,10 +141,12 @@ class WritingFormatUiTest {
         // 撤销一下整步回到排版前，也不算码字数。
         compose.onNodeWithContentDescription("撤销").performClick()
         waitFor { body() == typed }
+        ComposeUi(compose).pauseTyping()
         waitFor { store.text(workId, chapterId) == typed }
         assertEquals(counted, today())
         // 重做又回到排好的。
         compose.onNodeWithContentDescription("重做").performClick()
+        ComposeUi(compose).pauseTyping()
         waitFor { store.text(workId, chapterId) == formatted }
         assertEquals(counted, today())
     }
@@ -214,8 +219,7 @@ class WritingFormatUiTest {
         compose.onNodeWithContentDescription("正文").performTextInput("好...")
         waitFor { body() == "林月，“”……好..." }
         // 等一会儿也不换。
-        Thread.sleep(300)
-        ShadowLooper.idleMainLooper()
+        ComposeUi(compose).passTime(300)
         assertEquals("林月，“”……好...", body())
     }
 
