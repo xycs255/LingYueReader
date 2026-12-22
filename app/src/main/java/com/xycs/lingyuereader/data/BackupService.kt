@@ -8,9 +8,9 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
-/** 备份包里的一个条目；[open] 在写到它时才打开，大文件不进内存。 */
-internal class PackedFile(val name: String, val size: Long, val open: () -> InputStream) {
-    constructor(name: String, bytes: ByteArray) : this(name, bytes.size.toLong(), { bytes.inputStream() })
+/** 备份包里的一个条目；[open] 在写到它时才打开，大文件不进内存。[gone]：可有可无的文件列出以后被删掉了，就当本来没有。 */
+internal class PackedFile(val name: String, val size: Long, val gone: () -> Boolean = { false }, val open: () -> InputStream) {
+    constructor(name: String, bytes: ByteArray) : this(name, bytes.size.toLong(), open = { bytes.inputStream() })
 }
 
 /**
@@ -155,7 +155,11 @@ internal class BackupService(
             val buffer = ByteArray(BUFFER)
             fun put(file: PackedFile, optional: Boolean): Boolean {
                 // 可有可无的文件先打开再写条目：这时才发现它没了，只少这一个，不会写出半个条目、整份失败。
-                val input = if (optional) runCatching { file.open() }.getOrNull() ?: return false else file.open()
+                val input = try {
+                    file.open()
+                } catch (error: Exception) {
+                    if (optional || file.gone()) return false else throw error
+                }
                 input.use {
                     zip.putNextEntry(ZipEntry(file.name))
                     while (true) {
@@ -181,7 +185,7 @@ internal class BackupService(
                 room -= size
                 entries += p.body.size
                 p.body.forEach { file ->
-                    if (!put(file, optional = !part.essential)) leftOut += "${part.label} ${file.name.substringAfterLast('/')} 读不出，没有放进备份"
+                    if (!put(file, optional = !part.essential) && !file.gone()) leftOut += "${part.label} ${file.name.substringAfterLast('/')} 读不出，没有放进备份"
                 }
             }
         }

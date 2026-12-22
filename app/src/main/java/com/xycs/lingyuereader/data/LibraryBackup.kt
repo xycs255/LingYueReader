@@ -53,6 +53,11 @@ internal class LibraryBackup(
     override fun pack(large: Boolean): PackedPart {
         // 排着没写的进度先写下去再打包；写不进去时照样备份盘上那一份。
         runCatching { progress.flush(null) }
+        // 拿着书架的锁清点：正在换书（刷新、改规则）时旧目录刚挪开、新的还没就位，这时看会以为来源文件丢了。
+        return synchronized(lock) { packNow() }
+    }
+
+    private fun packNow(): PackedPart {
         val indexBytes = if (index.file.isFile) index.file.readBytes() else {
             check(!index.hasBookDirectories()) { "书架索引缺失；原书籍文件已保留，请先恢复索引" }
             "[]".toByteArray()
@@ -74,11 +79,13 @@ internal class LibraryBackup(
             val dir = File(root, e.id)
             val extras = (listOf(MarksFile.NAME, BookContentStore.RULES, ProgressFile.NAME) + dir.list { _, n -> AI_BOOK_FILE.matches(n) }.orEmpty().sorted())
                 .filter { File(dir, it).isFile }
-            (e.sources.map { it.file } + extras).map { name ->
+            val sources = e.sources.map { it.file }
+            (sources + extras).map { name ->
                 val file = File(dir, name)
                 val limit = backupFileLimit(name)
                 check(file.length() <= limit) { "《${e.title}》的 $name 超过 ${BackupService.megabytes(limit)}，备份后无法恢复" }
-                PackedFile("books/${e.id}/$name", file.length()) { file.inputStream() }
+                // 打开也要等换书换完；批注、规则、AI 数据可有可无，清点以后被删掉的就不带了。
+                PackedFile("books/${e.id}/$name", file.length(), gone = { name !in sources && !file.exists() }) { synchronized(lock) { file.inputStream() } }
             }
         }
         return PackedPart(head = listOf(PackedFile(INDEX, packedIndex)), body = files, books = entries.size)

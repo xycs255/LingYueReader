@@ -441,4 +441,43 @@ class BackupServiceTest {
         phone.restore(archive)
         assertEquals(listOf(local), phone.dictionaries.settings().dicts.map { it.id })
     }
+
+    /** 打包到一半，后面那本的规则被清掉、AI 数据被删掉（它们可有可无）：备份照样做完，不整份失败。 */
+    @Test
+    fun filesRemovedWhilePackingDoNotFailTheBackup() {
+        phone.book("甲.txt", "第一章 渡口\n　　林月点了灯。\n")
+        val second = phone.book("乙.txt", "第一章 渡口\n　　沈默来了。\n")
+        phone.library.saveRules(second, TextRules(listOf(ReplaceRule("广告"))))
+        val rules = phone.library.bookFile(second.id, "rules.json")
+        assertTrue(rules.isFile)
+        val out = object : ByteArrayOutputStream() {
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                super.write(b, off, len)
+                rules.delete()
+            }
+        }
+        assertEquals(2, phone.service.backup(out, large = false).books)
+        assertEquals(setOf("books/${second.id}/s0.txt"), entries(out.toByteArray()).keys.filter { second.id in it }.toSet())
+    }
+
+    /** 刷新正把旧书挪开、新书还没就位的那一瞬间开始自动备份：等它换完再看，不当作“来源文件缺失”。 */
+    @Test
+    fun backingUpWhileABookIsBeingSwappedWaitsForIt() {
+        val book = phone.book("渡灯.txt", "第一章 渡口\n　　林月点了灯。\n")
+        phone.library.saveMarks(book.id, Marks(listOf(Bookmark("b", 0, "第一章 渡口", 1, 0, "记号", 1L))))
+        File(context.cacheDir, "渡灯.txt").writeText("第一章 渡口\n　　顾长风回来了。\n")
+        var archive: Result<ByteArray>? = null
+        val backup = Thread { archive = runCatching { phone.backup(large = false).first } }
+        phone.library.swaps.onStep = { step ->
+            if (step.startsWith("moved-old")) {
+                backup.start()
+                backup.join(500)
+            }
+        }
+        assertEquals(1, phone.library.refresh(book).changed)
+        backup.join()
+        val packed = entries(archive!!.getOrThrow())
+        assertTrue("顾长风" in packed.getValue("books/${book.id}/s0.txt").decodeToString())
+        assertTrue("books/${book.id}/marks.json" in packed)
+    }
 }
