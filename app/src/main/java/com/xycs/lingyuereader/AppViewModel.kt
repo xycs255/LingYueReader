@@ -1064,6 +1064,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (generation != bookLoadGeneration) return@launch
                 corruptMarksBookId = if (corruptMarks) entry.id else null
                 _marks.value = marks
+                // 从搜索结果打开的：“回到刚才”记的是书架上存着的进度，书重新分过章的话章号已经不对，换成刚按正文找回的。
+                if (_returnPoint.value != null && _returnPoint.value == readingPoint(entry)) _returnPoint.value = readingPoint(loaded.entry)
                 _openBook.value = loaded
                 if (corruptMarks) showMessage("《${entry.title}》的书签批注文件损坏，原文件已保留；已停止写入，可从备份恢复")
             } catch (cancelled: CancellationException) {
@@ -3118,24 +3120,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * 点了 [page] 这页搜索里的一处。正在读的这本（不管在“本书”还是“书架”里点的）就地跳过去，能“回到刚才”；
-     * 别的书叠在搜索页上面打开，返回先回到结果，再返回是原来读的那本。
+     * 别的书叠在搜索页上面打开，返回先回到结果，再返回是原来读的那本；那本读到一半的，也能“回到刚才”读到的地方。
      */
     fun openHit(page: Screen.Search, entry: BookEntry, hit: SearchHit) {
         when {
             // 点开的那本书在详情页里被移除了，回到结果又点它。
             _shelf.value.none { it.id == entry.id } -> showMessage("《${entry.title}》已不在书架上")
             entry.id == page.bookId -> jumpFromSearch(entry.id, hit.chapterIndex, hit.blockIndex, hit.charOffset)
-            else -> open(Screen.Reader(entry.id, hit.chapterIndex, hit.blockIndex, char = hit.charOffset, highlight = true))
+            else -> {
+                val before = readingPoint(entry.id)
+                open(Screen.Reader(entry.id, hit.chapterIndex, hit.blockIndex, char = hit.charOffset, highlight = true))
+                // 落到命中处就会存成新的进度，原来读到的地方得先记下。放在打开之后：换书时会清掉上一本的。
+                before?.let(::markJump)
+            }
         }
+    }
+
+    /** 这本书存着的进度（读到的地方），没读过的为空。打开着的那本用打开时按现在的正文找回过的，别的从书架上取。 */
+    private fun readingPoint(bookId: String): ReturnPoint? =
+        (_openBook.value?.entry?.takeIf { it.id == bookId } ?: _shelf.value.firstOrNull { it.id == bookId })?.let(::readingPoint)
+
+    private fun readingPoint(entry: BookEntry): ReturnPoint? = entry.progress?.let { p ->
+        ReturnPoint(entry.id, p.chapterIndex, p.itemIndex - com.xycs.lingyuereader.ui.HEADER_ITEMS, p.itemOffset, p.charOffset, p.chapterTitle)
     }
 
     /** 从搜索结果跳到正在读的这本的正文：替换掉搜索页和原阅读页，返回时直接回书架。 */
     private fun jumpFromSearch(bookId: String, chapterIndex: Int, blockIndex: Int, charOffset: Int = 0) {
-        // 搜索前读到的地方就是存下的进度。从结果打开过别的书再回来的，打开着的不是这本，进度从书架上取。
-        val entry = _openBook.value?.entry?.takeIf { it.id == bookId } ?: _shelf.value.firstOrNull { it.id == bookId }
-        entry?.progress?.let { p ->
-            markJump(ReturnPoint(bookId, p.chapterIndex, p.itemIndex - com.xycs.lingyuereader.ui.HEADER_ITEMS, p.itemOffset, p.charOffset, p.chapterTitle))
-        }
+        // 搜索前读到的地方就是存下的进度。
+        readingPoint(bookId)?.let(::markJump)
         _stack.update { stack ->
             stack.dropLastWhile { it !is Screen.Reader }.dropLast(1) + Screen.Reader(bookId, chapterIndex, blockIndex, char = charOffset, highlight = true)
         }

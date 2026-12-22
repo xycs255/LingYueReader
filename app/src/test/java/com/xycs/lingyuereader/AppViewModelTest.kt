@@ -12,6 +12,8 @@ import com.xycs.lingyuereader.data.ChineseConvert
 import com.xycs.lingyuereader.data.Marks
 import com.xycs.lingyuereader.data.Prefs
 import com.xycs.lingyuereader.data.ReaderSettings
+import com.xycs.lingyuereader.data.ReadingProgress
+import com.xycs.lingyuereader.data.TextAnchors
 import com.xycs.lingyuereader.data.displayText
 import org.json.JSONObject
 import kotlinx.coroutines.runBlocking
@@ -328,7 +330,7 @@ class AppViewModelTest {
         vm.openHit(page, hits.getValue(other.id).entry, hits.getValue(other.id).hits.single())
         assertEquals(listOf(Screen.Shelf, reader, page), vm.stack.value.dropLast(1))
         assertEquals(other.id, (vm.stack.value.last() as Screen.Reader).bookId)
-        assertNull("换了一本书，不能“回到刚才”", vm.returnPoint.value)
+        assertNull("那本没读过，没有“刚才”可回", vm.returnPoint.value)
         vm.ensureLoaded(other.id)
         waitUntilReady { vm.openBook.value?.entry?.id == other.id }
         vm.saveProgress(0, 1, 0, 0)
@@ -345,6 +347,71 @@ class AppViewModelTest {
         assertEquals("搜索页和原来的阅读页都换掉", listOf(Screen.Shelf, landed), vm.stack.value)
         assertEquals(reading.id to 1, landed.bookId to landed.chapterIndex)
         assertEquals(reading.id to 2, vm.returnPoint.value?.let { it.bookId to it.chapterIndex })
+    }
+
+    /** 从书架搜索的结果打开读到一半的别的书：命中处会存成新进度，原来读到的地方记进“回到刚才”；返回后不带到别的书里。 */
+    @Test
+    fun shelfHitInAHalfReadBookCanGoBackToWhereItWasRead() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        File(app.filesDir, "books").deleteRecursively()
+        val library = Library(app)
+        fun add(name: String, text: String) =
+            library.add(library.describe(listOf(Uri.fromFile(File(app.cacheDir, "$name.txt").apply { writeText(text) }))), null)
+        val reading = add("渡灯", "第一章 柳岸\n　　沈默撑船。\n")
+        val half = add("夜渡", "第一章 起\n　　老周点灯。\n第二章 承\n　　杜娘煮茶。\n　　顾长风在门外听雨。\n")
+        val chapter = library.content(half).chapters[1]
+        val block = chapter.blocks.indexOfFirst { it.displayText?.contains("听雨") == true }
+        val char = chapter.blocks[block].displayText!!.indexOf("听雨")
+        // 存进度以后书重新分过章：存着的章号已经不对，靠章名和原文找回。
+        library.saveProgress(half.id, ReadingProgress(0, chapter.title, block + 1, 0, char, TextAnchors.capture(chapter, block, char)))
+        val vm = AppViewModel(app)
+        waitUntilReady { vm.shelf.value.size == 2 }
+        vm.ensureLoaded(reading.id)
+        waitUntilReady { vm.openBook.value?.entry?.id == reading.id }
+        val reader = Screen.Reader(reading.id)
+        vm.open(reader)
+        vm.saveProgress(0, 1, 0, 0)
+        // 正在读的这本自己也有一个“回到刚才”，打开别的书时该换掉。
+        vm.markJump(ReturnPoint(reading.id, 0, 0, 0, 0, "第一章 柳岸"))
+        val page = Screen.Search(reading.id)
+        vm.open(page)
+        val search = vm.searchOn(page)
+        search.select(SearchScope.Shelf, "点灯")
+        waitUntilReady { !search.state.value.shown.running }
+        val book = search.state.value.shown.books.single()
+
+        vm.openHit(page, book.entry, book.hits.single())
+        assertEquals(half.id, vm.returnPoint.value?.bookId)
+        vm.ensureLoaded(half.id)
+        waitUntilReady { vm.openBook.value?.entry?.id == half.id }
+        // 落到命中处，存成新进度；记着的仍是原来读到的章、段、字。
+        vm.saveProgress(0, 1, 0, 0)
+        val point = ReturnPoint(half.id, 1, block, 0, char, chapter.title)
+        assertEquals(point, vm.returnPoint.value)
+
+        // 返回搜索、再返回原来那本：别的书的“回到刚才”不留着。
+        vm.back()
+        assertNull(vm.returnPoint.value)
+        vm.back()
+        assertEquals(reader, vm.stack.value.last())
+        assertNull(vm.returnPoint.value)
+
+        // 从书架进搜索打开也一样记；点“回到刚才”落回去，再返回仍是结果。
+        vm.ensureLoaded(half.id)
+        waitUntilReady { vm.openBook.value?.entry?.id == half.id }
+        vm.saveProgress(1, block + 1, 0, char)
+        vm.back()
+        vm.openShelfSearch("点灯")
+        val fromShelf = vm.stack.value.last() as Screen.Search
+        waitUntilReady { !vm.searchOn(fromShelf).state.value.shown.running }
+        vm.openHit(fromShelf, book.entry, book.hits.single())
+        assertEquals(point, vm.returnPoint.value)
+        vm.jumpBack()
+        val landed = vm.stack.value.last() as Screen.Reader
+        assertEquals(listOf(half.id, 1, block, char), listOf(landed.bookId, landed.chapterIndex, landed.blockIndex, landed.char))
+        assertNull(vm.returnPoint.value)
+        vm.back()
+        assertEquals(fromShelf, vm.stack.value.last())
     }
 
     @Test
