@@ -99,12 +99,12 @@ internal fun WebSourceImport(vm: AppViewModel, padding: PaddingValues, kindRow: 
             if (usable.isNotEmpty()) item { SectionHeader("能用的 ${usable.size} 个，已选 ${now.picked.size} 个") }
             items(usable.size) { i ->
                 val f = now.found[usable[i]]
-                Card { CheckRow(f.name, usable[i] in now.picked, subtitle = host(f.url)) { vm.catalogs.pickWeb(usable[i]) } }
+                SourceCard { CheckRow(f.name, usable[i] in now.picked, subtitle = host(f.url)) { vm.catalogs.pickWeb(usable[i]) } }
             }
             if (not.isNotEmpty()) item { SectionHeader("用不了的 ${not.size} 个") }
             items(not.size) { i ->
                 val f = now.found[not[i]]
-                Card { InfoRow(f.name, subtitle = "${f.problem} · ${host(f.url)}") }
+                SourceCard { InfoRow(f.name, subtitle = "${f.problem} · ${host(f.url)}") }
             }
         }
     }
@@ -113,7 +113,7 @@ internal fun WebSourceImport(vm: AppViewModel, padding: PaddingValues, kindRow: 
 
 /** 一个书源一张小卡片：一份文件里可能有上千个，用不了整组一张的 [GroupedSection]。 */
 @Composable
-private fun Card(content: @Composable () -> Unit) {
+internal fun SourceCard(content: @Composable () -> Unit) {
     val c = LocalGroupedColors.current
     Box(Modifier.padding(horizontal = 20.dp, vertical = 3.dp).clip(RoundedCornerShape(Radius.Medium)).background(c.cell)) { content() }
 }
@@ -138,7 +138,7 @@ private fun WebSourceLaw() {
 }
 
 private val LAW = listOf(
-    "书源是什么" to "书源是一段规则，写着某个网站怎么搜索、目录和正文在网页的哪里。灵阅按它去读那个网站，不提供、不存放、不推荐任何书。",
+    "书源是什么" to "书源是一段规则，写着某个网站怎么搜索、目录和正文在网页的哪里。灵阅按它去读那个网站，不提供、不存放、不推荐任何书。“一起搜”只搜你自己导入的书源，搜得到不等于有权读。",
     "可以读" to "作者去世满五十年、已进入公有领域的作品；作者或网站明确允许免费转载、下载的作品；你自己写的、自己网站上的作品。",
     "不要用来读" to "盗版站上的书，以及你没有付费的章节。要登录的网站，用你自己的账号在它的网页上登录，不要借用、共用别人的账号；网站的用户协议不许用程序读的，就不要用。遇到付费、验证码和加密，灵阅会停下，不绕过去。",
     "著作权法" to "作品放到网上给公众看，是作者的“信息网络传播权”（第十条）。为个人学习、研究或欣赏可以使用已经发表的作品，但不得影响作品的正常使用，也不得不合理地损害著作权人的合法权益（第二十四条）。未经许可不得避开或破坏保护作品的技术措施（第四十九条）。故意侵权、情节严重的，可判一倍以上五倍以下的赔偿；算不清损失的，五百元以上五百万元以下（第五十四条）。",

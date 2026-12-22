@@ -220,6 +220,8 @@ fun App(vm: AppViewModel = viewModel()) {
             Screen.Ai -> AiScreen(vm)
             Screen.ReadAloudVoice -> ReadAloudVoiceScreen(vm)
             Screen.Catalogs -> CatalogsScreen(vm)
+            Screen.SourceSearch -> SourceSearchScreen(vm)
+            Screen.SourceCheck -> SourceCheckScreen(vm)
             is Screen.CatalogEdit -> CatalogEditScreen(vm, screen.catalogId)
             is Screen.CatalogLogin -> WebLoginScreen(vm, screen.catalogId)
             is Screen.CatalogBrowse -> CatalogBrowseScreen(vm, screen)

@@ -55,6 +55,8 @@ class WebSource internal constructor(private val json: JSONObject) {
     }
 
     val searchRules = BookRules(search)
+    /** 书源自己说体检时搜什么词。 */
+    val checkWord = search.rule("checkKeyWord")
     /** 分类没单独写规则时和搜索的一样。 */
     val exploreRules = if (explore.rule("bookList").isEmpty()) searchRules else BookRules(explore)
 

@@ -162,7 +162,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     val imports = ImportModel(app, viewModelScope, dispatchers.io, clock, library, registry, shelf, jumps, ::showMessage)
 
     private val logins = WebViewCookies()
-    private val web = WebClient(File(app.cacheDir, "webbook"), cookies = logins)
+    private val web = WebClient(File(app.cacheDir, "webbook"), most = { catalogs.threads.value }, cookies = logins)
 
     /** 网页书源的书边看边取。 */
     val online: OnlineModel = OnlineModel(viewModelScope, dispatchers.io, web, library, registry, shelf, reading, { catalogs }, jumps, ::showMessage)

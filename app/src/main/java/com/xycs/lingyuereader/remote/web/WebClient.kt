@@ -9,15 +9,18 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.ConnectionPool
@@ -52,22 +55,22 @@ import kotlin.coroutines.resumeWithException
  * 按“阅读”格式的书源读网页：搜索、分类、目录、正文。书可以边看边取（[begin] 只取目录，[chapter] 取一章），
  * 也可以整本取完（[take]）拼成一份 EPUB，照普通的书进书架。
  *
- * 快，但不给网站添乱：每个网站同时最多 [most] 个请求、一个接一个隔 [gap] 毫秒，书源自己要求慢的照它的来，
+ * 快，但不给网站添乱：每个网站同时最多 [most] 个请求（读者选的）、一个接一个隔 [gap] 毫秒，书源自己要求慢的照它的来，
  * 网站说太多就减半、放慢（见 [SiteGate]）。遵守网站的 robots.txt，遇到付费、验证码就停下说明，不绕过去。
  * 读者在书源里登录过的（[Catalog.loginSite]），请求带上登录状态（[cookies]），只发给那家网站。书源的脚本取网页也走这里，守同样的规矩。
  * 取过的章节存在缓存（[cache]）里，中断后接着取，刷新时只取新的。
  */
 class WebClient(
     private val cache: File,
-    private val most: Int = MOST,
-    private val gap: Long = 50L,
+    private val most: () -> Int = { MOST },
+    private val gap: Long = 20L,
     /** 没取成时隔多久再试（第二次加倍）。 */
     private val again: Long = 1_000L,
     private val cookies: LoginCookies? = null,
 ) {
     // OkHttp 自己对一个网站只放五个，放宽到不碍事：多少由 [SiteGate] 管。
     private val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS)
-        .dispatcher(Dispatcher().apply { maxRequestsPerHost = 32 }).connectionPool(ConnectionPool(most + 1, 1, TimeUnit.MINUTES))
+        .dispatcher(Dispatcher().apply { maxRequests = 128; maxRequestsPerHost = 64 }).connectionPool(ConnectionPool(MOST_FAST + 1, 1, TimeUnit.MINUTES))
         .addNetworkInterceptor(::withLogin).build()
     private val gates = ConcurrentHashMap<String, SiteGate>()
     private val robots = ConcurrentHashMap<String, Robots>()
@@ -282,7 +285,7 @@ class WebClient(
         var stopped: Pair<Int, Exception>? = null
         progress(done, all.size)
         coroutineScope {
-            repeat(minOf(most, left.size)) {
+            repeat(minOf(most(), left.size)) {
                 launch {
                     val mine = session(catalog, hurry = false)
                     while (true) {
@@ -333,10 +336,7 @@ class WebClient(
                 file.since(session.since)?.let { return it }
                 val other = spare?.let { File(it, name) }?.since(session.since)
                 val text = if (other != null) other.readText() else {
-                    session.at(outline)
-                    session.script.variables.putAll(item.kept)
-                    session.script.chapter = mapOf("title" to item.name, "url" to item.url, "index" to "$index")
-                    val lines = try { body(session, item.url, urls) } catch (_: Missing) { emptyList() }
+                    val lines = try { body(session, outline, index, urls) } catch (_: Missing) { emptyList() }
                     if (lines.isEmpty()) return null
                     lines.joinToString("\n")
                 }
@@ -375,17 +375,77 @@ class WebClient(
 
     private fun chaptersOf(catalog: Catalog, source: WebSource) = File(cacheOf(catalog.id), hash(source.bodyKey)).apply { mkdirs() }
 
-    /** 一章的正文，一段一行；分成几页的接起来。[chapters] 是目录里的地址：“下一页”指到下一章时就停。 */
-    private suspend fun body(session: Session, url: String, chapters: Set<String>): List<String> {
+    /** 第 [index] 章的正文，一段一行；分成几页的接起来。[chapters] 是目录里的地址：“下一页”指到下一章时就停。 */
+    private suspend fun body(session: Session, outline: WebOutline, index: Int, chapters: Set<String>): List<String> {
+        val item = outline.chapters[index]
+        session.at(outline)
+        session.script.variables.putAll(item.kept)
+        session.script.chapter = mapOf("title" to item.name, "url" to item.url, "index" to "$index")
         val source = session.source
         val rules = session.rules
         val lines = ArrayList<String>()
-        session.walk(url, MAX_BODY_PAGES) { page ->
+        session.walk(item.url, MAX_BODY_PAGES) { page ->
             lines += plain(rules.text(page.node, source.body, page.url))
             rules.urls(page.node, source.nextBody, page.url).filter { it !in chapters }
         }
         return if (source.bodyReplace.isEmpty()) lines else plain(rules.replace(lines.joinToString("\n"), source.bodyReplace))
     }
+
+    // ---------- 体检 ----------
+
+    /** 体检的一步：做成了没有；[note] 是取到了什么，或为什么不行。 */
+    data class Step(val name: String, val ok: Boolean, val note: String)
+
+    /**
+     * 照读者用它的样子走一遍：搜索、分类、目录、正文，不存任何东西。搜索和分类有一样能用就接着往下试。
+     * 每做完一步报一次 [report]。
+     */
+    suspend fun check(catalog: Catalog, report: (List<Step>) -> Unit = {}): List<Step> = withContext(Dispatchers.IO) {
+        val steps = ArrayList<Step>()
+        suspend fun <T> step(name: String, note: (T) -> String, work: suspend () -> T): T? {
+            val (got, step) = try {
+                withTimeout(CHECK_MS) { work() }.let { it to Step(name, true, note(it)) }
+            } catch (_: TimeoutCancellationException) {
+                null to Step(name, false, "等太久没有回应")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null to Step(name, false, e.message ?: "出错了")
+            }
+            coroutineContext.ensureActive()
+            steps += step
+            report(steps.toList())
+            return got
+        }
+        val source = try { source(catalog) } catch (e: RemoteException) {
+            return@withContext listOf(Step("规则", false, e.message!!)).also(report)
+        }
+        val books = ArrayList<String>()
+        if (source.canSearch) step<Pair<String, List<RemoteItem>>>("搜索", { (word, found) -> "搜“$word”，找到 ${found.size} 本" }) {
+            (listOf(source.checkWord) + CHECK_WORDS).filter { it.isNotEmpty() }.distinct().firstNotNullOfOrNull { word -> search(catalog, word).items.takeIf { it.isNotEmpty() }?.let { word to it } }
+                ?: throw RemoteException("什么都搜不到：网站可能改版了")
+        }?.let { (_, found) -> books += urls(found) }
+        if (source.canExplore) step<RemotePage>("分类", { "「${it.title}」里有 ${it.items.size} 本" }) {
+            val first = page(catalog, catalog.url).items.firstOrNull() as? RemoteItem.Folder ?: throw RemoteException("没有读出分类")
+            page(catalog, first.url).also { if (it.items.isEmpty()) throw RemoteException("「${first.title}」里没有读出书：网站可能改版了") }
+        }?.let { books += urls(it.items) }
+        if (books.isEmpty()) return@withContext steps
+        // 头一本可能正好下架了、整本要付费：换一本再试。
+        val toc = step<WebOutline>("目录", { "《${it.title}》共 ${it.chapters.size} 章" }) {
+            var failed: Exception? = null
+            books.distinct().take(3).firstNotNullOfOrNull { url ->
+                try { outline(session(catalog, hurry = true), url) } catch (e: IOException) { failed = failed ?: e; null }
+            } ?: throw failed!!
+        } ?: return@withContext steps
+        step<String>("正文", { it }) {
+            val chars = body(session(catalog, hurry = true), toc, 0, toc.chapters.mapTo(HashSet()) { it.url }).sumOf { it.length }
+            if (chars == 0) throw RemoteException("取不出正文：网站可能改版了，或要登录才能看")
+            "「${toc.chapters[0].name}」取到 $chars 字"
+        }
+        steps
+    }
+
+    private fun urls(items: List<RemoteItem>) = items.filterIsInstance<RemoteItem.Book>().take(2).map { it.files.single().url }
 
     // ---------- 请求 ----------
 
@@ -520,8 +580,13 @@ class WebClient(
         private const val MAX_BODY_PAGES = 50
         private const val MAX_LIST_PAGES = 100
         private const val MISSING_IN_ROW = 5
-        /** 一个网站同时最多几个请求。 */
-        const val MOST = 8
+        /** 一个网站同时最多几个请求：平常的，和读者选“更快”时的。 */
+        const val MOST = 16
+        const val MOST_FAST = 32
+        /** 体检的一步最多等多久。 */
+        private const val CHECK_MS = 30_000L
+        /** 体检时书源没说搜什么，就搜公版的这一本；还没有就搜一个常用字。 */
+        private val CHECK_WORDS = listOf("西游记", "的")
         private const val TRIES = 3
         private const val MAX_REST = 30_000L
 

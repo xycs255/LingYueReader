@@ -110,7 +110,7 @@ class CatalogModel(
         var list = _list.value
         import.picked.sorted().map { import.found[it] }.forEach { f ->
             val old = list.firstOrNull { it.kind == CatalogKind.WEB && it.url == f.url && it.name == f.name }
-            list = if (old != null) list.map { if (it.id == old.id) it.copy(rules = f.rules) else it }
+            list = if (old != null) list.map { if (it.id == old.id) it.copy(rules = f.rules, health = null) else it }
             else list + Catalog(kind = CatalogKind.WEB, name = f.name, url = f.url, rules = f.rules)
         }
         if (list.count { it.kind == CatalogKind.WEB } > MAX_WEB) {
@@ -123,6 +123,30 @@ class CatalogModel(
         message("已添加 ${import.picked.size} 个书源")
         _webImport.value = null
         return true
+    }
+
+    /** 下载整本时，一个网站同时取几章。 */
+    private val _threads = MutableStateFlow(store.threads)
+    val threads: StateFlow<Int> = _threads.asStateFlow()
+
+    fun setThreads(count: Int) {
+        store.threads = count
+        _threads.value = count
+    }
+
+    /** 能一起搜的：网页书源，规则里写了怎么搜索。 */
+    fun searchable(list: List<Catalog>): List<Catalog> = list.filter { it.kind == CatalogKind.WEB && runCatching { WebSource(JSONObject(it.rules)).canSearch }.getOrDefault(false) }
+
+    /** 在读者导入的书源里一起搜；书源体检。 */
+    val searching = SourceSearchModel(scope, web::search)
+    val checking = SourceCheckModel(scope, web::check, keep = { found -> change(found.keys) { it.copy(health = found[it.id]) } }, message)
+
+    /** 一起搜时搜不搜这几个书源。 */
+    fun skip(ids: Set<String>, skipped: Boolean) = change(ids) { it.copy(skipped = skipped) }
+
+    private fun change(ids: Set<String>, change: (Catalog) -> Catalog) {
+        _list.value = _list.value.map { if (it.id in ids) change(it) else it }
+        store.save(_list.value)
     }
 
     /** 从哪一页登录这个网页书源的网站。 */
@@ -183,13 +207,8 @@ class CatalogModel(
     /** 一本书（来源地址是 [url]）的网页书源；删掉了的为空。 */
     fun webSource(url: String): Catalog? = url.removePrefix("${WebClient.SCHEME}://").substringBefore('/').let { id -> _list.value.firstOrNull { it.id == id } }
 
-    /** “测试连接”：打开首页，回来就说明地址和账号都对。 */
+    /** “测试连接”：打开首页，回来就说明地址和账号都对。网页书源的见 [checking]。 */
     suspend fun test(c: Catalog): String {
-        if (c.kind == CatalogKind.WEB) {
-            val home = web.page(c, c.url)
-            val first = home.items.firstOrNull() as? RemoteItem.Folder ?: return "规则能用，但没有分类可以试：进去搜一本书看看"
-            return "连接正常：「${first.title}」里有 ${web.page(c, first.url).items.size} 本书"
-        }
         val probe = RemoteClient { _list.value.filterNot { it.id == c.id } + c }
         val page = probe.page(c, c.url.trim())
         val books = page.items.count { it is RemoteItem.Book }

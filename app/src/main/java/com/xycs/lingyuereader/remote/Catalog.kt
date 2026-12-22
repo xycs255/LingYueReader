@@ -2,6 +2,7 @@ package com.xycs.lingyuereader.remote
 
 import android.content.Context
 import androidx.core.content.edit
+import com.xycs.lingyuereader.remote.web.WebClient
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -27,7 +28,15 @@ data class Catalog(
     val loginSite: String = "",
     /** 什么时候登录的：在这以前取的章节可能只有试读的那几段，读到时再取一次。 */
     val loginAt: Long = 0L,
+    /** 网页书源：读者说一起搜时不搜它。 */
+    val skipped: Boolean = false,
+    /** 网页书源上次体检的结果；没检过、换了规则以后为空。 */
+    val health: Health? = null,
 ) {
+    /** [broken]：读不了书。[trouble] 是哪里不行（能读书、但搜索或分类不行时也有），都好时为空串。 */
+    data class Health(val broken: Boolean, val trouble: String)
+
+
     /** 地址以 http:// 开头又填了密码：密码会明文传输。 */
     val insecure: Boolean get() = url.trim().startsWith("http://", ignoreCase = true) && (username.isNotEmpty() || password.isNotEmpty())
 
@@ -39,6 +48,8 @@ data class Catalog(
         .put("username", username).put("password", password)
         .apply { if (rules.isNotEmpty()) put("rules", rules) }
         .apply { if (loginSite.isNotEmpty()) put("loginSite", loginSite).put("loginAt", loginAt) }
+        .apply { if (skipped) put("skipped", true) }
+        .apply { health?.let { put("health", JSONObject().put("broken", it.broken).put("trouble", it.trouble)) } }
 
     internal companion object {
         fun fromJson(o: JSONObject): Catalog? = runCatching {
@@ -52,6 +63,8 @@ data class Catalog(
                 rules = o.optString("rules"),
                 loginSite = o.optString("loginSite"),
                 loginAt = o.optLong("loginAt"),
+                skipped = o.optBoolean("skipped"),
+                health = o.optJSONObject("health")?.let { Health(it.optBoolean("broken"), it.optString("trouble")) },
             )
         }.getOrNull()
     }
@@ -89,6 +102,11 @@ class CatalogStore(context: Context) {
     var webAgreed: Boolean
         get() = sp.getBoolean("webAgreed", false)
         set(value) = sp.edit { putBoolean("webAgreed", value) }
+
+    /** 下载整本时，一个网站同时取几章。 */
+    var threads: Int
+        get() = sp.getInt("threads", WebClient.MOST)
+        set(value) = sp.edit { putInt("threads", value) }
 
     companion object {
         /** 备份规则（res/xml/backup_rules.xml、data_extraction_rules.xml）按这个文件名排除。 */

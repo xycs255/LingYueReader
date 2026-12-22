@@ -66,6 +66,8 @@ object SavedStack {
             Screen.Ai -> Fields("ai")
             Screen.ReadAloudVoice -> Fields("voice")
             Screen.Catalogs -> Fields("catalogs")
+            Screen.SourceSearch -> Fields("sourceSearch")
+            Screen.SourceCheck -> Fields("sourceCheck")
             is Screen.CatalogEdit -> Fields("catalogEdit", "catalog" to s.catalogId)
             is Screen.CatalogLogin -> Fields("catalogLogin", "catalog" to s.catalogId)
             is Screen.CatalogBrowse -> Fields("catalog", "catalog" to s.catalogId, "url" to s.url.ifEmpty { null }, "title" to s.title.ifEmpty { null })
@@ -108,6 +110,8 @@ object SavedStack {
             "ai" -> Screen.Ai
             "voice" -> Screen.ReadAloudVoice
             "catalogs" -> Screen.Catalogs
+            "sourceSearch" -> Screen.SourceSearch
+            "sourceCheck" -> Screen.SourceCheck
             "catalogEdit" -> Screen.CatalogEdit(text("catalog"))
             "catalogLogin" -> Screen.CatalogLogin(o.getString("catalog"))
             "catalog" -> Screen.CatalogBrowse(o.getString("catalog"), text("url").orEmpty(), text("title").orEmpty())

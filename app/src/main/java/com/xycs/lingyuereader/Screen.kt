@@ -44,6 +44,10 @@ sealed interface Screen {
     data object Catalogs : Screen
     /** 添加（[catalogId] 为空）或编辑书源。 */
     data class CatalogEdit(val catalogId: String?) : Screen
+    /** 在自己导入的几个网页书源里一起搜。 */
+    data object SourceSearch : Screen
+    /** 网页书源体检。 */
+    data object SourceCheck : Screen
     /** 在网站自己的网页上登录（网页书源）。 */
     data class CatalogLogin(val catalogId: String) : Screen
     /** 浏览一个书源的某一页（[url] 为空时是书源的首页）。 */

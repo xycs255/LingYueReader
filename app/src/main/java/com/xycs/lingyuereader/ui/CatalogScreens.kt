@@ -131,6 +131,8 @@ fun CatalogsScreen(vm: AppViewModel) {
                         action = "添加书源" to { vm.open(Screen.CatalogEdit(null)) },
                     )
                 } else {
+                    // 网页书源多了才用得上：一起搜、看哪些坏了、下载多快。
+                    if (catalogs.any { it.kind == CatalogKind.WEB }) WebSourceTools(vm, catalogs)
                     GroupedSection(
                         footer = "点书源浏览，点“编辑”改地址和账号。来自书源的书，在书籍详情里可以检查更新。",
                     ) {
@@ -141,6 +143,7 @@ fun CatalogsScreen(vm: AppViewModel) {
                         }
                     }
                 }
+                if (catalogs.any { it.kind == CatalogKind.WEB }) WebSourcePace(vm)
                 if (catalogs.none { it.url.trim() == CatalogPresets.GUTENBERG.url }) {
                     GroupedSection(header = "公版书", footer = "古登堡计划：七万多本版权已过期的书，以英文为主，可以直接下载 EPUB。") {
                         iconRow {
@@ -164,7 +167,7 @@ private fun CatalogRow(cat: Catalog, onEdit: () -> Unit, onOpen: () -> Unit) {
         cat.name,
         icon = cat.kind.icon(),
         iconBackground = cat.kind.color(),
-        subtitle = "${cat.kind.short} · ${cat.url.trim().removePrefix("https://").removePrefix("http://")}",
+        subtitle = (when { cat.health?.broken == true -> "读不了"; cat.health?.trouble?.isNotEmpty() == true -> "有一处不行"; else -> cat.kind.short }) + " · ${cat.url.trim().removePrefix("https://").removePrefix("http://")}",
         subtitleMaxLines = 1,
         trailing = {
             Text(
@@ -195,17 +198,14 @@ fun CatalogEditScreen(vm: AppViewModel, catalogId: String?) {
     var result by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val draft = Catalog(
-        id = existing?.id ?: rememberSaveable { java.util.UUID.randomUUID().toString() },
+    val newId = rememberSaveable { java.util.UUID.randomUUID().toString() }
+    // 登录状态、体检结果这些照存着的来：登录页回来以后已经变了，不能用一进来时的。
+    val draft = (saved ?: existing ?: Catalog(id = newId, kind = kind, name = "", url = "")).copy(
         kind = kind,
         name = name.trim().ifEmpty { url.trim().removePrefix("https://").removePrefix("http://").substringBefore('/') },
         url = url.trim(),
         username = username.trim(),
         password = password,
-        rules = existing?.rules.orEmpty(),
-        // 登录页回来以后已经变了，不能用一进来时的。
-        loginSite = saved?.loginSite.orEmpty(),
-        loginAt = saved?.loginAt ?: 0L,
     )
     val importing = kind == CatalogKind.WEB && existing == null
     val webImport by vm.catalogs.webImport.collectAsStateWithLifecycle()
@@ -299,7 +299,8 @@ fun CatalogEditScreen(vm: AppViewModel, catalogId: String?) {
                     )
                 }
             }
-            GroupedSection(footer = result) {
+            if (kind == CatalogKind.WEB && saved != null) SourceCheckSection(vm, saved)
+            else GroupedSection(footer = result) {
                 row {
                     // 地址还不对时照样是强调色的按钮（淡一些），下面说为什么点不了；保存键同理，见下面的说明。
                     ActionRow(
@@ -561,7 +562,7 @@ fun CatalogBrowseScreen(vm: AppViewModel, screen: Screen.CatalogBrowse) {
 }
 
 @Composable
-private fun SearchField(query: String, hint: String, busy: Boolean, onChange: (String) -> Unit, onSubmit: () -> Unit) {
+internal fun SearchField(query: String, hint: String, busy: Boolean, onChange: (String) -> Unit, onSubmit: () -> Unit) {
     val c = LocalGroupedColors.current
     Row(
         Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(Radius.Medium)).background(c.cell).padding(start = 12.dp, end = 8.dp),
@@ -608,7 +609,7 @@ private fun FolderRow(item: RemoteItem.Folder, dav: Boolean, modifier: Modifier 
 
 /** 一本书：封面、书名、作者、简介或大小；右边下载钮。 */
 @Composable
-private fun BookRow(
+internal fun BookRow(
     item: RemoteItem.Book,
     vm: AppViewModel,
     catalogUrl: String,
@@ -621,6 +622,8 @@ private fun BookRow(
     /** 正在取它的目录。 */
     opening: Boolean,
     modifier: Modifier = Modifier,
+    /** 第三行小字。 */
+    meta: String = details(item),
 ) {
     val c = LocalGroupedColors.current
     Row(
@@ -637,7 +640,6 @@ private fun BookRow(
         Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(item.title, color = c.label, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             item.author?.let { Text(it, color = c.secondary, fontSize = TypeScale.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            val meta = details(item)
             if (meta.isNotEmpty()) Text(meta, color = c.tertiary, fontSize = TypeScale.Footnote, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         when {
@@ -759,7 +761,7 @@ private fun Cover(item: RemoteItem.Book, vm: AppViewModel, catalogUrl: String, m
 }
 
 /** 网页书源的一本书能做什么：[online] 在书架上边看边取；[opening] 正在取目录。 */
-private class WebActions(val online: Boolean, val opening: Boolean, val onRead: () -> Unit, val onStop: () -> Unit)
+internal class WebActions(val online: Boolean, val opening: Boolean, val onRead: () -> Unit, val onStop: () -> Unit)
 
 /** 网页书源的书：主要的是直接读，整本下载是另一件事，两样可以一起。 */
 @Composable
@@ -789,7 +791,18 @@ private fun WebBookActions(web: WebActions, inShelf: Boolean, downloading: Boole
 /** 书的详情面板：封面、书名、作者、简介，每个格式一个下载按钮。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BookDetail(book: RemoteItem.Book, vm: AppViewModel, catalogUrl: String, shelfUrls: Set<String>, downloading: String?, chapters: Pair<Int, Int>?, web: WebActions?, onDownload: (RemoteFile) -> Unit) {
+internal fun BookDetail(
+    book: RemoteItem.Book,
+    vm: AppViewModel,
+    catalogUrl: String,
+    shelfUrls: Set<String>,
+    downloading: String?,
+    chapters: Pair<Int, Int>?,
+    web: WebActions?,
+    /** 几个书源都有这本时，挑用哪个；放在按钮上面。 */
+    sources: (@Composable () -> Unit)? = null,
+    onDownload: (RemoteFile) -> Unit,
+) {
     val c = LocalGroupedColors.current
     Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.Top) {
@@ -814,6 +827,7 @@ private fun BookDetail(book: RemoteItem.Book, vm: AppViewModel, catalogUrl: Stri
             }
         }
         val first = book.files.first()
+        sources?.invoke()
         if (web != null) {
             WebBookActions(web, inShelf = first.url in shelfUrls, downloading = first.url == downloading, chapters) { onDownload(first) }
             return@Column

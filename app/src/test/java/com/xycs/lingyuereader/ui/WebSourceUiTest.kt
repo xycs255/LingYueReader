@@ -20,6 +20,8 @@ import com.sun.net.httpserver.HttpServer
 import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.MainActivity
 import com.xycs.lingyuereader.Screen
+import com.xycs.lingyuereader.remote.Catalog
+import com.xycs.lingyuereader.remote.CatalogKind
 import com.xycs.lingyuereader.remote.CatalogStore
 import com.xycs.lingyuereader.remote.web.WebRulesTest
 import com.xycs.lingyuereader.data.PageMode
@@ -184,5 +186,56 @@ class WebSourceUiTest {
         ui.waitForText("从原文件刷新")
         assertEquals(book.id, vm.shelf.books.value.single().id)
         assertTrue(CatalogStore(context).webAgreed)
+    }
+
+    /** 几个书源一起搜：同一本合成一条，挑一个书源读；体检说出哪个坏了、坏在哪，不参加一起搜，再一起删掉。 */
+    @Test
+    fun searchesSeveralSourcesAndFindsTheBrokenOne() {
+        first.countDown()
+        val ui = ComposeUi(compose)
+        val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
+        val site = "http://127.0.0.1:${server.address.port}"
+        fun source(id: String, name: String, change: JSONObject.() -> Unit = {}) =
+            Catalog(id, CatalogKind.WEB, name, site, rules = JSONObject(WebRulesTest.SOURCE).put("bookSourceUrl", site).put("exploreUrl", "").apply(change).toString())
+        ui.waitForText("书架还是空的")
+        compose.runOnUiThread {
+            vm.catalogs.save(source("a", "河边书站"))
+            vm.catalogs.save(source("b", "桥头书站"))
+            vm.catalogs.save(source("c", "旧书站") { getJSONObject("ruleToc").put("chapterList", "class.gone") })
+            vm.open(Screen.Catalogs)
+        }
+        ui.waitForText("书源体检")
+        shot("sources")
+        ui.click("一起搜")
+        ui.waitForText("在 3 个书源里一起搜")
+        compose.onNode(hasSetTextAction()).performTextInput("渡灯")
+        compose.onNode(hasSetTextAction()).performImeAction()
+        ui.waitForText("搜完了 3 个书源，找到 1 本")
+        ui.waitForText("等 3 个书源", substring = true)
+        shot("search")
+        ui.click("林月")
+        ui.waitForText("3 个书源有这本，用哪个：")
+        ui.inDialog { click("桥头书站") }
+        shot("search-book")
+        ui.inDialog { click("开始读") }
+        ui.waitForText("沈默提着灯")
+        assertTrue(vm.shelf.books.value.single().sources.single().uri!!.startsWith("webbook://b/"))
+
+        closed = false
+        compose.runOnUiThread { vm.back(); vm.open(Screen.SourceCheck) }
+        ui.click("全部检查")
+        ui.waitForText("读不了的 1 个")
+        ui.waitForText("能读的 2 个，读不了的 1 个")
+        shot("check")
+        ui.click("旧书站")
+        ui.waitForText("✗ 目录")
+        shot("check-one")
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.waitForGone("✗ 目录")
+        ui.click("一起搜时不搜它们", scroll = true)
+        ui.waitFor { vm.catalogs.searchable(vm.catalogs.list.value).filter { it.skipped }.map { it.id } == listOf("c") }
+        ui.click("删除它们", scroll = true)
+        ui.inDialog { click("删除") }
+        ui.waitFor { vm.catalogs.list.value.map { it.id } == listOf("a", "b") }
     }
 }

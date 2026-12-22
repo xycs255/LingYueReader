@@ -228,7 +228,7 @@
   - **OPDS 书目**：Calibre-web、Komga、Kavita 等自建书库，或公版书的古登堡计划（可一键添加）；一层层浏览分类，
     书有封面、作者、简介和可下载的格式，书目支持时可以搜索，分页的书目滚到底自动加载；
   - **WebDAV 文件夹**：NAS、Nextcloud、坚果云、Alist 等，列出子文件夹和灵阅能读的书（大小、修改时间），可以筛选；
-  - **“阅读”书源**：导入开源软件“阅读”3.0 格式的书源 JSON（粘贴或选文件），在灵阅里搜索；不用下载，点“开始读”就能看，读到哪取到哪；也可以下载整本，几章一起取，断了能接着取。
+  - **“阅读”书源**：导入开源软件“阅读”3.0 格式的书源 JSON（粘贴或选文件），在灵阅里搜索；不用下载，点“开始读”就能看，读到哪取到哪；也可以下载整本，同时取 16 或 32 章，断了能接着取；可以在导入的几个书源里一起搜，也能给书源做体检，看坏在哪一步。
     灵阅**不附带、不推荐任何网页书源**，不绕过付费和验证，遵守网站的 robots.txt；要登录的网站可以用自己的账号在它的网页上登录，灵阅不经手密码，登录状态只留在本机；
     只用来读公版、免费授权或你自己有权读的内容，用之前请看[说明与相关法规](docs/book-source-law.md)；
   - 点“下载”后和本地导入一样进书架；书籍详情里的“从原文件刷新”会从原地址重新下载，内容变了才更新，进度和批注照旧；
@@ -288,7 +288,7 @@
 | `Screen.kt`、`Navigator.kt`、`SavedStack.kt` | 都有哪些页；返回栈（每页一个 id）和栈上的操作，后台做完再跳转时认是不是原来那一页；返回栈的存档，进程被系统杀掉后回到原处 |
 | `TaskRegistry.kt` | 后台任务登记表：在忙什么、谁和谁不能同时做、取消、进度（导入、刷新、备份、恢复、导出、下载……） |
 | `AppViewModel.kt` | 组装：把下面各块建起来、接上线；自己只管返回栈的进出、提示条和跨几块的事（书变了、从备份恢复、存档） |
-| `ShelfModel.kt`、`StatsModel.kt`、`ImportModel.kt`、`CatalogModel.kt`、`OnlineModel.kt`、`RulesModel.kt` | 书架、排序和分组；阅读统计；导入和从别的应用打开；书源与下载；网页书源的书边看边取；净化与分章规则 |
+| `ShelfModel.kt`、`StatsModel.kt`、`ImportModel.kt`、`CatalogModel.kt`、`OnlineModel.kt`、`SourceSearch.kt`、`SourceCheck.kt`、`RulesModel.kt` | 书架、排序和分组；阅读统计；导入和从别的应用打开；书源与下载；网页书源的书边看边取、几个书源一起搜、书源体检；净化与分章规则 |
 | `ReadingModel.kt`、`MarksModel.kt`、`WordsModel.kt` | 打开着的书（读正文、换书、重新加载）；书签批注；在正文里选字、查词 |
 | `SettingsModel.kt`、`DictionaryModel.kt`、`VocabularyModel.kt`、`VoiceModel.kt`、`ChineseViews.kt` | 阅读设置、外观、字体；词典管理；生词本；听书声音与离线语音；正文的繁简转换 |
 | `AiModel.kt`、`LocalAiModel.kt`、`StudyModel.kt`、`TalkModel.kt`、`TranslationModel.kt` | AI 设置、用量和对话；本机模型；读书笔记、速读、伴读、人物表；讲书；整章翻译 |
@@ -337,7 +337,7 @@
 | `ui/AiScreen.kt`、`ui/AiSheet.kt` | AI 服务设置页、阅读页的 AI 面板 |
 | `remote/` | 书源：书源设置（`Catalog`）、OPDS 与 WebDAV 解析（`Remote.kt`）、带认证的请求（`RemoteClient`） |
 | `remote/web/` | “阅读”格式的网页书源：读书源（`WebSource`）、取值规则（`WebRules`）、关起来运行的脚本（`WebScript`）、取网页和整本书（`WebClient`）、控制快慢（`SiteGate`）、边看边取的目录（`WebOutline`）、拼 EPUB（`WebEpub`） |
-| `ui/CatalogScreens.kt`、`ui/WebSourceImport.kt` | 书源列表、添加 / 编辑书源、浏览与下载；导入“阅读”书源和法规说明 |
+| `ui/CatalogScreens.kt`、`ui/WebSourceImport.kt`、`ui/SourceSearchScreen.kt`、`ui/SourceCheckScreen.kt` | 书源列表、添加 / 编辑书源、浏览与下载；导入“阅读”书源和法规说明；一起搜；书源体检 |
 | `ui/` | Jetpack Compose + miuix 界面 |
 
 ## 计划

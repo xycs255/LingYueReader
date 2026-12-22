@@ -22,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -141,7 +142,7 @@ class WebClientTest {
 
     private val site get() = "http://127.0.0.1:${server.address.port}"
     private fun catalog() = Catalog("w1", CatalogKind.WEB, "测试书站", site, rules = JSONObject(WebRulesTest.SOURCE).put("bookSourceUrl", site).put("header", """{"Cookie":"login=1"}""").toString())
-    private fun client() = WebClient(temp.root, gap = 0L, again = 1L)
+    private fun client(most: Int = WebClient.MOST) = WebClient(temp.root, most = { most }, gap = 0L, again = 1L)
     /** 那本长书（四十章）。 */
     private fun long(rate: String = "") = catalog().copy(rules = JSONObject(catalog().rules).put("concurrentRate", rate).apply {
         getJSONObject("ruleToc").put("nextTocUrl", ".page@href")
@@ -345,10 +346,53 @@ class WebClientTest {
         slow = 20
         val taken = runBlocking { client().take(long(), longUrl()) }
         assertEquals(WebClient.Taken(40, 0, 0), taken)
-        assertTrue("同时有 ${most.get()} 个", most.get() in 4..WebClient.MOST)
+        assertTrue("同时有 ${most.get()} 个", most.get() in 9..WebClient.MOST)
         val book = EpubParser.parse(temp.root.walk().single { it.name.startsWith("book-") }, "")
         assertEquals((1..40).map { "第${it}章" }, book.chapters.map { it.title })
         assertEquals(listOf("第7章第1页。", "第7章第2页。", "第7章第3页。"), book.chapters[6].blocks.map { it.plainText })
+    }
+
+    /** 选“更快”时放到 32 个；网站嫌多减半以后，读者改小了也听读者的。 */
+    @Test
+    fun theReaderChoosesHowManyAtOnce() = runBlocking {
+        slow = 60
+        client(WebClient.MOST_FAST).take(long(), longUrl())
+        assertTrue("同时有 ${most.get()} 个", most.get() in WebClient.MOST + 1..WebClient.MOST_FAST)
+
+        var allowed = 4
+        val gate = SiteGate(most = { allowed }, gap = 0L)
+        suspend fun room(): Int { var n = 0; while (withTimeoutOrNull(50) { gate.enter(hurry = false, pause = 0L) } != null) n++; repeat(n) { gate.leave() }; return n }
+        assertEquals(4, room())
+        allowed = 2
+        assertEquals(2, room())
+        allowed = 6
+        assertEquals(6, room())
+    }
+
+    /** 体检：四步都走一遍，不留下东西；坏在哪一步说哪一步，后面的不再试；头一本取不了换一本。 */
+    @Test
+    fun checksASourceStepByStep() = runBlocking {
+        val told = mutableListOf<Int>()
+        val good = client().check(catalog()) { told += it.size }
+        assertEquals(listOf("搜索", "分类", "目录", "正文"), good.map { it.name })
+        assertTrue("$good", good.all { it.ok })
+        assertEquals("搜“西游记”，找到 1 本", good[0].note)
+        assertEquals("《渡灯》共 3 章", good[2].note)
+        assertEquals(listOf(1, 2, 3, 4), told)
+        assertTrue("不留下东西", temp.root.walk().none { it.isFile })
+
+        broken = "/c/1" to 403
+        client().check(catalog()).last().let { assertTrue("$it", it.name == "正文" && !it.ok && "登录" in it.note) }
+        broken = "/toc/1" to 500
+        val toc = client().check(catalog())
+        assertEquals("目录" to false, toc.last().let { it.name to it.ok })
+        broken = "/search" to 500
+        val search = client().check(catalog())
+        assertEquals("搜索坏了，从分类里接着试", listOf(false, true, true, true), search.map { it.ok })
+        broken = null
+        val changed = catalog().copy(rules = JSONObject(catalog().rules).apply { getJSONObject("ruleSearch").put("bookList", "class.gone"); put("exploreUrl", "") }.toString())
+        assertEquals(listOf("什么都搜不到：网站可能改版了"), client().check(changed).map { it.note })
+        assertEquals("规则", client().check(catalog().copy(rules = "{}")).single().name)
     }
 
     @Test
@@ -373,7 +417,7 @@ class WebClientTest {
     /** 下载占满了位子：读者正等着的那一章先走。 */
     @Test
     fun theChapterBeingReadGoesFirst() = runBlocking {
-        val gate = SiteGate(most = 1, gap = 0L)
+        val gate = SiteGate(most = { 1 }, gap = 0L)
         val order = mutableListOf<String>()
         gate.enter(hurry = false, pause = 0L)
         val waiting = launch { gate.enter(hurry = false, pause = 0L); order += "下载"; gate.leave() }
