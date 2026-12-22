@@ -67,9 +67,10 @@ private fun draftColor(state: SlotState, c: GroupedColors): Color = when (state)
 
 @Composable
 fun OpenBookScreen(vm: AppViewModel) {
+    val here = LocalPageId.current
     val live by vm.newBook.state.collectAsStateWithLifecycle()
     val records by vm.desk.records.collectAsStateWithLifecycle()
-    val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
+    val aiConfig by vm.ai.config.collectAsStateWithLifecycle()
     val snackbar = rememberAppMessages(vm)
     // 关掉向导以后这一页还在退场：照最后的样子画，不闪回第一步。
     var last by remember { mutableStateOf<OpenBookState?>(null) }
@@ -84,7 +85,7 @@ fun OpenBookScreen(vm: AppViewModel) {
     // 不开了：在问的停下；作品建了去作品页，没建回上一页。
     fun leave() {
         val id = book.finish()
-        if (id != null) vm.replaceTop(Screen.Work(id)) else vm.back()
+        if (id != null) vm.replaceFrom(here, Screen.Work(id)) else vm.backFrom(here)
     }
     BackHandler(enabled = live != null) { leave() }
 
@@ -109,7 +110,7 @@ fun OpenBookScreen(vm: AppViewModel) {
                 OpenBookStep.SETTING -> PrimaryButton("下一步", { book.toVolume() }, Modifier.weight(1f))
                 OpenBookStep.VOLUME -> PrimaryButton(
                     if (s.building) "在建……" else "建好",
-                    { book.build { id -> vm.replaceTop(Screen.Work(id)) } },
+                    { book.build { id -> vm.replaceFrom(here, Screen.Work(id)) } },
                     Modifier.weight(1f),
                     enabled = !s.building && !s.planning,
                 )
@@ -126,8 +127,8 @@ fun OpenBookScreen(vm: AppViewModel) {
                 OpenBookStep.BRIEF -> item(key = "brief") {
                     BriefStep(s, onBrief = { t, a, g, p -> book.brief(t, a, g, p) }) {
                         vm.writing.create(s.title, s.author) { w ->
-                            book.finish()
-                            vm.replaceTop(Screen.Work(w.id))
+                            // 已经离开的那个向导早就关了，再关会关掉后来新开的。
+                            if (vm.replaceFrom(here, Screen.Work(w.id), otherwise = "《${w.title}》建好了，在写作页")) book.finish()
                         }
                     }
                 }

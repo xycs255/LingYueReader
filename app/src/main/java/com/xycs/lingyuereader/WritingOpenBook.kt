@@ -399,7 +399,8 @@ class WritingOpenBook(
                 message("没建好：" + (e.message ?: "写入出错") + "，什么都没建")
                 return@launch
             }
-            finish()
+            // 建的工夫作者可能离开、又开了一本新的：只关自己这一个。
+            if (_state.value?.workId == workId) finish()
             if (made > 0) message("第一卷建好了：$made 章，要点存进了各章")
             then(workId)
         }

@@ -76,7 +76,9 @@ class AiHistory(private val file: () -> File?) {
                                 turn.sources.forEach { src ->
                                     put(JSONObject().put("i", src.index).put("c", src.chapter).put("t", src.chapterTitle).put("b", src.block).put("x", src.text))
                                 }
-                            }),
+                            })
+                            // 没说完的才写；旧版 App 读到不认，照常忽略。
+                            .apply { turn.end?.let { put("end", it.name) } },
                     )
                 }
             })
@@ -106,6 +108,7 @@ class AiHistory(private val file: () -> File?) {
                             sources.getJSONObject(k).let { s -> AiSource(s.getInt("i"), s.getInt("c"), s.getString("t"), s.getInt("b"), s.getString("x")) }
                         },
                         loading = false,
+                        end = AiEnd.of(t.optString("end")),
                         replay = t.optString("replay").ifEmpty { t.getString("q") },
                     )
                 },

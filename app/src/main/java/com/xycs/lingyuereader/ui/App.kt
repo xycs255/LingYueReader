@@ -70,8 +70,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -95,7 +97,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.xycs.lingyuereader.AppViewModel
+import com.xycs.lingyuereader.NavPage
 import com.xycs.lingyuereader.Screen
+import com.xycs.lingyuereader.pageKey
 import com.xycs.lingyuereader.data.BookEntry
 import com.xycs.lingyuereader.data.BookParser
 import com.xycs.lingyuereader.data.Library
@@ -119,7 +123,9 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import com.xycs.lingyuereader.data.ShelfSort
 
@@ -130,10 +136,10 @@ import com.xycs.lingyuereader.data.ShelfSort
  * - 淡入淡出：新页面略放大淡入；
  * - 无 / 省电：直接切换。
  */
-private fun AnimatedContentTransitionScope<Screen>.screenTransform(style: PageTransition, forward: Boolean): ContentTransform {
+private fun AnimatedContentTransitionScope<NavPage>.screenTransform(style: PageTransition, forward: Boolean): ContentTransform {
     if (Effects.noMotion || style == PageTransition.NONE) return EnterTransition.None togetherWith ExitTransition.None
-    val target = targetState
-    val initial = initialState
+    val target = targetState.screen
+    val initial = initialState.screen
     val origin = TransformOrigin(OpenFrom.pivotX, OpenFrom.pivotY)
     if (target is Screen.Reader && initial == Screen.Shelf && OpenFrom.bookId == target.bookId) {
         return (scaleIn(Motion.emphasized(), initialScale = OpenFrom.widthFraction, transformOrigin = origin) + fadeIn(Motion.standard(Motion.SHORT))) togetherWith
@@ -156,51 +162,44 @@ private fun AnimatedContentTransitionScope<Screen>.screenTransform(style: PageTr
     }
 }
 
-/**
- * 认作同一页的标准：同一种页面按类型认作同一页，参数变了（阅读页跳章）不重放换页动画、页面里记着的东西也留着。
- * 编辑器的每一章、书源的每个文件夹是各自的一页：书源文件夹认作同一页时，上一个文件夹里的搜索词、搜索结果、
- * 滚动位置会带进下一个文件夹。
- */
-private fun pageKey(screen: Screen): Any = when (screen) {
-    is Screen.Editor -> screen::class to screen.chapterId
-    is Screen.CatalogBrowse -> screen::class to (screen.catalogId to screen.url)
-    else -> screen::class
-}
-
 @Composable
 fun App(vm: AppViewModel = viewModel()) {
-    val stack by vm.stack.collectAsStateWithLifecycle()
-    BackHandler(enabled = stack.size > 1) { vm.back() }
+    val pages by vm.pages.collectAsStateWithLifecycle()
+    val top = pages.last()
+    BackHandler(enabled = pages.size > 1) { vm.back() }
 
-    val settings by vm.settings.collectAsStateWithLifecycle()
+    val settings by vm.settings.reader.collectAsStateWithLifecycle()
     LaunchedEffect(settings.eInk) { Effects.reduced = settings.eInk }
-    val appearance by vm.appearance.collectAsStateWithLifecycle()
+    val appearance by vm.settings.appearance.collectAsStateWithLifecycle()
     // 左右滑动的方向：进到下一层从右边进来，返回从左边进来。
     val depth = remember { object { var last = 1; var forward = true } }
-    if (stack.size != depth.last) {
-        depth.forward = stack.size > depth.last
-        depth.last = stack.size
+    if (pages.size != depth.last) {
+        depth.forward = pages.size > depth.last
+        depth.last = pages.size
     }
 
     // 提示条只有一个队列（vm.messages），由正在显示的那一页画在它的骨架上（见 AppMessages）。
     // 换了一页（首页换了标签也算）告诉它：在上一页画出来过的提示收起，不带过来。
     // 用 SideEffect 不用 LaunchedEffect：要赶在新页面这一帧画提示条之前（提示条在列表里，量尺寸时才组合）。
     val homeTab by vm.homeTab.collectAsStateWithLifecycle()
-    val page = stack.last().let { if (it == Screen.Shelf) it to homeTab else pageKey(it) }
-    SideEffect { vm.messages.pageChanged(page) }
+    val messagePage = top.screen.let { if (it == Screen.Shelf) it to homeTab else it.pageKey }
+    SideEffect { vm.messages.pageChanged(messagePage) }
+    val states = rememberPageStates(pages)
     ProvideAppMessages(vm.messages) { AnimatedContent(
-        targetState = stack.last(),
+        targetState = top,
         // 编辑器换章（上一章、下一章、写下一章）也滑一页：按章节先后定左右，不整页硬换。
-        transitionSpec = { screenTransform(appearance.transition, editorStepForward(vm, initialState, targetState) ?: depth.forward) },
-        contentKey = ::pageKey,
+        transitionSpec = { screenTransform(appearance.transition, editorStepForward(vm, initialState.screen, targetState.screen) ?: depth.forward) },
+        // 认作同一页的（阅读页跳章）id 不变，不重放动画，见 [Navigator]。
+        contentKey = { it.id },
         label = "screen",
-    ) { screen ->
+    ) { page -> states.Show(page, active = page.id == top.id) {
+        val screen = page.screen
         // 切页动画里离场的那一页不再画提示条：同一句不出现两遍，也不跟着旧页面滑走。
         SnackbarSlot(active = transition.targetState == EnterExitState.Visible) { when (screen) {
             Screen.Shelf -> HomeScreen(vm)
             is Screen.Reader -> {
                 // 返回书架时缩回这本书的封面：封面的位置在书架排好后才知道，所以每帧现读。
-                val toCover = stack.last() == Screen.Shelf && OpenFrom.bookId == screen.bookId &&
+                val toCover = top.screen == Screen.Shelf && OpenFrom.bookId == screen.bookId &&
                     appearance.transition != PageTransition.NONE && !Effects.noMotion
                 val shrink by transition.animateFloat({ Motion.emphasized() }, label = "cover") { state ->
                     if (state == EnterExitState.PostExit && toCover) OpenFrom.widthFraction else 1f
@@ -215,8 +214,7 @@ fun App(vm: AppViewModel = viewModel()) {
                     },
                 ) { ReaderScreen(vm, screen) }
             }
-            is Screen.Search -> SearchScreen(vm, screen.bookId)
-            Screen.LibrarySearch -> LibrarySearchScreen(vm)
+            is Screen.Search -> SearchScreen(vm, screen)
             is Screen.Detail -> DetailScreen(vm, screen.bookId)
             Screen.Dictionaries -> DictionariesScreen(vm)
             Screen.Ai -> AiScreen(vm)
@@ -246,29 +244,28 @@ fun App(vm: AppViewModel = viewModel()) {
             Screen.NewBook -> OpenBookScreen(vm)
             Screen.CrashLog -> CrashLogScreen(vm)
         } }
-    } }
+    } } }
     // 闪退记录：记下现在在哪个界面（只记名字，不带书名、章名）。
-    val top = stack.last()
-    SideEffect { com.xycs.lingyuereader.CrashLog.screen = top.toString().substringBefore('(') }
+    SideEffect { com.xycs.lingyuereader.CrashLog.screen = top.screen.toString().substringBefore('(') }
 }
 
 @Composable
 internal fun ShelfScreen(vm: AppViewModel) {
-    val all by vm.shelf.collectAsStateWithLifecycle()
-    val shelf by vm.visibleShelf.collectAsStateWithLifecycle()
-    val shelfPrefs by vm.shelfPrefs.collectAsStateWithLifecycle()
-    val groups by vm.shelfGroups.collectAsStateWithLifecycle()
-    val query by vm.shelfQuery.collectAsStateWithLifecycle()
-    val loaded by vm.shelfLoaded.collectAsStateWithLifecycle()
+    val all by vm.shelf.books.collectAsStateWithLifecycle()
+    val shelf by vm.shelf.visible.collectAsStateWithLifecycle()
+    val shelfPrefs by vm.shelf.prefs.collectAsStateWithLifecycle()
+    val groups by vm.shelf.groups.collectAsStateWithLifecycle()
+    val query by vm.shelf.query.collectAsStateWithLifecycle()
+    val loaded by vm.shelf.loaded.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
-    val importing by vm.importing.collectAsStateWithLifecycle()
-    val pending by vm.pendingImport.collectAsStateWithLifecycle()
+    val importing by vm.imports.running.collectAsStateWithLifecycle()
+    val pending by vm.imports.pending.collectAsStateWithLifecycle()
     val continueReading = shelf.filter { it.progress != null }.maxByOrNull { it.openedAt }
     val snackbar = rememberAppMessages(vm)
     var searching by rememberSaveable { mutableStateOf(query.isNotEmpty()) }
     var moreMenu by remember { mutableStateOf(false) }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.pick(it) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.imports.pick(it) }
     // 各家文件管理器给 .md/.epub 报的类型不一，干脆不按类型过滤，选完再按扩展名判断。
     val pickFiles = { picker.launch(arrayOf("*/*")) }
 
@@ -281,7 +278,7 @@ internal fun ShelfScreen(vm: AppViewModel) {
                 actions = {
                     BarIconButton(LingYueIcons.Search, "搜索书架", {
                         searching = !searching
-                        if (!searching) vm.setShelfQuery("")
+                        if (!searching) vm.shelf.setQuery("")
                     })
                     // “+”：从手机里选文件导入，或到书源（OPDS、WebDAV）里下载。
                     Box {
@@ -325,9 +322,9 @@ internal fun ShelfScreen(vm: AppViewModel) {
                                                 LingYueMenuItem(label, selected = index == shelfPrefs.sort.ordinal) {
                                                     moreMenu = false
                                                     if (index < ShelfSort.entries.size) {
-                                                        vm.updateShelfPrefs { it.copy(sort = ShelfSort.entries[index]) }
+                                                        vm.shelf.updatePrefs { it.copy(sort = ShelfSort.entries[index]) }
                                                     } else {
-                                                        vm.updateShelfPrefs { it.copy(list = !it.list) }
+                                                        vm.shelf.updatePrefs { it.copy(list = !it.list) }
                                                     }
                                                 }
                                             }
@@ -339,12 +336,12 @@ internal fun ShelfScreen(vm: AppViewModel) {
                         if (searching) {
                             GroupedTextField(
                                 value = query,
-                                onValueChange = vm::setShelfQuery,
+                                onValueChange = vm.shelf::setQuery,
                                 label = "搜索书名或作者",
                                 useLabelAsPlaceholder = true,
                                 singleLine = true,
                                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { if (query.isNotBlank()) vm.openLibrarySearch(query) }),
+                                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { if (query.isNotBlank()) vm.openShelfSearch(query) }),
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
                             )
                             if (query.isNotBlank()) {
@@ -354,7 +351,7 @@ internal fun ShelfScreen(vm: AppViewModel) {
                                         .padding(horizontal = 20.dp)
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(Radius.Medium))
-                                        .clickable { vm.openLibrarySearch(query) }
+                                        .clickable { vm.openShelfSearch(query) }
                                         .padding(horizontal = 8.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -378,7 +375,7 @@ internal fun ShelfScreen(vm: AppViewModel) {
                             ) {
                                 LinearProgressIndicator(Modifier.weight(1f))
                                 if (importing) {
-                                    TextButton(text = "取消导入", onClick = vm::cancelImport, modifier = Modifier.heightIn(min = 48.dp))
+                                    TextButton(text = "取消导入", onClick = vm.imports::cancel, modifier = Modifier.heightIn(min = 48.dp))
                                 }
                             }
                         }
@@ -407,6 +404,7 @@ internal fun ShelfScreen(vm: AppViewModel) {
             shelfPrefs.list -> ShelfView.LIST
             else -> ShelfView.GRID
         }
+        val headers = if (continueReading != null) 1 else 0
         AnimatedContent(
             view,
             // 刚打开、书架还没读出来时什么都不画：读出来直接显示，不在启动时多等一下淡入。
@@ -421,10 +419,11 @@ internal fun ShelfScreen(vm: AppViewModel) {
                     "书名和作者里没有“${query.trim()}”",
                     "可以到所有书的正文里找找。",
                     Modifier.padding(padding),
-                    action = "在正文里搜索" to { vm.openLibrarySearch(query) },
+                    action = "在正文里搜索" to { vm.openShelfSearch(query) },
                 )
                 ShelfView.EMPTY_GROUP -> EmptyState(LingYueIcons.Book, "这个分组里还没有书", "长按书，选“分组…”把它加进来。", Modifier.padding(padding))
                 ShelfView.LIST -> LazyColumn(
+                    state = rememberShelfListState(shelf, headers),
                     modifier = listModifier,
                     contentPadding = contentPadding,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -442,6 +441,7 @@ internal fun ShelfScreen(vm: AppViewModel) {
                 // 手机竖屏一行三本，平板、横屏按宽度多放几本。
                 ShelfView.GRID -> LazyVerticalGrid(
                     columns = GridCells.Adaptive(100.dp),
+                    state = rememberShelfGridState(shelf, headers),
                     modifier = listModifier,
                     contentPadding = contentPadding,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -463,6 +463,20 @@ internal fun ShelfScreen(vm: AppViewModel) {
     }
 
     pending?.let { files -> ImportDialog(files, vm) }
+}
+
+/** 书架滚到了哪：返回时还在原处；刚读的那本排到上面看不见了就回到顶上（见 [OpenFrom.movedAbove]）。 */
+@Composable
+private fun rememberShelfListState(shelf: List<BookEntry>, headers: Int): LazyListState {
+    val state = rememberLazyListState()
+    return remember(state) { state.also { if (OpenFrom.movedAbove(shelf.map { b -> b.id }, headers, it.firstVisibleItemIndex)) it.requestScrollToItem(0) } }
+}
+
+/** 同 [rememberShelfListState]，网格的。 */
+@Composable
+private fun rememberShelfGridState(shelf: List<BookEntry>, headers: Int): LazyGridState {
+    val state = rememberLazyGridState()
+    return remember(state) { state.also { if (OpenFrom.movedAbove(shelf.map { b -> b.id }, headers, it.firstVisibleItemIndex)) it.requestScrollToItem(0) } }
 }
 
 /** 书架这一页正显示哪种样子：换样子时原地淡出淡入。 */
@@ -498,7 +512,7 @@ private fun GroupChips(vm: AppViewModel, groups: List<String>, selected: String?
                             interactionSource = source,
                             indication = null,
                             role = Role.Button,
-                            onClick = { vm.selectGroup(value) },
+                            onClick = { vm.shelf.selectGroup(value) },
                             onLongClick = onLongClick,
                         )
                         .semantics { this.selected = on },
@@ -529,11 +543,11 @@ private fun GroupChips(vm: AppViewModel, groups: List<String>, selected: String?
             GroupedTextField(value = name, onValueChange = { name = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlineButton("删除分组", {
-                    vm.renameGroup(g, null)
+                    vm.shelf.renameGroup(g, null)
                     editing = null
                 }, Modifier.weight(1f))
                 PrimaryButton("改名", {
-                    vm.renameGroup(g, name)
+                    vm.shelf.renameGroup(g, name)
                     editing = null
                 }, Modifier.weight(1f), enabled = name.isNotBlank() && name.trim() != g)
             }
@@ -575,7 +589,7 @@ private fun ContinueReading(entry: BookEntry, vm: AppViewModel, modifier: Modifi
                     entry.title,
                     "",
                     modifier = open.track,
-                    cover = entry.cover?.let { vm.bookFile(entry.id, it) },
+                    cover = entry.cover?.let { vm.shelf.bookFile(entry.id, it) },
                     compact = true,
                 )
             }
@@ -629,6 +643,7 @@ private fun rememberOpenFromCover(bookId: String, source: String, tint: Color?, 
             },
             click = {
                 activeCoverSource = source
+                OpenFrom.opened = bookId
                 OpenFrom.set(bookId, bounds.rect, view.width.toFloat(), view.height.toFloat())
                 OpenFrom.coverTint = tint
                 current()
@@ -649,7 +664,7 @@ private fun ShelfItem(entry: BookEntry, vm: AppViewModel, modifier: Modifier = M
             entry.title,
             entry.author.orEmpty(),
             modifier = open.track,
-            cover = entry.cover?.let { vm.bookFile(entry.id, it) },
+            cover = entry.cover?.let { vm.shelf.bookFile(entry.id, it) },
             onClick = open.click,
             onLongPress = {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -720,7 +735,7 @@ private fun ShelfRow(entry: BookEntry, vm: AppViewModel, modifier: Modifier = Mo
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(52.dp)) {
-                BookCover(entry.title, "", modifier = open.track, cover = entry.cover?.let { vm.bookFile(entry.id, it) }, compact = true)
+                BookCover(entry.title, "", modifier = open.track, cover = entry.cover?.let { vm.shelf.bookFile(entry.id, it) }, compact = true)
             }
             Column(Modifier.weight(1f).padding(start = 14.dp)) {
                 Text(entry.title, style = MiuixTheme.textStyles.title4, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -783,7 +798,7 @@ private fun BookMenu(entry: BookEntry, vm: AppViewModel, show: Boolean, dialogs:
 @Composable
 internal fun BookDialogs(entry: BookEntry, vm: AppViewModel, dialogs: BookDialogState, onRemoved: () -> Unit = {}) {
     if (dialogs.grouping) {
-        val all by vm.shelfGroups.collectAsStateWithLifecycle()
+        val all by vm.shelf.groups.collectAsStateWithLifecycle()
         var chosen by remember { mutableStateOf(entry.groups.toSet()) }
         var extra by remember { mutableStateOf(listOf<String>()) }
         var newName by remember { mutableStateOf("") }
@@ -823,7 +838,7 @@ internal fun BookDialogs(entry: BookEntry, vm: AppViewModel, dialogs: BookDialog
             DialogButtons(
                 onDismiss = { dialogs.grouping = false },
                 onConfirm = {
-                    vm.setBookGroups(entry, (all + extra).filter { it in chosen })
+                    vm.shelf.setGroups(entry, (all + extra).filter { it in chosen })
                     dialogs.grouping = false
                 },
                 confirmText = "确定",
@@ -837,7 +852,7 @@ internal fun BookDialogs(entry: BookEntry, vm: AppViewModel, dialogs: BookDialog
             DialogButtons(
                 onDismiss = { dialogs.renaming = false },
                 onConfirm = {
-                    vm.rename(entry, title)
+                    vm.shelf.rename(entry, title)
                     dialogs.renaming = false
                 },
                 confirmText = "确定",
@@ -854,7 +869,7 @@ internal fun BookDialogs(entry: BookEntry, vm: AppViewModel, dialogs: BookDialog
             DialogButtons(
                 onDismiss = { dialogs.removing = false },
                 onConfirm = {
-                    vm.remove(entry)
+                    vm.shelf.remove(entry)
                     dialogs.removing = false
                     onRemoved()
                 },
@@ -957,7 +972,7 @@ private fun ImportDialog(files: List<Library.Picked>, vm: AppViewModel) {
         show = true,
         title = "导入 ${files.size} 个文件",
         summary = sorted.take(5).joinToString("\n") + if (sorted.size > 5) "\n……" else "",
-        onDismissRequest = vm::dismissImport,
+        onDismissRequest = vm.imports::dismiss,
     ) {
         ImportModeChoices(files.size, merge) { merge = it }
         if (merge) {
@@ -976,9 +991,9 @@ private fun ImportDialog(files: List<Library.Picked>, vm: AppViewModel) {
             )
         }
         DialogButtons(
-            onDismiss = vm::dismissImport,
+            onDismiss = vm.imports::dismiss,
             onConfirm = {
-                vm.importBooks(files, merge, title)
+                vm.imports.importBooks(files, merge, title)
             },
             confirmText = "导入",
         )

@@ -11,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.SideEffect
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.core.view.WindowCompat
@@ -26,7 +27,7 @@ import com.xycs.lingyuereader.data.ThemeMode
 class MainActivity : ComponentActivity() {
 
     // 显式用本 Activity 的 Application 构造，不经过 AndroidX 默认工厂里缓存的静态实例。
-    private val vm: AppViewModel by viewModels { viewModelFactory { initializer { AppViewModel(application) } } }
+    private val vm: AppViewModel by viewModels { viewModelFactory { initializer { AppViewModel(application, createSavedStateHandle()) } } }
 
     /** 阅读页在前台且开启了音量键翻页时设置；返回前一页为 false，后一页为 true。 */
     var volumeKeyHandler: ((Boolean) -> Unit)? = null
@@ -35,7 +36,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val appearance by vm.appearance.collectAsStateWithLifecycle()
+            val appearance by vm.settings.appearance.collectAsStateWithLifecycle()
             val stack by vm.stack.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val dark = when (appearance.mode) {
@@ -54,7 +55,7 @@ class MainActivity : ComponentActivity() {
             }
             LingYueTheme(appearance) { ThemeRevealHost { App(vm) } }
         }
-        // 只在首次启动时处理外部文件，旋转屏幕等重建时不再重复导入；
+        // 只在首次启动时处理外部文件，旋转屏幕、进程被系统杀掉后回来（返回栈由 [SavedStack] 接上）时不再重复导入；
         // 从最近任务里重新打开时，系统会把当初“用灵阅打开”的那个意图再给一次，也不能再导入一遍。
         val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         if (savedInstanceState == null && !fromHistory) handleIncoming(intent)
@@ -71,7 +72,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         // 退到后台时，离上次自动备份满一天就备份一次。
-        vm.maybeAutoBackup()
+        vm.backups.maybeAuto()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -85,13 +86,13 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_VIEW -> listOfNotNull(intent.data)
             Intent.ACTION_SEND -> listOfNotNull(intent.streamExtra()).ifEmpty {
                 // 分享的是一段文字，不是文件。
-                intent.getStringExtra(Intent.EXTRA_TEXT)?.let { vm.openSharedText(it, intent.getStringExtra(Intent.EXTRA_SUBJECT)) }
+                intent.getStringExtra(Intent.EXTRA_TEXT)?.let { vm.imports.openSharedText(it, intent.getStringExtra(Intent.EXTRA_SUBJECT)) }
                 emptyList()
             }
             Intent.ACTION_SEND_MULTIPLE -> intent.streamExtras()
             else -> emptyList()
         }
-        if (uris.isNotEmpty()) vm.openExternal(uris)
+        if (uris.isNotEmpty()) vm.imports.openExternal(uris)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {

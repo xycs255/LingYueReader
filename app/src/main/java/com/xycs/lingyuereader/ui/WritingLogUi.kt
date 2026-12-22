@@ -105,6 +105,7 @@ fun WorkAiLogScreen(vm: AppViewModel, workId: String) {
             ) {
                 Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                     SelectionContainer { Text(r.text, color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine) }
+                    r.end?.let { AnswerEnd(it, Modifier.padding(top = 8.dp)) }
                 }
                 // 复制；删除单独放最后、红色，还要再确认。
                 DialogOptionList(

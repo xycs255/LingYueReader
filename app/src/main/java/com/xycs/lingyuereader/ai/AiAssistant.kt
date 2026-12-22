@@ -30,6 +30,8 @@ data class AiTurn(
     /** 回答出来之前在做什么（“正在找相关原文”“正在建立索引 120/800”）。 */
     val status: String? = null,
     val error: String? = null,
+    /** 回答没说完就停了（截断、中途拒答）：显示在回答外面。空是正常说完，或还在答。 */
+    val end: AiEnd? = null,
     /** 追问时作为对话历史重发的问题：问这本书时不重发原文片段，省钱。 */
     val replay: String = question,
 )
@@ -84,23 +86,23 @@ class AiAssistant(
     /** 当前这本书的对话记录。 */
     fun history(bookId: String): AiHistory = AiHistory { bookFile(bookId, AiHistory.FILE) }
 
-    /** 新功能（人物表、读书笔记、翻译等）共用的请求：同一套设置，系统提示带上书名。 */
     /**
-     * 一次性的整理（速读、翻译、人物表、讲书稿等）。[whole] 为真时回答被长度上限截断就报错，
-     * 不把半截的 JSON、半句译文当成完整结果存下来。
+     * 一次性的整理（速读、翻译、人物表、讲书稿等）：同一套设置，系统提示带上书名。[job] 是哪种活，用量记在哪、要不要先思考由它定。
+     * [whole] 为真时回答被长度上限截断就报错，不把半截的 JSON、半句译文当成完整结果存下来；为假时没说完的告诉 [onEnd]。
      */
     suspend fun complete(
         book: AiBook?,
         prompt: String,
         length: AnswerLength? = null,
         whole: Boolean = true,
-        feature: AiFeature = AiFeature.READING,
+        job: AiJob = AiJob.STUDY,
+        onEnd: (AiEnd) -> Unit = {},
         onText: (String) -> Unit = {},
     ): String {
         val c = _config.value
         val system = AiPrompts.system(book?.title.orEmpty(), book?.author, length ?: c.length)
         // 用量记在哪个功能上（翻译、阅读的其他 AI）；外面已经套了计量器的（写作）不再套。
-        return metered(feature) { client.stream(c, system, listOf(AiMessage("user", prompt)), whole, onText = onText) }
+        return metered(job.feature) { client.stream(c, system, listOf(AiMessage("user", prompt)), whole, job.sampling, onEnd, onText) }
     }
 
     /** 外面没有计量器时套一个（记账按 [feature] 分）；有就用外面的。 */
@@ -111,10 +113,11 @@ class AiAssistant(
 
     /**
      * 自带系统提示的一次请求（写作助手用：它的系统提示是编辑，不是读书助手）。
-     * [prose] 只有写正文、改正文的请求才给（作品设的“写正文的温度”“写正文时先思考”），空是服务商默认。
+     * [prose] 是采样：写正文、改正文的给作品设的（“写正文的温度”“写正文时先思考”），别的给 [AiJob.sampling]；空是服务商默认。
      */
-    suspend fun ask(system: String, prompt: String, whole: Boolean = false, prose: ProseSampling? = null, onText: (String) -> Unit = {}): String =
-        client.stream(_config.value, system, listOf(AiMessage("user", prompt)), whole, prose, onText)
+    suspend fun ask(system: String, prompt: String, whole: Boolean = false, prose: ProseSampling? = null,
+                    onEnd: (AiEnd) -> Unit = {}, onText: (String) -> Unit = {}): String =
+        client.stream(_config.value, system, listOf(AiMessage("user", prompt)), whole, prose, onEnd, onText)
 
     /** 带工具的一次请求（写作助手查设定包用）：见 [AiClient.converse]。 */
     suspend fun converse(
@@ -187,7 +190,7 @@ class AiAssistant(
             it.chapter == pos.chapter && (it.block < pos.block || (it.block == pos.block && it.char <= pos.char))
         }
         if (cached != null) {
-            open(book, AiSession(AiTask.Recap(pos, title), listOf(AiTurn(RECAP, cached.text, loading = false)), cachedAt = cached.at))
+            open(book, AiSession(AiTask.Recap(pos, title), listOf(AiTurn(RECAP, cached.text, loading = false, end = cached.end)), cachedAt = cached.at))
         } else {
             open(book, AiSession(AiTask.Recap(pos, title)))
             recap()
@@ -241,7 +244,7 @@ class AiAssistant(
         val task = s.task as? AiTask.Recap ?: return
         val b = book ?: return
         _session.value = s.copy(turns = emptyList(), cachedAt = 0L)
-        send(RECAP, onDone = { answer -> saveRecap(b.id, task.pos, answer) }) {
+        send(RECAP, AiJob.RECAP, onDone = { turn -> saveRecap(b.id, task.pos, turn) }) {
             val text = AiPrompts.recentText(b.content, task.pos)
             if (text.isBlank()) throw AiException("还没读到正文，没有可以提要的内容")
             Prepared(AiPrompts.recap(text, task.chapterTitle))
@@ -265,7 +268,7 @@ class AiAssistant(
         _session.value = null
     }
 
-    private fun send(question: String, onDone: suspend (String) -> Unit = {}, build: suspend () -> Prepared) {
+    private fun send(question: String, what: AiJob = AiJob.ANSWER, onDone: suspend (AiTurn) -> Unit = {}, build: suspend () -> Prepared) {
         val s = _session.value ?: return
         val b = book ?: return
         val config = _config.value
@@ -274,15 +277,17 @@ class AiAssistant(
         val done = s.turns.filter { it.error == null && !it.loading }
         val history = done.flatMap { listOf(AiMessage("user", it.replay), AiMessage("assistant", it.answer)) }
         _session.value = s.copy(turns = done + AiTurn(question))
-        job = scope.launch(AiMeter(AiFeature.ASK)) {
+        job = scope.launch(AiMeter(what.feature)) {
             try {
                 val p = withContext(Dispatchers.IO) { build() }
                 updateLast { it.copy(sources = p.sources, replay = p.replay ?: p.prompt) }
-                val answer = client.stream(config, AiPrompts.system(b.title, b.author, config.length), history + AiMessage("user", p.prompt)) { piece ->
+                var end: AiEnd? = null
+                val answer = client.stream(config, AiPrompts.system(b.title, b.author, config.length), history + AiMessage("user", p.prompt),
+                    prose = what.sampling, onEnd = { end = it }) { piece ->
                     updateLast { it.copy(answer = it.answer + piece) }
                 }
-                updateLast { it.copy(answer = answer, loading = false) }
-                onDone(answer)
+                updateLast { it.copy(answer = answer, end = end, loading = false) }
+                onDone(AiTurn(question, answer, end = end, loading = false))
                 _session.value?.let { done -> withContext(Dispatchers.IO) { history(b.id).save(done) } }
             } catch (e: CancellationException) {
                 throw e
@@ -314,7 +319,7 @@ class AiAssistant(
         val index = indexFor(b, pos)
         status("正在找相关原文……")
         val keywords = runCatching {
-            client.stream(config, "", listOf(AiMessage("user", AiPrompts.keywords(question, previous)))).take(200)
+            client.stream(config, "", listOf(AiMessage("user", AiPrompts.keywords(question, previous))), prose = AiJob.KEYWORDS.sampling).take(200)
         }.getOrElse { e ->
             // 读者关了面板：别吞掉取消，接着排序、读向量缓存都是白干。
             if (e is CancellationException) throw e
@@ -377,13 +382,14 @@ class AiAssistant(
         glossJob?.cancel()
         _gloss.value = AiGloss(word, AiTurn(word))
         val config = _config.value
-        glossJob = scope.launch(AiMeter(AiFeature.ASK)) {
+        glossJob = scope.launch(AiMeter(AiJob.GLOSS.feature)) {
             val system = if (book != null) AiPrompts.system(book.title, book.author, AnswerLength.SHORT) else AiPrompts.system("", null, AnswerLength.SHORT)
             try {
-                val answer = client.stream(config, system, listOf(AiMessage("user", AiPrompts.gloss(word, sentence)))) { piece ->
+                var end: AiEnd? = null
+                val answer = client.stream(config, system, listOf(AiMessage("user", AiPrompts.gloss(word, sentence))), prose = AiJob.GLOSS.sampling, onEnd = { end = it }) { piece ->
                     _gloss.update { g -> if (g?.word == word) g.copy(turn = g.turn.copy(answer = g.turn.answer + piece)) else g }
                 }
-                _gloss.update { g -> if (g?.word == word) g.copy(turn = g.turn.copy(answer = answer, loading = false)) else g }
+                _gloss.update { g -> if (g?.word == word) g.copy(turn = g.turn.copy(answer = answer, end = end, loading = false)) else g }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -410,21 +416,21 @@ class AiAssistant(
 
     // ---------- 前情提要缓存 ----------
 
-    private class CachedRecap(val chapter: Int, val block: Int, val char: Int, val text: String, val at: Long)
+    private class CachedRecap(val chapter: Int, val block: Int, val char: Int, val text: String, val at: Long, val end: AiEnd?)
 
     private fun readRecap(bookId: String): CachedRecap? {
         val file = recapFile(bookId) ?: return null
         if (!file.exists()) return null
         val o = JSONObject(file.readText())
         // 旧缓存含整块正文：同一块内只有读到块末才能安全复用。
-        return CachedRecap(o.getInt("chapter"), o.getInt("block"), o.optInt("char", Int.MAX_VALUE), o.getString("text"), o.getLong("at"))
+        return CachedRecap(o.getInt("chapter"), o.getInt("block"), o.optInt("char", Int.MAX_VALUE), o.getString("text"), o.getLong("at"), AiEnd.of(o.optString("end")))
     }
 
-    private suspend fun saveRecap(bookId: String, pos: ReadPos, text: String): Unit = withContext(Dispatchers.IO) {
+    private suspend fun saveRecap(bookId: String, pos: ReadPos, turn: AiTurn): Unit = withContext(Dispatchers.IO) {
         val file = recapFile(bookId) ?: throw AiException("提要已生成，但找不到本机保存位置；请勿重复生成")
         val tmp = File(file.parentFile, file.name + ".tmp")
         val bytes = JSONObject().put("chapter", pos.chapter).put("block", pos.block).put("char", pos.char)
-            .put("text", text).put("at", System.currentTimeMillis()).toString().toByteArray(Charsets.UTF_8)
+            .put("text", turn.answer).put("at", System.currentTimeMillis()).apply { turn.end?.let { put("end", it.name) } }.toString().toByteArray(Charsets.UTF_8)
         try {
             if (file.parentFile?.isDirectory == false && file.parentFile?.mkdirs() != true) throw IOException("无法创建提要目录")
             FileOutputStream(tmp).use { output ->

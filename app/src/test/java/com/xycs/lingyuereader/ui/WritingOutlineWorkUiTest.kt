@@ -6,7 +6,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performScrollToNode
@@ -123,7 +123,7 @@ class WritingOutlineWorkUiTest {
 
         // 删章：这一章记进账本的有 1 条，问一起撤掉还是留着标待复核。
         store.applyLedger(workId, listOf(LedgerOp.Add(event)), "手动")
-        ui.waitForGone("已撤回")
+        ui.letMessageGo("已撤回")
         longPress()
         ui.click("删除")
         ui.inDialog { waitForText("这一章记进故事账本的 1 条：") }

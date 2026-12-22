@@ -109,6 +109,7 @@ private val KIND_OPTIONS = PackKind.entries.map { it to it.label }
 fun WorkPackScreen(vm: AppViewModel, workId: String, initialPreview: List<PackImportItem>? = null) {
     val packs by vm.writing.packs.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
+    val here = LocalPageId.current
     LaunchedEffect(workId) { vm.writing.loadPack(workId) }
     val docs = packs[workId]
     val snackbar = rememberAppMessages(vm)
@@ -158,10 +159,10 @@ fun WorkPackScreen(vm: AppViewModel, workId: String, initialPreview: List<PackIm
             }
         }
     }
-    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) load { vm.readImportFiles(uris) } }
-    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> uri?.let { load { vm.readImportFolder(it) } } }
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) load { vm.writingFiles.readFiles(uris) } }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> uri?.let { load { vm.writingFiles.readFolder(it) } } }
     val work = vm.writing.works.collectAsStateWithLifecycle().value.firstOrNull { it.id == workId }
-    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri -> uri?.let { vm.exportPack(workId, it) } }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri -> uri?.let { vm.writingFiles.exportPack(workId, it) } }
 
     SubPageScaffold(
         if (preview != null) "导入设定包" else "设定包",
@@ -342,7 +343,10 @@ fun WorkPackScreen(vm: AppViewModel, workId: String, initialPreview: List<PackIm
             NewDocDialog(initial = newKind ?: PackKind.CHARACTER, onDismiss = { creating = false; newKind = null }) { kind, title, draft ->
                 creating = false
                 newKind = null
-                vm.writing.addDoc(workId, kind, title) { vm.open(Screen.PackDoc(workId, it.id, draft = draft)) }
+                vm.writing.addDoc(workId, kind, title) {
+                    // 建的工夫离开了这一页：不拽回来，更不能在没人看着的时候让 AI 起草。
+                    vm.openFrom(here, Screen.PackDoc(workId, it.id, draft = draft), otherwise = "“${it.title}”建好了，在设定包里" + if (draft != null) "；没有让 AI 起草" else "")
+                }
             }
         }
         val shownBudget = budget
@@ -652,7 +656,8 @@ fun PackDocScreen(vm: AppViewModel, workId: String, docId: String, draft: String
     }
     val latest by rememberUpdatedState(current)
     val gone by rememberUpdatedState(deleted)
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+    // 切到后台、离开这一页时马上存，不等换页动画放完。
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
         if (!gone) latest?.text?.toString()?.let { vm.writing.saveDoc(workId, docId, it) }
     }
     DisposableEffect(workId, docId) {

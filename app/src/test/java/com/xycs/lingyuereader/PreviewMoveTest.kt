@@ -81,25 +81,25 @@ class PreviewMoveTest {
 
     /** 当书预览，等书加载好（阅读页进来时会调 ensureLoaded，这里替它调）。 */
     private fun preview(vm: AppViewModel, before: Int): String {
-        vm.previewWork(workId, null)
+        vm.writingFiles.preview(workId, null)
         waitUntil("预览没有打开") { vm.stack.value.size > before && vm.stack.value.last() is Screen.Reader }
         val bookId = (vm.stack.value.last() as Screen.Reader).bookId
-        vm.ensureLoaded(bookId)
-        waitUntil("预览书没有加载") { vm.openBook.value?.entry?.id == bookId && !vm.busy.value }
+        vm.reading.ensureLoaded(bookId)
+        waitUntil("预览书没有加载") { vm.reading.book.value?.entry?.id == bookId && !vm.busy.value }
         return bookId
     }
 
     @Test
     fun movingAChapterKeepsThePreviewOnTheChapterBeingRead() {
         val vm = AppViewModel(app).also { models += it }
-        waitUntil("书架没有加载") { vm.shelfLoaded.value }
+        waitUntil("书架没有加载") { vm.shelf.loaded.value }
         val start = vm.stack.value.size
         val bookId = preview(vm, start)
         // 读到下卷的“第一章”（全书第 3 章），在那里加一个书签。
-        val book = vm.openBook.value!!
+        val book = vm.reading.book.value!!
         assertEquals(listOf("第一章", "第二章", "第一章", "第二章"), book.sourceContent.chapters.map { it.title })
-        vm.saveProgress(2, 2, 0, 0)
-        vm.toggleBookmark(2, 1, 0)
+        vm.reading.saveProgress(2, 2, 0, 0)
+        vm.marks.toggleBookmark(2, 1, 0)
         waitUntil("进度没有存下") {
             Library(app).list().single { it.id == bookId }.progress?.chapterIndex == 2 &&
                 Library(app).marks(bookId).bookmarks.size == 1
@@ -112,20 +112,20 @@ class PreviewMoveTest {
         waitUntil("没有挪成") { moved }
 
         preview(vm, start)
-        val reopened = vm.openBook.value!!
+        val reopened = vm.reading.book.value!!
         assertEquals(listOf("第二章", "第一章", "第二章", "第一章"), reopened.sourceContent.chapters.map { it.title })
         val progress = reopened.entry.progress!!
         assertEquals("应停在原来读的下卷第一章", 3, progress.chapterIndex)
         assertTrue(reopened.sourceContent.chapters[3].blocks.any { "杜娘" in (it as? com.xycs.lingyuereader.data.Block.Para)?.text.orEmpty() })
-        val mark = vm.marks.value.bookmarks.single()
+        val mark = vm.marks.all.value.bookmarks.single()
         assertEquals("书签也跟着那一章走", 3, mark.chapterIndex)
         assertFalse(mark.lost)
     }
 
     /** 先读到下卷“第一章”、加书签，再把下卷“第二章”拖到上卷最前面：读到的那章从第 3 个变成第 4 个。 */
     private fun readLowerFirstThenMove(vm: AppViewModel, bookId: String) {
-        vm.saveProgress(2, 2, 0, 0)
-        vm.toggleBookmark(2, 1, 0)
+        vm.reading.saveProgress(2, 2, 0, 0)
+        vm.marks.toggleBookmark(2, 1, 0)
         waitUntil("进度没有存下") {
             Library(app).list().single { it.id == bookId }.progress?.chapterIndex == 2 &&
                 Library(app).marks(bookId).bookmarks.size == 1
@@ -150,14 +150,14 @@ class PreviewMoveTest {
     @Test
     fun previewingTwiceInARowMovesOnlyOnce() {
         val vm = AppViewModel(app).also { models += it }
-        waitUntil("书架没有加载") { vm.shelfLoaded.value }
+        waitUntil("书架没有加载") { vm.shelf.loaded.value }
         val start = vm.stack.value.size
         val bookId = preview(vm, start)
         readLowerFirstThenMove(vm, bookId)
         vm.back()
         moveLowerSecondToTheFront(vm)
 
-        vm.previewWork(workId, null)
+        vm.writingFiles.preview(workId, null)
         preview(vm, start)
         settle()
         assertEquals("应停在原来读的下卷第一章", 3, Library(app).list().single { it.id == bookId }.progress?.chapterIndex)
@@ -170,11 +170,11 @@ class PreviewMoveTest {
         com.xycs.lingyuereader.tts.ReadAloud.resetForTest()
         try {
             val vm = AppViewModel(app).also { models += it }
-            waitUntil("书架没有加载") { vm.shelfLoaded.value }
+            waitUntil("书架没有加载") { vm.shelf.loaded.value }
             val start = vm.stack.value.size
             val bookId = preview(vm, start)
             readLowerFirstThenMove(vm, bookId)
-            vm.startReadAloud(2, 0, 0, startPaused = true)
+            vm.voices.start(2, 0, 0, startPaused = true)
             assertEquals(bookId, com.xycs.lingyuereader.tts.ReadAloud.state.value?.bookId)
             vm.back()
             moveLowerSecondToTheFront(vm)
@@ -182,7 +182,7 @@ class PreviewMoveTest {
             preview(vm, start)
             settle()
             assertEquals("听书存的旧下标盖回了进度", 3, Library(app).list().single { it.id == bookId }.progress?.chapterIndex)
-            assertEquals(3, vm.openBook.value?.entry?.progress?.chapterIndex)
+            assertEquals(3, vm.reading.book.value?.entry?.progress?.chapterIndex)
         } finally {
             com.xycs.lingyuereader.tts.ReadAloud.stop()
             com.xycs.lingyuereader.tts.ReadAloud.resetForTest()

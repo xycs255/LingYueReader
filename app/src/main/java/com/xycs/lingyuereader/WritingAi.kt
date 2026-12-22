@@ -3,7 +3,7 @@ package com.xycs.lingyuereader
 import com.xycs.lingyuereader.ai.AiAssistant
 import com.xycs.lingyuereader.ai.AiCost
 import com.xycs.lingyuereader.ai.AiException
-import com.xycs.lingyuereader.ai.AiFeature
+import com.xycs.lingyuereader.ai.AiJob
 import com.xycs.lingyuereader.ai.AiMeter
 import com.xycs.lingyuereader.ai.AiPresets
 import com.xycs.lingyuereader.ai.AiPricing
@@ -13,7 +13,6 @@ import com.xycs.lingyuereader.ai.AiUsage
 import com.xycs.lingyuereader.ai.BibleProposal
 import com.xycs.lingyuereader.ai.DocAiKind
 import com.xycs.lingyuereader.ai.PackDocAi
-import com.xycs.lingyuereader.ai.ProseSampling
 import com.xycs.lingyuereader.ai.WritePrompts
 import com.xycs.lingyuereader.ai.WritingContext
 import com.xycs.lingyuereader.ai.WritingTask
@@ -148,7 +147,7 @@ class WritingAi(
         if (text.isBlank()) throw IllegalStateException("还没有正文可以整理")
         val assist = assistOf(workId)
         val names = withContext(Dispatchers.IO) { characterNames(workId) }
-        val answer = ask("整理人物", workId, WritePrompts.system(title, assist), WritePrompts.extract(text, names), whole = true)
+        val answer = ask("整理人物", AiJob.PEOPLE, workId, WritePrompts.system(title, assist), WritePrompts.extract(text, names), whole = true)
         return WritePrompts.parseProposals(answer, names)
     }
 
@@ -164,7 +163,7 @@ class WritingAi(
             work.title to text.take(RULE_SOURCE_CHARS)
         }
         if (docs.isBlank()) throw IllegalStateException("设定包里还没有写作规范或称谓与语气文档")
-        val answer = ask("整理检查规则", workId, WritePrompts.system(title, assistOf(workId)), WritePrompts.rules(docs), whole = true)
+        val answer = ask("整理检查规则", AiJob.RULES, workId, WritePrompts.system(title, assistOf(workId)), WritePrompts.rules(docs), whole = true)
         return WritePrompts.cleanRules(answer)
     }
 
@@ -226,7 +225,7 @@ class WritingAi(
         }
     }.trim()
 
-    /** 设定文档三种请求的名字（用量记在“设定文档”，见 [featureOf]）。 */
+    /** 设定文档三种请求的名字。 */
     private fun docLabel(kind: DocAiKind) = when (kind) {
         DocAiKind.DRAFT -> "起草设定"
         DocAiKind.REVISE -> "改设定"
@@ -235,13 +234,13 @@ class WritingAi(
 
     /**
      * 发一次设定文档的请求，结果先清理、过格式检查（[PackDocAi.problem]），不合格的抛出原因，界面上如实报、不写入。
-     * 不带温度；能开关思考的官方 V4 上关掉思考（和整理、摘要一样：要完整的一份文档，思考会吃掉输出上限）。
+     * 不带温度、不先思考（[AiJob.SETTING_DOC]）。
      */
     private suspend fun askDoc(kind: DocAiKind, workId: String, system: String, prompt: String, request: String, onText: (String) -> Unit): String {
         if (!ready) throw IllegalStateException("先在“我的 → AI 服务”里开启并填好服务商和密钥")
         val label = docLabel(kind)
-        val meter = AiMeter(featureOf(label), workId)
-        val answer = PackDocAi.clean(ask(label, workId, system, prompt, whole = true, meter = meter, noThinking = true, onText = onText))
+        val meter = AiMeter(AiJob.SETTING_DOC.feature, workId)
+        val answer = PackDocAi.clean(ask(label, AiJob.SETTING_DOC, workId, system, prompt, whole = true, meter = meter, onText = onText))
         PackDocAi.problem(answer)?.let { throw AiException(it) }
         log(workId, "", label, request, answer, meter)
         return answer
@@ -290,50 +289,32 @@ class WritingAi(
     val lastRequest: StateFlow<SentRequest?> = _lastRequest.asStateFlow()
 
     /**
-     * 发请求，并记下发了什么；用量按 [meter] 记（算在哪个功能、哪部作品上），发完（停下、出错也是）把用量写进“最近一次发给 AI 的内容”。
+     * 发请求，并记下发了什么；[job] 是哪种活（要不要先思考由它定）；用量按 [meter] 记（算在哪个功能、哪部作品上），发完（停下、出错也是）把用量写进“最近一次发给 AI 的内容”。
      */
     private suspend fun ask(
         label: String,
+        job: AiJob,
         workId: String,
         system: String,
         prompt: String,
         whole: Boolean = false,
-        meter: AiMeter = AiMeter(featureOf(label), workId),
-        /** 关掉思考（见 [quiet]）：整理、摘要这类要完整 JSON 或一段短答的请求。 */
-        noThinking: Boolean = false,
+        meter: AiMeter = AiMeter(job.feature, workId),
         onText: (String) -> Unit = {},
     ): String {
         val sent = SentRequest(label, system, prompt, System.currentTimeMillis())
         _lastRequest.value = sent
         checkFits(system, prompt, emptyList())
         try {
-            return withContext(meter) { ai.ask(system, prompt, whole, quiet(noThinking), onText) }
+            return withContext(meter) { ai.ask(system, prompt, whole, job.sampling, onText = onText) }
         } finally {
             noteUsage(sent.id, meter)
         }
     }
 
-    /**
-     * 整理、摘要这类请求的采样：不带温度，只在能开关思考的官方 V4 上写 `thinking: disabled`（[AiWire.switchableThinking]，别的模型什么都不写）。
-     * 它们只是从正文里摘事实、写一段概括，用不着先想；V4 默认开着思考，思考的 token 也算进上限，整理那 5120 的上限
-     * 会被思考吃光，作者看到的是“回答太长”。审稿不关：要判断前后矛盾，思考有用，而且审稿不设上限，吃不光。
-     * 这里不当成写正文的请求：没写出东西时照原来的报错，不说“没写出正文”。
-     */
-    private fun quiet(on: Boolean): ProseSampling? = if (on) ProseSampling(temperature = null, thinking = false) else null
-
     /** 把这次的用量写进“最近一次发给 AI 的内容”（还是这一次的话）。 */
     private fun noteUsage(id: String, meter: AiMeter) {
         if (meter.usage.isEmpty) return
         _lastRequest.update { r -> if (r?.id == id) r.copy(usage = meter.usage, cost = meter.cost) else r }
-    }
-
-    /** 请求的名字对应的功能（按功能累计用量）。 */
-    private fun featureOf(label: String): AiFeature = when (label) {
-        "整理本章", "从改稿学", "整理交接", "整理前情" -> AiFeature.SYNC
-        "章节摘要" -> AiFeature.PLAN
-        "整理人物", "整理检查规则" -> AiFeature.PACK
-        "起草设定", "改设定", "精简设定" -> AiFeature.SETTING
-        else -> AiFeature.OTHER
     }
 
     /** 知识库最多整份放多少字：作品里设了按设的，没设按模型的上下文算。 */
@@ -456,7 +437,7 @@ class WritingAi(
         if (work == null) throw IllegalStateException("作品不在了")
         if (text.isBlank()) throw IllegalStateException("这一章还没有正文")
         val title = work.chapter(chapterId)?.title.orEmpty()
-        return ask("章节摘要", workId, WritePrompts.system(work.title, assistOf(workId)), WritePrompts.summary(text, title), whole = true, noThinking = true).trim()
+        return ask("章节摘要", AiJob.CHAPTER_SUMMARY, workId, WritePrompts.system(work.title, assistOf(workId)), WritePrompts.summary(text, title), whole = true).trim()
     }
 
     private val _summaries = MutableStateFlow<SummaryProgress?>(null)

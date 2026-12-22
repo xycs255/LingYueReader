@@ -2,7 +2,7 @@ package com.xycs.lingyuereader.ui
 
 import android.content.Context
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
@@ -25,7 +25,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
-private fun seedLongBook(context: Context, pageMode: String) {
+internal fun seedLongBook(context: Context, pageMode: String) {
     val files = context.filesDir
     File(files, "books").deleteRecursively()
     val dir = File(files, "books/b1").apply { mkdirs() }

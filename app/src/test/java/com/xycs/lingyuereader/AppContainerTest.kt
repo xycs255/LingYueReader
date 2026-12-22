@@ -115,14 +115,14 @@ class AppContainerTest {
         val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
         val vm = AppViewModel(app)
         // 地址不会被连：请求走假通道。
-        vm.saveAiConfig(AiConfig(enabled = true, preset = AiPresets.LOCAL, baseUrl = "http://127.0.0.1:9/v1", model = "chat"))
-        waitUntil { vm.shelf.value.any { it.id == entry.id } }
-        vm.ensureLoaded(entry.id)
-        waitUntil { vm.openBook.value?.entry?.id == entry.id }
+        vm.ai.saveConfig(AiConfig(enabled = true, preset = AiPresets.LOCAL, baseUrl = "http://127.0.0.1:9/v1", model = "chat"))
+        waitUntil { vm.shelf.books.value.any { it.id == entry.id } }
+        vm.reading.ensureLoaded(entry.id)
+        waitUntil { vm.reading.book.value?.entry?.id == entry.id }
 
-        vm.translateChapter(0, TranslateTarget.ENGLISH)
-        waitUntil { vm.translate.value.running == null && vm.translate.value.translations.chapters.containsKey(0) }
-        val translated = vm.translate.value.translations.chapters.getValue(0).second
+        vm.translation.translate(0, TranslateTarget.ENGLISH)
+        waitUntil { vm.translation.state.value.running == null && vm.translation.state.value.translations.chapters.containsKey(0) }
+        val translated = vm.translation.state.value.translations.chapters.getValue(0).second
         assertTrue("译文：$translated", "Lin Yue pushed the bamboo door open." in translated.values)
         assertEquals("已翻译本章", vm.messages.last.value)
         assertEquals(1, fake.requests.size)
@@ -131,6 +131,6 @@ class AppContainerTest {
         assertEquals("阅读里的 AI 不记作品", "", request.workId)
         assertTrue(request.url.toString().endsWith("/v1/chat/completions"))
         // 用量照常记账，算在翻译上（假通道回的是正常的流式回答）。
-        waitUntil { vm.aiUsage.value.days.values.flatten().any { it.feature == AiFeature.TRANSLATE.name } }
+        waitUntil { vm.ai.usage.value.days.values.flatten().any { it.feature == AiFeature.TRANSLATE.name } }
     }
 }

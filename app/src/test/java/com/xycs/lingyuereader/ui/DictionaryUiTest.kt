@@ -6,7 +6,7 @@ import android.net.Uri
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.SemanticsNodeInteraction
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -156,7 +156,7 @@ class DictionaryUiTest {
         // 手指还按着时测试框架不替主线程排空消息，自己排。
         compose.waitUntil(10_000) {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            vm.selection.value?.anchorIsWord == true
+            vm.words.selection.value?.anchorIsWord == true
         }
         body.performTouchInput {
             moveTo(Offset(men.center.x, centerY))

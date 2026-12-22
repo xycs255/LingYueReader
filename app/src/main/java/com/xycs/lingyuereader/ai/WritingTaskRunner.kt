@@ -47,7 +47,7 @@ class WritingTaskRunner(
         val config = ai.currentConfig
         val (record, sampling) = withContext(Dispatchers.IO) {
             val src = WritingContext.gather(store, workId, chapterId, text, config.onDevice)
-            task.build(src, config) to if (task.prose) ProseSampling(src.assist.temperature, src.assist.thinking) else null
+            task.build(src, config) to if (task.prose) ProseSampling(src.assist.temperature, src.assist.thinking) else task.kind.sampling
         }
         _last.value = record
         onRecord(record)
@@ -56,25 +56,28 @@ class WritingTaskRunner(
             throw AiException("资料太多，超过模型上限：这次要发约 ${record.inputTokens} token，${config.providerLabel} 按 ${config.contextTokens} token 算。没有发送")
         }
         val meter = AiMeter(task.feature, workId)
+        var end: AiEnd? = null
         val answer = try {
-            withContext(meter) { ai.ask(record.system, record.user, task.whole, sampling, onText) }
+            withContext(meter) { ai.ask(record.system, record.user, task.whole, sampling, onEnd = { end = it }, onText = onText) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             log(record, "出错：" + (e.message ?: e.javaClass.simpleName), meter)
             throw e
         }
-        log(record, answer, meter)
-        return TaskOutcome(record, answer, task.parse(answer, record))
+        log(record, answer, meter, end)
+        // 没写完就停了：读出来的照给，先说一声没写完。
+        val result = task.parse(answer, record).let { r -> end?.let { r.copy(problems = listOf(it.problem) + r.problems) } ?: r }
+        return TaskOutcome(record, answer, result)
     }
 
     /** 记进 AI 记录；记不下（作品删了、写盘失败）不耽误这次的结果。 */
-    private suspend fun log(record: ContextRecord, text: String, meter: AiMeter) = withContext(Dispatchers.IO) {
+    private suspend fun log(record: ContextRecord, text: String, meter: AiMeter, end: AiEnd? = null) = withContext(Dispatchers.IO) {
         runCatching {
             val usage = meter.usage.takeIf { !it.isEmpty }
             store.addAiLog(record.workId, WriteRecord(
                 id = java.util.UUID.randomUUID().toString(), at = now(), chapterId = record.chapterId, chapterTitle = record.chapterTitle,
-                kind = record.task, ask = record.ask, text = text, usage = usage, cost = usage?.let { meter.cost }, context = record.summary(),
+                kind = record.task, ask = record.ask, text = text, usage = usage, cost = usage?.let { meter.cost }, context = record.summary(), end = end,
             ))
         }
     }

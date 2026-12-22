@@ -1,5 +1,6 @@
 package com.xycs.lingyuereader.ui
 
+import com.xycs.lingyuereader.followListening
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

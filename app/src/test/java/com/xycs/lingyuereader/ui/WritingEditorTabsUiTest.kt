@@ -10,7 +10,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -258,7 +258,7 @@ class WritingEditorTabsUiTest {
     fun theMovedMenuTipShowsOnlyOnce() {
         openEditor()
         waitForText("菜单挪到底部了")
-        assertFalse(vm.editorTabsTipPending())
+        assertFalse(vm.editorTips.tabsPending())
         compose.onNodeWithText("知道了").performClick()
         waitFor { !has("菜单挪到底部了") }
         compose.runOnUiThread { vm.back() }
@@ -268,7 +268,7 @@ class WritingEditorTabsUiTest {
         ShadowLooper.idleMainLooper()
         compose.waitForIdle()
         assertFalse(has("菜单挪到底部了"))
-        assertEquals(false, vm.editorTabsTipPending())
+        assertEquals(false, vm.editorTips.tabsPending())
     }
 
     /** 点了标签，提示跟着收起。 */

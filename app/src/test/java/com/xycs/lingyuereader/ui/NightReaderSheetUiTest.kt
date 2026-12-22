@@ -2,15 +2,17 @@ package com.xycs.lingyuereader.ui
 
 import android.content.Context
 import android.graphics.Bitmap
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -25,6 +27,7 @@ import com.xycs.lingyuereader.data.PageTransition
 import com.xycs.lingyuereader.data.Prefs
 import com.xycs.lingyuereader.data.ReaderTheme
 import com.xycs.lingyuereader.data.ThemeMode
+import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -36,7 +39,6 @@ import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
 
 /** 应用本身浅色、书页夜间时，阅读面板仍需保持深底与可读文字。 */
 @RunWith(AndroidJUnit4::class)
@@ -128,7 +130,8 @@ class NightReaderSheetUiTest {
         compose.onNodeWithText("目录").performClick()
         waitForText("目录 2")
         val title = compose.onNodeWithText("目录 2").fetchSemanticsNode().boundsInRoot
-        val chapter = compose.onNodeWithText("第二章 路上").fetchSemanticsNode().boundsInRoot
+        // 书页上接着第一章也露出了第二章的章名，取目录里能点的那一条。
+        val chapter = compose.onNode(hasText("第二章 路上") and hasClickAction()).fetchSemanticsNode().boundsInRoot
         captureAndCheck("night-catalog", title, chapter)
         tapOutsideAndWaitForClose("目录 2")
     }

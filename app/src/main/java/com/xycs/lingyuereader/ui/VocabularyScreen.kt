@@ -90,11 +90,11 @@ import java.util.Locale
 /** 生词本：查词时收进来的词，分“学习中”和“已掌握”，可以翻卡片复习、导出。 */
 @Composable
 fun VocabularyScreen(vm: AppViewModel) {
-    val words by vm.vocab.collectAsStateWithLifecycle()
-    val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
+    val words by vm.vocabulary.words.collectAsStateWithLifecycle()
+    val aiConfig by vm.ai.config.collectAsStateWithLifecycle()
     // AI 例句边生成边变：只在卡片里读，不让每个流式片段都把整页（和下面按全部生词算的东西）重算一遍。
-    val vocabAi = vm.vocabAi.collectAsStateWithLifecycle()
-    val filling by vm.vocabFilling.collectAsStateWithLifecycle()
+    val vocabAi = vm.vocabulary.examples.collectAsStateWithLifecycle()
+    val filling by vm.vocabulary.filling.collectAsStateWithLifecycle()
     val snackbar = rememberAppMessages(vm)
     var mastered by rememberSaveable { mutableStateOf(false) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
@@ -102,7 +102,7 @@ fun VocabularyScreen(vm: AppViewModel) {
     val scope = rememberCoroutineScope()
     // 上一个“已删除，撤销”提示：再删一个词时先收起它，免得提示排成长队。
     var undoing by remember { mutableStateOf<Job?>(null) }
-    LaunchedEffect(Unit) { vm.reloadVocabulary() }
+    LaunchedEffect(Unit) { vm.vocabulary.reload() }
     val learning = remember(words) { words.filterNot { it.mastered } }
     // 到期的词：按遗忘曲线排到今天或更早的。
     val now = remember(words) { System.currentTimeMillis() }
@@ -119,13 +119,13 @@ fun VocabularyScreen(vm: AppViewModel) {
                         if (filling) {
                             Spinner(Modifier.padding(horizontal = 14.dp), size = 20.dp, color = MiuixTheme.colorScheme.primary)
                         } else {
-                            BarIconButton(LingYueIcons.Sparkle, "AI 补释义", vm::fillVocabGlosses)
+                            BarIconButton(LingYueIcons.Sparkle, "AI 补释义", vm.vocabulary::fillGlosses)
                         }
                     }
                     if (!reviewing && words.isNotEmpty()) {
                         BarIconButton(LingYueIcons.Share, "导出生词本", {
                             val list = words
-                            scope.launch { shareVocabulary(context) { vm.vocabularyMarkdown(list) }?.let { snackbar.showSnackbar(it) } }
+                            scope.launch { shareVocabulary(context) { vm.vocabulary.markdown(list) }?.let { snackbar.showSnackbar(it) } }
                         })
                     }
             }
@@ -138,7 +138,7 @@ fun VocabularyScreen(vm: AppViewModel) {
         snackbar = snackbar,
     ) { padding ->
         if (reviewing) {
-            Review(due, Modifier.padding(padding).padding(bottom = LocalTabBarInset.current), onAnswer = { w, known -> vm.reviewWord(w.word, known) }, onDone = { reviewing = false })
+            Review(due, Modifier.padding(padding).padding(bottom = LocalTabBarInset.current), onAnswer = { w, known -> vm.vocabulary.review(w.word, known) }, onDone = { reviewing = false })
             return@PaperScaffold
         }
         LazyColumn(
@@ -187,20 +187,20 @@ fun VocabularyScreen(vm: AppViewModel) {
                     w,
                     // 标为掌握、删除、切换标签时，其余的词滑到新位置。
                     modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()),
-                    onToggleMastered = { vm.setMastered(w.word, !w.mastered) },
+                    onToggleMastered = { vm.vocabulary.setMastered(w.word, !w.mastered) },
                     onRemove = {
                         // 删除不再确认，但给几秒撤销：原样放回原来的位置。
                         val index = words.indexOfFirst { it.word == w.word }
-                        vm.removeFromVocabulary(w.word)
+                        vm.vocabulary.remove(w.word)
                         undoing?.cancel()
                         undoing = scope.launch {
                             if (snackbar.showSnackbar("已删除“${w.word}”", actionLabel = "撤销") == SnackbarResult.ActionPerformed) {
-                                vm.restoreToVocabulary(w, index)
+                                vm.vocabulary.restore(w, index)
                             }
                         }
                     },
                     ai = ai,
-                    onAi = { vm.vocabExample(w.word) }.takeIf { aiConfig.ready },
+                    onAi = { vm.vocabulary.example(w.word) }.takeIf { aiConfig.ready },
                 )
             }
         }

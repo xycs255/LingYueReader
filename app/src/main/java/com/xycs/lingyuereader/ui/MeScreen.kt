@@ -87,24 +87,24 @@ internal object RowIconColors {
  */
 @Composable
 fun MeScreen(vm: AppViewModel) {
-    val dicts by vm.dictSettings.collectAsStateWithLifecycle()
-    val shelf by vm.shelf.collectAsStateWithLifecycle()
+    val dicts by vm.dictionaries.settings.collectAsStateWithLifecycle()
+    val shelf by vm.shelf.books.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
-    val settings by vm.settings.collectAsStateWithLifecycle()
-    val appearance by vm.appearance.collectAsStateWithLifecycle()
-    val auto by vm.autoBackup.collectAsStateWithLifecycle()
-    val ai by vm.aiConfig.collectAsStateWithLifecycle()
-    val offline by vm.offlineVoiceState.collectAsStateWithLifecycle()
-    val catalogs by vm.catalogs.collectAsStateWithLifecycle()
+    val settings by vm.settings.reader.collectAsStateWithLifecycle()
+    val appearance by vm.settings.appearance.collectAsStateWithLifecycle()
+    val auto by vm.backups.auto.collectAsStateWithLifecycle()
+    val ai by vm.ai.config.collectAsStateWithLifecycle()
+    val offline by vm.voices.offline.collectAsStateWithLifecycle()
+    val catalogs by vm.catalogs.list.collectAsStateWithLifecycle()
     val snackbar = rememberAppMessages(vm)
     val context = LocalContext.current
     var confirmRestore by remember { mutableStateOf<Uri?>(null) }
 
     val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-        uri?.let(vm::backup)
+        uri?.let(vm.backups::backup)
     }
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> confirmRestore = uri }
-    val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> uri?.let(vm::setBackupFolder) }
+    val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> uri?.let(vm.backups::setFolder) }
     // 闪退记录有几条（回到这页时重读）。
     var crashCount by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(Unit) { crashCount = withContext(Dispatchers.IO) { com.xycs.lingyuereader.CrashLog.entries().size } }
@@ -121,7 +121,7 @@ fun MeScreen(vm: AppViewModel) {
     }
 
     LaunchedEffect(Unit) {
-        vm.reloadDicts()
+        vm.dictionaries.reload()
     }
 
     ProvideGroupedColors {
@@ -201,10 +201,10 @@ fun MeScreen(vm: AppViewModel) {
                                         append(java.text.SimpleDateFormat("M月d日 HH:mm", java.util.Locale.CHINA).format(java.util.Date(auto.lastAt)))
                                     }
                                     if (auto.lastError.isNotEmpty()) append("；上次失败：${auto.lastError}")
-                                    append("。")
+                                    append("。自动备份不带导入的字体和词典，手动备份才带。")
                                 }
                             } else {
-                                "备份包含书、阅读进度、书签批注、生词本、阅读统计和设置。自动备份可以选云盘或 Syncthing 等同步文件夹，换手机时从里面恢复。"
+                                "备份包含书、进度、批注、写作、生词本、统计、设置和导入的字体、词典；密钥和下载的语音模型不在里面。自动备份可以选云盘或 Syncthing 等同步文件夹，换手机时从里面恢复。"
                             },
                         ) {
                             row {
@@ -219,12 +219,12 @@ fun MeScreen(vm: AppViewModel) {
                             }
                             row {
                                 ToggleRow("自动备份到文件夹", auto.enabled, enabled = !busy, icon = LingYueIcons.Timer, iconBackground = RowIconColors.Timer) { on ->
-                                    if (on) folderLauncher.launch(null) else vm.disableAutoBackup()
+                                    if (on) folderLauncher.launch(null) else vm.backups.disableAuto()
                                 }
                             }
                             if (auto.enabled) {
                                 row { NavRow("备份位置", auto.label, icon = LingYueIcons.Folder, iconBackground = RowIconColors.Folder) { folderLauncher.launch(null) } }
-                                row { NavRow("现在备份一次", icon = LingYueIcons.Upload, iconBackground = RowIconColors.Upload, enabled = !busy, onClick = vm::backupNow) }
+                                row { NavRow("现在备份一次", icon = LingYueIcons.Upload, iconBackground = RowIconColors.Upload, enabled = !busy, onClick = vm.backups::backupNow) }
                             }
                         }
                         GroupedSection(header = "关于", footer = "灵阅：开源、无广告，默认不联网（只在你使用 AI 服务、书源或下载离线语音模型时联网）。代码以 Apache-2.0 发布；楷体用的是霞鹜文楷（SIL OFL 1.1，许可证随安装包附在 assets/licenses 里）。") {
@@ -252,13 +252,13 @@ fun MeScreen(vm: AppViewModel) {
                 GlassDialog(
                     show = true,
                     title = "从备份恢复",
-                    summary = "备份里的书会加回书架；同一本书会用备份里的版本（含进度、书签批注）覆盖。阅读设置、生词本和阅读统计也会恢复。",
+                    summary = "备份里的书会加回书架；同一本书会用备份里的版本（含进度、书签批注）覆盖。写作、设置、生词本、阅读统计、字体和词典也会恢复；备份里没有的不动。",
                     onDismissRequest = { confirmRestore = null },
                 ) {
                     DialogButtons(
                         onDismiss = { confirmRestore = null },
                         onConfirm = {
-                            vm.restore(uri)
+                            vm.backups.restore(uri)
                             confirmRestore = null
                         },
                         confirmText = "恢复",

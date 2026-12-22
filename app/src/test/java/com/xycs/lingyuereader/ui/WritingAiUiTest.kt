@@ -10,7 +10,7 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -43,13 +43,13 @@ import org.junit.rules.RuleChain
 import org.junit.rules.TestName
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowLooper
 import java.io.File
 import java.time.LocalDate
 import java.util.Collections
 import com.xycs.lingyuereader.testing.ComposeUi
 import com.xycs.lingyuereader.testing.FakeAiServer
 import com.xycs.lingyuereader.testing.AiReply
+import com.xycs.lingyuereader.testing.assertNothingSent
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36], qualifiers = "w411dp-h891dp")
@@ -117,9 +117,9 @@ class WritingAiUiTest {
     fun nothingIsSentAutomatically() {
         openEditor()
         compose.onNodeWithContentDescription("正文").performTextInputSelection(TextRange(3))
-        Thread.sleep(4_000)
-        ShadowLooper.idleMainLooper()
-        assertTrue(prompts.isEmpty())
+        // 停上四秒：编辑器里停笔要做的事（存盘、检查）都做了，也没有请求。
+        ui.passTime(4_000)
+        assertNothingSent(prompts)
     }
 
     /** 口味在“写法”页（[WorkCraftScreen]）：同一个事件里贴进去就返回，不给 600ms 防抖机会，离开时补存读到的是最新的字。 */
@@ -149,6 +149,7 @@ class WritingAiUiTest {
         compose.onNodeWithText(FLAVOR_EXAMPLE, substring = true).assertExists()
         val flavor = "合成样本：轻松带吐槽，主角爱算计，叙述者偶尔玩梗。"
         compose.onAllNodes(hasSetTextAction())[0].performTextReplacement(flavor)
+        ui.pauseTyping()
         ui.waitFor { WorkStore(writingDir).assist(workId).flavor == flavor }
         assertEquals("旧的文风要求", WorkStore(writingDir).assist(workId).style)
         assertTrue(prompts.isEmpty())
@@ -208,6 +209,7 @@ class WritingAiUiTest {
         assertEquals(com.xycs.lingyuereader.data.PackKind.CHARACTER to "人物档案", doc.kind to doc.title)
         ui.waitFor { compose.onAllNodesWithText("想要：", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("文档内容").performTextReplacement("## 林月\n药铺掌柜的女儿，左手有疤")
+        ui.pauseTyping()
         ui.waitFor { store.packText(workId, doc.id) == "## 林月\n药铺掌柜的女儿，左手有疤" }
         // 设定字数不算码字数。
         assertEquals(wordsToday, store.stats().on(java.time.LocalDate.now()))
@@ -259,14 +261,14 @@ class WritingAiUiTest {
             }
         }
         var items: List<com.xycs.lingyuereader.data.PackImportItem>? = null
-        compose.runOnUiThread { vm.viewModelScope.launch { items = vm.readImportFiles(listOf(android.net.Uri.fromFile(zip))) } }
+        compose.runOnUiThread { vm.viewModelScope.launch { items = vm.writingFiles.readFiles(listOf(android.net.Uri.fromFile(zip))) } }
         ui.waitFor { items != null }
         assertEquals(
             listOf("人物设定档案" to false, "已定正文_第1-2章" to true, "正文写作约定" to false),
             items!!.map { it.title to it.asChapters }.sortedBy { it.first },
         )
 
-        val appearance = vm.appearance.value
+        val appearance = vm.settings.appearance.value
         compose.runOnUiThread {
             compose.activity.setContent { LingYueTheme(appearance) { WorkPackScreen(vm, workId, initialPreview = items) } }
         }

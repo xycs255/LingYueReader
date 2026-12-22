@@ -56,6 +56,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.xycs.lingyuereader.ai.AiAssistant
 import com.xycs.lingyuereader.ai.AiConfig
+import com.xycs.lingyuereader.ai.AiEnd
 import com.xycs.lingyuereader.ai.AiPrompts
 import com.xycs.lingyuereader.ai.AiSession
 import com.xycs.lingyuereader.ai.AiSource
@@ -238,6 +239,7 @@ private fun Answer(turn: AiTurn, actions: AiActions) {
             }
             turn.loading -> Thinking(turn.answer.isEmpty(), turn.status)
             else -> {
+                turn.end?.let { AnswerEnd(it) }
                 val cited = AiPrompts.citations(turn.answer).mapNotNull { n -> turn.sources.firstOrNull { it.index == n } }
                 if (cited.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -251,6 +253,12 @@ private fun Answer(turn: AiTurn, actions: AiActions) {
             }
         }
     }
+}
+
+/** 回答没说完就停了：在回答外面说一行，不进复制、批注。 */
+@Composable
+internal fun AnswerEnd(end: AiEnd, modifier: Modifier = Modifier) {
+    Text(end.note, color = LocalGroupedColors.current.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, modifier = modifier)
 }
 
 /** 回答下面的小字操作：复制、存为批注。 */

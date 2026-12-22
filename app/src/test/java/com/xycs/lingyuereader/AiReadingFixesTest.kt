@@ -36,6 +36,8 @@ import org.robolectric.annotation.LooperMode
 import java.io.File
 import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /** 阅读 AI、本机模型、分享进来的文字：审查里查出的几处问题。 */
@@ -56,6 +58,7 @@ class AiReadingFixesTest {
         app.getSharedPreferences("reader", Context.MODE_PRIVATE).edit().clear().commit()
         app.getSharedPreferences("ai", Context.MODE_PRIVATE).edit().clear().commit()
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = Executors.newCachedThreadPool() // 几个请求能同时等着
             createContext("/v1/chat/completions") { ex ->
                 val body = JSONObject(ex.requestBody.readBytes().decodeToString())
                 val messages = body.getJSONArray("messages")
@@ -95,43 +98,43 @@ class AiReadingFixesTest {
         val source = File(app.cacheDir, "ai-fixes.txt").apply { writeText("第一章 林月\n　　林月推开竹门，山风灌了进来。\n　　沈默在院里扫落叶。\n") }
         val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
         val vm = AppViewModel(app)
-        vm.saveAiConfig(aiConfig())
-        waitUntil { vm.shelf.value.any { it.id == entry.id } }
-        vm.ensureLoaded(entry.id)
-        waitUntil { vm.openBook.value?.entry?.id == entry.id }
+        vm.ai.saveConfig(aiConfig())
+        waitUntil { vm.shelf.books.value.any { it.id == entry.id } }
+        vm.reading.ensureLoaded(entry.id)
+        waitUntil { vm.reading.book.value?.entry?.id == entry.id }
         return vm to entry.id
     }
 
     @Test
     fun openingTheTalkPanelOnlyReadsSavedScripts() {
         val (vm, id) = openBook()
-        val title = vm.openBook.value!!.content.chapters[0].title
+        val title = vm.reading.book.value!!.content.chapters[0].title
         answer = { """{"title":"林月进山","lines":[{"s":0,"t":"今天讲林月。"},{"s":1,"t":"她去了哪？"}]}""" }
 
         // 打开面板、换形式：没存过稿子就什么也不发。
-        vm.openTalk(0, 0, TalkScope.CHAPTER, TalkStyle.DUO, cachedOnly = true)
-        vm.openTalk(0, 0, TalkScope.CHAPTER, TalkStyle.SOLO, cachedOnly = true)
-        waitUntil { !vm.talk.value.loading }
+        vm.talk.open(0, 0, TalkScope.CHAPTER, TalkStyle.DUO, cachedOnly = true)
+        vm.talk.open(0, 0, TalkScope.CHAPTER, TalkStyle.SOLO, cachedOnly = true)
+        waitUntil { !vm.talk.state.value.loading }
         Thread.sleep(200)
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertTrue("没点生成不能发请求", asked.isEmpty())
-        assertNull(vm.talk.value.talk)
-        assertNull(vm.talk.value.error)
+        assertNull(vm.talk.state.value.talk)
+        assertNull(vm.talk.state.value.error)
 
         // 存过的直接打开。
         val file = Library(app).bookFile(id, AiTalk.FILE)
         AiTalk.write(file, mapOf(AiTalk.key(TalkScope.CHAPTER, TalkStyle.DUO, 0, title) to Talk("存过的稿", listOf(TalkLine(0, "存过的一句。")), at = 1)))
-        vm.openTalk(0, 0, TalkScope.CHAPTER, TalkStyle.DUO, cachedOnly = true)
-        waitUntil { vm.talk.value.talk != null }
-        assertEquals("存过的稿", vm.talk.value.talk!!.title)
+        vm.talk.open(0, 0, TalkScope.CHAPTER, TalkStyle.DUO, cachedOnly = true)
+        waitUntil { vm.talk.state.value.talk != null }
+        assertEquals("存过的稿", vm.talk.state.value.talk!!.title)
         assertTrue(asked.isEmpty())
 
         // 读者点了“生成”才写。
-        vm.openTalk(0, 0, TalkScope.CHAPTER, TalkStyle.SOLO)
-        waitUntil { vm.talk.value.talk != null && !vm.talk.value.loading }
-        assertEquals("林月进山", vm.talk.value.talk!!.title)
+        vm.talk.open(0, 0, TalkScope.CHAPTER, TalkStyle.SOLO)
+        waitUntil { vm.talk.state.value.talk != null && !vm.talk.state.value.loading }
+        assertEquals("林月进山", vm.talk.state.value.talk!!.title)
         assertEquals(1, asked.size)
-        vm.stopTalk()
+        vm.talk.stop()
     }
 
     @Test
@@ -144,38 +147,79 @@ class AiReadingFixesTest {
         answer = { "[[1]] 第一章 林月\n[[2]] Lin Yue pushed the bamboo door open.\n[[3]] Shen Mo swept the yard." }
         File(file.parentFile, file.name + ".tmp").mkdir() // 写临时文件的位置被占住
         vm.messages.clearLast()
-        vm.translateChapter(0, TranslateTarget.ENGLISH)
-        waitUntil { vm.translate.value.error != null }
-        assertTrue(vm.translate.value.error!!.contains("没能保存"))
+        vm.translation.translate(0, TranslateTarget.ENGLISH)
+        waitUntil { vm.translation.state.value.error != null }
+        assertTrue(vm.translation.state.value.error!!.contains("没能保存"))
         assertFalse("不能提示已翻译", vm.messages.last.value.orEmpty().contains("已翻译"))
         assertEquals("旧译文原样留着", before, file.readText())
+    }
+
+    /** 换了书、从备份恢复：伴读、讲书也停下、清掉，迟到的回答不写回来。 */
+    @Test
+    fun companionAndTalkStopWhenAnotherBookOpensOrABackupIsRestored() {
+        val (vm, id) = openBook()
+        val other = Library(app).let { library ->
+            library.add(library.describe(listOf(Uri.fromFile(File(app.cacheDir, "ai-fixes-2.txt").apply { writeText("第一章 渡口\n　　老周点灯。\n") }))), null)
+        }
+        vm.imports.openExternal(listOf(Uri.fromFile(File(app.cacheDir, "ai-fixes-2.txt")))) // 书架重读，认得第二本
+        waitUntil { vm.shelf.books.value.size == 2 }
+        vm.reading.ensureLoaded(id)
+        waitUntil { vm.reading.book.value?.entry?.id == id }
+        val held = CountDownLatch(1)
+        answer = { prompt ->
+            held.await(10, TimeUnit.SECONDS)
+            if ("points" in prompt) """{"points":["林月推门"],"questions":["为什么？"]}""" else """{"title":"林月进山","lines":[{"s":0,"t":"今天讲林月。"}]}"""
+        }
+        fun ask() {
+            asked.clear()
+            vm.study.openCompanion(0)
+            vm.talk.open(0, 0, TalkScope.CHAPTER, TalkStyle.SOLO)
+            waitUntil { asked.size == 2 }
+        }
+        fun assertLetGo() {
+            assertEquals(CompanionState(), vm.study.companion.value)
+            assertEquals(TalkState(), vm.talk.state.value)
+        }
+        ask()
+        vm.reading.ensureLoaded(other.id)
+        assertLetGo()
+
+        waitUntil { vm.reading.book.value?.entry?.id == other.id }
+        ask()
+        vm.backups.restore(Uri.fromFile(File(app.cacheDir, "不是备份.zip").apply { writeText("随便写的") }))
+        waitUntil { vm.messages.last.value.orEmpty().startsWith("恢复失败") && !vm.busy.value }
+        assertLetGo()
+        held.countDown()
+        repeat(20) { Shadows.shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(10) }
+        assertLetGo()
+        assertNull(vm.talk.player.value)
     }
 
     @Test
     fun aModelInstalledAfterSwitchingProvidersDoesNotRenameTheirModel() {
         File(app.filesDir, "llm").deleteRecursively()
         val vm = AppViewModel(app)
-        vm.saveAiConfig(aiConfig())
+        vm.ai.saveConfig(aiConfig())
         val model = File(app.cacheDir, "reader.task").apply { writeBytes(byteArrayOf(1, 2, 3)) }
-        vm.importDeviceModel(Uri.fromFile(model))
-        waitUntil { vm.deviceModels.value.task == null && vm.deviceModels.value.installed.isNotEmpty() }
-        assertEquals("用的是别家服务商：模型名不动", "chat", vm.aiConfig.value.model)
-        assertFalse(vm.aiConfig.value.onDevice)
+        vm.localAi.import(Uri.fromFile(model))
+        waitUntil { vm.localAi.state.value.task == null && vm.localAi.state.value.installed.isNotEmpty() }
+        assertEquals("用的是别家服务商：模型名不动", "chat", vm.ai.config.value.model)
+        assertFalse(vm.ai.config.value.onDevice)
 
         // 正在用本机模型时，装好的直接选用。
-        vm.saveAiConfig(vm.aiConfig.value.withPreset(AiPresets.of(AiPresets.DEVICE)))
+        vm.ai.saveConfig(vm.ai.config.value.withPreset(AiPresets.of(AiPresets.DEVICE)))
         val second = File(app.cacheDir, "second.task").apply { writeBytes(byteArrayOf(4, 5, 6)) }
-        vm.importDeviceModel(Uri.fromFile(second))
-        waitUntil { vm.aiConfig.value.model == "file:second.task" }
+        vm.localAi.import(Uri.fromFile(second))
+        waitUntil { vm.ai.config.value.model == "file:second.task" }
         File(app.filesDir, "llm").deleteRecursively()
     }
 
     @Test
     fun sharingTextWithTheSameTitleTwiceImportsTheNewText() {
         val vm = AppViewModel(app)
-        waitUntil { vm.shelfLoaded.value }
+        waitUntil { vm.shelf.loaded.value }
         fun share(body: String): String {
-            vm.openSharedText(body, "杜娘的信")
+            vm.imports.openSharedText(body, "杜娘的信")
             waitUntil { (vm.stack.value.lastOrNull() as? Screen.Reader) != null }
             val id = (vm.stack.value.last() as Screen.Reader).bookId
             vm.back()
@@ -190,21 +234,21 @@ class AiReadingFixesTest {
     @Test
     fun sharingSeveralFilesFromAnotherTabShowsTheShelf() {
         val vm = AppViewModel(app)
-        waitUntil { vm.shelfLoaded.value }
+        waitUntil { vm.shelf.loaded.value }
         vm.selectTab(HomeTab.Write)
         val a = File(app.cacheDir, "沈默甲.txt").apply { writeText("第一章\n　　甲。\n") }
         val b = File(app.cacheDir, "沈默乙.txt").apply { writeText("第一章\n　　乙。\n") }
-        vm.openExternal(listOf(Uri.fromFile(a), Uri.fromFile(b)))
-        waitUntil { vm.pendingImport.value != null }
+        vm.imports.openExternal(listOf(Uri.fromFile(a), Uri.fromFile(b)))
+        waitUntil { vm.imports.pending.value != null }
         assertEquals("问合成还是分开的对话框在书架页上", HomeTab.Shelf, vm.homeTab.value)
-        vm.dismissImport()
+        vm.imports.dismiss()
     }
 
     @Test
     fun aiReadAloudDoesNotKeepTheViewModelAlive() {
         val (vm, _) = openBook()
-        vm.saveAiConfig(vm.aiConfig.value.copy(speech = SpeechConfig(enabled = true, baseUrl = "http://127.0.0.1:1/v1", model = "tts", voice = "v")))
-        vm.startReadAloud(0, 0, 0, startPaused = true)
+        vm.ai.saveConfig(vm.ai.config.value.copy(speech = SpeechConfig(enabled = true, baseUrl = "http://127.0.0.1:1/v1", model = "tts", voice = "v")))
+        vm.voices.start(0, 0, 0, startPaused = true)
         val voice = (ReadAloud.currentEngine as com.xycs.lingyuereader.tts.AiSpeechEngine).source
         assertTrue(voice.fetch.javaClass.declaredFields.none { AppViewModel::class.java.isAssignableFrom(it.type) })
     }

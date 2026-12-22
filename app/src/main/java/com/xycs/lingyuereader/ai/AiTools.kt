@@ -34,7 +34,7 @@ object AiToolWire {
         maxTokens: Int? = null,
         /** 第二处缓存的位置（文风范例这类紧跟在设定包后面、也很少变的部分的末尾）；0 是没有。 */
         cacheExtra: Int = 0,
-        /** 写正文的采样（温度、思考开关）：见 [AiWire.prose]，空是不是写正文的请求，什么都不写。 */
+        /** 写正文的采样（温度、思考开关）：见 [AiWire.prose]，空是照服务商默认，什么都不写。 */
         prose: ProseSampling? = null,
     ): String {
         val o = JSONObject().put("model", c.model.trim()).put("stream", true)

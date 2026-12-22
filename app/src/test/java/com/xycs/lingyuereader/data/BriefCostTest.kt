@@ -1,9 +1,11 @@
 package com.xycs.lingyuereader.data
 
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
-import org.junit.Rule
+import org.junit.BeforeClass
+import org.junit.ClassRule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.lang.management.ManagementFactory
@@ -15,7 +17,6 @@ import java.security.MessageDigest
  * 改前（57585c7）：一次请求（写正文的资料 + 出场人物）分配约 310 MB、400–520 毫秒。
  */
 class BriefCostTest {
-    @get:Rule val tmp = TemporaryFolder()
     private val mx = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
     private fun sha(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
 
@@ -48,8 +49,7 @@ class BriefCostTest {
 """.trim()
 
     @Test fun eachProseRequestNoLongerReselectsTheWholePack() {
-        val store = WorkStore(tmp.newFolder())
-        val (workId, chapterId) = LargePack.build(store)
+        val (workId, chapterId) = pack
         val body = LargePack.res("ch3_beats.txt")
         // 先热一遍（类加载、正则编译、设定包这一版的切块）。
         store.brief(workId, chapterId, body + "热", 6000, prose = true)
@@ -57,7 +57,6 @@ class BriefCostTest {
         val costs = (0 until 3).map { r ->
             // 每次请求正文都不一样（作者又写了几个字）。
             val text = body + "林月又看了一眼$r"
-            System.gc()
             val id = Thread.currentThread().id
             val a = mx.getThreadAllocatedBytes(id)
             val t = System.nanoTime()
@@ -74,8 +73,7 @@ class BriefCostTest {
     }
 
     @Test fun theSameMaterialAsBefore() {
-        val store = WorkStore(tmp.newFolder())
-        val (workId, _) = LargePack.build(store)
+        val (workId, _) = pack
         val body = LargePack.res("ch3_beats.txt")
         val chapters = store.get(workId)!!.chapters
         val out = mutableListOf<String>()
@@ -90,8 +88,7 @@ class BriefCostTest {
     }
 
     @Test fun editingTextThatDoesNotMatterReusesTheMaterial() {
-        val store = WorkStore(tmp.newFolder())
-        val (workId, chapterId) = LargePack.build(store, finals = 2)
+        val (workId, chapterId) = pack
         val head = "林月推开门。".repeat(400)
         val tail = "沈默在船上等她。".repeat(200)
         val first = store.brief(workId, chapterId, head + tail, prose = true)
@@ -100,5 +97,20 @@ class BriefCostTest {
         // 多写了一次人名：出场次数变了，重挑。
         val more = store.brief(workId, chapterId, head + "老周" + tail, prose = true)
         assertTrue(more !== first)
+    }
+
+    /** 三条用例都只读：一百二十万字的设定包建一次、切一次块就够。 */
+    companion object {
+        @ClassRule @JvmField val tmp = TemporaryFolder()
+        private lateinit var store: WorkStore
+        private lateinit var pack: Pair<String, String>
+
+        @BeforeClass @JvmStatic fun build() {
+            store = WorkStore(tmp.newFolder())
+            pack = LargePack.build(store)
+        }
+
+        /** 切好的块不小，别在后面的测试里一直占着。 */
+        @AfterClass @JvmStatic fun letGo() = store.trimMemory()
     }
 }

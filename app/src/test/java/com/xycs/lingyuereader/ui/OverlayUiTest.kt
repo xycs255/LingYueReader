@@ -1,22 +1,28 @@
 package com.xycs.lingyuereader.ui
 
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xycs.lingyuereader.MainActivity
+import com.xycs.lingyuereader.testing.ComposeUi
+import com.xycs.lingyuereader.testing.Timeouts
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Rule
@@ -99,6 +105,22 @@ class OverlayUiTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("回到刚才", substring = true).fetchSemanticsNodes().isEmpty() }
     }
 
+    /** 面板开着切到后台再回来：返回键仍先关面板，再按才离开这本书。 */
+    @Test
+    fun backStillClosesThePanelFirstAfterComingBackFromTheBackground() {
+        openReaderMenu()
+        ComposeUi(compose).click("目录")
+        waitForText("目录 2")
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("目录 2").fetchSemanticsNodes().isEmpty() }
+        waitForText("正文一。")
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("正文一。", substring = true).fetchSemanticsNodes().isEmpty() }
+    }
+
     @Test
     fun progressAndReturnChipKeepFullSizeIndependentTouchTargets() {
         openReaderMenu()
@@ -129,6 +151,13 @@ class OverlayUiTest {
         openReaderMenu()
         compose.onNodeWithContentDescription("书内搜索").performClick()
         waitForText("人名、地名、原话")
+        // 从阅读页进来先搜本书，输入框下面能切到书架，带着同一个词直接搜。
+        compose.onNode(hasSetTextAction()).performTextInput("正文二")
+        compose.onNode(hasSetTextAction()).performImeAction()
+        waitForText("共 1 处")
+        ComposeUi(compose, Timeouts.SHORT).click("书架")
+        waitForText("在 1 本书里找到 1 处")
+        waitForText("《测试书》")
     }
 
     @Test

@@ -270,7 +270,7 @@ internal fun rememberAssistText(vm: AppViewModel, workId: String, read: (WorkAss
         val text = latest.value
         if (text != read(saved)) vm.writingAi.updateAssist(workId) { write(it, text) }
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { saveNow() }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { saveNow() }
     DisposableEffect(workId) {
         onDispose { saveNow() }
     }
@@ -285,7 +285,7 @@ internal fun rememberAssistText(vm: AppViewModel, workId: String, read: (WorkAss
 @Composable
 fun WorkAiScreen(vm: AppViewModel, workId: String) {
     val assists by vm.writingAi.assists.collectAsStateWithLifecycle()
-    val ai by vm.aiConfig.collectAsStateWithLifecycle()
+    val ai by vm.ai.config.collectAsStateWithLifecycle()
     LaunchedEffect(workId) { vm.writingAi.loadAssist(workId) }
     val assist = assists[workId] ?: WorkAssist()
     var temperatureOpen by remember { mutableStateOf(false) }
@@ -349,7 +349,7 @@ fun WorkAiScreen(vm: AppViewModel, workId: String) {
                 GroupedSection(footer = "写作台写的、体检、收尾这些 AI 请求都记在“AI 记录”里（最近 ${com.xycs.lingyuereader.data.WriteRecord.KEEP} 条），可以回头看、复制。") {
                     row { NavRow("AI 记录") { vm.open(Screen.WorkAiLog(workId)) } }
                     row {
-                        val usage by vm.aiUsage.collectAsStateWithLifecycle()
+                        val usage by vm.ai.usage.collectAsStateWithLifecycle()
                         val today = com.xycs.lingyuereader.ai.UsageBook.total(usage.days[java.time.LocalDate.now()].orEmpty().filter { it.work == workId })
                         NavRow(
                             "AI 用量",

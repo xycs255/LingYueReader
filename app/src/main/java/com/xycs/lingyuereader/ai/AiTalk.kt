@@ -41,7 +41,7 @@ object AiTalk {
 
     /** 解析讲书稿：长句按句末标点拆短（朗读一句一句地合成，太长等得久）。 */
     fun parse(answer: String, style: TalkStyle): Talk? {
-        val o = jsonIn(answer) ?: return null
+        val o = AiJson.find(answer) ?: return null
         val a = o.optJSONArray("lines") ?: return null
         val lines = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.flatMap { l ->
             val speaker = if (style == TalkStyle.SOLO) 0 else l.optInt("s", 0).coerceIn(0, 1)

@@ -82,7 +82,7 @@ internal fun AiToolSheets(tool: AiTool?, vm: AppViewModel, palette: ReaderPalett
     var last by remember { mutableStateOf<AiTool?>(null) }
     tool?.let { last = it }
     // 讲书面板关了就停（收起动画期间面板内容可能还在）。
-    LaunchedEffect(tool) { if (tool != AiTool.TALK) vm.stopTalk() }
+    LaunchedEffect(tool) { if (tool != AiTool.TALK) vm.talk.stop() }
     GlassSheet(
         show = tool != null,
         title = null,
@@ -95,7 +95,7 @@ internal fun AiToolSheets(tool: AiTool?, vm: AppViewModel, palette: ReaderPalett
                 when (last) {
                     AiTool.HISTORY -> HistorySheet(vm, onOpen = { id ->
                         onClose()
-                        vm.resumeAi(id)
+                        vm.ai.resume(id)
                     })
                     AiTool.CHARACTERS -> CharacterSheet(vm, chapter, block, char)
                     AiTool.NOTES -> NotesSheet(vm)
@@ -103,7 +103,7 @@ internal fun AiToolSheets(tool: AiTool?, vm: AppViewModel, palette: ReaderPalett
                     AiTool.TALK -> TalkSheet(vm, chapter, block, char)
                     AiTool.COMPANION -> CompanionSheet(vm, chapter, onDiscuss = { q ->
                         onClose()
-                        vm.discuss(q, chapter, block, char)
+                        vm.ai.discuss(q, chapter, block, char)
                     })
                     null -> {}
                 }
@@ -117,7 +117,7 @@ internal fun AiToolSheets(tool: AiTool?, vm: AppViewModel, palette: ReaderPalett
 private fun HistorySheet(vm: AppViewModel, onOpen: (String) -> Unit) {
     val c = LocalGroupedColors.current
     var items by remember { mutableStateOf<List<AiHistoryItem>?>(null) }
-    LaunchedEffect(Unit) { items = vm.aiHistory() }
+    LaunchedEffect(Unit) { items = vm.ai.history() }
     SheetNavBar("对话记录", back = null) {}
     val list = items
     when {
@@ -147,7 +147,7 @@ private fun HistorySheet(vm: AppViewModel, onOpen: (String) -> Unit) {
                                 )
                             }
                             IconButton(onClick = {
-                                vm.removeAiHistory(item.id)
+                                vm.ai.removeHistory(item.id)
                                 items = list.filterNot { it.id == item.id }
                             }) {
                                 Icon(LingYueIcons.Delete, contentDescription = "删除", tint = c.secondary)
@@ -167,15 +167,15 @@ private fun HistorySheet(vm: AppViewModel, onOpen: (String) -> Unit) {
 @Composable
 private fun CharacterSheet(vm: AppViewModel, chapter: Int, block: Int, char: Int) {
     val c = LocalGroupedColors.current
-    val state by vm.characters.collectAsStateWithLifecycle()
-    val config by vm.aiConfig.collectAsStateWithLifecycle()
-    val book by vm.openBook.collectAsStateWithLifecycle()
-    LaunchedEffect(chapter, block, char) { vm.loadCharacters(chapter, block, char) }
+    val state by vm.study.characters.collectAsStateWithLifecycle()
+    val config by vm.ai.config.collectAsStateWithLifecycle()
+    val book by vm.reading.book.collectAsStateWithLifecycle()
+    LaunchedEffect(chapter, block, char) { vm.study.loadCharacters(chapter, block, char) }
     val table = state.table
     SheetNavBar(
         "人物表",
         back = null,
-        action = if (table != null && state.pendingChars > 0 && !state.running) "更新" to { vm.buildCharacters(chapter, block, char) } else null,
+        action = if (table != null && state.pendingChars > 0 && !state.running) "更新" to { vm.study.buildCharacters(chapter, block, char) } else null,
     ) {}
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val wan = { n: Int -> if (n >= 10_000) "%.1f 万".format(n / 10_000f) else "$n" }
@@ -183,7 +183,7 @@ private fun CharacterSheet(vm: AppViewModel, chapter: Int, block: Int, char: Int
             state.running -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Spinner()
                 Text(state.progress ?: "正在整理……", color = c.secondary, fontSize = TypeScale.Caption, modifier = Modifier.weight(1f))
-                Text("停止", color = c.tint, fontSize = TypeScale.Body, modifier = Modifier.clickable(role = Role.Button, onClick = vm::cancelCharacters).padding(8.dp))
+                Text("停止", color = c.tint, fontSize = TypeScale.Body, modifier = Modifier.clickable(role = Role.Button, onClick = vm.study::cancelCharacters).padding(8.dp))
             }
             table == null -> {
                 Text(
@@ -194,7 +194,7 @@ private fun CharacterSheet(vm: AppViewModel, chapter: Int, block: Int, char: Int
                     fontSize = TypeScale.Caption,
                     lineHeight = TypeScale.CaptionLine,
                 )
-                if (state.pendingChars > 0) PrimaryButton("开始整理", onClick = { vm.buildCharacters(chapter, block, char) })
+                if (state.pendingChars > 0) PrimaryButton("开始整理", onClick = { vm.study.buildCharacters(chapter, block, char) })
             }
             state.pendingChars > 0 -> Text("读到的地方之后还有约 ${wan(state.pendingChars)}字没整理，点右上角“更新”。", color = c.secondary, fontSize = TypeScale.Caption)
         }
@@ -242,9 +242,9 @@ internal fun CharacterCard(ch: BookCharacter, modifier: Modifier = Modifier) {
 private fun NotesSheet(vm: AppViewModel) {
     val c = LocalGroupedColors.current
     val context = LocalContext.current
-    val state by vm.readingNotes.collectAsStateWithLifecycle()
-    val book by vm.openBook.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { vm.loadReadingNotes() }
+    val state by vm.study.notes.collectAsStateWithLifecycle()
+    val book by vm.reading.book.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.study.loadNotes() }
     val title = book?.entry?.title.orEmpty()
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
         if (uri != null) runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(state.text.toByteArray()) } }
@@ -252,7 +252,7 @@ private fun NotesSheet(vm: AppViewModel) {
     SheetNavBar(
         "读书笔记",
         back = null,
-        action = if (state.text.isNotEmpty() && !state.loading && state.hasMarks) "重新整理" to vm::buildReadingNotes else null,
+        action = if (state.text.isNotEmpty() && !state.loading && state.hasMarks) "重新整理" to vm.study::buildNotes else null,
     ) {}
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         when {
@@ -268,7 +268,7 @@ private fun NotesSheet(vm: AppViewModel) {
                     fontSize = TypeScale.Caption,
                     lineHeight = TypeScale.CaptionLine,
                 )
-                if (state.hasMarks) PrimaryButton("开始整理", vm::buildReadingNotes)
+                if (state.hasMarks) PrimaryButton("开始整理", vm.study::buildNotes)
             }
             else -> {
                 SelectionContainer { MarkdownText(state.text) }
@@ -357,13 +357,13 @@ private fun shareMarkdown(context: android.content.Context, subject: String, tex
 @Composable
 private fun TranslateSheet(vm: AppViewModel, chapter: Int, onClose: () -> Unit) {
     val c = LocalGroupedColors.current
-    val state by vm.translate.collectAsStateWithLifecycle()
-    val book by vm.openBook.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { vm.loadTranslations() }
+    val state by vm.translation.state.collectAsStateWithLifecycle()
+    val book by vm.reading.book.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.translation.load() }
     val ch = book?.content?.chapters?.getOrNull(chapter)
     val translated = ch?.let { state.translations.of(chapter, it.title) } != null
     var target by remember(chapter, state.translations) {
-        mutableStateOf(if (translated) state.translations.target else vm.defaultTranslateTarget(chapter))
+        mutableStateOf(if (translated) state.translations.run { targets[chapter] ?: target } else vm.translation.defaultTarget(chapter))
     }
     SheetNavBar("翻译本章", back = null) {}
     Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
@@ -382,10 +382,12 @@ private fun TranslateSheet(vm: AppViewModel, chapter: Int, onClose: () -> Unit) 
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Spinner()
                     Text("正在翻译第${state.running!! + 1}章：${state.progress.orEmpty()} 批", color = c.secondary, fontSize = TypeScale.Caption, modifier = Modifier.weight(1f))
-                    Text("停止", color = c.tint, fontSize = TypeScale.Body, modifier = Modifier.clickable(role = Role.Button, onClick = vm::cancelTranslate).padding(8.dp))
+                    Text("停止", color = c.tint, fontSize = TypeScale.Body, modifier = Modifier.clickable(role = Role.Button, onClick = vm.translation::cancel).padding(8.dp))
                 }
             } else {
-                PrimaryButton(if (translated) "重新翻译本章" else "翻译本章", onClick = { vm.translateChapter(chapter, target) })
+                // 上次没译完的（断网、停下了）：再点只补没译的。
+                val halfway = translated && state.translations.run { targets[chapter] == target && !todo[chapter].isNullOrEmpty() }
+                PrimaryButton(if (halfway) "接着翻译本章" else if (translated) "重新翻译本章" else "翻译本章", onClick = { vm.translation.translate(chapter, target) })
             }
             state.error?.let { ErrorText(it) }
         }
@@ -396,13 +398,13 @@ private fun TranslateSheet(vm: AppViewModel, chapter: Int, onClose: () -> Unit) 
             ) {
                 row {
                     ToggleRow("显示译文", state.translations.show) {
-                        vm.setShowTranslation(it)
+                        vm.translation.setShown(it)
                         onClose()
                     }
                 }
                 if (translated) row {
                     ActionRow("删除本章译文", destructive = true) {
-                        vm.deleteTranslation(chapter)
+                        vm.translation.delete(chapter)
                         onClose()
                     }
                 }
@@ -418,13 +420,13 @@ private fun TranslateSheet(vm: AppViewModel, chapter: Int, onClose: () -> Unit) 
 @Composable
 private fun CompanionSheet(vm: AppViewModel, chapter: Int, onDiscuss: (String) -> Unit) {
     val c = LocalGroupedColors.current
-    val state by vm.companion.collectAsStateWithLifecycle()
-    val book by vm.openBook.collectAsStateWithLifecycle()
+    val state by vm.study.companion.collectAsStateWithLifecycle()
+    val book by vm.reading.book.collectAsStateWithLifecycle()
     LaunchedEffect(chapter) {
-        if (state.chapter != chapter || state.bookId != book?.entry?.id || (state.data == null && !state.loading)) vm.openCompanion(chapter)
+        if (state.chapter != chapter || state.bookId != book?.entry?.id || (state.data == null && !state.loading)) vm.study.openCompanion(chapter)
     }
     val data = state.data.takeIf { state.chapter == chapter }
-    SheetNavBar("本章伴读", back = null, action = if (data != null && !state.loading) "重新生成" to { vm.openCompanion(chapter, regenerate = true) } else null) {}
+    SheetNavBar("本章伴读", back = null, action = if (data != null && !state.loading) "重新生成" to { vm.study.openCompanion(chapter, regenerate = true) } else null) {}
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(book?.content?.chapters?.getOrNull(chapter)?.title.orEmpty() + " · 按整章生成，建议读完本章再看", color = c.secondary, fontSize = TypeScale.Caption)
         when {
@@ -471,23 +473,23 @@ private fun CompanionSheet(vm: AppViewModel, chapter: Int, onDiscuss: (String) -
 @Composable
 private fun TalkSheet(vm: AppViewModel, chapter: Int, block: Int, char: Int) {
     val c = LocalGroupedColors.current
-    val state by vm.talk.collectAsStateWithLifecycle()
-    val player by vm.talkPlayer.collectAsStateWithLifecycle()
-    val config by vm.aiConfig.collectAsStateWithLifecycle()
+    val state by vm.talk.state.collectAsStateWithLifecycle()
+    val player by vm.talk.player.collectAsStateWithLifecycle()
+    val config by vm.ai.config.collectAsStateWithLifecycle()
     var scope by remember { mutableStateOf(TalkScope.CHAPTER) }
     var style by remember { mutableStateOf(TalkStyle.DUO) }
-    DisposableEffect(Unit) { onDispose { vm.stopTalk() } }
+    DisposableEffect(Unit) { onDispose { vm.talk.stop() } }
     LaunchedEffect(scope, style) {
         // 打开面板、换了范围或形式：有存过的稿子就直接打开，没有就等读者点“生成”（不自动发请求花钱）。
-        vm.openTalk(chapter, block, scope, style, char = char, cachedOnly = true)
+        vm.talk.open(chapter, block, scope, style, char = char, cachedOnly = true)
     }
     val talk = state.talk
-    SheetNavBar("AI 讲书", back = null, action = if (talk != null && !state.loading) "重新生成" to { vm.openTalk(chapter, block, scope, style, regenerate = true, char = char) } else null) {}
+    SheetNavBar("AI 讲书", back = null, action = if (talk != null && !state.loading) "重新生成" to { vm.talk.open(chapter, block, scope, style, regenerate = true, char = char) } else null) {}
     GroupedSection {
         row { SegmentedRow(TalkScope.entries.map { it to it.label }, scope) { scope = it } }
         row { SegmentedRow(TalkStyle.entries.map { it to it.label }, style) { style = it } }
     }
-    val offline by vm.offlineVoiceState.collectAsStateWithLifecycle()
+    val offline by vm.voices.offline.collectAsStateWithLifecycle()
     // 和讲书真正用的一样（离线语音优先，其次开着的 AI 朗读，否则系统语音）。
     val voice = com.xycs.lingyuereader.tts.ReadAloudVoices.talkLabel(offline.config, offline.installed, config)
     Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -498,7 +500,7 @@ private fun TalkSheet(vm: AppViewModel, chapter: Int, block: Int, char: Int) {
             }
             talk == null -> {
                 Text("把${if (scope == TalkScope.CHAPTER) "这一章" else "读过的部分"}讲成一段${if (style == TalkStyle.DUO) "两人对谈的播客" else "讲书节目"}，约 1500 字，再用$voice 读出来。只讲读过的，不剧透。", color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
-                PrimaryButton("生成讲书稿", onClick = { vm.openTalk(chapter, block, scope, style, char = char) })
+                PrimaryButton("生成讲书稿", onClick = { vm.talk.open(chapter, block, scope, style, char = char) })
             }
         }
         state.error?.let { ErrorText(it) }
@@ -511,7 +513,7 @@ private fun TalkSheet(vm: AppViewModel, chapter: Int, block: Int, char: Int) {
                 Text(voice, color = c.secondary, fontSize = TypeScale.Footnote, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Box(
-                Modifier.size(52.dp).clip(androidx.compose.foundation.shape.CircleShape).background(c.tint).clickable(role = Role.Button) { vm.playTalk() },
+                Modifier.size(52.dp).clip(androidx.compose.foundation.shape.CircleShape).background(c.tint).clickable(role = Role.Button) { vm.talk.play() },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(if (playback?.playing == true) LingYueIcons.Pause else LingYueIcons.Play, contentDescription = if (playback?.playing == true) "暂停" else "播放", tint = c.onTint, modifier = Modifier.size(26.dp))
@@ -534,7 +536,7 @@ private fun TalkSheet(vm: AppViewModel, chapter: Int, block: Int, char: Int) {
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(Radius.Medium))
                         .background(if (now) c.tint.copy(alpha = 0.1f) else Color.Transparent)
-                        .clickable(role = Role.Button) { vm.playTalk(i) }
+                        .clickable(role = Role.Button) { vm.talk.play(i) }
                         .padding(horizontal = 8.dp, vertical = 7.dp),
                 ) {
                     if (style == TalkStyle.DUO || talk.lines.any { it.speaker == 1 }) {

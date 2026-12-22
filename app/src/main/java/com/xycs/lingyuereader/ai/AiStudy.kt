@@ -1,8 +1,5 @@
 package com.xycs.lingyuereader.ai
 
-import org.json.JSONArray
-import org.json.JSONObject
-
 /** 读书笔记、生词本的提示词和回答解析。 */
 object AiStudy {
     /** 读书笔记最多发多少字的划线批注（太多时留最近的）。 */
@@ -45,10 +42,7 @@ object AiStudy {
 
     /** 解析补释义的回答：词 → (读音, 释义)；只收请求里有的词。 */
     fun parseGlosses(answer: String, asked: Set<String>): Map<String, Pair<String, String>> {
-        val start = answer.indexOf('{')
-        val end = answer.lastIndexOf('}')
-        if (start < 0 || end <= start) return emptyMap()
-        val items = runCatching { JSONObject(answer.substring(start, end + 1)).optJSONArray("items") }.getOrNull() ?: JSONArray()
+        val items = AiJson.find(answer)?.optJSONArray("items") ?: return emptyMap()
         return (0 until items.length()).mapNotNull { items.optJSONObject(it) }.mapNotNull { o ->
             val w = o.optString("word").trim()
             val gloss = o.optString("gloss").trim()

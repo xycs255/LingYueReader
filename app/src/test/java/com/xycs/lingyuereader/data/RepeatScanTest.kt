@@ -125,27 +125,29 @@ class RepeatScanTest {
     }
 
     @Test
-    fun twoHundredChaptersStayFastAndUnchangedChaptersAreNotRecounted() {
-        val texts = (1..200).map { chapter(it, if (it % 3 == 0) List(2) { "嘴角勾起一抹弧度。" } else emptyList()) }
+    fun manyChaptersStayFastAndUnchangedChaptersAreNotRecounted() {
+        // 六十章：比缓存记得下的（四十章）多，边看边丢旧的也不能重数。每章只看最近十章，再多只是重复。
+        val total = 60
+        val texts = (1..total).map { chapter(it, if (it % 3 == 0) List(2) { "嘴角勾起一抹弧度。" } else emptyList()) }
         val cache = RepeatScan.Cache()
         var counted = 0
         fun gramsOf(i: Int) = cache.get("c$i", "stamp$i") { counted++; RepeatScan.grams(texts[i], names) }
         val start = System.nanoTime()
         // 依次在每一章打开编辑器：每次看最近十章。
-        (9 until 200).forEach { i ->
+        (9 until total).forEach { i ->
             val window = (i - 9..i).map { j -> "第${j + 1}章" to gramsOf(j) }
             RepeatScan.phrases(window, texts[i], names)
         }
         val ms = (System.nanoTime() - start) / 1_000_000
         // 每章只数一次（缓存按章、按修改时间认）。
-        assertEquals(200, counted)
-        assertTrue("200 章用了 $ms 毫秒", ms < 20_000)
+        assertEquals(total, counted)
+        assertTrue("$total 章用了 $ms 毫秒", ms < total * 100)
         // 一章没改：再查一次不重算。
-        cache.get("c199", "stamp199") { counted++; RepeatScan.grams(texts[199], names) }
-        assertEquals(200, counted)
+        cache.get("c${total - 1}", "stamp${total - 1}") { counted++; RepeatScan.grams(texts[total - 1], names) }
+        assertEquals(total, counted)
         // 改了：重算这一章。
-        cache.get("c199", "changed") { counted++; RepeatScan.grams(texts[199], names) }
-        assertEquals(201, counted)
+        cache.get("c${total - 1}", "changed") { counted++; RepeatScan.grams(texts[total - 1], names) }
+        assertEquals(total + 1, counted)
     }
 
     @Test

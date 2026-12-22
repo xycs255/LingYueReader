@@ -206,6 +206,8 @@ class WritingDesk(
     private val ai: AiAssistant,
     scope: CoroutineScope,
     private val clock: () -> Long,
+    /** 停一下再存的那一停（[AppContainer.pause]）。 */
+    private val pause: suspend (millis: Long) -> Unit = { delay(it) },
     private val message: (String) -> Unit,
 ) {
     /** 漏出来的异常记进闪退记录、告诉作者一声，不让 app 闪退。 */
@@ -321,9 +323,9 @@ class WritingDesk(
         _points.update { it + (k to DeskPoints(clean, saved = true)) }
         pendingPoints[k] = clean
         pointSaves.remove(k)?.cancel()
-        // 停一下用后台的钟数（不占主线程的消息队列）。
+        // 停一下在后台等（不占主线程的消息队列）。
         pointSaves[k] = scope.launch(Dispatchers.Default) {
-            delay(POINTS_SAVE_DELAY)
+            pause(POINTS_SAVE_DELAY)
             flushPoints(workId, chapterId)
         }
     }
@@ -355,7 +357,7 @@ class WritingDesk(
         pendingFrames[k] = frame
         frameSaves.remove(k)?.cancel()
         frameSaves[k] = scope.launch(Dispatchers.Default) {
-            delay(POINTS_SAVE_DELAY)
+            pause(POINTS_SAVE_DELAY)
             flushFrame(workId, chapterId)
         }
     }

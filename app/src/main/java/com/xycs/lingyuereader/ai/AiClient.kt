@@ -42,8 +42,33 @@ class AiTruncatedException(message: String, val empty: Boolean) : AiException(me
 class AiEmptyAnswerException(message: String) : AiException(message)
 
 /**
- * 写正文的请求怎么采样，来自作品 AI 设置：[temperature] 是“写正文的温度”（空是服务商默认），
- * [thinking] 是“写正文时先思考”。整个对象为空表示这不是写正文的请求（审稿、整理等），两样都照服务商默认，什么都不写。
+ * 回答没有正常说完是怎么停的（正常说完的没有）。跟着回答走、显示在回答外面，不写进回答里：回答会被存进笔记、历史，被复制走。
+ * 存盘用名字（[of]），改名会让旧记录认不出。
+ */
+enum class AiEnd(
+    /** 显示在回答下面的一行。 */
+    val note: String,
+    /** 写作任务里给作者看的一句（[TaskResult.problems]）。 */
+    val problem: String,
+) {
+    /** 到了输出上限。 */
+    TRUNCATED("回答太长，后面被截断了。", "写到输出上限被截断了，后面没写完"),
+    /** 写了一些之后拒答、被服务商过滤。 */
+    REFUSED("模型中途停止了回答。", "模型写到一半停了，后面没写完"),
+    ;
+
+    companion object {
+        /** 存下的名字；没有、不认得（以后的版本写的）当作正常说完。 */
+        fun of(name: String?): AiEnd? = entries.firstOrNull { it.name == name }
+    }
+}
+
+/** 一次回答：正文和怎么停的（空是正常说完）。 */
+internal class AiAnswer(val text: String, val end: AiEnd?)
+
+/**
+ * 请求怎么采样。写正文的来自作品 AI 设置：[temperature] 是“写正文的温度”（空是服务商默认），[thinking] 是“写正文时先思考”。
+ * 查词、摘要这类小活只用来关思考（[AiJob.sampling]），不带温度。整个对象为空是照服务商默认，两样都不写。
  */
 data class ProseSampling(val temperature: Float? = null, val thinking: Boolean = false)
 
@@ -57,7 +82,7 @@ object AiWire {
     const val ANTHROPIC_VERSION = "2026-10-21"
 
     /** 回答的长度上限：读书助手的回答都短；Claude 的思考也算在里面，留足。 */
-    const val MAX_TOKENS = 8000
+    const val MAX_TOKENS = AiModels.MAX_OUTPUT
 
     fun endpoint(c: AiConfig): String {
         val base = c.baseUrl.trim().trimEnd('/')
@@ -89,23 +114,20 @@ object AiWire {
 
     /** 官方接口上的新一代 Claude：安全分类器拒答时让服务端自动换模型重答（第三方转发的接口不认这个参数，不加）。 */
     private fun refusalFallback(c: AiConfig): Boolean =
-        isOfficialAnthropic(c) && c.model.trim() in setOf("claude-opus-5-5", "claude-opus-5", "claude-fable-5-1", "claude-sonnet-5-5")
+        isOfficialAnthropic(c) && AiModels.claude(c.model)?.refusalFallback == true
 
     private fun isOfficialAnthropic(c: AiConfig): Boolean =
         runCatching { java.net.URI(c.baseUrl.trim()).host }.getOrNull() == "api.anthropic.com"
 
-    /** Claude 5 一代支持调思考力度：读书助手的问题不难，用 low，回得快、花得少。 */
-    private fun supportsEffort(model: String): Boolean = Regex("^claude-(opus|sonnet|haiku|fable|mythos)-5").containsMatchIn(model.trim())
-
     /**
      * 流式请求要服务商在最后一块里带上用量（`stream_options: {include_usage: true}`）。不是每家都认这个参数（不认的可能回 400），
-     * 只给核对过支持的几家加：OpenAI、DeepSeek、通义千问（百炼的兼容接口）。别家照样解析流里自带的 usage（智谱、Kimi 在最后一块里就有），
+     * 只给核对过支持的几家加（[ProviderFacts.streamUsage]）。别家照样解析流里自带的 usage（智谱、Kimi 在最后一块里就有），
      * 都没有就按字数估。
      */
     fun streamUsage(c: AiConfig): Boolean {
         if (c.protocol != AiProtocol.OPENAI) return false
         val host = runCatching { java.net.URI(c.baseUrl.trim()).host }.getOrNull().orEmpty()
-        return host in setOf("api.openai.com", "api.deepseek.com", "dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com")
+        return AiModels.streamUsage(host)
     }
 
     /** 官方 DeepSeek 的 SSE 必须以非空 finish_reason 和 data: [DONE] 结束。 */
@@ -117,11 +139,10 @@ object AiWire {
      * 官方 DeepSeek 上能用 `thinking` 参数开关思考的 V4 模型：V4 Pro、Flash，和还暂时转到 Flash 的旧名 deepseek-v4-flash。
      * 别的服务商、别的模型（包括自建地址上同名的模型）不认这个参数，一律不写。
      */
-    fun switchableThinking(c: AiConfig): Boolean = officialDeepSeek(c) &&
-        c.model.trim().lowercase() in setOf(AiPresets.DEEPSEEK_V4_PRO, AiPresets.DEEPSEEK_FLASH, "deepseek-v4-flash")
+    fun switchableThinking(c: AiConfig): Boolean = officialDeepSeek(c) && AiModels.deepSeek(c.model)?.switchableThinking == true
 
     /**
-     * [prose] 是作品设的写正文采样（空是不是写正文的请求，什么都不写），温度和思考开关怎么写见 [prose] 函数。
+     * [prose] 是采样（空是照服务商默认，什么都不写），温度和思考开关怎么写见 [prose] 函数。
      */
     fun body(c: AiConfig, system: String, messages: List<AiMessage>, stream: Boolean = true,
              maxTokens: Int? = null, disableOfficialDeepSeekThinking: Boolean = false, prose: ProseSampling? = null): String {
@@ -142,7 +163,8 @@ object AiWire {
                 o.put("max_tokens", maxTokens ?: MAX_TOKENS)
                 if (system.isNotEmpty()) o.put("system", system)
                 messages.forEach { list.put(JSONObject().put("role", it.role).put("content", it.content)) }
-                if (supportsEffort(c.model)) o.put("output_config", JSONObject().put("effort", "low"))
+                // Claude 5 一代支持调思考力度：读书助手的问题不难，用 low，回得快、花得少。
+                if (AiModels.supportsEffort(c.model)) o.put("output_config", JSONObject().put("effort", "low"))
                 if (refusalFallback(c)) o.put("fallbacks", "default")
             }
             AiProtocol.DEVICE -> {}
@@ -151,9 +173,9 @@ object AiWire {
     }
 
     /**
-     * 写正文的请求体里写上采样设置（[prose] 为空是别的请求，什么都不写）：
+     * 请求体里写上采样设置（[prose] 为空什么都不写）：
      * - 温度只在 OpenAI 兼容协议上写，按十进制写，1.3 不写成 1.2999999523；
-     * - 没开“写正文时先思考”、又是能开关思考的模型（[switchableThinking]）时写 `thinking: disabled`。
+     * - 不要思考（写正文没开“先思考”、[AiJob] 里不用思考的小活）、又是能开关思考的模型（[switchableThinking]）时写 `thinking: disabled`。
      *   DeepSeek V4 默认开着思考：思考的 token 也算进 max_tokens，还会忽略温度。开着就不写，照服务商默认先想再写。
      */
     internal fun prose(o: JSONObject, c: AiConfig, prose: ProseSampling?) {
@@ -306,7 +328,7 @@ class AiClient(
     /** 本机模型（选了“本机模型（离线）”时用）；手机不支持时为空。 */
     var device: DeviceLlm? = null
 
-    /** 每发完一次请求（联网的），用量交给它记账（只有数字，没有内容）；在发请求的线程上调。 */
+    /** 每发完一次请求（联网的，向量、语音也算），用量交给它记账（只有数字，没有内容）；在发请求的线程上调。 */
     @Volatile
     var onUsage: ((AiUsageEvent) -> Unit)? = null
 
@@ -319,7 +341,17 @@ class AiClient(
         val cost = AiPricing.cost(config, u)
         val meter = coroutineContext[AiMeter]
         meter?.add(u, cost)
-        runCatching { onUsage?.invoke(AiUsageEvent(config, u, cost, meter)) }
+        runCatching { onUsage?.invoke(AiUsageEvent(u, cost, meter)) }
+    }
+
+    /**
+     * 向量、语音的用量：单独记在 [feature] 上（不混进外面那次问答），只记量、不估钱——[AiConfig] 里的单价是聊天模型的，不能拿来算。
+     */
+    private suspend fun reportCount(feature: AiFeature, usage: AiUsage) {
+        val meter = AiMeter(feature, coroutineContext[AiMeter]?.workId.orEmpty())
+        val cost = AiCost(unpriced = usage.requests)
+        meter.add(usage, cost)
+        runCatching { onUsage?.invoke(AiUsageEvent(usage, cost, meter)) }
     }
 
     /** 向量、语音请求的连接（不走 [transport]）：不自动跟随重定向，理由见 [HttpAiTransport]。 */
@@ -336,6 +368,8 @@ class AiClient(
     companion object {
         /** 整稿请求（[whole]）遇到拒答或内容过滤：不能把提示语当正文交出去。 */
         const val REFUSED = "模型拒绝回答，或内容被服务商过滤，本次没有完整回答；调整内容后再试"
+        /** 问答一个字没写就拒答。 */
+        const val REFUSED_EMPTY = "模型拒绝回答这个问题。"
         /** 整稿请求到了输出上限被截断（[AiTruncatedException]）。 */
         const val TRUNCATED = "回答太长，到了模型的长度上限被截断了；内容少一些再试"
         /** 整稿请求的流没有正常结束（代理超时、对端断开）。 */
@@ -358,19 +392,37 @@ class AiClient(
     }
 
     /**
-     * 发出请求，回答一段段到时调 [onText]（在 IO 线程）；返回整段回答。拒答时末尾加一句说明。
-     * 回答到了长度上限被截断、拒答或被过滤、流没有正常结束时：[whole] 为真（整稿、要完整 JSON 的整理、翻译）就报错，
-     * 否则截断和拒答在末尾加一句说明，断流照常返回。
+     * 发出请求，回答一段段到时调 [onText]（在 IO 线程）；返回整段回答。
+     * 回答到了长度上限被截断、拒答或被过滤、流没有正常结束时：[whole] 为真（整稿、要完整 JSON 的整理、翻译）就报错；
+     * 否则写了多少返回多少，截断和拒答在返回前调一次 [onEnd]（正常说完的不调），断流照常返回。一个字都没有的总是报错。
      */
     suspend fun stream(config: AiConfig, system: String, messages: List<AiMessage>, whole: Boolean = false,
-                       prose: ProseSampling? = null, onText: (String) -> Unit = {}): String =
-        streamWithOptions(config, system, messages, whole, onText, prose = prose)
+                       prose: ProseSampling? = null, onEnd: (AiEnd) -> Unit = {}, onText: (String) -> Unit = {}): String =
+        settled(streamWithOptions(config, system, messages, whole, onText, prose = prose), whole, onEnd)
 
-    /** Connection checks are real, billable requests: bound their output and disable official V4 thinking. */
-    internal suspend fun testConnection(config: AiConfig): String = streamWithOptions(
-        config, "", listOf(AiMessage("user", "请只回复“好”。")), maxTokens = 32,
-        disableOfficialDeepSeekThinking = true,
-    )
+    /** 回答收完了：没说完的，[whole] 就报错，否则告诉 [onEnd]；一个字都没有的报错。 */
+    private fun settled(answer: AiAnswer, whole: Boolean, onEnd: (AiEnd) -> Unit): String {
+        val empty = answer.text.isBlank()
+        when (answer.end) {
+            AiEnd.TRUNCATED -> if (whole || empty) throw AiTruncatedException(TRUNCATED, empty)
+            AiEnd.REFUSED -> if (whole) throw AiException(REFUSED) else if (empty) throw AiException(REFUSED_EMPTY)
+            null -> if (empty) throw AiEmptyAnswerException("服务商没有返回内容")
+        }
+        answer.end?.let(onEnd)
+        return answer.text
+    }
+
+    /**
+     * Connection checks are real, billable requests: bound their output and disable official V4 thinking.
+     * 有回应就算通：会先思考的模型 32 个 token 用完了还没开口，也是连上了。
+     */
+    internal suspend fun testConnection(config: AiConfig): String {
+        val answer = streamWithOptions(
+            config, "", listOf(AiMessage("user", "请只回复“好”。")), maxTokens = 32,
+            disableOfficialDeepSeekThinking = true,
+        )
+        return if (answer.text.isBlank() && answer.end != null) answer.end.note else settled(answer, whole = false, onEnd = {})
+    }
 
     private suspend fun streamWithOptions(
         config: AiConfig,
@@ -381,11 +433,20 @@ class AiClient(
         maxTokens: Int? = null,
         disableOfficialDeepSeekThinking: Boolean = false,
         prose: ProseSampling? = null,
-    ): String = try {
-        streamOnce(config, system, messages, whole, onText, maxTokens, disableOfficialDeepSeekThinking, prose)
+    ): AiAnswer = droppingTemperature(prose) { sampling ->
+        streamOnce(config, system, messages, whole, onText, maxTokens, disableOfficialDeepSeekThinking, sampling)
+    }
+
+    /**
+     * 服务商不认温度（推理模型等）时去掉温度重发一次，按服务商默认写；思考的设置照旧。
+     *
+     * 重发的规矩：只有服务商在回答开始之前就用状态码说清不认某个参数（这里的温度，[converse] 的工具）才重发——那一次没有生成，不收钱。
+     * 已经吐过字的、连接断了的、超时的、服务商出错的一律不自动重发：可能已经收了钱，重不重来由读者点“重试”。
+     */
+    private suspend fun <T> droppingTemperature(sampling: ProseSampling?, send: suspend (ProseSampling?) -> T): T = try {
+        send(sampling)
     } catch (e: AiTemperatureUnsupportedException) {
-        // 服务商不认温度（推理模型等）：回答还没开始，去掉温度重发一次，按服务商默认写；思考的设置照旧。
-        streamOnce(config, system, messages, whole, onText, maxTokens, disableOfficialDeepSeekThinking, prose?.copy(temperature = null))
+        send(sampling?.copy(temperature = null))
     }
 
     private suspend fun streamOnce(
@@ -397,10 +458,10 @@ class AiClient(
         maxTokens: Int?,
         disableOfficialDeepSeekThinking: Boolean,
         prose: ProseSampling?,
-    ): String =
+    ): AiAnswer =
         if (config.onDevice) {
             val llm = device ?: throw AiException("这台手机用不了本机模型（要 64 位的手机）")
-            llm.generate(config.model, system, messages, onText).also { if (it.isBlank()) throw AiException("本机模型没有回答") }
+            AiAnswer(llm.generate(config.model, system, messages, onText).also { if (it.isBlank()) throw AiException("本机模型没有回答") }, null)
         } else withContext(Dispatchers.IO) {
             // 明文 http 只给局域网里的模型（家里电脑上的 Ollama 等）；公网上的服务商一律 https，密钥不明文传输。
             val url = runCatching { URL(AiWire.endpoint(config)) }.getOrNull()?.takeIf { it.protocol == "https" || (it.protocol == "http" && isLanHost(it.host)) }
@@ -418,7 +479,7 @@ class AiClient(
                 var wholeJson = false
                 var refused = false
                 var truncated = false
-                transport.exchange(request(url, config, body, readTimeoutMillis = 90_000)) { response ->
+                transport.exchange(request(url, config, body, readTimeoutMillis = AiTimeouts.CHAT_READ)) { response ->
                     val code = response.code
                     if (code !in 200..299) {
                         val err = response.error()
@@ -463,20 +524,7 @@ class AiClient(
                 // 收完了就记用量（之后截断报错也照样花了钱）。
                 reported = true
                 report(config, usage, sent, out.toString())
-                if (truncated) {
-                    if (whole) throw AiTruncatedException(TRUNCATED, empty = out.isBlank())
-                    val note = "\n\n（回答太长，后面被截断了。）"
-                    out.append(note)
-                    onText(note)
-                }
-                if (refused) {
-                    if (whole) throw AiException(REFUSED)
-                    val note = if (out.isEmpty()) "模型拒绝回答这个问题。" else "\n\n（模型中途停止了回答。）"
-                    out.append(note)
-                    onText(note)
-                }
-                if (out.isBlank()) throw AiEmptyAnswerException("服务商没有返回内容")
-                out.toString()
+                AiAnswer(out.toString(), if (truncated) AiEnd.TRUNCATED else if (refused) AiEnd.REFUSED else null)
             } catch (e: AiException) {
                 throw e
             } catch (e: IOException) {
@@ -511,14 +559,16 @@ class AiClient(
         /** 模型不支持工具、这次去掉工具重发了：调用方据此提示“没能查设定包”。 */
         onToolsDropped: () -> Unit = {},
         onLookup: (AiToolCall) -> Unit = {},
-        /** 写正文的采样（空是不是写正文的请求）：见 [AiWire.prose]。服务商不认温度时去掉温度重发一次，之后几轮都不带；思考的设置照旧。 */
+        /** 写正文的采样（空是照服务商默认）：见 [AiWire.prose]。服务商不认温度时去掉温度重发一次，之后几轮都不带；思考的设置照旧。 */
         prose: ProseSampling? = null,
+        /** 回答没说完就停了：见 [stream]。 */
+        onEnd: (AiEnd) -> Unit = {},
         onText: (String) -> Unit = {},
     ): String {
         if (requireTools && tools.isEmpty()) throw AiException("本次任务需要设定包查阅工具，但没有可用工具")
         if (config.onDevice || config.protocol == AiProtocol.DEVICE) {
             if (requireTools) throw AiException("本机模型不支持设定包查阅工具，无法完成本次任务")
-            return stream(config, system, listOf(AiMessage("user", prompt)), whole, prose, onText)
+            return stream(config, system, listOf(AiMessage("user", prompt)), whole, prose, onEnd, onText)
         }
         var useTools = tools
         var sampling = prose
@@ -532,26 +582,16 @@ class AiClient(
                     suspend fun body() = withContext(Dispatchers.Default) {
                         AiToolWire.body(config, system, turns, useTools, allow, cachePrefix, maxTokens, cacheExtra, sampling)
                     }
-                    val turn = try {
-                        post(config, body(), whole, onText, sentTemperature(config, sampling))
-                    } catch (e: AiTemperatureUnsupportedException) {
-                        // 回答还没开始：去掉温度，这一轮重发一次（思考的设置照旧）。
-                        sampling = sampling?.copy(temperature = null)
-                        post(config, body(), whole, onText, false)
+                    // 去掉了温度的，之后几轮都不带。
+                    val turn = droppingTemperature(sampling) {
+                        sampling = it
+                        post(config, body(), whole, onText, sentTemperature(config, it))
                     }
                     if (turn.truncated && turn.calls.isNotEmpty()) {
                         throw AiException("模型的工具调用被截断，本次没有执行，请缩短材料后重试")
                     }
                     if (turn.calls.isEmpty() || !allow) {
-                        val out = StringBuilder(turn.text)
-                        if (turn.truncated) {
-                            if (whole) throw AiTruncatedException(TRUNCATED, empty = out.isBlank())
-                            "\n\n（回答太长，后面被截断了。）".let { out.append(it); onText(it) }
-                        }
-                        if (turn.refused && whole) throw AiException(REFUSED)
-                        if (turn.refused) ("\n\n（模型中途停止了回答。）".takeIf { out.isNotEmpty() } ?: "模型拒绝回答这个问题。").let { out.append(it); onText(it) }
-                        if (out.isBlank()) throw AiEmptyAnswerException("服务商没有返回内容")
-                        return out.toString()
+                        return settled(AiAnswer(turn.text, if (turn.truncated) AiEnd.TRUNCATED else if (turn.refused) AiEnd.REFUSED else null), whole, onEnd)
                     }
                     round++
                     turns.put(turn.message)
@@ -585,8 +625,7 @@ class AiClient(
             ?: throw AiException("接口地址不对：要以 https:// 开头（局域网地址可以用 http://）")
         try {
             var wholeJson = false
-            // 带着整个知识库的请求，服务商开始回答前要读一会儿。
-            transport.exchange(request(url, config, body, readTimeoutMillis = 180_000)) { response ->
+            transport.exchange(request(url, config, body, readTimeoutMillis = AiTimeouts.TOOLS_READ)) { response ->
                 val code = response.code
                 if (code !in 200..299) {
                     val err = response.error()
@@ -648,8 +687,8 @@ class AiClient(
         val watcher = disconnectOnCancel(conn)
         try {
             conn.requestMethod = "POST"
-            conn.connectTimeout = 15_000
-            conn.readTimeout = 60_000
+            conn.connectTimeout = AiTimeouts.CONNECT
+            conn.readTimeout = AiTimeouts.EMBED_READ
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             if (config.apiKey.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer ${config.apiKey.trim()}")
@@ -662,6 +701,7 @@ class AiClient(
                 throw AiException("向量模型：" + AiWire.error(code, err))
             }
             val o = JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+            reportCount(AiFeature.EMBED, AiUsage.openAi(o.optJSONObject("usage")) ?: AiUsage.estimate(inputs.joinToString(""), ""))
             val data = o.optJSONArray("data") ?: throw AiException("向量模型没有返回结果")
             val out = arrayOfNulls<FloatArray>(inputs.size)
             for (i in 0 until data.length()) {
@@ -696,8 +736,8 @@ class AiClient(
         val watcher = disconnectOnCancel(conn)
         try {
             conn.requestMethod = "POST"
-            conn.connectTimeout = 15_000
-            conn.readTimeout = 60_000
+            conn.connectTimeout = AiTimeouts.CONNECT
+            conn.readTimeout = AiTimeouts.SPEECH_READ
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             if (config.apiKey.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer ${config.apiKey.trim()}")
@@ -714,6 +754,8 @@ class AiClient(
                 val o = runCatching { JSONObject(conn.inputStream.bufferedReader().use { it.readText() }) }.getOrNull()
                 throw AiException("语音合成：" + (o?.optJSONObject("error")?.optString("message") ?: o?.optString("message") ?: "服务商没有返回音频").take(160))
             }
+            // 开始回音频就是合成好了：后面没收完也照样花了钱。服务商不回用量，按念的字估。
+            reportCount(AiFeature.SPEECH, AiUsage.estimate(text, ""))
             if (conn.contentLengthLong > MAX_SPEECH_BYTES) throw AiException("语音合成：音频超过 20 MB，请缩短文字后重试")
             val bytes = conn.inputStream.use { input ->
                 val out = java.io.ByteArrayOutputStream()

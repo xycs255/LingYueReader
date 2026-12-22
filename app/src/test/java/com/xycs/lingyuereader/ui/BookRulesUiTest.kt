@@ -1,7 +1,7 @@
 package com.xycs.lingyuereader.ui
 
 import android.content.Context
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -158,8 +158,8 @@ class BookRulesUiTest {
             compose.onNodeWithText("保存并重新分章").assertIsNotEnabled()
 
             // 绕过界面硬存：保存失败，“忙”照样结束，书的规则没变。
-            val entry = vm.shelf.value.single()
-            compose.runOnUiThread { vm.saveRules(entry, TextRules(toc = slow)) }
+            val entry = vm.shelf.books.value.single()
+            compose.runOnUiThread { vm.rules.save(entry, TextRules(toc = slow)) }
             ui.waitFor(what = "保存失败、忙结束") { !vm.busy.value && !File(context.filesDir, "books").listFiles().orEmpty().any { it.name.startsWith(".rules-") } }
             compose.waitForIdle()
             assertFalse(vm.busy.value)
@@ -172,17 +172,50 @@ class BookRulesUiTest {
     @Test
     fun savingRulesDoesNotPopAScreenOpenedMeanwhile() {
         waitForText("测试书")
-        val entry = vm.shelf.value.single()
+        val entry = vm.shelf.books.value.single()
         // 规则页之上又打开了详情页：整理完不能把详情页弹掉。
         compose.runOnUiThread {
             vm.open(Screen.BookRules("b1"))
             vm.open(Screen.Detail("b1"))
-            vm.saveRules(entry, TextRules(toc = TextRules.TOC_PRESETS.first { it.label == "【章名】" }.pattern))
+            vm.rules.save(entry, TextRules(toc = TextRules.TOC_PRESETS.first { it.label == "【章名】" }.pattern))
         }
         waitForChapters(3) { !vm.busy.value }
         compose.waitForIdle()
         assertEquals(Screen.Detail("b1"), vm.stack.value.last())
         assertEquals(Screen.BookRules("b1"), vm.stack.value[vm.stack.value.size - 2])
+    }
+
+    /** 从这一页进去改对所有书生效的规则：存好回来，这一页没保存的改动还在，预览按新规则重算。 */
+    @Test
+    fun globalRulesAreEditedOverThePageWithoutLosingItsChanges() {
+        File(context.filesDir, "text-rules.json").delete()
+        openRules()
+        ui.click("【章名】")
+        waitForText("将分为 3 章")
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText("对所有书生效的规则"))
+        ui.click("对所有书生效的规则")
+        waitForText("还没有规则。加在这里的")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("查找"))
+        compose.onNodeWithText("查找").performTextInput("【楔子】")
+        waitForText("将匹配 1 处")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("添加"))
+        ui.click("添加")
+        waitForText("匹配 1 处")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("保存"))
+        ui.waitForEnabled("保存")
+        ui.click("保存")
+        waitForText("1 条")
+        assertEquals("【楔子】", JSONObject(File(context.filesDir, "text-rules.json").readText()).getJSONArray("replace").getJSONObject(0).getString("pattern"))
+        // 【楔子】删掉以后，它下面那段成了“开篇”，仍是 3 章；选的分章格式没有丢。
+        waitForText("将分为 3 章")
+        waitForText("开篇")
+        assertFalse(File(context.filesDir, "books/b1/rules.json").exists())
+        // “已保存”的提示条还盖在底部（它自己也是一张能滚的列表）：不靠滚动和手指位置，直接按那个按钮。
+        ui.waitForEnabled("保存并重新分章")
+        compose.onNodeWithText("保存并重新分章").performSemanticsAction(SemanticsActions.OnClick)
+        waitForChapters(3)
+        assertEquals(TextRules.TOC_PRESETS.first { it.label == "【章名】" }.pattern, JSONObject(File(context.filesDir, "books/b1/rules.json").readText()).getString("toc"))
     }
 
     @Test

@@ -1,7 +1,7 @@
 package com.xycs.lingyuereader.ui
 
 import android.content.Context
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
@@ -119,7 +119,7 @@ class AiUsageUiTest {
         assertEquals(12_000L, record.usage!!.input)
         assertEquals((1_000 * 2.0 + 11_000 * 0.2 + 300 * 8.0) / 1_000_000, record.cost!!.cny, 1e-12)
         // 记进了用量账本：今天、这部作品、“AI 接着写”。
-        waitFor { vm.aiUsage.value.days[LocalDate.now()].orEmpty().any { it.work == workId && it.feature == AiFeature.INLINE.name } }
+        waitFor { vm.ai.usage.value.days[LocalDate.now()].orEmpty().any { it.work == workId && it.feature == AiFeature.INLINE.name } }
 
         // 写作 AI 设置：“AI 用量”一行写着今天约多少，点进用量页。
         compose.runOnUiThread { vm.open(Screen.WorkAi(workId)) }
@@ -144,7 +144,7 @@ class AiUsageUiTest {
         // 以前只按服务商记的单价迁移到了当时的模型名下：写明是哪个模型的价。
         waitForText("这是 test-model 的价")
         // 换个模型：没有给它填的价、也没有参考价，标“没估钱”，不沿用上一个模型的价。
-        compose.runOnUiThread { vm.saveAiConfig(vm.aiConfig.value.copy(model = "test-model-large")) }
+        compose.runOnUiThread { vm.ai.saveConfig(vm.ai.config.value.copy(model = "test-model-large")) }
         waitForText("没估钱")
         assertTrue(compose.onAllNodesWithText("输入 ¥2 · 命中 ¥0.2 · 输出 ¥8").fetchSemanticsNodes().isEmpty())
     }

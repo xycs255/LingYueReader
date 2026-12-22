@@ -47,11 +47,13 @@ data class TaskResult<T>(val value: T?, val problems: List<String> = emptyList()
 }
 
 /**
- * 一种任务的规格。[label] 是任务名（记进 AI 记录、“看 AI 收到了什么”里显示），[feature] 是用量记在哪个功能上，
+ * 一种任务的规格。[label] 是任务名（记进 AI 记录、“看 AI 收到了什么”里显示），[kind] 是哪种活（用量记在哪、要不要先思考），
  * [output] 是估的输出 token（预算里先留出来），[prose] 为真的用作品设的写正文采样（温度、先思考），
  * [whole] 为真的回答被截断就报错（要完整 JSON 的）。
  */
-sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
+sealed class WritingTask<T>(val label: String, val kind: AiJob) {
+    val feature: AiFeature get() = kind.feature
+
     abstract val output: Int
     open val prose: Boolean get() = false
     open val whole: Boolean get() = false
@@ -100,20 +102,13 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
 
         /**
          * 写好的正文：去掉 ``` 包裹、章名、“本章完”，去掉误写进来的状态编号；空的读不出。
-         * 发请求那一层在回答后面补的说明（到了输出上限截断、模型中途停了，见 [AiClient]）不是正文，去掉、写进 problems。
+         * 没写完就停了（截断、中途拒答）由 [WritingTaskRunner] 写进 problems。
          */
         fun prose(answer: String, src: List<String> = emptyList()): TaskResult<String> {
-            var body = answer.trimEnd()
-            val notes = mutableListOf<String>()
-            while (true) {
-                val note = CLIENT_NOTES.keys.firstOrNull { body.endsWith(it) } ?: break
-                notes.add(0, CLIENT_NOTES.getValue(note))
-                body = body.removeSuffix(note).trimEnd()
-            }
-            val tagged = TAG.containsMatchIn(body)
-            val text = WritePrompts.cleanDraft(body.replace(TAG, ""))
-            if (text.isBlank()) return TaskResult.fail(notes.lastOrNull() ?: "AI 没有写出正文")
-            val problems = notes.toMutableList()
+            val tagged = TAG.containsMatchIn(answer)
+            val text = WritePrompts.cleanDraft(answer.replace(TAG, ""))
+            if (text.isBlank()) return TaskResult.fail("AI 没有写出正文")
+            val problems = mutableListOf<String>()
             if (tagged) problems += "正文里混进了状态编号，已经去掉"
             val used = src.flatMap { it.split('／') }.map { it.trim() }.filter { it.length >= 2 && '…' !in it && it in text }.distinct()
             if (used.isNotEmpty()) problems += "用了禁用套话：" + used.joinToString("") { "「$it」" }
@@ -121,13 +116,6 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
         }
 
         private val TAG = Regex("〔状\\d+〕")
-
-        /** [AiClient] 补在流式回答后面的几句说明（[prose] 去掉）→ 给作者看的一句。 */
-        private val CLIENT_NOTES = mapOf(
-            "（回答太长，后面被截断了。）" to "写到输出上限被截断了，后面没写完",
-            "（模型中途停止了回答。）" to "模型写到一半停了，后面没写完",
-            "模型拒绝回答这个问题。" to "模型拒绝写这一段",
-        )
 
         /** 开书时第一卷默认排几章；一次最多排几章；“接下来几章”默认几章。 */
         const val DEFAULT_CHAPTERS = 10
@@ -184,14 +172,6 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
             return TaskResult(out.sortedBy { it.number }, problems)
         }
 
-        /** 从回答里取出 JSON 对象：容忍前后多余的话和 ```json 包裹；取不出为空。 */
-        fun json(answer: String): JSONObject? {
-            val start = answer.indexOf('{')
-            val end = answer.lastIndexOf('}')
-            if (start < 0 || end <= start) return null
-            return runCatching { JSONObject(answer.substring(start, end + 1)) }.getOrNull()
-        }
-
         fun JSONObject.text(key: String): String = optString(key).trim().takeIf { it != "null" }.orEmpty()
 
         /** 原句：去掉两头的引号。 */
@@ -209,7 +189,7 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
      * 输出：只有正文，一行一段（[TaskResult.value] 是清理好的正文）。用了禁用套话、混进状态编号时照样给正文，问题写在 problems。
      */
     class WritePoint(val point: ChapterPoint, val ask: String = "", val at: Int? = null, val length: IntRange? = null) :
-        WritingTask<String>("写下一个要点", AiFeature.INLINE) {
+        WritingTask<String>("写下一个要点", AiJob.WRITE) {
         /** 这次写多少字：[length] 给了用它，没给在 [frame] 里按作品设置定。 */
         private var span: IntRange = length ?: POINT_LENGTH
         override val output: Int get() = span.last * 2 + 500
@@ -246,7 +226,7 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
      * [length] 是每块写多少，空着时按作品设的“每次写多少”（[WorkAssist.pointRange]）。
      */
     class WriteRest(val ask: String = "", val length: IntRange? = null, val skip: Set<String> = emptySet()) :
-        WritingTask<List<PointBlock>>("写完本章剩下的要点", AiFeature.INLINE) {
+        WritingTask<List<PointBlock>>("写完本章剩下的要点", AiJob.WRITE) {
         private var left = 1
         private var span: IntRange = length ?: POINT_LENGTH
         override val output: Int get() = left * (span.last * 2 + 300)
@@ -320,7 +300,7 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
      * 重写块：待收块 [block] 换一种写法重写（同一条要点；[ask] 是作者加的一句要求，可空）。
      * 输出：只有正文，同 [WritePoint]；和原来一字不差时 problems 里说一声。
      */
-    class RewriteBlock(val block: PendingBlock, val ask: String = "") : WritingTask<String>("重写块", AiFeature.DRAFT) {
+    class RewriteBlock(val block: PendingBlock, val ask: String = "") : WritingTask<String>("重写块", AiJob.REWRITE) {
         override val output: Int get() = block.text.length * 2 + 800
         override val prose: Boolean get() = true
 
@@ -359,7 +339,7 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
      * 选中改：正文里 [start] 到 [end] 这一段按 [mode] 改（[EditMode.CUSTOM] 时 [ask] 必填）。
      * 输出：只有改好的这一段（不带前后文、不带“修改后：”），[TaskResult.value] 是替换用的 [Replacement]。
      */
-    class EditSelection(val mode: EditMode, val start: Int, val end: Int, val ask: String = "") : WritingTask<Replacement>("选中改·${mode.label}", AiFeature.EDIT) {
+    class EditSelection(val mode: EditMode, val start: Int, val end: Int, val ask: String = "") : WritingTask<Replacement>("选中改·${mode.label}", AiJob.EDIT) {
         private var size = 0
         override val output: Int get() = size * 2 + 600
         override val prose: Boolean get() = true
@@ -409,7 +389,7 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
      * 两条“发生什么 + 停在哪儿”的字的二元组重合超过 [SIMILAR]，算太像，写进 [Directions.similar] 和 problems（结果照给）。
      * 少于三条也照给，problems 里说少了几条；一条都读不出才算失败。
      */
-    class ThreeDirections(val ask: String = "") : WritingTask<Directions>("给我 3 个走向", AiFeature.PLAN) {
+    class ThreeDirections(val ask: String = "") : WritingTask<Directions>("给我 3 个走向", AiJob.PLAN) {
         override val output: Int get() = 1_500
         override val whole: Boolean get() = true
 
@@ -426,7 +406,7 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
         )
 
         override fun parse(answer: String, sent: ContextRecord): TaskResult<Directions> {
-            val o = json(answer) ?: return TaskResult.fail("AI 没有按格式给走向")
+            val o = AiJson.find(answer) ?: return TaskResult.fail("AI 没有按格式给走向")
             val a = o.optJSONArray("options") ?: return TaskResult.fail("AI 的回答里没有走向")
             val options = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { Direction(it.text("title"), it.text("what"), it.text("end")) }
                 .filter { it.what.isNotEmpty() }
@@ -466,7 +446,7 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
      * 输出：JSON `{"issues":[{"quote":"正文原句","ref":"状3","problem":"哪里不对"}]}`；没有问题是空数组。
      * 每条都要能在正文里找到原句、编号是这次发去的状态里的，不然不要（problems 里说丢了几条、为什么）。
      */
-    class StateCheck : WritingTask<List<StateIssue>>("体检·对照状态", AiFeature.REVIEW) {
+    class StateCheck : WritingTask<List<StateIssue>>("体检·对照状态", AiJob.CHECK) {
         override val output: Int get() = 2_000
         override val whole: Boolean get() = true
 
@@ -485,7 +465,7 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
         }
 
         override fun parse(answer: String, sent: ContextRecord): TaskResult<List<StateIssue>> {
-            val o = json(answer) ?: return TaskResult.fail("AI 没有按格式回答体检结果")
+            val o = AiJson.find(answer) ?: return TaskResult.fail("AI 没有按格式回答体检结果")
             val a = o.optJSONArray("issues") ?: return TaskResult.fail("AI 的回答里没有体检结果")
             val problems = mutableListOf<String>()
             val out = (0 until a.length()).mapNotNull { i ->
@@ -515,7 +495,7 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
      * 读者快检：只问三件，每件一句话、引一句正文原句为证。
      * 输出：JSON `{"hook":{"line":"","quote":""},"payoff":{…},"pacing":{…}}`。缺哪一项、原句找不到都照给其余的，problems 里说。
      */
-    class ReaderCheck : WritingTask<ReaderNotes>("读者快检", AiFeature.REVIEW) {
+    class ReaderCheck : WritingTask<ReaderNotes>("读者快检", AiJob.CHECK) {
         override val output: Int get() = 1_000
         override val whole: Boolean get() = true
 
@@ -534,7 +514,7 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
         }
 
         override fun parse(answer: String, sent: ContextRecord): TaskResult<ReaderNotes> {
-            val o = json(answer) ?: return TaskResult.fail("AI 没有按格式回答读者快检")
+            val o = AiJson.find(answer) ?: return TaskResult.fail("AI 没有按格式回答读者快检")
             val problems = mutableListOf<String>()
             fun note(key: String, name: String): ReaderNote? {
                 val n = o.optJSONObject(key)
@@ -646,7 +626,7 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
      * add 的 kind 是 [LedgerKind] 的名字或中文名；close、advance 只对伏笔，end 只对不是伏笔的。读不懂的条目不要，problems 里说；
      * 摘要、状态更新、下一章要点三样里读出一样就算读出了。
      */
-    class WrapUp : WritingTask<WrapProposal>("收尾提议", AiFeature.SYNC) {
+    class WrapUp : WritingTask<WrapProposal>("收尾提议", AiJob.WRAP_UP) {
         override val output: Int get() = 2_500
         override val whole: Boolean get() = true
 
@@ -671,7 +651,7 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
         }
 
         override fun parse(answer: String, sent: ContextRecord): TaskResult<WrapProposal> {
-            val o = json(answer) ?: return TaskResult.fail("AI 没有按格式回答收尾提议")
+            val o = AiJson.find(answer) ?: return TaskResult.fail("AI 没有按格式回答收尾提议")
             val problems = mutableListOf<String>()
             val summary = o.text("summary")
             if (summary.isEmpty()) problems += "没有本章摘要"
@@ -760,7 +740,7 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
      * 读法见 [EditLearning.parseAi]（指不到那一对的、黑名单词在原段里找不到的、规则抄了正文的都不要）。
      */
     class LearnRules(val pairs: List<Pair<String, String>>, val known: List<String> = emptyList()) :
-        WritingTask<List<LearnCandidate>>("从改稿学", AiFeature.SYNC) {
+        WritingTask<List<LearnCandidate>>("从改稿学", AiJob.WRAP_UP) {
         override val output: Int get() = 600
         override val whole: Boolean get() = true
 
@@ -785,7 +765,7 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
      * 整理前情（收尾收好以后）：按 [StoryDigests.plan] 定下的 [job] 更新故事至今、汇总卷摘要。只给章摘要和旧梗概（[WritePrompts.digest]），
      * 输出 `{"story":["一句"],"volume":"卷摘要"}`，读法见 [StoryDigests.parse]（要了的那项读不出就算没读出）。
      */
-    class Digest(val job: DigestJob) : WritingTask<Pair<String?, String?>>("整理前情", AiFeature.SYNC) {
+    class Digest(val job: DigestJob) : WritingTask<Pair<String?, String?>>("整理前情", AiJob.WRAP_UP) {
         override val output: Int get() = 1_500
         override val whole: Boolean get() = true
 
@@ -819,7 +799,7 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
      * 缺了几节、节名认不出、写了两遍的写进 problems。
      */
     class DraftSetting(val parts: List<SettingPart> = SettingPart.entries, val pitch: String = "", val ask: String = "") :
-        WritingTask<List<SettingDraft>>("开书·起草设定", AiFeature.SETTING) {
+        WritingTask<List<SettingDraft>>("开书·起草设定", AiJob.OPEN_BOOK) {
         override val output: Int get() = parts.size * 1_200 + 300
 
         override fun frame(src: ContextSource): TaskFrame {
@@ -892,7 +872,7 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
      * 输出：[count] 行，每行“第k章：要点”（k 从 1 起），见 [lines]。
      */
     class FirstVolume(val count: Int = DEFAULT_CHAPTERS, val pitch: String = "", val ask: String = "") :
-        WritingTask<List<OutlineLine>>("开书·第一卷章纲", AiFeature.PLAN) {
+        WritingTask<List<OutlineLine>>("开书·第一卷章纲", AiJob.PLAN) {
         override val output: Int get() = count * 80 + 300
 
         override fun frame(src: ContextSource): TaskFrame {
@@ -918,7 +898,7 @@ sealed class WritingTask<T>(val label: String, val feature: AiFeature) {
      * 输出同 [FirstVolume]：每行“第k章：要点”，k 从 [first] 到 [first] + [count] − 1。
      */
     class NextChapters(val first: Int, val count: Int = DEFAULT_NEXT, val outline: String = "", val ask: String = "") :
-        WritingTask<List<OutlineLine>>("章纲·接下来 $count 章", AiFeature.PLAN) {
+        WritingTask<List<OutlineLine>>("章纲·接下来 $count 章", AiJob.PLAN) {
         override val output: Int get() = count * 80 + 300
 
         override fun frame(src: ContextSource): TaskFrame {

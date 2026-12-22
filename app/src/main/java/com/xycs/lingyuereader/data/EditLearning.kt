@@ -1,5 +1,6 @@
 package com.xycs.lingyuereader.data
 
+import com.xycs.lingyuereader.ai.AiJson
 import com.xycs.lingyuereader.ai.DraftParagraphDiff
 import com.xycs.lingyuereader.ai.TextDiff
 import org.json.JSONArray
@@ -513,9 +514,7 @@ object EditLearning {
      * 指不到的、黑名单词在原段里找不到的、规则写成了原文的，都不要。回答不是那个 JSON 时抛 [ParseError]，不把原文当规则。
      */
     fun parseAi(answer: String, pairs: List<Pair<String, String>>): List<LearnCandidate> {
-        val start = answer.indexOf('{')
-        val end = answer.lastIndexOf('}')
-        val o = if (start in 0 until end) runCatching { JSONObject(answer.substring(start, end + 1)) }.getOrNull() else null
+        val o = AiJson.find(answer)
         val rules = o?.optJSONArray("rules") ?: throw ParseError("AI 回的不是约定的 JSON，没能归纳出规则")
         val originals = pairs.flatMap { listOf(it.first, it.second) }
         return (0 until rules.length()).mapNotNull { i ->

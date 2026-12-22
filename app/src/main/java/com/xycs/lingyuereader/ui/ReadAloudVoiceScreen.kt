@@ -53,9 +53,9 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
  */
 @Composable
 fun ReadAloudVoiceScreen(vm: AppViewModel) {
-    val offline by vm.offlineVoiceState.collectAsStateWithLifecycle()
-    val ai by vm.aiConfig.collectAsStateWithLifecycle()
-    val settings by vm.settings.collectAsStateWithLifecycle()
+    val offline by vm.voices.offline.collectAsStateWithLifecycle()
+    val ai by vm.ai.config.collectAsStateWithLifecycle()
+    val settings by vm.settings.reader.collectAsStateWithLifecycle()
     val systemVoices by ReadAloud.systemVoices.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val engine = ReadAloudVoices.engine(offline.config, offline.installed, ai)
@@ -63,7 +63,7 @@ fun ReadAloudVoiceScreen(vm: AppViewModel) {
     LaunchedEffect(engine) { if (engine == ReadAloudEngine.SYSTEM) ReadAloud.loadSystemVoices(context) }
     var confirmDownload by remember { mutableStateOf<OfflineModel?>(null) }
     var removing by remember { mutableStateOf<OfflineModel?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::importOfflineModel) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm.voices::importOfflineModel) }
 
     SubPageScaffold(
         title = "听书声音",
@@ -87,10 +87,10 @@ fun ReadAloudVoiceScreen(vm: AppViewModel) {
                         !ai.speech.complete -> "要用服务商的 AI 语音，在下面“AI 朗读”里填好服务商和密钥。"
                         else -> null
                     },
-                    onPick = vm::setReadAloudEngine,
+                    onPick = vm.voices::setEngine,
                 )
-                RateSection(settings.ttsRate, vm::setReadAloudRate)
-                if (engine == ReadAloudEngine.SYSTEM) SystemVoiceSection(systemVoices, settings.ttsVoice.ifEmpty { null }, vm::setSystemVoice)
+                RateSection(settings.ttsRate, vm.voices::setRate)
+                if (engine == ReadAloudEngine.SYSTEM) SystemVoiceSection(systemVoices, settings.ttsVoice.ifEmpty { null }, vm.voices::setSystemVoice)
                 OfflineSections(
                     vm,
                     offline,
@@ -99,7 +99,7 @@ fun ReadAloudVoiceScreen(vm: AppViewModel) {
                     onRemove = { removing = it },
                     onImport = { picker.launch(arrayOf("*/*")) },
                 )
-                SpeechSection(ai, vm::saveAiConfig, mono, vm)
+                SpeechSection(ai, vm.ai::saveConfig, mono, vm)
             }
         }
         confirmDownload?.let { m ->
@@ -112,7 +112,7 @@ fun ReadAloudVoiceScreen(vm: AppViewModel) {
                 DialogButtons(
                     onDismiss = { confirmDownload = null },
                     onConfirm = {
-                        vm.downloadOfflineModel(m)
+                        vm.voices.downloadOfflineModel(m)
                         confirmDownload = null
                     },
                     confirmText = "下载",
@@ -124,7 +124,7 @@ fun ReadAloudVoiceScreen(vm: AppViewModel) {
                 DialogButtons(
                     onDismiss = { removing = null },
                     onConfirm = {
-                        vm.deleteOfflineModel(m)
+                        vm.voices.deleteOfflineModel(m)
                         removing = null
                     },
                     confirmText = "删除",
@@ -196,7 +196,7 @@ private fun SystemVoiceSection(voices: List<VoiceOption>?, selected: String?, on
 @Composable
 private fun OfflineSections(
     vm: AppViewModel,
-    state: AppViewModel.OfflineVoiceState,
+    state: com.xycs.lingyuereader.OfflineVoiceState,
     using: Boolean,
     onDownload: (OfflineModel) -> Unit,
     onRemove: (OfflineModel) -> Unit,
@@ -216,19 +216,19 @@ private fun OfflineSections(
             val running = task != null && task.model == m.id
             row {
                 when {
-                    running -> TaskRow(m.label, "${task!!.phase.label} ${(task.fraction * 100).toInt()}%", task.fraction, onCancel = vm::cancelOfflineTask)
+                    running -> TaskRow(m.label, "${task!!.phase.label} ${(task.fraction * 100).toInt()}%", task.fraction, onCancel = vm.voices::cancelOfflineTask)
                     installed -> CheckRow(
                         m.label,
                         using && m.id == current.id,
                         subtitle = "${m.summary} · 已下载，占 ${(state.sizes[m.id] ?: 0) / 1_000_000} MB",
                         onLongClick = { onRemove(m) },
-                    ) { vm.setOfflineEnabled(true, m.id) }
+                    ) { vm.voices.setOfflineEnabled(true, m.id) }
                     else -> NavRow(m.label, value = "下载 ${m.sizeLabel}", subtitle = m.summary, enabled = task == null) { onDownload(m) }
                 }
             }
         }
         if (task != null && task.model == null) {
-            row { TaskRow("从文件导入", "${task.phase.label} ${(task.fraction * 100).toInt()}%", task.fraction, onCancel = vm::cancelOfflineTask) }
+            row { TaskRow("从文件导入", "${task.phase.label} ${(task.fraction * 100).toInt()}%", task.fraction, onCancel = vm.voices::cancelOfflineTask) }
         }
         // 出错写在卡片里，不顶掉下面的说明。
         state.error?.let { e -> row { ErrorText(e, Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) } }
@@ -236,12 +236,12 @@ private fun OfflineSections(
     if (ready) {
         GroupedSection(header = "离线语音的声音 · ${current.label}") {
             current.voices.forEach { v ->
-                row { CheckRow(v.label, v.name == config.voice(current)) { vm.setOfflineVoice(v.name) } }
+                row { CheckRow(v.label, v.name == config.voice(current)) { vm.voices.setOfflineVoice(v.name) } }
             }
             row {
                 ActionRow("试听") {
                     previewError = null
-                    vm.previewOffline { previewError = "试听失败：$it" }
+                    vm.voices.previewOffline { previewError = "试听失败：$it" }
                 }
             }
             previewError?.let { e -> row { ErrorText(e, Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) } }
@@ -318,7 +318,7 @@ private fun SpeechSection(
             )
         }
         if (preset.voices.isNotEmpty()) {
-            row { PickerRow("声音", preset.voices, sp.voice) { vm.setAiVoice(it) } }
+            row { PickerRow("声音", preset.voices, sp.voice) { vm.voices.setAiVoice(it) } }
         } else {
             row { GroupedTextField(value = sp.voice, onValueChange = { setSpeech(sp.copy(voice = it.trim())) }, label = "声音", singleLine = true, textStyle = mono, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) }
         }
@@ -335,7 +335,7 @@ private fun SpeechSection(
         row {
             ActionRow("试听", enabled = sp.complete) {
                 previewError = null
-                vm.previewSpeech { previewError = "试听失败：$it" }
+                vm.voices.previewAi { previewError = "试听失败：$it" }
             }
         }
         // 出错单独一行写在卡片里，不顶掉下面的说明。

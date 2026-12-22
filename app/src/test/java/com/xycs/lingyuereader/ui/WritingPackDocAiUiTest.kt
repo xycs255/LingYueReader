@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -27,6 +27,7 @@ import com.xycs.lingyuereader.data.WordCount
 import com.xycs.lingyuereader.data.PackImport
 import com.xycs.lingyuereader.data.PackKind
 import com.xycs.lingyuereader.data.WorkStore
+import com.xycs.lingyuereader.testing.ComposeUi
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -189,6 +190,7 @@ class WritingPackDocAiUiTest {
         val typed = faction + "- 散修：无门无派。"
         compose.onNodeWithContentDescription("文档内容").performTextInputSelection(TextRange(faction.length))
         compose.onNodeWithContentDescription("文档内容").performTextInput("- 散修：无门无派。")
+        ComposeUi(compose).pauseTyping()
         waitFor { WorkStore(writingDir).packText(workId, factionId) == typed }
         assertFalse(typed in history(factionId))
         compose.onNodeWithContentDescription("AI 改").performClick()

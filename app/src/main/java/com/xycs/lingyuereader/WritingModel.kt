@@ -721,6 +721,11 @@ class WritingModel(
 
     fun deleteDoc(workId: String, docId: String) = changePack(workId, "删除失败", { store.deletePackDoc(workId, docId) })
 
+    /** 设定包里还有没有这份文档；读不出来时当还有（打开时会照常报错）。 */
+    suspend fun hasDoc(workId: String, docId: String): Boolean = withContext(disk) {
+        runCatching { store.pack(workId).any { it.id == docId } }.getOrDefault(true)
+    }
+
     /** 打开一份文档来改：先存一版，改坏了能回到打开前。 */
     suspend fun openDoc(workId: String, docId: String): String = withContext(disk) {
         val text = store.packText(workId, docId)

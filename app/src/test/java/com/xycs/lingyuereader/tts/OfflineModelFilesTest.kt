@@ -196,16 +196,21 @@ class OfflineModelFilesTest {
     @Test
     fun cancellingDuringExtractionLeavesNoHalfInstalledFiles() = runBlocking<Unit> {
         val root = tmp.newFolder("models")
-        // 一个解压要好一会儿的大文件（随机数据压不小），解到一半取消。
+        // 解压时每读过 512 KB 压缩数据才报一次进度：第一个文件压完要比这大（随机数据压不小，一百二十万字约七百 KB），
+        // 解完它、后面几个还没解时取消。
         val random = java.util.Random(7)
-        val big = String(CharArray(3_000_000) { ('a'.code + random.nextInt(26)).toChar() })
+        val big = String(CharArray(1_200_000) { ('a'.code + random.nextInt(26)).toChar() })
         val pkg = tarBz2(melo.id, files.filterKeys { !it.startsWith("..") } + ("model.onnx" to big))
+        val half = mutableListOf<String>()
         val error = runCatching {
             files(root).import({ pkg.inputStream() }, pkg.size.toLong()) { phase, _, _ ->
-                if (phase == ModelPhase.EXTRACT) throw kotlinx.coroutines.CancellationException("读者取消")
+                if (phase != ModelPhase.EXTRACT) return@import
+                half += File(root, melo.id + ".installing").list().orEmpty()
+                throw kotlinx.coroutines.CancellationException("读者取消")
             }
         }.exceptionOrNull()
         assertTrue(error is kotlinx.coroutines.CancellationException)
+        assertEquals("取消时正解到一半", listOf("model.onnx"), half)
         assertTrue(root.list()!!.none { it.endsWith(".installing") })
         assertFalse(files(root).installed(melo))
     }

@@ -20,9 +20,10 @@ data class AiPreset(
     val model: String,
     /** 去哪里申请密钥。 */
     val keySite: String,
-    /** 应用默认使用的上下文规划预算（token）：可低于服务商公布的模型容量，以控制设定包发送量。 */
-    val context: Int = 64_000,
-)
+) {
+    /** 应用默认使用的上下文规划预算（token），见 [ProviderFacts.context]。 */
+    val context: Int get() = AiModels.context(id)
+}
 
 object AiPresets {
     const val DEEPSEEK = "deepseek"
@@ -33,13 +34,12 @@ object AiPresets {
     const val DEVICE = "device"
 
     val ALL = listOf(
-        // 1M 是服务商公布的模型容量；应用暂用 128K 估算写作设定包预算。
-        AiPreset(DEEPSEEK, "DeepSeek", AiProtocol.OPENAI, "https://api.deepseek.com", DEEPSEEK_V4_PRO, "platform.deepseek.com", 128_000),
-        AiPreset("qwen", "通义千问", AiProtocol.OPENAI, "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus", "阿里云百炼控制台", 128_000),
-        AiPreset("kimi", "Kimi", AiProtocol.OPENAI, "https://api.moonshot.cn/v1", "kimi-latest", "platform.moonshot.cn", 128_000),
-        AiPreset("glm", "智谱 GLM", AiProtocol.OPENAI, "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash", "open.bigmodel.cn", 128_000),
-        AiPreset("claude", "Claude", AiProtocol.ANTHROPIC, "https://api.anthropic.com", "claude-opus-5-5", "console.anthropic.com", 200_000),
-        AiPreset(LOCAL, "局域网模型", AiProtocol.OPENAI, "http://192.168.1.2:11434/v1", "qwen3:8b", "", 32_000),
+        AiPreset(DEEPSEEK, "DeepSeek", AiProtocol.OPENAI, "https://api.deepseek.com", DEEPSEEK_V4_PRO, "platform.deepseek.com"),
+        AiPreset("qwen", "通义千问", AiProtocol.OPENAI, "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus", "阿里云百炼控制台"),
+        AiPreset("kimi", "Kimi", AiProtocol.OPENAI, "https://api.moonshot.cn/v1", "kimi-latest", "platform.moonshot.cn"),
+        AiPreset("glm", "智谱 GLM", AiProtocol.OPENAI, "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash", "open.bigmodel.cn"),
+        AiPreset("claude", "Claude", AiProtocol.ANTHROPIC, "https://api.anthropic.com", "claude-opus-5-5", "console.anthropic.com"),
+        AiPreset(LOCAL, "局域网模型", AiProtocol.OPENAI, "http://192.168.1.2:11434/v1", "qwen3:8b", ""),
         AiPreset(DEVICE, "本机模型（离线）", AiProtocol.DEVICE, "", "", ""),
         AiPreset(CUSTOM, "自定义", AiProtocol.OPENAI, "", "", ""),
     )
@@ -47,12 +47,10 @@ object AiPresets {
     fun of(id: String): AiPreset = ALL.firstOrNull { it.id == id } ?: ALL.last()
 
     /** 旧模型名保留在用户设置中供确认，不自动切换到可能更贵的 V4 Pro。 */
-    fun retiredDeepSeekModel(model: String): Boolean = model.trim().lowercase() in
-        setOf("deepseek-chat", "deepseek-reasoner", "deepseek-v4-flash")
+    fun retiredDeepSeekModel(model: String): Boolean = AiModels.deepSeek(model)?.retired != null
 
     /** Flash 旧名仍暂时转到新模型；真正已停止服务的是这两个旧型号。 */
-    fun stoppedDeepSeekModel(model: String): Boolean = model.trim().lowercase() in
-        setOf("deepseek-chat", "deepseek-reasoner")
+    fun stoppedDeepSeekModel(model: String): Boolean = AiModels.deepSeek(model)?.retired == Retired.STOPPED
 }
 
 /** 划选后“问 AI”的快捷问题：[label] 显示在按钮上，[instruction] 是发给模型的要求。读者可以改、可以加。 */

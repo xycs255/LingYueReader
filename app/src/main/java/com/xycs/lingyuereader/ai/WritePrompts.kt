@@ -272,7 +272,7 @@ object WritePrompts {
 
     /**
      * 这一行留不留：第一行（[first]）是章名的不要；“本章完”这类不要；
-     * 兜底：连接层给问答加的拒答、中途停止提示不是正文（整稿请求遇到拒答本该已经报错）。
+     * 兜底：以前的版本接在回答后面的拒答、中途停止提示不是正文（现在怎么停的另外记，见 [AiEnd]）。
      */
     private fun keepDraftLine(line: String, first: Boolean): Boolean =
         !(first && (line.startsWith("#") || ChapterTitles.isTxtChapterTitle(line))) && !DRAFT_END.matches(line) && line !in CLIENT_NOTES
@@ -325,16 +325,9 @@ object WritePrompts {
         return null
     }
 
-    /** 从模型回答里取出 JSON 对象：容忍前后多余的话和 ```json 包裹。 */
-    private fun json(answer: String): JSONObject {
-        val start = answer.indexOf('{')
-        val end = answer.lastIndexOf('}')
-        if (start < 0 || end <= start) throw AiException("模型没有按格式回答")
-        return runCatching { JSONObject(answer.substring(start, end + 1)) }.getOrElse { throw AiException("模型没有按格式回答") }
-    }
-
     fun parseProposals(answer: String, existing: List<String>): List<BibleProposal> {
-        val a = json(answer).optJSONArray("entries") ?: JSONArray()
+        val o = AiJson.find(answer) ?: throw AiException("模型没有按格式回答")
+        val a = o.optJSONArray("entries") ?: JSONArray()
         val names = existing.map { it.trim() }.toSet()
         return (0 until a.length()).mapNotNull { i ->
             val o = a.optJSONObject(i) ?: return@mapNotNull null

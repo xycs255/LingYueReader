@@ -4,6 +4,7 @@ import com.xycs.lingyuereader.data.Block
 import com.xycs.lingyuereader.data.BookContent
 import com.xycs.lingyuereader.data.InlineText
 import com.xycs.lingyuereader.data.spokenText
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -24,6 +25,10 @@ data class Translations(
      * 旧版存的没有指纹，照旧按段号对。
      */
     val hashes: Map<Int, Map<Int, Int>> = emptyMap(),
+    /** 每章译成了什么（旧版存的没有记，那章再译就整章重译）。 */
+    val targets: Map<Int, TranslateTarget> = emptyMap(),
+    /** 没译完就停下的章：还有哪些段没轮到（重译时这些段可能还留着旧译文）。 */
+    val todo: Map<Int, Set<Int>> = emptyMap(),
 ) {
     fun of(chapter: Int, title: String): Map<Int, String>? = chapters[chapter]?.takeIf { it.first == title }?.second
 }
@@ -44,13 +49,13 @@ object AiTranslate {
         return if (han * 3 > text.count { it.isLetter() }) TranslateTarget.VERNACULAR else TranslateTarget.CHINESE
     }
 
-    /** 一章里要翻译的段落（块号 → 原文），按 [BATCH] 字分批。 */
-    fun batches(blocks: List<Block>): List<List<Pair<Int, String>>> {
+    /** 一章里要翻译的段落（块号 → 原文；[wanted] 说不要的跳过），按 [BATCH] 字分批。 */
+    fun batches(blocks: List<Block>, wanted: (Int) -> Boolean = { true }): List<List<Pair<Int, String>>> {
         val out = ArrayList<List<Pair<Int, String>>>()
         var cur = ArrayList<Pair<Int, String>>()
         var size = 0
         blocks.forEachIndexed { i, b ->
-            val text = b.spokenText?.trim()?.takeIf { it.isNotEmpty() } ?: return@forEachIndexed
+            val text = b.spokenText?.trim()?.takeIf { it.isNotEmpty() && wanted(i) } ?: return@forEachIndexed
             if (size + text.length > BATCH && cur.isNotEmpty()) {
                 out += cur
                 cur = ArrayList()
@@ -132,6 +137,14 @@ object AiTranslate {
                 val h = chapters.getJSONObject(key).optJSONObject("hashes") ?: return@mapNotNull null
                 key.toInt() to h.keys().asSequence().associate { b -> b.toInt() to h.getInt(b) }
             }.toMap(),
+            targets = chapters.keys().asSequence().mapNotNull { key ->
+                val name = chapters.getJSONObject(key).optString("target")
+                TranslateTarget.entries.firstOrNull { it.name == name }?.let { key.toInt() to it }
+            }.toMap(),
+            todo = chapters.keys().asSequence().mapNotNull { key ->
+                val left = chapters.getJSONObject(key).optJSONArray("todo") ?: return@mapNotNull null
+                key.toInt() to (0 until left.length()).map { left.getInt(it) }.toSet()
+            }.toMap(),
         )
     }
 
@@ -143,6 +156,8 @@ object AiTranslate {
             pair.second.forEach { (b, text) -> blocks.put(b.toString(), text) }
             val c = JSONObject().put("title", pair.first).put("blocks", blocks)
             t.hashes[i]?.let { h -> c.put("hashes", JSONObject().apply { h.forEach { (b, v) -> put(b.toString(), v) } }) }
+            t.targets[i]?.let { c.put("target", it.name) }
+            t.todo[i]?.takeIf { it.isNotEmpty() }?.let { c.put("todo", JSONArray(it.sorted())) }
             chapters.put(i.toString(), c)
         }
         AiFiles.write(file, JSONObject().put("show", t.show).put("target", t.target.name).put("chapters", chapters).toString())

@@ -3,7 +3,7 @@ package com.xycs.lingyuereader.ui
 import android.content.Context
 import android.os.Looper
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -71,8 +71,7 @@ class AppMessagesUiTest {
     fun aMessageThatWentAwayDoesNotComeBackOnAnotherPage() {
         openStats()
         compose.runOnUiThread { vm.showMessage("沈默的书签已保存") }
-        ui.waitForText("沈默的书签已保存")
-        ui.waitForGone("沈默的书签已保存")
+        ui.letMessageGo("沈默的书签已保存")
 
         compose.runOnUiThread { vm.selectTab(HomeTab.Shelf) }
         ui.waitForText("书架还是空的")

@@ -58,11 +58,11 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
  */
 @Composable
 fun ThemeScreen(vm: AppViewModel) {
-    val a by vm.appearance.collectAsStateWithLifecycle()
-    val settings by vm.settings.collectAsStateWithLifecycle()
+    val a by vm.settings.appearance.collectAsStateWithLifecycle()
+    val settings by vm.settings.reader.collectAsStateWithLifecycle()
     // 改配色的设置从点的地方扩散开；其余直接改。
     val reveal = LocalThemeReveal.current
-    val update = vm::updateAppearance
+    val update = vm.settings::updateAppearance
     val recolor: ((Appearance) -> Appearance) -> Unit = { t -> reveal?.change { update(t) } ?: update(t) }
     // 深色换回浅色：旧的深色画面收回到点的地方，不是浅色从点的地方铺开。
     val nowDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
@@ -93,7 +93,7 @@ fun ThemeScreen(vm: AppViewModel) {
                     // 动一次就改成跟着这里的深浅色（老用户原来只认系统深色）。
                     row {
                         ToggleRow("深色时书页用墨夜", settings.autoNight) { v ->
-                            vm.updateSettings { it.copy(autoNight = v, autoNightSystemOnly = false) }
+                            vm.settings.update { it.copy(autoNight = v, autoNightSystemOnly = false) }
                         }
                     }
                 }
@@ -111,7 +111,7 @@ fun ThemeScreen(vm: AppViewModel) {
                 // 纸本界面没有玻璃：原来的模糊、液态玻璃、悬浮底栏开关去掉了（设置项留在备份里，不影响恢复旧备份）。
                 GroupedSection {
                     row {
-                        ToggleRow("墨水屏 / 省电模式", settings.eInk, subtitle = "关掉动画和环境光变色，书页纯黑白") { v -> vm.updateSettings { it.copy(eInk = v) } }
+                        ToggleRow("墨水屏 / 省电模式", settings.eInk, subtitle = "关掉动画和环境光变色，书页纯黑白") { v -> vm.settings.update { it.copy(eInk = v) } }
                     }
                 }
                 val steps = Appearance.SCALES

@@ -1,7 +1,6 @@
 package com.xycs.lingyuereader.ui
 
 import android.graphics.BitmapFactory
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -191,10 +190,9 @@ internal fun CoverImage(file: File, modifier: Modifier = Modifier) {
     bitmap?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier) }
 }
 
-/** 全屏大图：双指缩放、拖动，双击放大或还原，单击或返回键关闭。 */
+/** 全屏大图：双指缩放、拖动，双击放大或还原，单击关闭；返回键由画它的宿主接（见 ReaderOverlayHost）。 */
 @Composable
 internal fun ZoomedImage(src: String, images: BookImages, onClose: () -> Unit) {
-    BackHandler(onBack = onClose)
     val widthPx = (LocalWindowInfo.current.containerSize.width * 2).coerceAtMost(2400)
     val bitmap by produceState<ImageBitmap?>(null, src, widthPx) {
         value = withContext(Dispatchers.IO) { images.load(src, widthPx) }

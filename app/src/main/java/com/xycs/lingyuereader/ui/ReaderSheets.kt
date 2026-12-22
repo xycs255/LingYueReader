@@ -373,10 +373,10 @@ internal fun ParagraphSheet(
 ) {
     ProvideReaderColors(palette, tint) {
         val c = LocalGroupedColors.current
-        var selection by remember(text, initialSelection) {
-            mutableStateOf(TextFieldValue(text, initialSelection?.let { TextRange(it.first, it.last + 1) } ?: TextRange(text.length)))
-        }
-        var note by remember(text) { mutableStateOf("") }
+        // 只记范围：文字可能换个样子（切繁简、译文到了），原文字位不变；超出文字的 TextFieldValue 自己收回来。
+        var range by remember { mutableStateOf(initialSelection?.let { TextRange(it.first, it.last + 1) } ?: TextRange(text.length)) }
+        val selection = TextFieldValue(text, range)
+        var note by remember { mutableStateOf("") }
         var color by remember { mutableStateOf(MarkColor.YELLOW) }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             SheetNavBar(
@@ -400,7 +400,7 @@ internal fun ParagraphSheet(
                     // 只读输入框：能选中文字，选区就是要划线的范围。
                     GroupedTextField(
                         value = selection,
-                        onValueChange = { selection = it.copy(text = text) },
+                        onValueChange = { range = it.selection },
                         readOnly = true,
                         textStyle = androidx.compose.ui.text.TextStyle(color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine),
                         modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp),

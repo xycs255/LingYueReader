@@ -12,7 +12,18 @@ object BookParser {
         constructor(name: String, bytes: ByteArray) : this(name, null, bytes, false)
         constructor(name: String, file: java.io.File, onShelf: Boolean = false) : this(name, file, null, onShelf)
 
+        /** 文本格式从这里边读边解，不必整份读进内存。 */
+        val text: TextDecoder.Source by lazy {
+            checkSize()
+            if (data != null) TextDecoder.Source(data) else TextDecoder.Source(file!!)
+        }
+
         val bytes: ByteArray by lazy {
+            checkSize()
+            data ?: file!!.readBytes()
+        }
+
+        private fun checkSize() {
             val length = data?.size?.toLong() ?: file!!.length()
             if (onShelf) {
                 require(length <= Int.MAX_VALUE - 8L) { "${name} 文件过大，无法读入内存" }
@@ -20,7 +31,6 @@ object BookParser {
                 val limit = if (formatOf(name) == BookFormat.EPUB) MAX_EPUB_SOURCE else MAX_TEXT_SOURCE
                 require(length <= limit) { "${name} 文件过大，无法安全导入（上限 ${limit / 1024 / 1024} MB）" }
             }
-            data ?: file!!.readBytes()
         }
     }
 
@@ -127,8 +137,8 @@ object BookParser {
             BookFormat.FB2 -> Fb2Parser.parse(fb2Bytes(source.bytes), fallback)
             BookFormat.CBZ -> PageBooks.comic(source)
             BookFormat.PDF -> PageBooks.pdf(source, pdfAspects(requireNotNull(source.file) { "PDF 需要先存成文件" }))
-            BookFormat.MARKDOWN -> BookContent(null, null, MarkdownParser.parse(rules.clean(TextDecoder.decode(source.bytes)), fallback))
-            else -> rules.clean(TextDecoder.decode(source.bytes)).let { text -> BookContent(null, null, TxtParser.parse(text, rules.titleMatcher(text))) }
+            BookFormat.MARKDOWN -> BookContent(null, null, MarkdownParser.parse(rules.clean(TextDecoder.decode(source.text)), fallback))
+            else -> BookContent(null, null, rules.bookLines(source.text, TxtParser::chapters))
         }
     }
 

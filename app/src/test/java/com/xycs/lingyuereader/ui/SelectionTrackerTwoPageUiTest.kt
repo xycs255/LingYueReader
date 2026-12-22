@@ -20,7 +20,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.platform.testTag
@@ -44,7 +44,7 @@ class SelectionTrackerTwoPageUiTest {
         val pressed = mutableListOf<Int>()
         val dragged = mutableListOf<Int>()
         val tracker = SelectionTracker(
-            onPress = { block, _ -> pressed += block },
+            onPress = { _, block, _ -> pressed += block },
             onDrag = { block, _ -> dragged += block },
             onRelease = {},
             onHandle = { _, _, _, _ -> },
@@ -79,12 +79,13 @@ class SelectionTrackerTwoPageUiTest {
                         var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
                         var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
                         val key = remember { Any() }
+                        val selector = remember { tracker.inChapter(0) }
                         fun register() {
                             val measured = layout ?: return
                             val placed = coords ?: return
-                            if (placed.isAttached) tracker.register(key, page, placed, measured, { it }, { it })
+                            if (placed.isAttached) selector.register(key, page, placed, measured, { it }, { it })
                         }
-                        DisposableEffect(tracker, key) { onDispose { tracker.unregister(key) } }
+                        DisposableEffect(tracker, key) { onDispose { selector.unregister(key) } }
                         Box(Modifier.weight(1f).padding(24.dp)) {
                             BasicText(
                                 text,
@@ -93,7 +94,7 @@ class SelectionTrackerTwoPageUiTest {
                                     .testTag(if (page == 0) "left" else "right")
                                     .onGloballyPositioned { coords = it; register() }
                                     .pointerInput(page) {
-                                        detectTapGestures(onLongPress = { tracker.press(page, 2) })
+                                        detectTapGestures(onLongPress = { selector.press(page, 2) })
                                     },
                             )
                         }

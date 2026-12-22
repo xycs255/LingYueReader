@@ -60,8 +60,10 @@ class AiClientSafetyTest {
     fun truncatedAnswersAreReportedNotSavedAsComplete() = runBlocking<Unit> {
         val error = runCatching { AiClient().stream(config("long"), "", listOf(AiMessage("user", "译")), whole = true) }.exceptionOrNull()
         assertTrue(error is AiException && "截断" in error.message!!)
-        val chat = AiClient().stream(config("long"), "", listOf(AiMessage("user", "问")))
-        assertTrue(chat, chat.startsWith("半句") && "截断" in chat)
+        var end: AiEnd? = null
+        val chat = AiClient().stream(config("long"), "", listOf(AiMessage("user", "问")), onEnd = { end = it })
+        assertEquals("说明不接在正文后面", "半句", chat)
+        assertEquals(AiEnd.TRUNCATED, end)
     }
 
     @Test

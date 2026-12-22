@@ -1,6 +1,7 @@
 package com.xycs.lingyuereader.data
 
 import com.xycs.lingyuereader.ai.AiCost
+import com.xycs.lingyuereader.ai.AiEnd
 import com.xycs.lingyuereader.ai.AiUsage
 import com.xycs.lingyuereader.ai.ContextSummary
 import com.xycs.lingyuereader.ai.UsageRow
@@ -27,11 +28,14 @@ data class WriteRecord(
      * 旧记录没有；旧版 App 读到这一项不认，照常忽略。
      */
     val context: ContextSummary? = null,
+    /** 回答没说完就停了（截断、中途拒答）；正常说完的、旧记录没有。旧版 App 不认，照常忽略。 */
+    val end: AiEnd? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().put("id", id).put("at", at).put("chapterId", chapterId).put("chapterTitle", chapterTitle)
         .put("kind", kind).put("ask", ask).put("text", text).put("rating", rating)
         .apply { usage?.let { u -> put("usage", UsageRow("", "", u, cost ?: AiCost()).toJson()) } }
         .apply { context?.let { put("context", it.toJson()) } }
+        .apply { end?.let { put("end", it.name) } }
 
     companion object {
         const val KEEP = 100
@@ -40,7 +44,7 @@ data class WriteRecord(
             val usage = o.optJSONObject("usage")?.let(UsageRow::fromJson)
             // 看不懂的“看 AI 收到了什么”（以后的版本、坏了）当作没有，记录本身照常读。
             val context = o.optJSONObject("context")?.let { c -> runCatching { ContextSummary.fromJson(c) }.getOrNull() }
-            WriteRecord(it, o.optLong("at"), o.optString("chapterId"), o.optString("chapterTitle"), o.optString("kind"), o.optString("ask"), o.optString("text"), o.optInt("rating"), usage?.usage, usage?.cost, context)
+            WriteRecord(it, o.optLong("at"), o.optString("chapterId"), o.optString("chapterTitle"), o.optString("kind"), o.optString("ask"), o.optString("text"), o.optInt("rating"), usage?.usage, usage?.cost, context, AiEnd.of(o.optString("end")))
         }
     }
 }

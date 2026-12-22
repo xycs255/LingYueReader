@@ -11,19 +11,22 @@ import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 
 /**
- * 生产注入口：时钟、后台线程、发 AI 请求的通道、动效开关，都从这里拿，不各自写死。挂在 [LingYueApp] 上，
+ * 生产注入口：时钟、后台线程、发 AI 请求的通道、停一下再存、动效开关，都从这里拿，不各自写死。挂在 [LingYueApp] 上，
  * 一个应用进程一份；测试里每个用例都是新的 Application，也就是新的一份，不用手动复位。
- * 测试要换（假时钟、假 AI 通道）时，在打开界面、建 [AppViewModel] 之前把 [LingYueApp.container] 换掉。
+ * 测试要换（假时钟、假 AI 通道、不真等的“停一下”）时，在打开界面、建 [AppViewModel] 之前把 [LingYueApp.container] 换掉。
  */
 class AppContainer(
     val clock: AppClock = AppClock(),
     val dispatchers: AppDispatchers = AppDispatchers(),
     val aiTransport: AiTransport = HttpAiTransport(),
+    /** 后台“停一下再存”的那一停（写作台的要点、视角与伏笔）：测试里换成手动放行，不真等。 */
+    val pause: suspend (millis: Long) -> Unit = { delay(it) },
 ) {
     /**
      * 应用级的协程：页面关了、ViewModel 清掉也要写完的持久写（退出阅读页时存进度这类）。
