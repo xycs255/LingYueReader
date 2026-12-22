@@ -1,16 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 听书与阅读提醒：新书签标志的通知栏单色简化版。 -->
+<!-- 听书与阅读提醒：启动图标的单色版，去掉四周留白。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <path
-        android:pathData="M5,9 L5,11 M5,14 L5,16 M9,7 L9,9 M9,12 L9,14 M9,17 L9,19"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeLineCap="round"
-        android:strokeWidth="2" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M13,3 L20,3 L20,21 L16.5,18 L13,21 Z" />
+    android:viewportWidth="60"
+    android:viewportHeight="60">
+    <group
+        android:pivotX="55.6"
+        android:pivotY="54.4"
+        android:scaleX="0.86"
+        android:scaleY="0.86"
+        android:translateX="-25.6"
+        android:translateY="-24.4">
+        <!-- 门的左竖 -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M31,45.5 L39.5,48 L39.5,80 L31.8,82.2 Q31,82.4 31,81.6 Z" />
+        <!-- 门的横折钩 -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M45,33.4 L69.2,33.4 L73.4,29.2 L80,34.8 Q80.6,35.4 79.8,36 L77.4,37.8 L77.4,73.6 Q77.4,81 69,82.4 Q68.6,77.6 61.4,76.2 L61.4,74.6 L67.6,74.8 Q69,74.8 69,73.4 L69,37 L45,37 Z" />
+        <!-- 门里两列竖排的字 -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M59,45.5 H63.8 V69 H59 Z M49,45.5 H53.8 V60 H49 Z" />
+        <!-- 门的一点：朱笔 -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M31.6,26 Q43.6,29.6 43,37.8 Q41.8,42.8 37.2,40.6 Q36.2,33.4 30.8,27.2 Z" />
+    </group>
 </vector>
