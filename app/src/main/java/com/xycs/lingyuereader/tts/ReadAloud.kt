@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 
 /** 定时关闭：到点停，或读完本章停。 */
 sealed interface SleepTimer {
@@ -217,7 +218,9 @@ object ReadAloud {
      * 是因为界面关了（从最近任务划掉、去看别的书）听书还在继续。每 5 秒最多存一次，暂停、停止时马上存。
      */
     private var persist: ((chapterIndex: Int, block: Int, char: Int) -> ReadingProgress?)? = null
-    private val saver = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val diskSaver = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    /** 测试换成当场做完的（[resetForTest] 换回来）。 */
+    internal var saver = diskSaver
     private var lastSavedAt = 0L
     private val _saved = MutableSharedFlow<Pair<String, ReadingProgress>>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     /**
@@ -392,9 +395,13 @@ object ReadAloud {
         }
     }
 
-    /** 等已经排上的存进度都写完（[stop]、暂停时存的那一次也在内）：调用方接着要读、要改这本书的进度。 */
+    /**
+     * 等已经排上的存进度都写完（[stop]、暂停时存的那一次也在内）：调用方接着要读、要改这本书的进度。
+     * 在主线程上调用时，也等界面收到这几次（[saved]）：写得太快、这里一步没停的话，旧的位置会在换好以后才送到，把新的盖回去。
+     */
     suspend fun flushSaves() {
         saver.launch { }.join()
+        yield()
     }
 
     fun resume() {
@@ -692,6 +699,7 @@ object ReadAloud {
         index = 0
         engines = SpeechEngines.Default
         focus = SystemAudioFocus
+        saver = diskSaver
         pausedByFocus = false
         clock = SystemClock::elapsedRealtime
         splitOn = null
