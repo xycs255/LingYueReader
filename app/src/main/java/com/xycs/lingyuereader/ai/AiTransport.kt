@@ -12,6 +12,20 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
+/** 连服务商的几种超时（毫秒）都在这里。读超时是两次收到数据之间最多等多久，不是整段回答的时限。 */
+object AiTimeouts {
+    /** 建立连接，各种请求一样。 */
+    const val CONNECT = 15_000
+    /** 等回答（问答、整理、写作）。 */
+    const val CHAT_READ = 90_000
+    /** 带工具的对话：带着整个设定包，服务商开始回答前要读一会儿。 */
+    const val TOOLS_READ = 180_000
+    /** 文本向量。 */
+    const val EMBED_READ = 60_000
+    /** 合成一句语音。 */
+    const val SPEECH_READ = 60_000
+}
+
 /**
  * 发一次对话请求（问答、整理、写作的每一轮）要的东西。[feature] 是这次算在哪个功能上（协程里的 [AiMeter]，没有为空），
  * [workId] 是哪部作品（空是阅读）：测试的假通道按它们喂回答，不必去认提示词原文。
@@ -20,7 +34,7 @@ class AiRequest(
     val url: URL,
     val headers: Map<String, String>,
     val body: String,
-    /** 等回答的上限（毫秒）：带着整个设定包的请求，服务商开始回答前要读一会儿。 */
+    /** 等回答的上限（毫秒），见 [AiTimeouts]。 */
     val readTimeoutMillis: Int,
     val feature: AiFeature?,
     val workId: String,
@@ -61,7 +75,7 @@ class HttpAiTransport(
         val watcher = disconnectOnCancel(conn)
         try {
             conn.requestMethod = "POST"
-            conn.connectTimeout = 15_000
+            conn.connectTimeout = AiTimeouts.CONNECT
             conn.readTimeout = request.readTimeoutMillis
             conn.doOutput = true
             request.headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }

@@ -433,11 +433,20 @@ class AiClient(
         maxTokens: Int? = null,
         disableOfficialDeepSeekThinking: Boolean = false,
         prose: ProseSampling? = null,
-    ): AiAnswer = try {
-        streamOnce(config, system, messages, whole, onText, maxTokens, disableOfficialDeepSeekThinking, prose)
+    ): AiAnswer = droppingTemperature(prose) { sampling ->
+        streamOnce(config, system, messages, whole, onText, maxTokens, disableOfficialDeepSeekThinking, sampling)
+    }
+
+    /**
+     * 服务商不认温度（推理模型等）时去掉温度重发一次，按服务商默认写；思考的设置照旧。
+     *
+     * 重发的规矩：只有服务商在回答开始之前就用状态码说清不认某个参数（这里的温度，[converse] 的工具）才重发——那一次没有生成，不收钱。
+     * 已经吐过字的、连接断了的、超时的、服务商出错的一律不自动重发：可能已经收了钱，重不重来由读者点“重试”。
+     */
+    private suspend fun <T> droppingTemperature(sampling: ProseSampling?, send: suspend (ProseSampling?) -> T): T = try {
+        send(sampling)
     } catch (e: AiTemperatureUnsupportedException) {
-        // 服务商不认温度（推理模型等）：回答还没开始，去掉温度重发一次，按服务商默认写；思考的设置照旧。
-        streamOnce(config, system, messages, whole, onText, maxTokens, disableOfficialDeepSeekThinking, prose?.copy(temperature = null))
+        send(sampling?.copy(temperature = null))
     }
 
     private suspend fun streamOnce(
@@ -470,7 +479,7 @@ class AiClient(
                 var wholeJson = false
                 var refused = false
                 var truncated = false
-                transport.exchange(request(url, config, body, readTimeoutMillis = 90_000)) { response ->
+                transport.exchange(request(url, config, body, readTimeoutMillis = AiTimeouts.CHAT_READ)) { response ->
                     val code = response.code
                     if (code !in 200..299) {
                         val err = response.error()
@@ -573,12 +582,10 @@ class AiClient(
                     suspend fun body() = withContext(Dispatchers.Default) {
                         AiToolWire.body(config, system, turns, useTools, allow, cachePrefix, maxTokens, cacheExtra, sampling)
                     }
-                    val turn = try {
-                        post(config, body(), whole, onText, sentTemperature(config, sampling))
-                    } catch (e: AiTemperatureUnsupportedException) {
-                        // 回答还没开始：去掉温度，这一轮重发一次（思考的设置照旧）。
-                        sampling = sampling?.copy(temperature = null)
-                        post(config, body(), whole, onText, false)
+                    // 去掉了温度的，之后几轮都不带。
+                    val turn = droppingTemperature(sampling) {
+                        sampling = it
+                        post(config, body(), whole, onText, sentTemperature(config, it))
                     }
                     if (turn.truncated && turn.calls.isNotEmpty()) {
                         throw AiException("模型的工具调用被截断，本次没有执行，请缩短材料后重试")
@@ -618,8 +625,7 @@ class AiClient(
             ?: throw AiException("接口地址不对：要以 https:// 开头（局域网地址可以用 http://）")
         try {
             var wholeJson = false
-            // 带着整个知识库的请求，服务商开始回答前要读一会儿。
-            transport.exchange(request(url, config, body, readTimeoutMillis = 180_000)) { response ->
+            transport.exchange(request(url, config, body, readTimeoutMillis = AiTimeouts.TOOLS_READ)) { response ->
                 val code = response.code
                 if (code !in 200..299) {
                     val err = response.error()
@@ -681,8 +687,8 @@ class AiClient(
         val watcher = disconnectOnCancel(conn)
         try {
             conn.requestMethod = "POST"
-            conn.connectTimeout = 15_000
-            conn.readTimeout = 60_000
+            conn.connectTimeout = AiTimeouts.CONNECT
+            conn.readTimeout = AiTimeouts.EMBED_READ
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             if (config.apiKey.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer ${config.apiKey.trim()}")
@@ -730,8 +736,8 @@ class AiClient(
         val watcher = disconnectOnCancel(conn)
         try {
             conn.requestMethod = "POST"
-            conn.connectTimeout = 15_000
-            conn.readTimeout = 60_000
+            conn.connectTimeout = AiTimeouts.CONNECT
+            conn.readTimeout = AiTimeouts.SPEECH_READ
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             if (config.apiKey.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer ${config.apiKey.trim()}")
