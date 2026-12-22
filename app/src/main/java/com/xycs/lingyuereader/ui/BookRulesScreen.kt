@@ -40,6 +40,7 @@ fun BookRulesScreen(vm: AppViewModel, bookId: String) {
     val shelf by vm.shelf.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val tasks by vm.tasks.collectAsStateWithLifecycle()
+    val here = LocalPageId.current
     val entry = shelf.firstOrNull { it.id == bookId }
     // 没保存的改动旋转屏幕后还在：规则从磁盘读过一次就不再读，免得盖掉。全文太大，不存，重新读。
     var rulesRead by rememberSaveable { mutableStateOf(false) }
@@ -203,7 +204,7 @@ fun BookRulesScreen(vm: AppViewModel, bookId: String) {
                 // 主按钮和上面的卡片左右对齐（都缩进 12dp）。
                 PrimaryButton(
                     if (tasks.any { it.kind == TaskKind.BOOK_RULES }) "正在重新整理……" else "保存并重新分章",
-                    onClick = { vm.saveRules(entry, current) },
+                    onClick = { vm.saveRules(entry, current, here) },
                     modifier = Modifier.padding(horizontal = 12.dp),
                     enabled = canSave,
                 )

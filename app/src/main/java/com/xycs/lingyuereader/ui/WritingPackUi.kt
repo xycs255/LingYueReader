@@ -109,6 +109,7 @@ private val KIND_OPTIONS = PackKind.entries.map { it to it.label }
 fun WorkPackScreen(vm: AppViewModel, workId: String, initialPreview: List<PackImportItem>? = null) {
     val packs by vm.writing.packs.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
+    val here = LocalPageId.current
     LaunchedEffect(workId) { vm.writing.loadPack(workId) }
     val docs = packs[workId]
     val snackbar = rememberAppMessages(vm)
@@ -342,7 +343,10 @@ fun WorkPackScreen(vm: AppViewModel, workId: String, initialPreview: List<PackIm
             NewDocDialog(initial = newKind ?: PackKind.CHARACTER, onDismiss = { creating = false; newKind = null }) { kind, title, draft ->
                 creating = false
                 newKind = null
-                vm.writing.addDoc(workId, kind, title) { vm.open(Screen.PackDoc(workId, it.id, draft = draft)) }
+                vm.writing.addDoc(workId, kind, title) {
+                    // 建的工夫离开了这一页：不拽回来，更不能在没人看着的时候让 AI 起草。
+                    vm.openFrom(here, Screen.PackDoc(workId, it.id, draft = draft), otherwise = "“${it.title}”建好了，在设定包里" + if (draft != null) "；没有让 AI 起草" else "")
+                }
             }
         }
         val shownBudget = budget

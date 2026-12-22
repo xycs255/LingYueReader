@@ -277,7 +277,7 @@
 
 | 路径 | 作用 |
 | --- | --- |
-| `Screen.kt`、`Navigator.kt` | 都有哪些页；返回栈（每页一个 id）和栈上的操作 |
+| `Screen.kt`、`Navigator.kt` | 都有哪些页；返回栈（每页一个 id）和栈上的操作，后台做完再跳转时认是不是原来那一页 |
 | `TaskRegistry.kt` | 后台任务登记表：在忙什么、谁和谁不能同时做、取消、进度（导入、刷新、备份、恢复、导出、下载……） |
 | `ui/App.kt`、`ui/PageHost.kt` | 按返回栈显示页面、换页动画；每一页各自的可保存状态和生命周期 |
 | `data/TextDecoder.kt`、`TxtParser.kt`、`ChapterTitles.kt` | TXT 识别编码、边读边解码，分章与中文数字 |

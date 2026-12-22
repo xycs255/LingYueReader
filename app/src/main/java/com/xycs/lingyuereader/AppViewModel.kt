@@ -838,7 +838,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun previewChapters(entry: BookEntry, rules: TextRules): List<String> =
         kotlinx.coroutines.runInterruptible(dispatchers.default) { library.previewWith(entry, rules).chapters.map { it.title } }
 
-    fun saveRules(entry: BookEntry, rules: TextRules) {
+    /** [page] 是从哪一页保存的（见 [backFrom]）：存好了返回；整理期间已经离开那一页的，只提示。 */
+    fun saveRules(entry: BookEntry, rules: TextRules, page: Long? = null) {
+        val from = page ?: navigator.here
         task(TaskKind.BOOK_RULES, entry.title) {
             // 正听着这本：先停下、把听到的位置存好再换。不然停下时按旧段号存的那一次会落在换好的进度后面，把它盖回去。
             if (ReadAloud.state.value?.bookId == entry.id) {
@@ -849,8 +851,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             loadShelf()
             if (result.isSuccess) bookContentChanged(entry.id)
             showMessage(result.fold({ "已按新规则重新整理：${it.chapters.size} 章" }, { "保存失败：${it.message}" }))
-            // 整理期间读者可能已经离开规则页（比如打开了这本书）：只在规则页还在最上面时才返回。
-            if (result.isSuccess && (navigator.top.screen as? Screen.BookRules)?.bookId == entry.id) back()
+            // 整理期间读者可能已经离开规则页（比如打开了这本书）：只在这一页还在最上面时才返回。
+            if (result.isSuccess && navigator.top.screen == Screen.BookRules(entry.id)) backFrom(from)
         }
     }
 
@@ -2619,7 +2621,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return _marks.value.toMarkdown(book.entry.title, book.content)
     }
 
-    /** 从别的应用“用灵阅打开”或分享过来的文件：导入（或找回已有的那本）并直接打开。 */
     /**
      * 别的应用分享过来的一段文字（不是文件）：够长的存成一本 TXT 打开（标题用分享的主题或第一行），
      * 太短的多半只是一句话，说一声灵阅只能打开文件。
@@ -2630,6 +2631,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             showMessage("灵阅只能打开书的文件；这段文字太短，没有存成书")
             return
         }
+        val from = navigator.here
         viewModelScope.launch {
             val title = (subject?.trim()?.takeIf { it.isNotEmpty() } ?: body.lineSequence().first().trim()).take(30)
                 .replace(Regex("""[\\/:*?"<>|]"""), " ").trim().ifEmpty { "分享的文字" }
@@ -2643,11 +2645,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 java.io.File(shared, java.util.UUID.randomUUID().toString()).apply { mkdirs() }
                     .let { java.io.File(it, "$title.txt") }.apply { writeText(body) }
             }
-            openExternal(listOf(Uri.fromFile(file)))
+            openExternal(listOf(Uri.fromFile(file)), from)
         }
     }
 
-    fun openExternal(uris: List<Uri>) {
+    /**
+     * 从别的应用“用灵阅打开”或分享过来的文件：导入（或找回已有的那本）并直接打开。
+     * 大文件要导入好几秒：这期间离开了发起时的那一页（[from]）、去做别的了，就不把人拽走，说一声放在书架上了。
+     */
+    fun openExternal(uris: List<Uri>, from: Long = navigator.here) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
             val picked = withContext(dispatchers.io) { library.describe(uris) }.filter { BookParser.isSupported(it.name) }
@@ -2657,8 +2663,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (picked.size > 1) {
                 // 问“合成一本还是分开导入”的对话框在书架页上：在写作、统计等页时先切过去。
-                navigator.restart()
-                selectTab(HomeTab.Shelf)
+                if (navigator.restartFrom(from)) selectTab(HomeTab.Shelf)
+                else showMessage("收到 ${picked.size} 个文件：回到书架，选怎么导入")
                 _pendingImport.value = picked
                 return@launch
             }
@@ -2675,8 +2681,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 loadShelf()
                 entry.onSuccess {
-                    navigator.restart(Screen.Reader(it.id))
-                    if (changedSource) showMessage("原文件有改动，打开的是书架上的版本；要更新可在书架长按这本书选“刷新”")
+                    if (!navigator.restartFrom(from, Screen.Reader(it.id))) showMessage("《${it.title}》已在书架上")
+                    else if (changedSource) showMessage("原文件有改动，打开的是书架上的版本；要更新可在书架长按这本书选“刷新”")
                 }.onFailure { showMessage("打不开 ${picked.single().name}：${it.message ?: "读取失败"}") }
             }
         }
@@ -2831,10 +2837,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 把作品生成 EPUB 放进书架（分组“我的作品”），用阅读页打开到 [chapterId] 那一章（为空时从上次读到的地方）；
      * [listen] 为真时打开后从那一章开头听。第一次放进书架，之后刷新同一本书，阅读进度、书签照旧。
+     * 生成期间离开了发起的那一页（[page]），做好了只说一声在书架上，不打开、也不出声。
      */
-    fun previewWork(workId: String, chapterId: String?, listen: Boolean = false) {
+    fun previewWork(workId: String, chapterId: String?, listen: Boolean = false, page: Long? = null) {
         // 同一部作品的预览一次只跑一个：连点两下时两次会读到同一份旧顺序、各换算一遍，进度、书签被挪两次。
         // 写作页忙的时候没有遮罩，按钮也照样能点，由登记表挡掉第二下（[TaskKind.PREVIEW]）。
+        val from = page ?: navigator.here
         task(TaskKind.PREVIEW, key = workId) {
             try {
                 writing.flush()
@@ -2871,10 +2879,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 loadShelf()
                 bookContentChanged(entry.id)
                 val index = chapterId?.let { id -> work.chapters.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }
-                open(Screen.Reader(entry.id, chapterIndex = index))
-                if (listen) {
+                val there = openFrom(from, Screen.Reader(entry.id, chapterIndex = index), otherwise = "《${work.title}》的预览做好了，在书架的“$WORKS_GROUP”里")
+                if (there && listen) {
+                    val reader = navigator.here
                     val book = kotlinx.coroutines.withTimeoutOrNull(30_000) { _openBook.first { it?.entry?.id == entry.id } }
-                    if (book != null) startReadAloud(index ?: book.entry.progress?.chapterIndex ?: 0, 0, 0)
+                    // 等正文的工夫已经离开阅读页了：不再出声。
+                    if (book != null && navigator.isHere(reader)) startReadAloud(index ?: book.entry.progress?.chapterIndex ?: 0, 0, 0)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -2960,6 +2970,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * 等后台做完了再打开 [screen]：发起时的那一页（[page]，界面上用 [com.xycs.lingyuereader.ui.LocalPageId]）还在最上面才打开，
+     * 已经离开了就不动，有 [otherwise] 就提示这一句，返回假。[page] 为空时照直打开。
+     */
+    fun openFrom(page: Long?, screen: Screen, otherwise: String? = null): Boolean = from(page, otherwise) { open(screen) }
+
+    private inline fun from(page: Long?, otherwise: String?, go: () -> Unit): Boolean {
+        val here = navigator.isHere(page)
+        if (here) go() else otherwise?.let(::showMessage)
+        return here
+    }
+
+    /**
      * 换掉最上面一页，不叠加返回栈（阅读页内换章、编辑器换章）。换阅读页的只认阅读页还在最上面：
      * 正在退场的阅读页跟着听书换章这类，不能把刚打开的那一页换掉。
      */
@@ -2967,6 +2989,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (screen is Screen.Reader && navigator.top.screen !is Screen.Reader) return
         navigator.replaceTop(screen)
     }
+
+    /** 等后台做完了再换掉这一页，[page] 同 [openFrom]。 */
+    fun replaceFrom(page: Long?, screen: Screen, otherwise: String? = null): Boolean = from(page, otherwise) { replaceTop(screen) }
 
     /**
      * 点了 [page] 这页搜索里的一处。正在读的这本（不管在“本书”还是“书架”里点的）就地跳过去，能“回到刚才”；
@@ -3005,6 +3030,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val reading = navigator.top.screen is Screen.Reader
         return navigator.back().also { if (it && reading) _returnPoint.value = null }
     }
+
+    /** 等后台做完了再返回上一页，[page] 同 [openFrom]。 */
+    fun backFrom(page: Long?, otherwise: String? = null): Boolean = from(page, otherwise) { back() }
 }
 
 /** 本机模型的状态：装好了哪些（[sizes] 占多大地方）、正在做的下载或导入、出错的原因。 */

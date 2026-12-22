@@ -55,6 +55,7 @@ internal fun statsLine(s: ChapterStats): String =
  */
 @Composable
 fun WorkRulesScreen(vm: AppViewModel, workId: String) {
+    val here = LocalPageId.current
     val packs by vm.writing.packs.collectAsStateWithLifecycle()
     val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
     val pack = packs[workId]
@@ -133,7 +134,7 @@ fun WorkRulesScreen(vm: AppViewModel, workId: String) {
                         if (ruleDocs.isEmpty()) {
                             row {
                                 ActionRow("新建检查规则") {
-                                    vm.writing.addDoc(workId, PackKind.RULES, PackKind.RULES.label) { vm.open(Screen.PackDoc(workId, it.id)) }
+                                    vm.writing.addDoc(workId, PackKind.RULES, PackKind.RULES.label) { vm.openFrom(here, Screen.PackDoc(workId, it.id), otherwise = "“${it.title}”建好了，在设定包里") }
                                 }
                             }
                         } else {

@@ -413,6 +413,7 @@ private fun BackButton(vm: AppViewModel) {
  */
 @Composable
 fun WorkScreen(vm: AppViewModel, workId: String) {
+    val here = LocalPageId.current
     val works by vm.writing.works.collectAsStateWithLifecycle()
     val loaded by vm.writing.loaded.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
@@ -536,7 +537,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
     val pulseAlerts = pulseRows.orEmpty().count { it.state == com.xycs.lingyuereader.data.PulseState.COLD || it.state == com.xycs.lingyuereader.data.PulseState.STALLED }
 
     // 作品被删了（或从备份恢复时没了）：退回去。
-    LaunchedEffect(loaded, work == null) { if (loaded && work == null) vm.back() }
+    LaunchedEffect(loaded, work == null) { if (loaded && work == null) vm.backFrom(here) }
     if (work == null) return
     drag.resolve = { ch, y -> treeDropAt(work, ch.id, collapsedVolumeIds, drag.slots(), y) }
 
@@ -549,7 +550,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
             when {
                 docs == null -> vm.open(Screen.WorkPack(workId))
                 outline != null -> vm.open(Screen.PackDoc(workId, outline.id))
-                else -> vm.writing.addDoc(workId, PackKind.OUTLINE, PackKind.OUTLINE.label) { vm.open(Screen.PackDoc(workId, it.id)) }
+                else -> vm.writing.addDoc(workId, PackKind.OUTLINE, PackKind.OUTLINE.label) { vm.openFrom(here, Screen.PackDoc(workId, it.id), otherwise = "“${it.title}”建好了，在设定包里") }
             }
         },
         onToggleVolume = { id ->
@@ -569,7 +570,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
         revertable = revertable,
         onRevertSync = { revertingChapter = it },
         onAddChapter = { v ->
-            vm.writing.addChapter(workId, v.id) { vm.open(Screen.Editor(workId, it.id)) }
+            vm.writing.addChapter(workId, v.id) { vm.openFrom(here, Screen.Editor(workId, it.id), otherwise = "“${it.title}”建好了") }
         },
         onToggleReorder = { reorderMode = !reorderMode },
         // 章纲上的伏笔标签：去账本的“伏笔”标签、翻到这一章。
@@ -680,14 +681,14 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
                             openChapter = { ch -> vm.open(Screen.Editor(workId, ch.id)) },
                             newChapter = {
                                 work.volumes.firstOrNull()?.let { v ->
-                                    vm.writing.addChapter(workId, v.id) { vm.open(Screen.Editor(workId, it.id)) }
+                                    vm.writing.addChapter(workId, v.id) { vm.openFrom(here, Screen.Editor(workId, it.id), otherwise = "“${it.title}”建好了") }
                                 }
                             },
                             openPack = { vm.open(Screen.WorkPack(workId)) },
                             // 有该回收的伏笔时卡片上写着“N 条该回收”：点进去直接是“伏笔”标签，不落在人物上再自己找。
                             openLedger = { vm.open(Screen.WorkLedger(workId, promises = (promises?.due ?: 0) > 0)) },
                             openAi = { vm.open(Screen.WorkAi(workId)) },
-                            preview = { vm.previewWork(workId, null) },
+                            preview = { vm.previewWork(workId, null, page = here) },
                             openChanges = { vm.open(Screen.WorkChanges(workId)) },
                             openRules = { vm.open(Screen.WorkRules(workId)) },
                             openChapterMenu = { mapMenu = it.id },
@@ -947,6 +948,7 @@ private val QUICK_INSERTS = listOf("「」", "“”", "『』", "……", "—�
 @OptIn(FlowPreview::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boolean = false) {
+    val here = LocalPageId.current
     val works by vm.writing.works.collectAsStateWithLifecycle()
     val work = works.firstOrNull { it.id == workId }
     val chapter = work?.chapter(chapterId)
@@ -1270,8 +1272,8 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     )
     val lastChapter = index == chapters.lastIndex && index >= 0
 
-    /** 换到别的章（上一章、下一章、写下一章）。 */
-    fun goTo(id: String) = vm.replaceTop(Screen.Editor(workId, id))
+    /** 换到别的章（上一章、下一章、写下一章）。新建的一章要等写盘：那时已经离开了编辑器就只说一声。 */
+    fun goTo(id: String, otherwise: String? = null) = vm.replaceFrom(here, Screen.Editor(workId, id), otherwise)
 
     /** 底栏标签、右上“⋯”、顶栏箭头里的每一项。进别的页、开面板、弹对话框的先收起那一排。 */
     fun onEntry(entry: EditorEntry) {
@@ -1294,9 +1296,9 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
             }
             EditorEntry.RENAME -> renaming = true
             // 预览、听稿要用刚打的字：不等自动保存，先存一次（排在预览前面落盘）。
-            EditorEntry.PREVIEW -> { saveNow(); vm.previewWork(workId, chapterId) }
-            EditorEntry.LISTEN -> { saveNow(); vm.previewWork(workId, chapterId, listen = true) }
-            EditorEntry.NEW_CHAPTER -> work?.volumeOf(chapterId)?.let { volume -> vm.writing.addChapter(workId, volume.id) { goTo(it.id) } }
+            EditorEntry.PREVIEW -> { saveNow(); vm.previewWork(workId, chapterId, page = here) }
+            EditorEntry.LISTEN -> { saveNow(); vm.previewWork(workId, chapterId, listen = true, page = here) }
+            EditorEntry.NEW_CHAPTER -> work?.volumeOf(chapterId)?.let { volume -> vm.writing.addChapter(workId, volume.id) { goTo(it.id, "“${it.title}”建好了") } }
             EditorEntry.PACK -> vm.open(Screen.WorkPack(workId))
             EditorEntry.WORK_AI -> vm.open(Screen.WorkAi(workId))
             EditorEntry.PREV_CHAPTER -> chapters.getOrNull(index - 1)?.let { goTo(it.id) }
@@ -2134,6 +2136,7 @@ private fun Modifier.combinedClickableCompat(onClick: () -> Unit): Modifier {
  */
 @Composable
 fun WorkHistoryScreen(vm: AppViewModel, workId: String, chapterId: String, docId: String? = null) {
+    val here = LocalPageId.current
     val works by vm.writing.works.collectAsStateWithLifecycle()
     val packs by vm.writing.packs.collectAsStateWithLifecycle()
     // 设定包的文档和章节共用历史版本，只是键不同。
@@ -2184,8 +2187,9 @@ fun WorkHistoryScreen(vm: AppViewModel, workId: String, chapterId: String, docId
                     onDismiss = { open = null },
                     onConfirm = {
                         open = null
-                        if (docId != null) vm.writing.restoreDoc(workId, docId, s.at) { vm.back() }
-                        else vm.writing.restore(workId, chapterId, s.at) { vm.back() }
+                        val done: () -> Unit = { vm.backFrom(here, otherwise = "已换回${whenLabel(s.at)}那一版") }
+                        if (docId != null) vm.writing.restoreDoc(workId, docId, s.at, done)
+                        else vm.writing.restore(workId, chapterId, s.at, done)
                     },
                     confirmText = "换回这一版",
                 )
