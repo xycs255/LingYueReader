@@ -186,7 +186,7 @@ class WritingEditorTabsUiTest {
 
         // 更多：改章名弹改名框。手动改章节状态去掉了（状态跟着收尾、撤回收尾走）。
         tab(EditorToolGroup.MORE).performClick()
-        listOf("改章名", "预览本章", "听本章").forEach { waitForText(it) }
+        listOf("改章名", "审稿", "听稿").forEach { waitForText(it) }
         assertFalse("不是最后一章，没有“写下一章”", has("写下一章"))
         assertFalse("章节状态的入口删了", has("章节状态"))
         compose.onNodeWithText("改章名").performClick()
@@ -199,7 +199,7 @@ class WritingEditorTabsUiTest {
         openEditor()
         compose.onNodeWithContentDescription("更多").performClick()
         EDITOR_OVERFLOW.forEach { waitForText(it.label) }
-        listOf("细纲卡", "预览本章", "历史版本", "改章名", "三道审稿").forEach { assertFalse(it, has(it)) }
+        listOf("细纲卡", "审稿", "历史版本", "改章名", "三道审稿").forEach { assertFalse(it, has(it)) }
         compose.onNodeWithText("设定包").performClick()
         waitFor { top() is Screen.WorkPack }
         // “写作 AI 设置”进的是这部书的设置（不是全局的 AI 服务），不用先退回作品页。

@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.ReadingPlace
+import com.xycs.lingyuereader.ReviewPanel
 import com.xycs.lingyuereader.data.ReaderSettings
 import com.xycs.lingyuereader.ui.glass.readerSurface
 import kotlinx.coroutines.CoroutineScope
@@ -87,8 +88,10 @@ internal class ReaderTouch {
 /** 点一下正文：做什么由浮层的规则定（见 [ReaderOverlayState.tap]），[x] 是横向位置 0..1。 */
 internal fun tapReader(vm: AppViewModel, overlays: ReaderOverlays, turner: Turner, touch: ReaderTouch, settings: ReaderSettings, x: Float) {
     val action = tapActionAt(settings.tapZones, x, touch.y)
-    when (val tap = overlays.state.tap(vm.words.selection.value != null, settings.tapToTurn, action)) {
+    when (val tap = overlays.state.tap(vm.words.selection.value != null, settings.tapToTurn, action, review = vm.review.panel.value != null)) {
         ReaderTap.ClearSelection -> vm.words.clearSelection()
+        // 就地改、AI 改时点别处不收，免得改了一半的字没了；“记下了”已经存好，点别处就收。
+        ReaderTap.CloseReview -> if (vm.review.panel.value is ReviewPanel.Noted) vm.review.close()
         is ReaderTap.TurnPage -> turner.turn?.invoke(tap.forward)
         is ReaderTap.Overlays -> overlays.change { tap.state }
         ReaderTap.Nothing -> {}

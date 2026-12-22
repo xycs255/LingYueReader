@@ -10,6 +10,7 @@ import com.xycs.lingyuereader.data.ReadingProgress
 import com.xycs.lingyuereader.data.TextAnchors
 import com.xycs.lingyuereader.tts.AiSpeaker
 import com.xycs.lingyuereader.tts.AiVoice
+import com.xycs.lingyuereader.tts.ListeningNotes
 import com.xycs.lingyuereader.tts.OfflineEngine
 import com.xycs.lingyuereader.tts.OfflineModel
 import com.xycs.lingyuereader.tts.OfflineModelFiles
@@ -19,6 +20,10 @@ import com.xycs.lingyuereader.tts.OfflineVoiceException
 import com.xycs.lingyuereader.tts.OfflineVoiceStore
 import com.xycs.lingyuereader.tts.ReadAloud
 import com.xycs.lingyuereader.tts.ReadAloudEngine
+import com.xycs.lingyuereader.tts.SpeechEngine
+import com.xycs.lingyuereader.tts.SpeechItem
+import com.xycs.lingyuereader.tts.SpeechListener
+import com.xycs.lingyuereader.tts.SpeechReady
 import com.xycs.lingyuereader.tts.VoiceOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -61,6 +66,13 @@ class VoiceModel(
     private val book: StateFlow<OpenBook?>,
     private val message: (String?) -> Unit,
 ) {
+    /** 打开着的是自己作品的预览（听稿）时，“记一处”记到哪；由 [ReviewModel] 接上。 */
+    var notes: (OpenBook) -> ListeningNotes? = { null }
+
+    /** 审稿改了一句，正在听的这本跟着换（见 [ReadAloud.chapterReplaced]）。 */
+    fun chapterReplaced(open: OpenBook, chapterIndex: Int) =
+        ReadAloud.chapterReplaced(open.entry.id, open.content, chapterIndex, listeningSaver(open.entry.id, open.sourceContent))
+
     /** 从当前阅读位置开始听书：开了离线语音就用手机上的模型，设了 AI 朗读就用服务商的语音，否则系统语音。 */
     fun start(chapterIndex: Int, block: Int, char: Int, startPaused: Boolean = false) {
         val open = book.value ?: return
@@ -71,6 +83,7 @@ class VoiceModel(
             ai = offlineVoice() ?: aiVoice(),
             saveProgress = listeningSaver(open.entry.id, open.sourceContent),
             startPaused = startPaused,
+            notes = notes(open),
         )
     }
 
@@ -165,8 +178,42 @@ class VoiceModel(
         ReadAloud.setRate(rate)
     }
 
+    private var sayer: SpeechEngine? = null
+
+    /** 待改页的“再听这句”：用听书的声音和语速读一句；正听着书的先停下。 */
+    fun say(text: String) {
+        if (ReadAloud.state.value?.playing == true) ReadAloud.toggle()
+        hush()
+        val failed = { m: String? -> scope.launch { message(m ?: "这句没读出来") } }
+        val listener = object : SpeechListener {
+            override fun onStart(id: String) = Unit
+            override fun onDone(id: String) = Unit
+            override fun onError(id: String, message: String?) { failed(message) }
+        }
+        val voice = offlineVoice() ?: aiVoice()
+        val engine = if (voice != null) ReadAloud.engines.voice(app, voice, listener) else ReadAloud.engines.system(app, listener)
+        sayer = engine
+        engine.setRate(settings.reader.value.ttsRate)
+        engine.prepare { ready ->
+            if (sayer !== engine) return@prepare
+            if (ready is SpeechReady.Failed) {
+                failed(ready.message)
+                return@prepare
+            }
+            if (voice == null) engine.setVoice(settings.reader.value.ttsVoice.ifEmpty { null })
+            engine.speak(listOf(SpeechItem("say", text)))
+        }
+    }
+
+    /** 离开待改页：别接着念。 */
+    fun hush() {
+        sayer?.release()
+        sayer = null
+    }
+
     /** 不用了：放掉试听的播放器。 */
     fun release() {
+        hush()
         preview?.release()
     }
 

@@ -88,7 +88,7 @@ class AsyncJumpTest {
         vm.open(Screen.Work(workId))
         vm.writingFiles.preview(workId, null, listen = true)
         vm.back()
-        until("做好了说一声") { vm.messages.last.value.orEmpty().contains("预览做好了") && !vm.busy.value }
+        until("做好了说一声") { vm.messages.last.value.orEmpty().contains("《夜航》做好了") && !vm.busy.value }
         assertEquals(listOf(Screen.Shelf), vm.stack.value)
         assertNull("走开了就不出声", com.xycs.lingyuereader.tts.ReadAloud.state.value)
     }

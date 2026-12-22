@@ -73,7 +73,7 @@ class TestSourceRatchetTest {
         "ui/WritingSecondBatchUiTest.kt" to 4,
         "ui/WritingThinkingUiTest.kt" to 2,
         "ui/WritingUiTest.kt" to 19,
-        "ui/WritingWorkOverviewUiTest.kt" to 14,
+        "ui/WritingWorkOverviewUiTest.kt" to 13,
     )
 
     private val copiesLeft = mapOf(

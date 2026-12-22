@@ -155,7 +155,7 @@ data class ChangeEntry(
 /** 一卷：长篇常按卷分，只有一卷时就是“正文”。 */
 data class Volume(val id: String, val title: String, val chapters: List<WorkChapter> = emptyList())
 
-/** 一部作品。[previewBookId] 是“当书预览”时放进书架的那本书。 */
+/** 一部作品。[previewBookId] 是审稿时放进书架的那本书。 */
 data class Work(
     val id: String,
     val title: String,
@@ -438,7 +438,7 @@ object WordCount {
  * 作品都存在 [root] 下：
  * - works/作品id/work.json：作品信息、卷章结构；works/作品id/章id.txt：每章正文；
  * - history/作品id/章id/时间.txt：历史版本（大，不进系统云备份）；
- * - preview/作品id.epub：当书预览时生成的 EPUB（随时可以重新生成）；
+ * - preview/作品id.epub：审稿时生成的 EPUB（随时可以重新生成）；
  * - stats.json：每天码字数和目标。
  * 写盘都先写临时文件再改名（[DurableFiles]），写到一半断电也不会坏稿。
  */
@@ -948,6 +948,8 @@ class WorkStore(
         runCatching { if (File(dir(workId), HANDOFFS).isFile) saveHandoff(workId, chapterId, null) }
         // 分层前情里这章的内容也要去掉；清不掉也不挡删章。
         runCatching { if (before != null && work != null && File(dir(workId), DIGESTS).isFile) forgetDigestChapter(workId, before, work, chapterId) }
+        // 审稿记在这章的待改也去掉；清不掉也不挡删章。
+        runCatching { if (File(dir(workId), REVIEWS).isFile) updateReviews(workId) { all -> all.filter { it.chapterId != chapterId } } }
         // 这章的“已整理”标记和整理记录也去掉；清不掉也不挡删章。
         runCatching { if (chapterId in assist(workId).synced) updateAssist(workId) { it.copy(synced = it.synced - chapterId) } }
         runCatching { ledgerCommits(workId).let { all -> if (all.any { it.chapterId == chapterId }) saveCommits(workId, all.filter { it.chapterId != chapterId }) } }
@@ -2103,6 +2105,32 @@ class WorkStore(
         return next
     }
 
+    // ---------- 审稿：待改 ----------
+
+    /** 审稿时记下的待改和改过的（[ReviewMark]），整部作品一份：没有为空；读不出时坏文件另存一份，当作空的。 */
+    @Synchronized
+    fun reviews(workId: String): List<ReviewMark> {
+        val file = File(dir(workId), REVIEWS)
+        if (!file.isFile) return emptyList()
+        return try {
+            ReviewMarks.fromJson(JSONObject(file.readText()))
+        } catch (e: Exception) {
+            DurableFiles.keepDamaged(file)
+            emptyList()
+        }
+    }
+
+    /** 改待改：整份读、改、写临时文件再改名；不在了的章顺手去掉。返回改后的。不改作品的修改时间。 */
+    @Synchronized
+    fun updateReviews(workId: String, transform: (List<ReviewMark>) -> List<ReviewMark>): List<ReviewMark> = synchronized(processLock) {
+        val d = dir(workId)
+        val work = requireNotNull(get(workId)) { "作品不在了" }
+        val old = reviews(workId)
+        val next = ReviewMarks.tidy(transform(old), work.chapters.map { it.id }.toSet())
+        if (next != old) check(DurableFiles.write(File(d, REVIEWS), ReviewMarks.toJson(next).toString().toByteArray())) { "无法保存待改" }
+        next
+    }
+
     // ---------- 文风范例的挑选缓存 ----------
 
     /** 挑好的文风范例（[StyleSamples.encodeCache] 的格式）；没有或读不出为空。不进备份：丢了就重挑。 */
@@ -2599,6 +2627,10 @@ class WorkStore(
             val digestSource = File(dir(w.id), DIGESTS)
             if (digestSource.isFile) component(digestSource, "故事至今和卷摘要读不出，没有放进备份") { StoryDigests.fromJson(JSONObject(it)) }
                 ?.let { d -> entry.put("digests", StoryDigests.toJson(d.copy(volumes = d.volumes.filterKeys { id -> w.volumes.any { v -> v.id == id } }))) }
+            // 审稿的待改：只带还在的章。读不出就不放这个键，恢复时保留那台手机上原来的。
+            val reviewSource = File(dir(w.id), REVIEWS)
+            if (reviewSource.isFile) component(reviewSource, "审稿的待改读不出，没有放进备份") { ReviewMarks.fromJson(JSONObject(it)) }
+                ?.let { all -> entry.put("reviews", ReviewMarks.toJson(ReviewMarks.tidy(all, w.chapters.map { c -> c.id }.toSet()))) }
             array.put(entry)
         }
         val backup = JSONObject().put("format", 1).put("works", array)
@@ -2668,6 +2700,8 @@ class WorkStore(
         val blocks: Map<String, List<PendingBlock>>? = null,
         /** 各章的来源标记（null 是那一章没有）；旧备份没有这一项（空），保留本机的。 */
         val marks: Map<String, ChapterMarks?>? = null,
+        /** 审稿的待改；旧备份没有这一项（空），恢复时保留本机的。 */
+        val reviews: List<ReviewMark>? = null,
     )
 
     /**
@@ -2795,6 +2829,7 @@ class WorkStore(
         val learn = if (o.has("learn")) EditLearning.fromJson(o.getJSONObject("learn")).keep(chapterIds.toSet()) else null
         val handoffs = if (o.has("handoffs")) Handoffs.fromJsonAll(o.getJSONObject("handoffs")).filterKeys { it in chapterIds } else null
         val digests = if (o.has("digests")) StoryDigests.fromJson(o.getJSONObject("digests")).let { d -> d.copy(volumes = d.volumes.filterKeys { it in volumeIds }) } else null
+        val reviews = if (o.has("reviews")) ReviewMarks.tidy(ReviewMarks.fromJson(o.getJSONObject("reviews")), chapterIds.toSet()) else null
         val references = if (o.has("references")) WritingReferenceBackup.parse(o.getJSONObject("references"), chapterIds.toSet()) { title, reason ->
             skipped += WritingSkip(incoming.title, "${WritingReferences.DIRECTORY}/$title", reason)
         } else null
@@ -2928,7 +2963,7 @@ class WorkStore(
         }
         return RestoreWork(incoming, local, texts, drafts?.filterKeys { it !in omittedDrafts },
             draftSources?.filterKeys { it !in omittedDrafts }, draftRevisions?.filterKeys { it !in omittedDrafts }, cards, changes, ledger,
-            pack, localPack, assist, references, learn, handoffs, digests, commits, blocks, marks)
+            pack, localPack, assist, references, learn, handoffs, digests, commits, blocks, marks, reviews)
     }
 
     /** Validate writing data before the outer app restore replaces any books. */
@@ -3079,6 +3114,12 @@ class WorkStore(
             runCatching { StoryDigests.fromJson(JSONObject(f.readText())).let { d -> d.copy(volumes = d.volumes.filterKeys { it in volumeIds }) } }.getOrNull()
         }
         digests?.let { check(DurableFiles.write(digestTarget, StoryDigests.toJson(it).toString().toByteArray())) { "无法暂存前情" } }
+        // 审稿的待改：备份里有就用备份的；没有（旧备份）就留本机的，只去掉恢复后不在了的章。
+        val reviewTarget = File(destination, REVIEWS)
+        val reviews = plan.reviews ?: reviewTarget.takeIf { it.isFile }?.let { f ->
+            runCatching { ReviewMarks.tidy(ReviewMarks.fromJson(JSONObject(f.readText())), chapterIds) }.getOrNull()
+        }
+        reviews?.let { check(DurableFiles.write(reviewTarget, ReviewMarks.toJson(it).toString().toByteArray())) { "无法暂存审稿的待改" } }
         // 中断修复的标记只留在换下来的旧目录里：提交后恢复的作品不再带着它；回滚时旧目录连同标记一起换回来。
         val guard = File(destination, RECOVERED_SAVE)
         check(!guard.exists() || guard.delete()) { "无法清理中断修复标记" }
@@ -3192,6 +3233,8 @@ class WorkStore(
         /** 各章的交接卡（章 id → 卡），见 [ChapterHandoff]。 */
         private const val HANDOFFS = "handoffs.json"
         private const val DIGESTS = "digests.json"
+        /** 审稿时记下的待改（[ReviewMarks]）。 */
+        private const val REVIEWS = "review-marks.json"
         private const val LEDGER_HISTORY = "ledger-history"
         /** 各章整理进账本的记录（能撤回，见 [LedgerCommit]）。 */
         private const val LEDGER_COMMITS = "ledger-commits.json"
@@ -3519,7 +3562,7 @@ object WorkExport {
 
     /**
      * EPUB 3（带 EPUB 2 的 NCX 目录，老阅读器也认）。[placeholders] 为真时空章也放一段说明——
-     * 当书预览时用，这样预览里的章和作品里的章一一对应；预览还在 OPF 里记下各章的 id（见 [previewChapterIds]）。
+     * 审稿时用，这样预览里的章和作品里的章一一对应；预览还在 OPF 里记下各章的 id（见 [previewChapterIds]）。
      */
     fun epub(work: Work, text: (WorkChapter) -> String, out: OutputStream, placeholders: Boolean = false, modified: Long = System.currentTimeMillis()) {
         val volumes = work.showVolumes()
@@ -3530,11 +3573,7 @@ object WorkExport {
             if (volumes) pages += Page("v${vi + 1}.xhtml", v.title, "<h1>${esc(v.title)}</h1>", v)
             v.chapters.forEach { c ->
                 n++
-                val paras = paragraphs(text(c))
-                val body = StringBuilder("<h2>").append(esc(c.title)).append("</h2>\n")
-                if (paras.isEmpty() && placeholders) body.append("<p>（这一章还没有内容）</p>\n")
-                paras.forEach { p -> body.append(if (sceneBreak.matches(p)) "<hr/>" else "<p>${inline(p)}</p>").append('\n') }
-                pages += Page("c$n.xhtml", c.title, body.toString(), null)
+                pages += Page("c$n.xhtml", c.title, chapterBody(c.title, text(c), placeholders), null)
             }
         }
         val uid = "urn:uuid:${work.id}"
@@ -3650,10 +3689,26 @@ $spine
         }
     }
 
+    /** 一章在 EPUB 里的正文（章名在最前面）。 */
+    private fun chapterBody(title: String, text: String, placeholders: Boolean): String {
+        val paras = paragraphs(text)
+        val body = StringBuilder("<h2>").append(esc(title)).append("</h2>\n")
+        if (paras.isEmpty() && placeholders) body.append("<p>（这一章还没有内容）</p>\n")
+        paras.forEach { p -> body.append(if (sceneBreak.matches(p)) "<hr/>" else "<p>${inline(p)}</p>").append('\n') }
+        return body.toString()
+    }
+
+    /**
+     * 正文 [text] 在审稿用的预览书里读出来是哪几块：和生成 EPUB 再打开一样。审稿改了一句，阅读页只换掉这一章，
+     * 不用整本重新生成、重新打开。
+     */
+    fun previewBlocks(title: String, text: String): List<Block> =
+        EpubParser.chapterOf(title, HtmlText.toBlocks(chapterBody(title, text, placeholders = true))).blocks
+
     private const val PREVIEW_CHAPTERS = "lingyue:chapters"
 
     /**
-     * 当书预览的 EPUB 里记的各章 id，按书里的顺序；不是预览、旧版生成的预览或读不出时为空。
+     * 审稿用的预览书的 EPUB 里记的各章 id，按书里的顺序；不是预览、旧版生成的预览或读不出时为空。
      * 挪章后再预览，靠它把书架上那本书的阅读进度换到同一章（见 [previewChapterMoves]）。
      */
     fun previewChapterIds(file: File): List<String>? = runCatching {

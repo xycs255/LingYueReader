@@ -52,6 +52,8 @@ internal fun SelectionActions(
     selected: Highlight?,
     palette: ReaderPalette,
     insets: ReaderInsets,
+    /** 审稿：操作条是“改、待改、AI 改、从这听”，平时那几样收在“⋯”里。 */
+    reviewing: Boolean = false,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -66,7 +68,18 @@ internal fun SelectionActions(
         SelectionBar(
             visible = bounds != null,
             palette = palette,
-            onLookup = vm.words::lookupSelection.takeIf { textSelection?.singleBlock == true },
+            review = textSelection?.takeIf { reviewing }?.let { sel ->
+                ReviewBarActions(
+                    onEdit = { vm.review.edit(sel) },
+                    onNote = { vm.review.note(sel) },
+                    onAi = { vm.review.askAi(sel) },
+                    onListen = {
+                        vm.words.clearSelection()
+                        vm.voices.start(sel.chapterIndex, sel.start.block, sel.start.char)
+                    },
+                )
+            },
+            onLookup = (if (reviewing) vm.words::lookupPressed else vm.words::lookupSelection).takeIf { textSelection?.singleBlock == true },
             onAskAi = vm.words::askAi.takeIf { aiConfig.ready },
             // 划线：直接用黄色划上，不弹面板；要写批注、换颜色点“批注”。
             onHighlight = { vm.words.annotateSelection(MarkColor.YELLOW, "") },
@@ -119,6 +132,7 @@ internal fun SelectionActions(
 private fun SelectionBar(
     visible: Boolean,
     palette: ReaderPalette,
+    review: ReviewBarActions?,
     onLookup: (() -> Unit)?,
     onAskAi: (() -> Unit)?,
     onHighlight: () -> Unit,
@@ -127,6 +141,9 @@ private fun SelectionBar(
     onCard: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // 选区收起时操作条还在淡出：留着刚才那几样，不在淡出的半路换掉。
+    var shown by remember { mutableStateOf(review) }
+    if (visible) shown = review
     // 第一次出现也要弹出来（AnimatedVisibility 初始可见时不做进场动画），所以从“不可见”开始。
     val state = remember { MutableTransitionState(false) }
     state.targetState = visible
@@ -136,7 +153,11 @@ private fun SelectionBar(
             enter = Effects.enter(scaleIn(Motion.standard(Motion.SHORT), initialScale = 0.96f) + fadeIn(Motion.standard(Motion.SHORT))),
             exit = Effects.exit(scaleOut(Motion.exit(), targetScale = 0.98f) + fadeOut(Motion.exit())),
         ) {
-            SelectionBarRow(palette, onLookup, onAskAi, onHighlight, onAnnotate, onCopy, onCard)
+            // 每次划选都从审稿那几样开始，不留在“⋯”里。
+            var more by remember { mutableStateOf(false) }
+            val r = shown
+            if (r != null && !more) ReviewBarRow(palette, r) { more = true }
+            else SelectionBarRow(palette, onLookup, onAskAi, onHighlight, onAnnotate, onCopy, onCard)
         }
     }
 }

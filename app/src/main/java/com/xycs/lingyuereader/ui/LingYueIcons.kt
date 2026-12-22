@@ -269,6 +269,38 @@ object LingYueIcons {
         }
     }
 
+    /** 上一句：一道竖线，左指的三角。 */
+    val SkipBack by lazy {
+        glyph("SkipBack") {
+            trace { moveTo(6.5f, 6.5f); lineTo(6.5f, 17.5f) }
+            solid {
+                moveTo(18f, 6.9f)
+                curveTo(18f, 6.1f, 17.2f, 5.7f, 16.6f, 6.2f)
+                lineTo(9.8f, 11.3f)
+                curveTo(9.3f, 11.7f, 9.3f, 12.3f, 9.8f, 12.7f)
+                lineTo(16.6f, 17.8f)
+                curveTo(17.2f, 18.3f, 18f, 17.9f, 18f, 17.1f)
+                close()
+            }
+        }
+    }
+
+    /** 下一句。 */
+    val SkipForward by lazy {
+        glyph("SkipForward") {
+            trace { moveTo(17.5f, 6.5f); lineTo(17.5f, 17.5f) }
+            solid {
+                moveTo(6f, 6.9f)
+                curveTo(6f, 6.1f, 6.8f, 5.7f, 7.4f, 6.2f)
+                lineTo(14.2f, 11.3f)
+                curveTo(14.7f, 11.7f, 14.7f, 12.3f, 14.2f, 12.7f)
+                lineTo(7.4f, 17.8f)
+                curveTo(6.8f, 18.3f, 6f, 17.9f, 6f, 17.1f)
+                close()
+            }
+        }
+    }
+
     val Remove by lazy {
         glyph("Remove") {
             trace { moveTo(4.5f, 12f); lineTo(19.5f, 12f) }

@@ -154,7 +154,7 @@ class WritingEditorKeyboardUiTest {
     fun theCompactLayoutHasHysteresis() {
         openEditor()
         compose.onNodeWithContentDescription("更多工具").performClick()
-        waitFor { has("预览本章") }
+        waitFor { has("审稿") }
         fun compact() = hasDescription("收起“更多”")
         val seen = listOf(470f, 450f, 490f, 470f, 510f).map { left ->
             leave(left)

@@ -266,6 +266,7 @@ internal fun ScrollReader(
                             speaking = speaking?.takeIf { section.chapter == speakingChapter && it.block == blockIndex }?.let { it.start until it.end },
                             highlight = selected?.takeIf { it.chapter == section.chapter },
                             onTap = onTap,
+                            chapterIndex = section.chapter,
                             blockIndex = blockIndex,
                             selector = remember(anchors, section.chapter) { anchors.chapter(section.chapter) },
                             onFootnote = onFootnote,

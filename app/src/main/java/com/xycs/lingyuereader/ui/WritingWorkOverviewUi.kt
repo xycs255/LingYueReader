@@ -44,7 +44,8 @@ internal data class WritingWorkOverviewActions(
     val openPack: () -> Unit,
     val openLedger: () -> Unit,
     val openAi: () -> Unit,
-    val preview: () -> Unit,
+    /** 审稿：从上次读到的地方接着读。 */
+    val review: () -> Unit,
     val openChanges: () -> Unit,
     val openRules: () -> Unit,
     /** 长按色块：弹出和章纲长按一样的章节菜单。 */
@@ -54,14 +55,19 @@ internal data class WritingWorkOverviewActions(
     /** “更多功能”里的故事至今、线索与节奏体检；体检有冷了的线时进度卡上也有一枚胶囊打开它。 */
     val openStory: () -> Unit = {},
     val openPulse: () -> Unit = {},
+    /** 听稿：从上次的地方接着听。 */
+    val listen: () -> Unit = {},
+    /** 待改的一处一处过；给了章只过那一章的。 */
+    val openTodo: (WorkChapter?) -> Unit = {},
 )
 
 /** 少于这么多章时作品页不画章节色块和图例：几章的时候环和数字已经够了，几个小方块加一整行图例反而显得空。 */
 internal const val CHAPTER_MAP_MIN = 10
 
 /**
- * 作品页顶部：进度环（中间总字数，环是已收尾章数占总章数）、每章一格的色块带（[CHAPTER_MAP_MIN] 章以上才有）、四张大入口卡片；
- * 不常用的收在“更多功能”里（在本页展开）：故事至今、线索与节奏体检、当书预览、变更登记、检查规则。
+ * 作品页顶部：进度环（中间总字数，环是已收尾章数占总章数）、每章一格的色块带（[CHAPTER_MAP_MIN] 章以上才有）、四张大入口卡片，
+ * 下面是审稿（接着读、接着听、待改有几处）和有待改的章；
+ * 不常用的收在“更多功能”里（在本页展开）：故事至今、线索与节奏体检、变更登记、检查规则。
  * 进度卡上的“N 条待同步设定”“体检：N 条冷了”能点；点标题区改作品信息。[chapterMenu] 是色块长按弹出的菜单（和章纲同一份，见 [ChapterMenuPopup]）。
  * [unsyncedIds] 是有正文、还没收尾（或收尾以后又改过）的章，色块上标一个小点。
  * [story] 是故事至今（还没有为空），[pulse] 是体检的一句结果（还没算完为空），[pulseWarn] 为真时有冷了、原地踏步的（[pulseAlerts] 条）。
@@ -88,6 +94,7 @@ internal fun WritingWorkOverview(
     pulseWarn: Boolean = false,
     /** 冷了、原地踏步的有几条：大于 0 时进度卡上一枚“N 条线索冷了 ›”。 */
     pulseAlerts: Int = 0,
+    review: ReviewOverview = ReviewOverview(),
 ) {
     val c = LocalGroupedColors.current
     val chapters = work.chapters
@@ -162,14 +169,16 @@ internal fun WritingWorkOverview(
         }
     }
 
+    ReviewCard(review, enabled = !busy, onRead = actions.review, onListen = actions.listen, onTodo = { actions.openTodo(null) })
+    ReviewTodoChapters(work.id, review) { actions.openTodo(it) }
+
     // 不常用的在本页展开（不跳页，用 ExpandRow）。伏笔在故事账本的“伏笔”里。
     // 故事至今、线索体检是回头看全书用的，也收在这里（以前接在目录下面，长篇要翻过几百章才找得到）；体检有冷了的线时进度卡上另有胶囊。
     GroupedSection {
-        row { ExpandRow("更多功能", moreExpanded, value = if (moreExpanded) null else "故事至今、体检等 5 项") { moreExpanded = !moreExpanded } }
+        row { ExpandRow("更多功能", moreExpanded, value = if (moreExpanded) null else "故事至今、体检等 4 项") { moreExpanded = !moreExpanded } }
         if (moreExpanded) {
             row { TreeStoryRow(story, actions.openStory) }
             row { TreePulseRow(pulse, pulseWarn, actions.openPulse) }
-            row { NavRow("当书预览", value = "排版、听稿", icon = LingYueIcons.Book, iconBackground = c.tint, enabled = !busy) { actions.preview() } }
             row {
                 NavRow(
                     "变更登记",

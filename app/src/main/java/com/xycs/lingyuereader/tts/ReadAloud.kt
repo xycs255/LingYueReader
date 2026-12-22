@@ -122,7 +122,20 @@ data class ReadAloudState(
     val aiLabel: String? = null,
     /** 用的是手机上的离线语音。 */
     val offline: Boolean = false,
+    /** 在听稿（听的是自己作品的预览）：能“记一处”。 */
+    val review: Boolean = false,
+    /** 这次听稿记了几处；[lastNoted] 是刚记的那句（撤销了为空）。 */
+    val noted: Int = 0,
+    val lastNoted: String? = null,
 )
+
+/** 听稿时“记一处”记到哪（见 [ReadAloud.note]）。界面关了听稿还在继续，所以不能引用 ViewModel。都在主线程上调用，自己去后台写。 */
+interface ListeningNotes {
+    fun note(chapterIndex: Int, sentence: Utterance)
+
+    /** 撤销刚记的那一处。 */
+    fun undo()
+}
 
 /**
  * 听书：按句朗读，一章读完接着读下一章。整个应用只有一个实例，由前台服务保活，锁屏或离开阅读页也能继续。
@@ -170,6 +183,18 @@ object ReadAloud {
             onUtteranceError(id, message)
         }
     }
+
+    /** 听稿时记到哪；平时听书为空。 */
+    private var notes: ListeningNotes? = null
+
+    /** 刚记过的那一句（第几章、哪一句）：连着按不重复数。 */
+    private var lastNoted: Pair<Int, Utterance>? = null
+
+    /** 正在读的这句是什么时候开始读的（[clock]）。 */
+    private var sentenceSince = 0L
+
+    /** 记上了轻响的那一声，朗读不停。测试换成假的（[resetForTest] 换回来）。 */
+    internal var chime: () -> Unit = NoteChime::play
 
     private var content: BookContent? = null
     private var queue: List<Utterance> = emptyList()
@@ -255,6 +280,8 @@ object ReadAloud {
         ai: AiVoice? = null,
         saveProgress: ((chapterIndex: Int, block: Int, char: Int) -> ReadingProgress?)? = null,
         startPaused: Boolean = false,
+        /** 听稿：“记一处”交给它；平时听书为空。 */
+        notes: ListeningNotes? = null,
     ) {
         invalidateUtterances()
         pendingStart = null
@@ -262,6 +289,9 @@ object ReadAloud {
         // 换书前把上一本听到的地方存下。
         persistNow(force = true)
         persist = saveProgress
+        // 同一本接着听（换了地方、换了声音重新开始），记了几处接着数。
+        val before = _state.value?.takeIf { it.bookId == bookId && it.review }
+        this.notes = notes
         appContext = context.applicationContext
         this.content = content
         val next = useEngine(context, ai)
@@ -279,6 +309,8 @@ object ReadAloud {
             voice = if (next.label != null) next.voice else voice,
             aiLabel = next.label,
             offline = next.offline,
+            review = notes != null,
+            noted = before?.noted ?: 0,
         )
         loadChapter(chapterIndex, block, char)
         // 还在后台分句：先把系统语音准备上，分好句就能马上读。
@@ -383,6 +415,8 @@ object ReadAloud {
     fun stop() {
         persistNow(force = true)
         persist = null
+        notes = null
+        lastNoted = null
         abandonFocus()
         invalidateUtterances()
         pendingStart = null
@@ -424,6 +458,54 @@ object ReadAloud {
             e.stop()
             speakFrom(index)
         }
+    }
+
+    /**
+     * 听稿时记一处：正在读的这句。句子刚开头（[NOTE_GRACE_MS] 之内）就按的，多半是说刚读完的那句，算上一句的。
+     * 记上了轻响一声，朗读不停；同一句连着按不重复记。不在听稿、本章还没分好句时不动。
+     */
+    fun note() {
+        val s = _state.value ?: return
+        val to = notes ?: return
+        if (loading) return
+        val i = if (s.playing && index > 0 && clock() - sentenceSince < NOTE_GRACE_MS) index - 1 else index
+        val sentence = queue.getOrNull(i)?.takeIf { it.text.isNotBlank() } ?: return
+        chime()
+        val at = s.chapterIndex to sentence
+        if (s.lastNoted != null && lastNoted == at) return
+        lastNoted = at
+        to.note(s.chapterIndex, sentence)
+        _state.value = s.copy(noted = s.noted + 1, lastNoted = sentence.text)
+    }
+
+    /** 撤销刚记的那一处。 */
+    fun undoNote() {
+        val s = _state.value ?: return
+        if (s.lastNoted == null) return
+        lastNoted = null
+        notes?.undo()
+        _state.value = s.copy(noted = (s.noted - 1).coerceAtLeast(0), lastNoted = null)
+    }
+
+    /** 句子开头这么久以内按“记一处”，算上一句的。 */
+    internal const val NOTE_GRACE_MS = 1_200L
+
+    /**
+     * 审稿改了一句：正在听的这本换成 [next]（只有第 [chapterIndex] 章变了）。正读着这一章就重新分句，从眼下这一句接着读。
+     */
+    fun chapterReplaced(bookId: String, next: BookContent, chapterIndex: Int, persist: ((Int, Int, Int) -> ReadingProgress?)?) {
+        val s = _state.value?.takeIf { it.bookId == bookId } ?: return
+        content = next
+        this.persist = persist ?: this.persist
+        if (s.chapterIndex != chapterIndex) return
+        val at = s.current
+        invalidateUtterances()
+        engine?.stop()
+        lastNoted = null
+        val blocks = next.chapters.getOrNull(chapterIndex)?.blocks.orEmpty()
+        val block = (at?.block ?: 0).coerceIn(0, blocks.lastIndex.coerceAtLeast(0))
+        // 整章重新分句，停在眼下这一句：前面的还能按“上一句”回去听。
+        loadChapter(chapterIndex, block, at?.start ?: 0, whole = true)
     }
 
     /** 上一句、下一句（下一句读到章末就接下一章）。本章还在分句时不动。 */
@@ -494,7 +576,7 @@ object ReadAloud {
      * 在后台把一章分成句子，分好回到主线程换上。开始时先把位置放成起点处的一个空句（见 [ReadAloudState.current]）。
      * 分好前又换了章、停了、换了书，这次的结果不要。
      */
-    private fun loadChapter(chapterIndex: Int, block: Int, char: Int) {
+    private fun loadChapter(chapterIndex: Int, block: Int, char: Int, whole: Boolean = false) {
         val chapter = content?.chapters?.getOrNull(chapterIndex) ?: return
         val generation = ++loadGeneration
         loading = true
@@ -506,16 +588,18 @@ object ReadAloud {
         val split = splitter
         val on = splitOn ?: appContext?.let { AppContainer.of(it).dispatchers.io } ?: Dispatchers.Default
         loader.launch(on) {
-            val sentences = runCatching { split(chapter.blocks, block, char) }.getOrDefault(emptyList())
-            onMain { if (generation == loadGeneration) loaded(sentences) }
+            val sentences = runCatching { if (whole) split(chapter.blocks, 0, 0) else split(chapter.blocks, block, char) }.getOrDefault(emptyList())
+            val at = if (!whole) 0 else sentences.indexOfFirst { it.block > block || it.block == block && it.end > char }.let { if (it < 0) sentences.lastIndex.coerceAtLeast(0) else it }
+            onMain { if (generation == loadGeneration) loaded(sentences, at) }
         }
     }
 
-    private fun loaded(sentences: List<Utterance>) {
+    private fun loaded(sentences: List<Utterance>, at: Int) {
         loading = false
         queue = sentences
-        index = 0
-        _state.update { it?.copy(current = queue.firstOrNull(), sentence = 0, sentences = queue.size) }
+        index = at
+        sentenceSince = clock()
+        _state.update { it?.copy(current = queue.getOrNull(at), sentence = at, sentences = queue.size) }
         if (_state.value?.playing == true) play()
     }
 
@@ -554,6 +638,7 @@ object ReadAloud {
         val s = _state.value ?: return@post
         if (generation != utteranceGeneration || chapter != s.chapterIndex || !s.playing || i !in queue.indices || i < index) return@post
         index = i
+        sentenceSince = clock()
         _state.value = s.copy(current = queue.getOrNull(i), sentence = i, sentences = queue.size)
         persistNow(force = false)
     }
@@ -581,6 +666,10 @@ object ReadAloud {
     /** 测试之间清掉进程级的状态。 */
     internal fun resetForTest() {
         persist = null
+        notes = null
+        lastNoted = null
+        sentenceSince = 0
+        chime = NoteChime::play
         invalidateUtterances()
         engine?.let { if (it !== system) it.release() }
         engine = null

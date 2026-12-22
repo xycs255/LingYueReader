@@ -313,6 +313,7 @@ internal fun VerticalReader(
         val tap by rememberUpdatedState(onTap)
         val press by rememberUpdatedState(onLongPress)
 
+        val reviewed = LocalReviewSpots.current
         // 下一页在左边：倒过来排。
         HorizontalPager(state = pager, reverseLayout = true, beyondViewportPageCount = 1, modifier = Modifier.fillMaxSize().clipToBook(inset)) { p ->
             val (pageChapter, spread) = book.at(p)
@@ -373,6 +374,8 @@ internal fun VerticalReader(
                                 speaking?.block == cell.block && cell.char >= speaking.start && cell.char < speaking.end && pageChapter == chapterIndex ->
                                     styles.palette.accent.copy(alpha = 0.22f)
                                 else -> notes.firstOrNull { it.blockIndex == cell.block && cell.char >= it.start && cell.char < it.end }?.let { Color(it.color.argb) }
+                                    // 审稿待改的那句：竖排没有下划线的位置，铺一层淡淡的强调色。
+                                    ?: reviewed?.at(pageChapter, cell.block)?.firstOrNull { it.open && cell.char >= it.start && cell.char < it.end }?.let { styles.palette.accent.copy(alpha = 0.16f) }
                             }
                             if (mark != null) {
                                 drawRect(mark, topLeft = androidx.compose.ui.geometry.Offset(cx - colW * 0.36f, cy - cellH / 2), size = androidx.compose.ui.geometry.Size(colW * 0.72f, cellH))

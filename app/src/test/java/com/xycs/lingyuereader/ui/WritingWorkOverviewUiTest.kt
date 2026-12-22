@@ -21,6 +21,7 @@ import com.xycs.lingyuereader.data.ChapterStatus
 import com.xycs.lingyuereader.data.Volume
 import com.xycs.lingyuereader.data.Work
 import com.xycs.lingyuereader.data.WorkChapter
+import com.xycs.lingyuereader.testing.ComposeUi
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -31,6 +32,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36], qualifiers = "w411dp-h891dp")
 class WritingWorkOverviewUiTest {
     @get:Rule val compose = createComposeRule()
+    private val ui = ComposeUi(compose)
 
     @Test
     fun primaryRoutesStayVisibleAndSecondaryRoutesRemainReachable() {
@@ -49,13 +51,16 @@ class WritingWorkOverviewUiTest {
                         pendingChanges = 1,
                         ruleCount = 2,
                         busy = false,
+                        review = ReviewOverview("上次读到第一章 62%", listOf(chapter to 2)),
                         actions = WritingWorkOverviewActions(
                             openChapter = { called += "chapter" },
                             newChapter = { called += "new" },
                             openPack = { called += "pack" },
                             openLedger = { called += "ledger" },
                             openAi = { called += "ai" },
-                            preview = { called += "preview" },
+                            review = { called += "read" },
+                            listen = { called += "listen" },
+                            openTodo = { called += "todo ${it?.title}" },
                             openChanges = { called += "changes" },
                             openRules = { called += "rules" },
                         ),
@@ -76,19 +81,29 @@ class WritingWorkOverviewUiTest {
         compose.onNodeWithText("1 条待同步设定 ›").performClick()
         assertEquals(listOf("chapter", "pack", "ledger", "ai", "changes"), called)
 
+        // 审稿：接着读、接着听；待改的一处一处过，或只过那一章的。
+        called.clear()
+        compose.onNodeWithText("上次读到第一章 62%").assertExists()
+        ui.click("接着读", scroll = true)
+        ui.click("接着听", scroll = true)
+        ui.click("待改 2 处", scroll = true)
+        ui.click("2 处", scroll = true)
+        assertEquals(listOf("read", "listen", "todo null", "todo 第一章 夜渡"), called)
+        called.clear()
+
         // “更多功能”在本页展开（读屏念已收起 / 已展开），没有组名“其他写作工具”，也没有单独的“伏笔”“整理没整理的章节”行。
         compose.onNodeWithText("其他写作工具").assertDoesNotExist()
         compose.onNodeWithText("当书预览").assertDoesNotExist()
         compose.onNodeWithText("更多功能").performScrollTo().assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "已收起"))
         compose.onNodeWithText("更多功能").performClick()
         compose.onNodeWithText("更多功能").assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "已展开"))
-        compose.onNodeWithText("当书预览").assertExists().performScrollTo().performClick()
+        compose.onNodeWithText("当书预览").assertDoesNotExist()
         compose.onNodeWithText("变更登记").assertExists().performScrollTo().performClick()
         compose.onNodeWithText("检查规则").assertExists().performScrollTo().performClick()
         compose.onNodeWithText("伏笔").assertDoesNotExist()
         compose.onNodeWithText("整理没整理的章节").assertDoesNotExist()
         assertEquals(
-            listOf("chapter", "pack", "ledger", "ai", "changes", "preview", "changes", "rules"),
+            listOf("changes", "rules"),
             called,
         )
     }
@@ -128,7 +143,7 @@ class WritingWorkOverviewUiTest {
                                 openPack = {},
                                 openLedger = {},
                                 openAi = {},
-                                preview = {},
+                                review = {},
                                 openChanges = {},
                                 openRules = {},
                                 openChapterMenu = { menu += it.id },

@@ -14,6 +14,17 @@ object QuoteMatch {
         else -> ch
     }
 
+    /** 折好的一段：[key] 是比对用的键，[at] 是键里每个字在原文的位置。 */
+    class Folded(val key: String, val at: IntArray)
+
+    /** 折好 [text]，连位置一起给；[skip] 里的字也跳过。 */
+    fun fold(text: String, skip: String = ""): Folded {
+        val out = StringBuilder(text.length)
+        val at = IntArray(text.length)
+        text.forEachIndexed { i, ch -> if (ch !in skip) fold(ch)?.let { at[out.length] = i; out.append(it) } }
+        return Folded(out.toString(), at)
+    }
+
     /** 比对用的键。 */
     fun key(text: String): String = buildString(text.length) { for (ch in text) fold(ch)?.let { append(it) } }
 
@@ -26,11 +37,9 @@ object QuoteMatch {
     fun range(text: String, quote: String): IntRange? {
         val q = key(quote)
         if (q.isEmpty()) return null
-        val folded = StringBuilder(text.length)
-        val at = IntArray(text.length)
-        text.forEachIndexed { i, ch -> fold(ch)?.let { at[folded.length] = i; folded.append(it) } }
-        val start = folded.indexOf(q)
+        val folded = fold(text)
+        val start = folded.key.indexOf(q)
         if (start < 0) return null
-        return at[start]..at[start + q.length - 1]
+        return folded.at[start]..folded.at[start + q.length - 1]
     }
 }

@@ -75,6 +75,8 @@ internal fun PagedReader(
     mode: PageMode,
     marks: Marks,
     topInset: Dp,
+    /** 每页顶上写不写章名。 */
+    pageHeader: Boolean = true,
     bottomInset: Dp,
     onTap: (xFraction: Float) -> Unit,
     selector: TextSelector,
@@ -242,7 +244,7 @@ internal fun PagedReader(
                     .pointerInput(Unit) { detectTapGestures(onTap = { onTap(it.x / size.width) }) },
             ) {
                 SpreadContent(
-                    content, pageChapter, spread, per, styles, marks, topInset, imageMaxHeight, onTap,
+                    content, pageChapter, spread, per, styles, marks, topInset, pageHeader, imageMaxHeight, onTap,
                     // 只让停在屏幕上的页参与选字，避免摸到压在下面的字。
                     selector.takeIf { pageChapter == chapterIndex && p == pager.settledPage },
                     speaking.takeIf { pageChapter == chapterIndex },
@@ -275,6 +277,7 @@ private fun SpreadContent(
     styles: ReaderStyles,
     marks: Marks,
     topInset: Dp,
+    pageHeader: Boolean,
     imageMaxHeight: Dp,
     onTap: (Float) -> Unit,
     selector: TextSelector?,
@@ -297,7 +300,7 @@ private fun SpreadContent(
                     .semantics { contentDescription = "本页有书签" },
             )
         }
-        if (topInset > PAGE_HEADER && spread.none { PageItem.Title in it.items }) {
+        if (pageHeader && topInset > PAGE_HEADER && spread.none { PageItem.Title in it.items }) {
             Text(
                 chapter.title, color = styles.palette.secondary, fontSize = TypeScale.Footnote, letterSpacing = 0.12.em,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
@@ -347,6 +350,7 @@ private fun PageContent(
                     speaking = speakRange(item.block),
                     highlight = selected,
                     onTap = onTap,
+                    chapterIndex = chapterIndex,
                     blockIndex = item.block,
                     selector = selector,
                     onFootnote = onFootnote,
@@ -358,6 +362,7 @@ private fun PageContent(
                     speaking = speakRange(item.block),
                     highlight = selected,
                     onTap = onTap,
+                    chapterIndex = chapterIndex,
                     blockIndex = item.block,
                     selector = selector,
                     onFootnote = onFootnote,

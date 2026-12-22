@@ -7,14 +7,18 @@ import com.xycs.lingyuereader.data.DurableFiles
 import com.xycs.lingyuereader.data.Library
 import com.xycs.lingyuereader.data.PackImportItem
 import com.xycs.lingyuereader.data.SafTree
+import com.xycs.lingyuereader.data.Work
 import com.xycs.lingyuereader.data.WorkExport
 import com.xycs.lingyuereader.data.movedBy
 import com.xycs.lingyuereader.data.previewChapterMoves
 import com.xycs.lingyuereader.tts.ReadAloud
+import com.xycs.lingyuereader.ui.HEADER_ITEMS
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -26,7 +30,7 @@ const val WORKS_GROUP = "我的作品"
 /** 预览书目录里记着进度、书签按哪份章序记的（换算没做完时才有），见 [WritingFiles.preview]。 */
 private const val PREVIEW_ORDER = "preview-order.json"
 
-/** 作品和文件、书架之间：导出作品、设定包的导入导出、当书预览和听稿。 */
+/** 作品和文件、书架之间：导出作品、设定包的导入导出、审稿和听稿。 */
 class WritingFiles(
     private val app: Application,
     private val scope: CoroutineScope,
@@ -93,11 +97,11 @@ class WritingFiles(
         }
     }
 
-    // ---------- 写作：当书预览、听稿 ----------
+    // ---------- 写作：审稿（读稿、听稿） ----------
 
     /**
-     * 把作品生成 EPUB 放进书架（分组“我的作品”），用阅读页打开到 [chapterId] 那一章（为空时从上次读到的地方）；
-     * [listen] 为真时打开后从那一章开头听。第一次放进书架，之后刷新同一本书，阅读进度、书签照旧。
+     * 审稿：把作品生成 EPUB 放进书架（分组“我的作品”），用阅读页打开到 [chapterId] 那一章（为空时从上次读到的地方）；
+     * [listen] 为真时打开后从那里听（听稿）。第一次放进书架，之后刷新同一本书，阅读进度、书签照旧。
      * 生成期间离开了发起的那一页（[page]），做好了只说一声在书架上，不打开、也不出声。
      */
     fun preview(workId: String, chapterId: String?, listen: Boolean = false, page: Long? = null) {
@@ -106,52 +110,78 @@ class WritingFiles(
         val from = page ?: jumps.here
         registry.launch(scope, TaskKind.PREVIEW, key = workId) {
             try {
-                writing.flush()
-                val (work, file) = writing.writePreview(workId)
-                val uri = Uri.fromFile(file).toString()
-                // 正在听这本预览书（暂停着也算）：先停下，等它把听到的位置存完，再读进度、换算。
-                // 不然停下时按旧章序存的那一次会落在换算后面，把换好的进度盖回旧下标。
-                work.previewBookId?.let { id ->
-                    if (ReadAloud.state.value?.bookId == id) {
-                        ReadAloud.stop()
-                        ReadAloud.flushSaves()
-                    }
-                }
-                val (entry, before) = withContext(io) {
-                    val list = library.list()
-                    val existing = list.firstOrNull { it.id == work.previewBookId } ?: list.firstOrNull { e -> e.sources.any { it.uri == uri } }
-                    // 书架上那本是上次生成的预览：先记下进度、书签是按哪份章序记的（上次没换算完的话是那时的顺序），
-                    // 刷新后按 id 换到同一章。换算完以前这份记录一直留在书目录里，中途失败了下次还能补算。
-                    val before = existing?.let { e -> previewOrders(e)?.also { savePreviewOrders(e.id, it) } }
-                    val entry = if (existing != null) {
-                        library.refresh(existing)
-                        if (existing.title != work.title) library.rename(existing.id, work.title)
-                        existing
-                    } else {
-                        library.add(listOf(Library.Picked(Uri.fromFile(file), "${work.title}.epub")), work.title).also { e ->
-                            library.setGroups(e.id, listOf(WORKS_GROUP))
-                        }
-                    }
-                    if (entry.id != work.previewBookId) writing.setPreviewBook(workId, entry.id)
-                    entry to before
-                }
-                // 换到的是刷新后书里实际的章序（从书文件里读）：刷新没成功、书还是旧的，就和原来一样，不会照新顺序乱挪。
-                if (before != null) followPreviewMoves(entry, before)
-                shelf.load()
-                contentChanged(entry.id)
+                val (work, entry) = making.withLock { makePreview(workId) }
                 val index = chapterId?.let { id -> work.chapters.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }
-                val there = jumps.openFrom(from, Screen.Reader(entry.id, chapterIndex = index), otherwise = "《${work.title}》的预览做好了，在书架的“$WORKS_GROUP”里")
+                val there = jumps.openFrom(from, Screen.Reader(entry.id, chapterIndex = index), otherwise = "《${work.title}》做好了，在书架的“$WORKS_GROUP”里")
                 if (there && listen) {
                     val reader = jumps.here
                     val book = withTimeoutOrNull(30_000) { reading.book.first { it?.entry?.id == entry.id } }
                     // 等正文的工夫已经离开阅读页了：不再出声。
-                    if (book != null && jumps.isHere(reader)) voices.start(index ?: book.entry.progress?.chapterIndex ?: 0, 0, 0)
+                    if (book != null && jumps.isHere(reader)) {
+                        // 没指定哪一章的是“接着听”：从上次读到、听到的那个字起。
+                        val p = book.entry.progress.takeIf { index == null }
+                        voices.start(index ?: p?.chapterIndex ?: 0, (p?.itemIndex ?: 0) - HEADER_ITEMS, p?.charOffset ?: 0)
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                message("预览失败：${error.message ?: "生成出错"}")
+                message("没打开审稿：${error.message ?: "生成出错"}")
             }
+        }
+    }
+
+    /** 生成预览、刷新书架上那一本：一次只做一个，悄悄重做的（[refresh]）和点开的（[preview]）排队来。 */
+    private val making = Mutex()
+
+    private suspend fun makePreview(workId: String): Pair<Work, BookEntry> {
+        writing.flush()
+        val (work, file) = writing.writePreview(workId)
+        val uri = Uri.fromFile(file).toString()
+        // 正在听这本预览书（暂停着也算）：先停下，等它把听到的位置存完，再读进度、换算。
+        // 不然停下时按旧章序存的那一次会落在换算后面，把换好的进度盖回旧下标。
+        work.previewBookId?.let { id ->
+            if (ReadAloud.state.value?.bookId == id) {
+                ReadAloud.stop()
+                ReadAloud.flushSaves()
+            }
+        }
+        val (entry, before) = withContext(io) {
+            val list = library.list()
+            val existing = list.firstOrNull { it.id == work.previewBookId } ?: list.firstOrNull { e -> e.sources.any { it.uri == uri } }
+            // 书架上那本是上次生成的预览：先记下进度、书签是按哪份章序记的（上次没换算完的话是那时的顺序），
+            // 刷新后按 id 换到同一章。换算完以前这份记录一直留在书目录里，中途失败了下次还能补算。
+            val before = existing?.let { e -> previewOrders(e)?.also { savePreviewOrders(e.id, it) } }
+            val entry = if (existing != null) {
+                library.refresh(existing)
+                if (existing.title != work.title) library.rename(existing.id, work.title)
+                existing
+            } else {
+                library.add(listOf(Library.Picked(Uri.fromFile(file), "${work.title}.epub")), work.title).also { e ->
+                    library.setGroups(e.id, listOf(WORKS_GROUP))
+                }
+            }
+            if (entry.id != work.previewBookId) writing.setPreviewBook(workId, entry.id)
+            entry to before
+        }
+        // 换到的是刷新后书里实际的章序（从书文件里读）：刷新没成功、书还是旧的，就和原来一样，不会照新顺序乱挪。
+        if (before != null) followPreviewMoves(entry, before)
+        shelf.load()
+        contentChanged(entry.id)
+        return work to entry
+    }
+
+    /**
+     * 审稿时改过正文，离开阅读页、也不听了以后，悄悄把书架上那本重新生成一遍：下次从书架打开看到的是改过的。
+     * 做不成不打扰，从作品页进审稿时总会重新生成。
+     */
+    suspend fun refresh(workId: String) {
+        try {
+            making.withLock { makePreview(workId) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            CrashLog.caught(error)
         }
     }
 

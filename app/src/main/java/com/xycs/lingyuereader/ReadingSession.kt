@@ -175,13 +175,13 @@ internal class ReadingSession(val bookId: String, private val all: ReadingSessio
     /**
      * 打开阅读页、跳转、重新加载正文（切繁简、改净化规则、补译文）之后从哪读起，见 [startOf]。
      * 已经在 [page] 那里读过、存过进度，就接着存下的进度读，不再回到当初跳转的地方。
-     * [before] 是正文换掉之前那一份：还是这一页、原文也还是同一份（切繁简、开关译文），就从眼前的位置接着读，刚翻过去还没存的也算。
+     * [before] 是正文换掉之前那一份：还是这一页、原文也还是同一份（切繁简、开关译文、审稿改了一句），就从眼前的位置接着读，刚翻过去还没存的也算。
      */
     fun place(
         page: Screen.Reader, entry: BookEntry, content: BookContent, source: BookContent, weights: BookWeights,
         before: ReadingPlace? = null, beforeLeaving: () -> Unit = {},
     ): ReadingPlace {
-        val here = before?.takeIf { it.page == page.seq && it.source === source && it.settled }?.pos?.let { inSource(it, source) }
+        val here = before?.takeIf { it.page == page.seq && it.source.edition === source.edition && it.settled }?.pos?.let { inSource(it, source) }
         val landed = here != null || landedOn(page.seq)
         return ReadingPlace(
             this, page.seq, content, source,

@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -51,7 +52,7 @@ import top.yukonga.miuix.kmp.basic.Text
 
 /** 页脚：本章第几页、还剩多久，全书进度线。位置一直在变，只有这一小块跟着重组。 */
 @Composable
-internal fun BoxScope.ReaderFooter(vm: AppViewModel, overlays: ReaderOverlays, place: ReadingPlace, settings: ReaderSettings, palette: ReaderPalette) {
+internal fun BoxScope.ReaderFooter(vm: AppViewModel, overlays: ReaderOverlays, place: ReadingPlace, settings: ReaderSettings, palette: ReaderPalette, reviewing: Boolean = false) {
     val pos = place.pos
     val chapter = place.chapter
     val readingStats by vm.stats.days.collectAsStateWithLifecycle()
@@ -67,16 +68,18 @@ internal fun BoxScope.ReaderFooter(vm: AppViewModel, overlays: ReaderOverlays, p
     // 菜单的底栏盖在页脚上时，页脚淡掉，不在底栏下面露出半行字。
     val footerAlpha by animateFloatAsState(if (overlays.state.menu) 0f else 1f, Motion.standard(Motion.SHORT), label = "footer")
     StatusLine(
-        chapter.title,
+        // 审稿时章名在页眉上，页脚左边写在审哪部稿。
+        if (reviewing) "《${vm.reading.book.collectAsStateWithLifecycle().value?.entry?.title.orEmpty()}》审稿" else chapter.title,
         // 左边已经写了章名，右边只写本章第几页和还剩多久（不再写“第几章 / 共几章”，免得和页码挤成“1/3 · 1/3 页”）。
         // 翻页模式的“N/M 页”前面加“第”；滚动模式的百分比原样写。
-        listOfNotNull(pos.label.ifEmpty { null }?.let { if (it.endsWith("页")) "第 $it" else it }, chapterLeft).joinToString(" · "),
+        if (reviewing) "${(place.bookFraction * 100).toInt()}%" else listOfNotNull(pos.label.ifEmpty { null }?.let { if (it.endsWith("页")) "第 $it" else it }, chapterLeft).joinToString(" · "),
         palette,
         Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = footerAlpha },
         place.bookFraction,
         // 系统状态栏藏起来时，页脚补上时间和电量。
         clock = settings.fullscreen,
         backdrop = settings.pageMode == PageMode.SCROLL,
+        textSize = if (reviewing) TypeScale.Footnote else TypeScale.Micro,
     )
 }
 
@@ -90,6 +93,7 @@ private fun StatusLine(
     clock: Boolean = false,
     /** 滚动模式正文会滚到页脚底下，要垫一层底色；翻页模式书页本来就停在页脚上面，不垫，免得盖住两侧的书口。 */
     backdrop: Boolean = true,
+    textSize: TextUnit = TypeScale.Micro,
 ) {
     // 读到下一处时，全书进度线顺滑地走过去，而不是一格格跳：滚动时一小步一小步来，匀速跟上、不拖尾；跳章这种大步才缓动过去。
     val shown = remember { Animatable(bookFraction) }
@@ -118,8 +122,8 @@ private fun StatusLine(
             },
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, color = palette.secondary, fontSize = TypeScale.Micro, letterSpacing = 0.04.em, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Text(label, color = palette.secondary, fontSize = TypeScale.Micro, letterSpacing = 0.04.em)
+            Text(title, color = palette.secondary, fontSize = textSize, letterSpacing = 0.04.em, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(label, color = palette.secondary, fontSize = textSize, letterSpacing = 0.04.em)
             if (clock) {
                 Text(rememberClock(), color = palette.secondary, fontSize = TypeScale.Micro)
                 rememberBattery()?.let { Text("$it%", color = palette.secondary, fontSize = TypeScale.Micro) }

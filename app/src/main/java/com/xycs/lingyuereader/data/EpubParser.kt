@@ -44,6 +44,13 @@ object EpubParser {
         }
     }
 
+    /** 一个正文文件读成一章：开头的标题就是章名时不再重复一遍。 */
+    internal fun chapterOf(title: String, blocks: List<Block>): Chapter {
+        val heading = blocks.firstOrNull() as? Block.Heading
+        val same = heading != null && heading.text.normalizeSpaces() == title.normalizeSpaces()
+        return ChapterTitles.chapter(title, if (same) blocks.drop(1) else blocks)
+    }
+
     private fun parse(files: (String) -> ByteArray?, fallbackTitle: String): BookContent {
         val container = files("META-INF/container.xml")?.let(TextDecoder::decode)
             ?: error("不是有效的 EPUB：缺少 container.xml")
@@ -117,10 +124,7 @@ object EpubParser {
             val firstHeading = blocks.firstOrNull() as? Block.Heading
             val chapterTitle = tocTitles[item.href] ?: firstHeading?.text
                 ?: if (blocks.all { it is Block.Image }) "插图" else "第 ${chapters.size + 1} 节"
-            if (firstHeading != null && firstHeading.text.normalizeSpaces() == chapterTitle.normalizeSpaces()) {
-                blocks = blocks.drop(1)
-            }
-            chapters += ChapterTitles.chapter(chapterTitle, blocks)
+            chapters += chapterOf(chapterTitle, blocks)
         }
         require(missing == 0 || chapters.size > missing) { "不是有效的 EPUB：正文文件都缺失" }
         // 每个注释文件只解码、建一次索引。

@@ -283,6 +283,8 @@ internal fun BlockView(
     highlight: Highlight? = null,
     onTap: ((Float) -> Unit)? = null,
     blockIndex: Int = 0,
+    /** 第几章：审稿的待改按章、段找。 */
+    chapterIndex: Int = -1,
     selector: TextSelector? = null,
     onFootnote: ((String) -> Unit)? = null,
 ) {
@@ -296,6 +298,8 @@ internal fun BlockView(
     val tap by rememberUpdatedState(onTap)
     val select by rememberUpdatedState(selector)
     val footnote by rememberUpdatedState(onFootnote)
+    val reviewed = LocalReviewSpots.current
+    val spots = reviewed?.at(chapterIndex, blockIndex).orEmpty()
     val landing = LocalLanding.current?.takeIf { it.block == blockIndex }
     val base = range?.first ?: 0
     val indent = indentOf(block, styles.settings.indent)
@@ -333,6 +337,9 @@ internal fun BlockView(
             val ruby = styles.pinyin?.takeIf { style.lineHeightStyle != null }
             val readings = remember(display.text, ruby) { ruby?.annotate(display.text) }
             val rubyColor = palette.secondary
+            val seal = if (spots.isEmpty()) null else remember(palette.accent) { reviewSeal(measurer, palette.accent) }
+            val currentSpots by rememberUpdatedState(spots)
+            val openSpot by rememberUpdatedState(reviewed?.open)
             Text(
                 display,
                 style = style,
@@ -355,10 +362,11 @@ internal fun BlockView(
                     drawContent()
                     val l = layout
                     if (readings != null && l != null) drawRuby(l, readings, style.fontSize.toPx(), rubyColor)
+                    if (seal != null && l != null) drawReview(l, currentSpots, toLayout, seal, palette.secondary, styles.horizontalPadding.toPx())
                 }.onGloballyPositioned {
                     coords = it
                     register()
-                }.pointerInput(block, base) {
+                }.then(reviewActions(spots) { openSpot?.invoke(chapterIndex, it) }).pointerInput(block, base) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         var up: PointerInputChange? = null
@@ -381,7 +389,13 @@ internal fun BlockView(
                                 it.consume()
                                 val note = layout?.let { l -> footnoteAt(l, it.position) }
                                 val open = footnote
-                                if (note != null && open != null) open(note) else tap?.invoke(it.position.x / size.width)
+                                // 审稿：点在待改的那句上，打开它。
+                                val spot = layout?.takeIf { currentSpots.isNotEmpty() }?.let { l -> spotAt(l, it.position, currentSpots, toChar) }
+                                when {
+                                    note != null && open != null -> open(note)
+                                    spot != null -> openSpot?.invoke(chapterIndex, spot.markId)
+                                    else -> tap?.invoke(it.position.x / size.width)
+                                }
                             }
                             return@awaitEachGesture
                         }

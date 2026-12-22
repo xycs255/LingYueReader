@@ -251,9 +251,9 @@ class WritingDetailSnapshotTest {
      * 在作品页的列表里滚到 [target]。列表先按“作品进度”找到，再按节点 id 认：
      * 滚下去以后“作品进度”就不在树里了，不能一直靠它认列表。
      */
-    private fun scrollWorkListTo(target: SemanticsMatcher) {
+    private fun scrollWorkListTo(target: SemanticsMatcher, seen: SemanticsMatcher = hasText("作品进度")) {
         compose.waitForIdle()
-        val id = compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("作品进度"))).fetchSemanticsNode().id
+        val id = compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(seen)).fetchSemanticsNode().id
         val list = compose.onNode(SemanticsMatcher("作品页列表") { it.id == id })
         list.performScrollToNode(target)
         // 滚到的那一行贴在列表顶上、被标题栏盖住：再往回滚一点，让它露出来、点得到。
@@ -316,7 +316,7 @@ class WritingDetailSnapshotTest {
         waitForDescription("历史版本")
         capture("detail-editor-tools-tidy")
         pickGroup("更多", "改章名")
-        waitForDescription("预览本章")
+        waitForDescription("审稿")
         capture("detail-editor-tools-more")
 
         // 设定包：不常用，在右上“⋯”里。
@@ -401,6 +401,7 @@ class WritingDetailSnapshotTest {
         list.performScrollToNode(hasText("用每章右侧的箭头上移、下移", substring = true))
         waitForText("用每章右侧的箭头上移、下移")
         list.performScrollToNode(androidx.compose.ui.test.hasContentDescription("完成调整"))
+        scrollWorkListTo(androidx.compose.ui.test.hasContentDescription("下移第1章 雪夜"), seen = androidx.compose.ui.test.hasContentDescription("完成调整"))
         waitForDescription("下移第1章 雪夜")
         capture("detail-work-tree-reorder")
     }
@@ -411,6 +412,8 @@ class WritingDetailSnapshotTest {
         openWork()
         scrollWorkListTo(androidx.compose.ui.test.hasContentDescription("调整章节顺序"))
         compose.onNodeWithContentDescription("调整章节顺序").performClick()
+        waitForDescription("完成调整")
+        scrollWorkListTo(androidx.compose.ui.test.hasContentDescription("下移第1章 雪夜"), seen = androidx.compose.ui.test.hasContentDescription("完成调整"))
         waitForDescription("下移第1章 雪夜")
         capture("ink-detail-work-tree-reorder")
         compose.onNodeWithContentDescription("完成调整").performClick()

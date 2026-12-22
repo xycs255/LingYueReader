@@ -71,6 +71,7 @@ fun ReaderScreen(vm: AppViewModel, screen: Screen.Reader) {
         }
     }
 
+    ReviewUndoTip(vm, snackbar)
     LaunchedEffect(screen.bookId) { vm.reading.ensureLoaded(screen.bookId) }
     KeepScreenOn(settings.keepScreenOn)
     OrientationLock(settings.orientation)
@@ -162,7 +163,9 @@ private fun Reader(
     ReaderVolumeKeys(vm, overlays, settings.volumeKeys, playing = listening?.playing == true, turner)
 
     val loaded = rememberReaderStyles(vm, settings, palette, chinese)
-    val insets = readerInsets(settings.fullscreen)
+    // 打开着的是自己的作品：审稿。
+    val reviewBook = rememberReviewBook(vm, entry.id)
+    val insets = readerInsets(settings.fullscreen, reviewing = reviewBook != null, listening = listening?.review == true)
     val images = remember(entry.id) { BookImages { name -> vm.shelf.bookFile(entry.id, name) } }
     DisposableEffect(images) { onDispose { images.close() } }
     // 滚动模式几章同在屏幕上，选的不一定是眼前这章的字；别的翻页方式只管正开着的这一章。
@@ -170,15 +173,18 @@ private fun Reader(
 
     Box(Modifier.fillMaxSize().background(palette.background).readerGestures(vm, overlays, touch, tracker, settings)) {
         // 书页：正文和页脚。
-        Box(Modifier.fillMaxSize()) {
-            ReaderPages(
-                vm, screen, place, overlays, settings, palette, loaded, insets, images, tracker, turner,
-                selected = selected,
-                speaking = listening?.current,
-                speakingChapter = listening?.chapterIndex ?: -1,
-                onTap = onTap,
-            )
-            ReaderFooter(vm, overlays, place, settings, palette)
+        ProvideReviewSpots(vm, reviewBook, place) {
+            Box(Modifier.fillMaxSize()) {
+                ReaderPages(
+                    vm, screen, place, overlays, settings, palette, loaded, insets, images, tracker, turner,
+                    selected = selected,
+                    speaking = listening?.current,
+                    speakingChapter = listening?.chapterIndex ?: -1,
+                    onTap = onTap,
+                )
+                ReaderFooter(vm, overlays, place, settings, palette, reviewing = reviewBook != null)
+                reviewBook?.let { ReviewHeader(vm, it, place, settings, palette, insets) }
+            }
         }
         PinchBubble(touch, settings.fontSize, loaded.styles, palette)
         // 选区两端的把手：盖在正文上面，段末那一行下方的把手也按得到。
@@ -186,7 +192,7 @@ private fun Reader(
         PressRingOverlay(touch.ring, palette.accent)
         ReaderOverlayHost(
             vm, overlays, place, entry, aloud, settings, palette, loaded.styles, tracker, selected, images,
-            autoLines, insets, nightCause,
+            autoLines, insets, nightCause, reviewBook,
         )
     }
 }
@@ -196,7 +202,8 @@ private fun Reader(
 private fun ReaderVolumeKeys(vm: AppViewModel, overlays: ReaderOverlays, enabled: Boolean, playing: Boolean, turner: Turner) {
     val lookup by vm.words.lookup.collectAsStateWithLifecycle()
     val aiSession by vm.ai.session.collectAsStateWithLifecycle()
-    VolumeKeys(enabled && overlays.state.volumeKeysTurn(lookup = lookup != null, ai = aiSession != null, playing = playing)) { forward ->
+    val review by vm.review.panel.collectAsStateWithLifecycle()
+    VolumeKeys(enabled && overlays.state.volumeKeysTurn(lookup = lookup != null, ai = aiSession != null, playing = playing, review = review != null)) { forward ->
         turner.turn?.invoke(forward)
     }
 }
