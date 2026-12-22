@@ -7,11 +7,18 @@ import android.graphics.Bitmap
 import android.webkit.CookieManager
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
@@ -26,6 +33,7 @@ import com.xycs.lingyuereader.remote.CatalogStore
 import com.xycs.lingyuereader.remote.web.WebRulesTest
 import com.xycs.lingyuereader.data.PageMode
 import com.xycs.lingyuereader.testing.ComposeUi
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -62,6 +70,8 @@ class WebSourceUiTest {
                 createContext("/") { ex ->
                     val body = when (ex.requestURI.path) {
                         "/search" -> """<div class="book"><a href="/b">渡灯</a><span class="by">林月</span><p class="intro">一条河，一盏灯，两代摆渡人。</p></div>"""
+                        "/list" -> ex.requestURI.query.substringAfter("p=").toInt().let { p -> if (p > 2) "" else (1..20).joinToString("") { """<div class="book"><a href="/b?$p-$it">书册 $p-$it</a><span class="by">沈默</span></div>""" } }
+                        "/new" -> """<div class="book"><a href="/b?n">旧巷</a><span class="by">顾长风</span></div>"""
                         "/b" -> """<a id="toc" href="/toc">目录</a>"""
                         "/toc" -> """<ul class="chapters"><li><a href="/c/1">第一章 河灯</a></li><li><a href="/c/2">第二章 夜雨</a></li></ul>"""
                         "/c/1" -> """<div id="body"><p>沈默提着灯，沿着河走。</p></div>""".also { first.await(30, TimeUnit.SECONDS) }
@@ -106,10 +116,12 @@ class WebSourceUiTest {
         (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("", JSONArray().put(good).put(scripted).toString()))
 
         ui.waitForText("书架还是空的")
-        compose.runOnUiThread { vm.open(Screen.CatalogEdit(null)) }
-        ui.click("阅读书源")
+        // 首页右上角的书城：还没有书源时带去导入。
+        ui.clickDescription("书城")
+        ui.waitForText("书城里还没有书")
+        ui.click("导入书源")
         // 没看说明之前不能导入。
-        ui.waitForText("先看说明，打开上面的开关")
+        ui.waitForText("先看说明，打开上面的开关。")
         shot("import-start")
         ui.click("说明与相关法规")
         ui.waitForText("真实的案子")
@@ -119,14 +131,18 @@ class WebSourceUiTest {
         ui.click("我已看过")
         ui.waitForEnabled("从剪贴板粘贴")
         ui.click("从剪贴板粘贴")
-        ui.waitForText("能用的 1 个，已选 1 个")
+        ui.waitForText("新的 1 个")
+        ui.waitForText("用不了的 1 个")
         ui.waitForText("要打开网页视图或填验证码 · script.example")
         shot("import-found")
-        ui.click("添加")
+        ui.click("添加 1 个")
 
         ui.waitFor { vm.catalogs.list.value.size == 1 }
-        compose.runOnUiThread { vm.open(Screen.CatalogBrowse(vm.catalogs.list.value.single().id)) }
-        ui.waitForText("这个书源没有分类，在上面搜。")
+        assertEquals("规则另外存着，列表里不带", "", vm.catalogs.list.value.single().rules)
+        // 这个书源没有分类；首页的搜索能搜到它的书。
+        ui.waitForText("没有启用带分类的书源")
+        compose.runOnUiThread { vm.back() }
+        ui.clickDescription("搜索")
         compose.onNode(hasSetTextAction()).performTextInput("渡灯")
         compose.onNode(hasSetTextAction()).performImeAction()
         ui.waitForText("林月")
@@ -188,31 +204,29 @@ class WebSourceUiTest {
         assertTrue(CatalogStore(context).webAgreed)
     }
 
-    /** 几个书源一起搜：同一本合成一条，挑一个书源读；体检说出哪个坏了、坏在哪，不参加一起搜，再一起删掉。 */
+    /** 首页搜索：同一本合成一条，挑一个书源读；体检说出哪个坏了、坏在哪，停用它，再删掉。 */
     @Test
     fun searchesSeveralSourcesAndFindsTheBrokenOne() {
         first.countDown()
         val ui = ComposeUi(compose)
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
-        val site = "http://127.0.0.1:${server.address.port}"
-        fun source(id: String, name: String, change: JSONObject.() -> Unit = {}) =
-            Catalog(id, CatalogKind.WEB, name, site, rules = JSONObject(WebRulesTest.SOURCE).put("bookSourceUrl", site).put("exploreUrl", "").apply(change).toString())
         ui.waitForText("书架还是空的")
         compose.runOnUiThread {
             vm.catalogs.save(source("a", "河边书站"))
             vm.catalogs.save(source("b", "桥头书站"))
             vm.catalogs.save(source("c", "旧书站") { getJSONObject("ruleToc").put("chapterList", "class.gone") })
-            vm.open(Screen.Catalogs)
         }
-        ui.waitForText("书源体检")
-        shot("sources")
-        ui.click("一起搜")
-        ui.waitForText("在 3 个书源里一起搜")
+        ui.clickDescription("搜索")
         compose.onNode(hasSetTextAction()).performTextInput("渡灯")
         compose.onNode(hasSetTextAction()).performImeAction()
-        ui.waitForText("搜完了 3 个书源，找到 1 本")
-        ui.waitForText("等 3 个书源", substring = true)
+        ui.waitForText("找到 1 本")
+        ui.waitForText("3 个书源", substring = true)
         shot("search")
+        ui.clickDescription("搜哪些书源：全部书源")
+        ui.waitForText("启用的 3 个")
+        shot("search-scope")
+        ui.inDialog { click("全部书源") }
+        ui.waitForText("找到 1 本")
         ui.click("林月")
         ui.waitForText("3 个书源有这本，用哪个：")
         ui.inDialog { click("桥头书站") }
@@ -232,10 +246,58 @@ class WebSourceUiTest {
         shot("check-one")
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         ui.waitForGone("✗ 目录")
-        ui.click("一起搜时不搜它们", scroll = true)
-        ui.waitFor { vm.catalogs.searchable(vm.catalogs.list.value).filter { it.skipped }.map { it.id } == listOf("c") }
+        ui.click("停用它们", scroll = true)
+        ui.waitFor { vm.catalogs.list.value.filter { it.skipped }.map { it.id } == listOf("c") }
         ui.click("删除它们", scroll = true)
         ui.inDialog { click("删除") }
         ui.waitFor { vm.catalogs.list.value.map { it.id } == listOf("a", "b") }
+    }
+
+    /** 书城：书源自己的分类和书，滚到底接着取，换分类；书源列表里按分组看、单个停用、多选改分组。 */
+    @Test
+    fun browsesTheBookstoreAndManagesSources() {
+        val ui = ComposeUi(compose)
+        val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
+        ui.waitForText("书架还是空的")
+        compose.runOnUiThread {
+            vm.catalogs.save(source("a", "河边书站") { put("exploreUrl", "小说::\n公版::/list?p={{page}}\n新到::/new\n完本::/none") })
+            vm.catalogs.save(source("b", "桥头书站") { put("exploreUrl", "散文::/new") })
+            vm.catalogs.group(setOf("b"), "散文集", true)
+        }
+        ui.clickDescription("书城")
+        ui.waitForText("书册 1-1")
+        shot("store")
+        compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("书册 1-1"))).performScrollToIndex(19)
+        ui.waitFor { vm.catalogs.bookstore.state.value!!.books.size == 40 }
+        ui.click("新到")
+        ui.waitForText("旧巷")
+        ui.clickDescription("换书源，现在是河边书站")
+        ui.inDialog { click("散文集") }
+        ui.inDialog { waitForGone("河边书站") }
+        shot("store-sources")
+        ui.inDialog { click("桥头书站") }
+        ui.clickDescription("换书源，现在是桥头书站")
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.waitFor { vm.catalogs.bookstore.state.value!!.books.map { it.title } == listOf("旧巷") }
+
+        compose.runOnUiThread { vm.back(); vm.open(Screen.Catalogs) }
+        ui.clickDescription("启用桥头书站")
+        ui.waitFor { vm.catalogs.list.value.single { it.skipped }.id == "b" }
+        shot("sources")
+        ui.click("已停用")
+        ui.waitForGone("河边书站")
+        ui.click("全部 2")
+        compose.onNodeWithText("河边书站").performTouchInput { longClick() }
+        ui.waitForText("已选 1 个")
+        ui.click("全选")
+        shot("sources-select")
+        ui.click("启用")
+        ui.waitFor { vm.catalogs.list.value.none { it.skipped } }
+        assertEquals(2, JSONArray(runBlocking { vm.catalogs.export(setOf("a", "b")) }).length())
+    }
+
+    private fun source(id: String, name: String, change: JSONObject.() -> Unit = {}): Catalog {
+        val site = "http://127.0.0.1:${server.address.port}"
+        return Catalog(id, CatalogKind.WEB, name, site, rules = JSONObject(WebRulesTest.SOURCE).put("bookSourceUrl", site).put("exploreUrl", "").apply(change).toString())
     }
 }

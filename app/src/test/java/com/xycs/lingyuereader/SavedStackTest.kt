@@ -21,7 +21,7 @@ class SavedStackTest {
     fun everyPageComesBackWithItsIdAndTab() {
         val all = pages(
             Screen.Detail("b"), Screen.BookRules("b"), Screen.Dictionaries, Screen.Ai, Screen.ReadAloudVoice, Screen.Catalogs,
-            Screen.CatalogEdit(null), Screen.CatalogEdit("c"), Screen.CatalogLogin("c"), Screen.SourceSearch, Screen.SourceCheck, Screen.CatalogBrowse("c"), Screen.CatalogBrowse("c", "https://example.com/x", "玄幻"),
+            Screen.CatalogEdit(null), Screen.CatalogEdit("c"), Screen.CatalogLogin("c"), Screen.SourceSearch, Screen.SourceCheck, Screen.Bookstore, Screen.SourceImport, Screen.CatalogBrowse("c"), Screen.CatalogBrowse("c", "https://example.com/x", "玄幻"),
             Screen.Theme, Screen.Work("w"), Screen.Editor("w", "一"), Screen.WorkHistory("w", "一"), Screen.WorkHistory("w", "", "d"),
             Screen.WorkAi("w"), Screen.WorkCraft("w"), Screen.WorkPack("w"), Screen.WorkLedger("w"), Screen.WorkLedger("w", "一", promises = true, tab = "RECORDS"),
             Screen.PackDoc("w", "d"), Screen.WorkChanges("w"), Screen.WorkRules("w"), Screen.WorkAiLog("w"), Screen.AiUsage(null), Screen.AiUsage("w"),

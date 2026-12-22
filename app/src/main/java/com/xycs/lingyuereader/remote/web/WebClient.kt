@@ -67,6 +67,8 @@ class WebClient(
     /** 没取成时隔多久再试（第二次加倍）。 */
     private val again: Long = 1_000L,
     private val cookies: LoginCookies? = null,
+    /** 书源的规则：书源多了以后另外存着，要用时再读（见 [com.xycs.lingyuereader.remote.CatalogStore.rules]）。 */
+    private val rulesOf: (Catalog) -> String = Catalog::rules,
 ) {
     // OkHttp 自己对一个网站只放五个，放宽到不碍事：多少由 [SiteGate] 管。
     private val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS)
@@ -74,7 +76,8 @@ class WebClient(
         .addNetworkInterceptor(::withLogin).build()
     private val gates = ConcurrentHashMap<String, SiteGate>()
     private val robots = ConcurrentHashMap<String, Robots>()
-    private val askingRobots = Mutex()
+    /** 一个网站一把：一个网站不回应，不耽误别的。 */
+    private val askingRobots = ConcurrentHashMap<String, Mutex>()
     /** 正在取的章节：下载和正在读碰上同一章时只取一次。 */
     private val fetching = ConcurrentHashMap<String, Mutex>()
     /** 刚取完、等着收进书架的书。 */
@@ -151,35 +154,34 @@ class WebClient(
 
     // ---------- 浏览 ----------
 
-    /** 书源里的一页：[url] 是书源的地址（列出分类），或分类页的 [categoryUrl]。 */
-    suspend fun page(catalog: Catalog, url: String): RemotePage = withContext(Dispatchers.IO) {
+    /** 这个书源的分类，按它写的次序；地址为空的是一组的小标题。 */
+    suspend fun categories(catalog: Catalog): List<WebCategory> = withContext(Dispatchers.IO) { session(catalog, hurry = true).let { it.source.categories(it.rules) } }
+
+    /** 一个分类的第 [number] 页；[RemotePage.next] 不为空就还有下一页。 */
+    suspend fun explore(catalog: Catalog, category: WebCategory, number: Int): RemotePage = withContext(Dispatchers.IO) {
         val session = session(catalog, hurry = true)
-        val source = session.source
-        val categories = source.categories(session.rules)
-        val searching = SEARCHABLE.takeIf { source.canSearch }
-        if (!url.startsWith(CATEGORY)) {
-            return@withContext RemotePage(catalog.name, categories.map { RemoteItem.Folder(it.title, categoryUrl(1, it.url)) }, searchTemplate = searching)
-        }
-        val number = url.removePrefix(CATEGORY).substringBefore(':').toInt()
-        val template = url.removePrefix(CATEGORY).substringAfter(':')
-        val page = session.fetch(WebUrls.build(template, source.url, session.script, page = number))
-        val items = books(catalog.id, source.exploreRules, page, session.script)
-        RemotePage(
-            categories.firstOrNull { it.url == template }?.title ?: catalog.name, items,
-            next = categoryUrl(number + 1, template).takeIf { items.isNotEmpty() && number < MAX_LIST_PAGES && WebUrls.hasPages(template) },
-        )
+        val (items, more) = list(session, catalog.id, category.url, session.source.exploreRules, number)
+        RemotePage(category.title, items, next = MORE.takeIf { more })
     }
 
-    suspend fun search(catalog: Catalog, query: String): RemotePage = withContext(Dispatchers.IO) {
+    /** 搜索结果的第 [number] 页；[RemotePage.next] 不为空就还有下一页。 */
+    suspend fun search(catalog: Catalog, query: String, number: Int = 1): RemotePage = withContext(Dispatchers.IO) {
         val session = session(catalog, hurry = true)
         val source = session.source
         if (!source.canSearch) throw RemoteException("这个书源不支持搜索")
-        val page = session.fetch(WebUrls.build(source.searchUrl, source.url, session.script, key = query.trim()))
-        RemotePage("搜索：${query.trim()}", books(catalog.id, source.searchRules, page, session.script), searchTemplate = SEARCHABLE)
+        val (items, more) = list(session, catalog.id, source.searchUrl, source.searchRules, number, query.trim())
+        RemotePage("搜索：${query.trim()}", items, next = MORE.takeIf { more })
+    }
+
+    /** 一页书，和后面还有没有。 */
+    private suspend fun list(session: Session, catalogId: String, template: String, rules: WebSource.BookRules, number: Int, key: String = ""): Pair<List<RemoteItem.Book>, Boolean> {
+        val page = session.fetch(WebUrls.build(template, session.source.url, session.script, key = key, page = number))
+        val items = books(catalogId, rules, page, session.script)
+        return items to (items.isNotEmpty() && number < MAX_LIST_PAGES && WebUrls.hasPages(template))
     }
 
     private fun source(catalog: Catalog): WebSource {
-        val source = runCatching { WebSource(JSONObject(catalog.rules)) }.getOrElse { throw RemoteException("这个书源的规则坏了，请重新添加") }
+        val source = runCatching { WebSource(JSONObject(rulesOf(catalog))) }.getOrElse { throw RemoteException("这个书源的规则坏了，请重新添加") }
         source.problem?.let { throw RemoteException("这个书源$it，灵阅不支持") }
         return source
     }
@@ -198,10 +200,37 @@ class WebClient(
                     summary = plain(r.text(node, rules.intro, page.url)).joinToString("\n").ifEmpty { null },
                     cover = r.url(node, rules.cover, page.url).ifEmpty { null },
                     files = emptyList(),
+                    kind = (r.text(node, rules.kind, page.url).lines() + r.text(node, rules.words, page.url)).map { it.oneLine() }.filter { it.isNotEmpty() }.distinct().take(4).joinToString(" · ").ifEmpty { null },
+                    latest = r.text(node, rules.latest, page.url).oneLine().ifEmpty { null },
                 ) to url
             }
             val (item, url) = book ?: return@mapNotNull null
             item.copy(files = listOf(RemoteFile(bookUrl(catalogId, url, item.title, item.author, kept), "${item.title.replace(Regex("""[\\/:*?"<>|]"""), " ").trim()}.epub", "整本")))
+        }
+    }
+
+    /** 取一份书源文件（读者自己填的链接）。 */
+    suspend fun text(address: String): String = withContext(Dispatchers.IO) {
+        val url = address.toHttpUrlOrNull() ?: throw RemoteException("链接不对：$address")
+        try {
+            call(Request.Builder().url(url).header("User-Agent", AGENT).build()).use { r ->
+                if (!r.isSuccessful) throw RemoteException(if (r.code == 404) "链接里没有东西了（404）" else "取不到这个链接（${r.code}）")
+                String(read(r), Charsets.UTF_8)
+            }
+        } catch (e: RemoteException) {
+            throw e
+        } catch (e: IOException) {
+            throw friendly(e, url.host)
+        }
+    }
+
+    /** 封面缩略图。封面常放在专门存图的网站上，有的只认从 [site] 来的。 */
+    suspend fun image(address: String, site: String): ByteArray = withContext(Dispatchers.IO) {
+        val asked = WebUrls.direct(address, site)
+        val url = asked.url.toHttpUrlOrNull() ?: throw RemoteException("图片的地址不对")
+        call(Request.Builder().url(url).header("User-Agent", AGENT).header("Referer", "$site/").apply { asked.headers.forEach { (k, v) -> header(k, v) } }.build()).use { r ->
+            if (!r.isSuccessful) throw RemoteException("没有取到图片")
+            read(r)
         }
     }
 
@@ -426,8 +455,8 @@ class WebClient(
                 ?: throw RemoteException("什么都搜不到：网站可能改版了")
         }?.let { (_, found) -> books += urls(found) }
         if (source.canExplore) step<RemotePage>("分类", { "「${it.title}」里有 ${it.items.size} 本" }) {
-            val first = page(catalog, catalog.url).items.firstOrNull() as? RemoteItem.Folder ?: throw RemoteException("没有读出分类")
-            page(catalog, first.url).also { if (it.items.isEmpty()) throw RemoteException("「${first.title}」里没有读出书：网站可能改版了") }
+            val first = categories(catalog).firstOrNull { it.url.isNotEmpty() } ?: throw RemoteException("没有读出分类")
+            explore(catalog, first, 1).also { if (it.items.isEmpty()) throw RemoteException("「${first.title}」里没有读出书：网站可能改版了") }
         }?.let { books += urls(it.items) }
         if (books.isEmpty()) return@withContext steps
         // 头一本可能正好下架了、整本要付费：换一本再试。
@@ -557,7 +586,7 @@ class WebClient(
     /** 网站的 robots.txt，一次打开应用只取一回；没有这份文件、取不到时当作没有限制。 */
     private suspend fun robotsOf(url: HttpUrl, hurry: Boolean): Robots {
         val origin = "${url.scheme}://${url.host}:${url.port}"
-        return robots[origin] ?: askingRobots.withLock {
+        return robots[origin] ?: askingRobots.getOrPut(origin) { Mutex() }.withLock {
             robots[origin]?.let { return it }
             val got = try {
                 send(Request.Builder().url("$origin/robots.txt").header("User-Agent", AGENT).build(), 0L, hurry)
@@ -571,8 +600,7 @@ class WebClient(
 
     companion object {
         const val SCHEME = "webbook"
-        private const val CATEGORY = "category:"
-        private const val SEARCHABLE = "web"
+        private const val MORE = "more"
         private const val AGENT = "Mozilla/5.0 (Linux; Android) LingYueReader"
         private const val MAX_PAGE = 16 * 1024 * 1024
         private const val MAX_CHAPTERS = 10_000
@@ -592,8 +620,6 @@ class WebClient(
 
         /** 一章存成的文件名。 */
         internal fun chapterFile(url: String): String = hash(url)
-
-        private fun categoryUrl(page: Int, template: String) = "$CATEGORY$page:$template"
 
         /** 书在书架上记的来源：哪个书源、书的网址、书名和作者，还有列表规则给它存的变量。 */
         internal fun bookUrl(catalogId: String, url: String, name: String, author: String?, kept: Map<String, String> = emptyMap()): String {

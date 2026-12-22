@@ -56,26 +56,19 @@ class ShelfModel(
     private val _prefs = MutableStateFlow(store.shelf())
     val prefs: StateFlow<ShelfPrefs> = _prefs.asStateFlow()
 
-    private val _query = MutableStateFlow("")
-    val query: StateFlow<String> = _query.asStateFlow()
-
-    /** 书架上实际显示的书：按搜索词过滤、按所选方式排序。 */
-    val visible: StateFlow<List<BookEntry>> = combine(_books, _prefs, _query) { all, p, q ->
-        val query = q.trim()
+    /** 书架上实际显示的书：按分组筛选、按所选方式排序。 */
+    val visible: StateFlow<List<BookEntry>> = combine(_books, _prefs) { all, p ->
         val books = when (p.group) {
             null -> all
             ShelfPrefs.UNGROUPED -> all.filter { it.groups.isEmpty() }
             else -> all.filter { p.group in it.groups }
         }
-        val filtered = if (query.isEmpty()) books else books.filter {
-            it.title.contains(query, ignoreCase = true) || it.author?.contains(query, ignoreCase = true) == true
-        }
         when (p.sort) {
-            ShelfSort.RECENT -> filtered.sortedByDescending { maxOf(it.openedAt, it.addedAt) }
-            ShelfSort.ADDED -> filtered.sortedByDescending { it.addedAt }
+            ShelfSort.RECENT -> books.sortedByDescending { maxOf(it.openedAt, it.addedAt) }
+            ShelfSort.ADDED -> books.sortedByDescending { it.addedAt }
             ShelfSort.TITLE -> {
                 val collator = Collator.getInstance(Locale.CHINA)
-                filtered.sortedWith { a, b -> collator.compare(a.title, b.title) }
+                books.sortedWith { a, b -> collator.compare(a.title, b.title) }
             }
         }
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
@@ -128,8 +121,9 @@ class ShelfModel(
         _books.update { list -> list.map { if (it.id == id) change(it) else it } }
     }
 
-    fun setQuery(query: String) {
-        _query.value = query
+    /** [list] 里书名或作者含有 [word] 的。 */
+    fun matching(list: List<BookEntry>, word: String): List<BookEntry> = word.trim().let { w ->
+        if (w.isEmpty()) emptyList() else list.filter { it.title.contains(w, ignoreCase = true) || it.author?.contains(w, ignoreCase = true) == true }
     }
 
     fun updatePrefs(transform: (ShelfPrefs) -> ShelfPrefs) {

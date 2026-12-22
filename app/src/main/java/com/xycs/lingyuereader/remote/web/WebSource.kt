@@ -11,7 +11,7 @@ import java.nio.charset.Charset
 /** 要发的一个请求。 */
 data class WebRequest(val url: String, val post: String? = null, val charset: String? = null, val headers: Map<String, String> = emptyMap())
 
-/** 书源里的一个分类：[url] 是地址模板（可以带页码）。 */
+/** 书源里的一个分类：[url] 是地址模板（可以带页码）；为空时只是一组分类的小标题。 */
 data class WebCategory(val title: String, val url: String)
 
 /**
@@ -51,6 +51,9 @@ class WebSource internal constructor(private val json: JSONObject) {
         val author = o.optional("author")
         val intro = o.optional("intro")
         val cover = o.optional("coverUrl")
+        val kind = o.optional("kind")
+        val words = o.optional("wordCount")
+        val latest = o.optional("lastChapter")
         internal val needed get() = listOf(list, name, url)
     }
 
@@ -84,7 +87,7 @@ class WebSource internal constructor(private val json: JSONObject) {
     val canSearch: Boolean get() = searchUrl.isNotEmpty() && searchRules.list.isNotEmpty() && WebUrls.unsupported(searchUrl) == null && searchRules.needed.none { WebRules.unsupported(it) != null }
 
     private val exploreUrl: String = text("exploreUrl").takeIf { it.isNotEmpty() && WebRules.unsupported(it.takeIf(::scripted).orEmpty()) == null && exploreRules.needed.none { r -> r.isEmpty() || WebRules.unsupported(r) != null } }.orEmpty()
-    val canExplore: Boolean get() = exploreUrl.isNotEmpty() && (scripted(exploreUrl) || parseCategories(exploreUrl).isNotEmpty())
+    val canExplore: Boolean get() = exploreUrl.isNotEmpty() && (scripted(exploreUrl) || parseCategories(exploreUrl).any { it.url.isNotEmpty() })
 
     private fun scripted(s: String) = s.startsWith("@js:", true) || s.startsWith("<js>", true)
 
@@ -99,7 +102,7 @@ class WebSource internal constructor(private val json: JSONObject) {
         val all = if (raw.startsWith("[")) {
             runCatching { JSONArray(raw) }.getOrNull()?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { WebCategory(it.optString("title").trim(), it.optString("url").trim()) } }.orEmpty()
         } else raw.split(Regex("\\n|&&")).map { WebCategory(it.substringBefore("::").trim(), it.substringAfter("::", "").trim()) }
-        return all.filter { it.title.isNotEmpty() && it.url.isNotEmpty() && WebUrls.unsupported(it.url) == null }
+        return all.filter { it.title.isNotEmpty() && WebUrls.unsupported(it.url) == null }
     }
 
     private var headerMap: Map<String, String>? = null
@@ -143,23 +146,41 @@ class WebSource internal constructor(private val json: JSONObject) {
 
     override fun toString(): String = json.toString()
 
+    /** 书源原来写的地址，连后面的备注：认是不是同一个书源用它。 */
+    val origin: String = json.optString("bookSourceUrl").trim()
+    /** 书源的作者写的分组，用逗号隔开。 */
+    val groups: List<String> = text("bookSourceGroup").split(Regex("[,;，；]")).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    val enabled: Boolean = json.optBoolean("enabled", true)
+    /** 什么时候改过（毫秒）；没写时为 0。 */
+    val updatedAt: Long = json.optLong("lastUpdateTime")
+
     /** 导入时认出来的一个。 */
-    data class Found(val name: String, val url: String, val problem: String?, val rules: String)
+    data class Found(val name: String, val url: String, val problem: String?, val rules: String, val origin: String = url, val groups: List<String> = emptyList(), val updatedAt: Long = 0L, val enabled: Boolean = true)
 
     companion object {
+        /** 一段文字全是链接时（一行一个），给出要去取的地址；“一键导入”那种 `legado://…?src=` 取里面的。不是链接时为空。 */
+        fun links(text: String): List<String> {
+            val lines = text.trim().lines().map { it.trim() }.filter { it.isNotEmpty() }
+            return lines.map { l ->
+                val inner = if (Regex("^(legado|yuedu)://.*", RegexOption.IGNORE_CASE).matches(l)) runCatching { java.net.URLDecoder.decode(l.substringAfter("src=", ""), "UTF-8") }.getOrDefault("") else l
+                inner.substringBefore('#').takeIf { it.toHttpUrlOrNull() != null } ?: return emptyList()
+            }.distinct()
+        }
+
+        /** 有的链接给的是一份清单（`sourceUrls`），书源在清单列着的链接里。 */
+        fun more(text: String): List<String> = runCatching { JSONObject(text.trim().trimStart('\uFEFF')).optJSONArray("sourceUrls") }.getOrNull()
+            ?.let { a -> List(a.length()) { a.optString(it).trim() } }.orEmpty().filter { it.toHttpUrlOrNull() != null }
+
         /** 读一份书源文件：一个书源，或一组。读不出时抛出给读者看的说明。 */
         fun read(text: String): List<Found> {
             val head = text.trim().trimStart('\uFEFF')
-            if (head.startsWith("http", true) || head.startsWith("legado:", true) || head.startsWith("yuedu:", true)) {
-                throw RemoteException("这是一个链接，不是书源内容。灵阅不从网上批量订阅书源；请粘贴书源的 JSON，或选它的文件")
-            }
             val items = when (val v = runCatching { JSONTokener(head).nextValue() }.getOrNull()) {
                 is JSONObject -> listOf(v)
                 is JSONArray -> (0 until v.length()).mapNotNull { v.optJSONObject(it) }
                 else -> emptyList()
             }.filter { it.has("bookSourceUrl") }
             if (items.isEmpty()) throw RemoteException("没有读出书源：要“阅读”3.0 格式的 JSON")
-            return items.map { WebSource(it) }.map { Found(it.name, it.url, it.problem, it.toString()) }.distinctBy { it.url to it.name }
+            return items.map { WebSource(it) }.map { Found(it.name, it.url, it.problem, it.toString(), it.origin, it.groups, it.updatedAt, it.enabled) }.distinctBy { it.origin }
         }
 
         fun plainHeaders(o: JSONObject): Map<String, String> = o.keys().asSequence()

@@ -163,13 +163,13 @@ class WebClientTest {
         assertEquals("渡灯", book.title)
         assertEquals("林月", book.author)
         assertEquals("q=渡灯", book.summary)
-        val home = client.page(catalog(), site)
-        val list = client.page(catalog(), (home.items.single() as RemoteItem.Folder).url)
+        val shelf = client.categories(catalog()).single()
+        val list = client.explore(catalog(), shelf, 1)
         assertEquals("公版", list.title)
         assertEquals("第1页的书", list.items.single().title)
-        val second = client.page(catalog(), list.next!!)
-        assertEquals("第2页的书", second.items.single().title)
-        assertEquals(null, client.page(catalog(), second.next!!).next)
+        assertTrue(list.next != null)
+        assertEquals("第2页的书", client.explore(catalog(), shelf, 2).items.single().title)
+        assertEquals("翻到头了", null, client.explore(catalog(), shelf, 3).next)
         assertTrue("不带登录状态", cookies.all { it == null })
     }
 
@@ -214,7 +214,7 @@ class WebClientTest {
             .put("ruleContent", JSONObject("""{"content":"$.text@js:result + '|' + java.get('bid') + java.get('cid') + java.ajax('/api/key') + '|' + chapter.title + '|' + book.name"}"""))
         val catalog = catalog().copy(rules = rules.toString())
         val client = client()
-        assertEquals("脚本分类", (client.page(catalog, site).items.single() as RemoteItem.Folder).title)
+        assertEquals("脚本分类", client.categories(catalog).single().title)
         val book = client.search(catalog, "巷").items.first() as RemoteItem.Book
         assertEquals("旧巷" to "老周", book.title to book.author)
         assertEquals(WebClient.Taken(2, 0, 0), client.take(catalog, book.files.single().url))
@@ -257,7 +257,7 @@ class WebClientTest {
         // 跳到别的网站、脚本自己去别的网站：都不带；脚本也读不到。
         cookies.clear()
         val curious = mine.copy(rules = JSONObject(rules.toString()).put("exploreUrl", "@js:var r = java.connect(baseUrl + '/m/toc'); java.ajax('$site/away'); JSON.stringify([{title: '拿到：' + cookie.getCookie(baseUrl) + java.getCookie(baseUrl) + (JSON.stringify(r.headers()).toLowerCase().indexOf('sid') >= 0), url: '/list/1'}])").toString())
-        assertEquals("拿到：false", (client.page(curious, site).items.single() as RemoteItem.Folder).title)
+        assertEquals("拿到：false", client.categories(curious).single().title)
         assertEquals(listOf("sid=1", "sid=1", null), cookies.toList())
     }
 

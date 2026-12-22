@@ -73,11 +73,6 @@ class CatalogModel(
     private val _chapters = MutableStateFlow<Pair<Int, Int>?>(null)
     val chapters: StateFlow<Pair<Int, Int>?> = _chapters.asStateFlow()
 
-    /** 导入网页书源：从一段 JSON 里认出来的，[picked] 是要添加的那些。没有正在导入的为空。 */
-    data class WebImport(val found: List<WebSource.Found>, val picked: Set<Int>)
-
-    private val _webImport = MutableStateFlow<WebImport?>(null)
-    val webImport: StateFlow<WebImport?> = _webImport.asStateFlow()
     private val _webAgreed = MutableStateFlow(store.webAgreed)
     val webAgreed: StateFlow<Boolean> = _webAgreed.asStateFlow()
 
@@ -86,43 +81,28 @@ class CatalogModel(
         _webAgreed.value = agreed
     }
 
-    /** 认一段书源 JSON（粘贴的，或文件里的）。只有几个时先都勾上，一大包时一个都不勾，让读者自己挑。 */
-    fun readWeb(text: suspend () -> String) {
-        scope.launch {
-            try {
-                val found = withContext(worker) { WebSource.read(text()) }.take(MAX_WEB_FOUND)
-                val usable = found.indices.filter { found[it].problem == null }
-                _webImport.value = WebImport(found, if (usable.size <= 3) usable.toSet() else emptySet())
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                message(e.message ?: "读不出书源")
-            }
-        }
-    }
+    /** 导入网页书源。 */
+    val importing = SourceImportModel(scope, worker, web::text, _list::value, store, ::addAll, message)
 
-    fun pickWeb(index: Int) = _webImport.update { it?.copy(picked = if (index in it.picked) it.picked - index else it.picked + index) }
-
-    /** 添加勾上的网页书源，返回加上了没有；同一个网站已经有的换成新的规则。 */
-    fun addWeb(): Boolean {
-        val import = _webImport.value ?: return false
-        if (!_webAgreed.value || import.picked.isEmpty()) return false
-        var list = _list.value
-        import.picked.sorted().map { import.found[it] }.forEach { f ->
-            val old = list.firstOrNull { it.kind == CatalogKind.WEB && it.url == f.url && it.name == f.name }
-            list = if (old != null) list.map { if (it.id == old.id) it.copy(rules = f.rules, health = null) else it }
-            else list + Catalog(kind = CatalogKind.WEB, name = f.name, url = f.url, rules = f.rules)
+    /** 添加认出来的书源；已经有的换成新的规则，读者改过的名字、分组、登录留着。 */
+    private suspend fun addAll(items: List<SourceImport.Item>) {
+        val list = _list.value
+        val fresh = withContext(worker) {
+            val known = items.mapNotNull { i -> i.old?.let { old -> old.id to i.found } }.toMap()
+            // 新的排在最前面：刚加的多半马上要用。
+            items.filter { it.old == null }.map { (f) -> Catalog(kind = CatalogKind.WEB, name = f.name, url = f.url, skipped = !f.enabled, groups = f.groups).withRules(f.rules) } +
+                list.map { c -> known[c.id]?.let { c.withRules(it.rules) } ?: c }
         }
-        if (list.count { it.kind == CatalogKind.WEB } > MAX_WEB) {
-            message("网页书源最多放 $MAX_WEB 个，先删掉不用的")
-            return false
+        if (fresh.count { it.kind == CatalogKind.WEB } > MAX_WEB) throw RemoteException("书源最多放 $MAX_WEB 个，先删掉不用的")
+        val kept = withContext(worker) { store.save(fresh) }
+        // 存的工夫读者又动过书源（多半是启停、登录）：以那时的为准，只补上新加的和换过规则的。
+        val now = _list.value
+        _list.value = if (now === list) kept else {
+            val touched = items.mapNotNullTo(HashSet()) { it.old?.id }
+            val ids = list.mapTo(HashSet()) { it.id }
+            store.save(kept.filter { it.id !in ids } + now.map { c -> kept.firstOrNull { it.id == c.id && c.id in touched }?.copy(loginSite = c.loginSite, loginAt = c.loginAt, skipped = c.skipped, groups = c.groups) ?: c })
         }
-        _list.value = list
-        store.save(list)
         synchronized(pages) { pages.clear() }
-        message("已添加 ${import.picked.size} 个书源")
-        _webImport.value = null
-        return true
     }
 
     /** 下载整本时，一个网站同时取几章。 */
@@ -134,23 +114,50 @@ class CatalogModel(
         _threads.value = count
     }
 
-    /** 能一起搜的：网页书源，规则里写了怎么搜索。 */
-    fun searchable(list: List<Catalog>): List<Catalog> = list.filter { it.kind == CatalogKind.WEB && runCatching { WebSource(JSONObject(it.rules)).canSearch }.getOrDefault(false) }
-
-    /** 在读者导入的书源里一起搜；书源体检。 */
-    val searching = SourceSearchModel(scope, web::search)
+    /** 首页的搜索；书城；书源体检。 */
+    val searching = SourceSearchModel(scope, web::search, store)
+    val bookstore = BookstoreModel(scope, web, _list, store)
     val checking = SourceCheckModel(scope, web::check, keep = { found -> change(found.keys) { it.copy(health = found[it.id]) } }, message)
 
-    /** 一起搜时搜不搜这几个书源。 */
+    /** 停用或启用这几个书源。 */
     fun skip(ids: Set<String>, skipped: Boolean) = change(ids) { it.copy(skipped = skipped) }
 
+    /** 网页书源用着的分组，按名字排。 */
+    fun groupsOf(list: List<Catalog>): List<String> = list.flatMapTo(HashSet()) { it.groups }.sortedWith(java.text.Collator.getInstance(java.util.Locale.CHINA))
+
+    /** 把这几个书源放进（[into]）或拿出一个分组。 */
+    fun group(ids: Set<String>, name: String, into: Boolean) {
+        val g = name.trim()
+        if (g.isNotEmpty()) change(ids) { it.copy(groups = if (into) (it.groups + g).distinct() else it.groups - g) }
+    }
+
+    /** 挪到最前面或最后面：搜索结果、书城都按这个次序。 */
+    fun move(ids: Set<String>, top: Boolean) {
+        val (some, rest) = _list.value.partition { it.id in ids }
+        put(if (top) some + rest else rest + some)
+    }
+
+    /** 导出成“阅读”认得的一份 JSON；启停、分组照现在的写。要读盘。 */
+    suspend fun export(ids: Set<String>): String = withContext(worker) {
+        org.json.JSONArray().apply {
+            _list.value.filter { it.id in ids }.forEach { c ->
+                runCatching { JSONObject(rulesOf(c)) }.getOrNull()?.let { put(it.put("bookSourceName", c.name).put("bookSourceGroup", c.groups.joinToString(",")).put("enabled", !c.skipped)) }
+            }
+        }.toString(2)
+    }
+
+    fun rulesOf(c: Catalog): String = c.rules.ifEmpty { store.rules(c.id) }
+
+    private fun put(list: List<Catalog>) {
+        _list.value = store.save(list)
+    }
+
     private fun change(ids: Set<String>, change: (Catalog) -> Catalog) {
-        _list.value = _list.value.map { if (it.id in ids) change(it) else it }
-        store.save(_list.value)
+        put(_list.value.map { if (it.id in ids) change(it) else it })
     }
 
     /** 从哪一页登录这个网页书源的网站。 */
-    fun loginPage(catalog: Catalog): String = runCatching { WebSource(JSONObject(catalog.rules)).loginPage }.getOrDefault(catalog.url)
+    fun loginPage(catalog: Catalog): String = runCatching { WebSource(JSONObject(rulesOf(catalog))).loginPage }.getOrDefault(catalog.url)
 
     /** 读者在网页上登录好了：记下是哪家网站，以后这个书源的请求带上登录状态。返回记上了没有。 */
     fun loggedIn(id: String): Boolean {
@@ -184,21 +191,26 @@ class CatalogModel(
         else if (left.none { it.loginSite == catalog.loginSite }) listOf(catalog.url, loginPage(catalog)).distinct().forEach(logins::forget)
     }
 
-    fun save(c: Catalog) {
+    fun save(catalog: Catalog) {
+        val c = if (catalog.rules.isEmpty()) catalog else catalog.withRules(catalog.rules)
         val list = _list.value
-        val next = if (list.any { it.id == c.id }) list.map { if (it.id == c.id) c else it } else list + c
-        _list.value = next
-        store.save(next)
+        put(if (list.any { it.id == c.id }) list.map { if (it.id == c.id) c else it } else list + c)
         synchronized(pages) { pages.keys.removeAll { it.startsWith(c.id + "|") } }
     }
 
-    fun remove(id: String) {
-        if (_list.value.any { it.id == id && it.kind == CatalogKind.WEB }) scope.launch { withContext(worker) { web.forget(id) } }
-        val gone = _list.value.firstOrNull { it.id == id }
-        val next = _list.value.filterNot { it.id == id }
-        _list.value = next
-        store.save(next)
-        if (gone?.loginSite?.isNotEmpty() == true) forgetLogin(gone)
+    fun remove(id: String) = remove(setOf(id))
+
+    fun remove(ids: Set<String>) {
+        val gone = _list.value.filter { it.id in ids }
+        put(_list.value.filterNot { it.id in ids })
+        gone.filter { it.loginSite.isNotEmpty() }.forEach(::forgetLogin)
+        val web = gone.filter { it.kind == CatalogKind.WEB }.map { it.id }
+        if (web.isNotEmpty()) scope.launch {
+            withContext(worker) {
+                web.forEach(this@CatalogModel.web::forget)
+                store.dropRules(web)
+            }
+        }
     }
 
     /** 打开书源里的一个文件（下载和本地导入走同一条路，见 [Library.remote]）。 */
@@ -226,26 +238,29 @@ class CatalogModel(
     suspend fun page(catalog: Catalog, url: String, fresh: Boolean = false): RemotePage {
         val key = "${catalog.id}|$url"
         if (!fresh) cachedPage(catalog.id, url)?.let { return it }
-        return fetch(catalog, url).also { synchronized(pages) { pages[key] = it } }
+        return remote.page(catalog, url).also { synchronized(pages) { pages[key] = it } }
     }
-
-    private suspend fun fetch(catalog: Catalog, url: String): RemotePage = if (catalog.kind == CatalogKind.WEB) web.page(catalog, url) else remote.page(catalog, url)
 
     /** OPDS 分页：取下一页，接在后面。 */
     suspend fun more(catalog: Catalog, url: String, page: RemotePage): RemotePage {
         val next = page.next ?: return page
-        val more = fetch(catalog, next)
+        val more = remote.page(catalog, next)
         val seen = page.items.mapTo(HashSet()) { it.key }
         return page.copy(items = page.items + more.items.filter { seen.add(it.key) }, next = more.next).also { synchronized(pages) { pages["${catalog.id}|$url"] = it } }
     }
 
-    suspend fun search(catalog: Catalog, page: RemotePage, query: String): RemotePage =
-        if (catalog.kind == CatalogKind.WEB) web.search(catalog, query) else remote.search(page, query)
+    suspend fun search(page: RemotePage, query: String): RemotePage = remote.search(page, query)
 
-    /** 封面缩略图；取不到时为空。 */
-    suspend fun cover(url: String): ImageBitmap? {
+    /** 封面缩略图；取不到时为空。[site]：网页书源的书，是从哪个网站来的。 */
+    suspend fun cover(url: String, site: String? = null): ImageBitmap? {
         covers.get(url)?.let { return it }
-        val bytes = runCatching { remote.image(url) }.getOrNull() ?: return null
+        val bytes = try {
+            if (site != null) web.image(url, site) else remote.image(url)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return null
+        }
         val bitmap = withContext(worker) {
             runCatching {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -299,7 +314,6 @@ class CatalogModel(
     fun stopDownload() = registry.cancel(TaskKind.DOWNLOAD)
 
     private companion object {
-        const val MAX_WEB = 100
-        const val MAX_WEB_FOUND = 2_000
+        const val MAX_WEB = 5_000
     }
 }

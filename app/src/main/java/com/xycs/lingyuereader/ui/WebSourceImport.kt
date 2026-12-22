@@ -2,20 +2,30 @@ package com.xycs.lingyuereader.ui
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -24,92 +34,166 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.AppViewModel
+import com.xycs.lingyuereader.QrCode
+import com.xycs.lingyuereader.SourceImport
 import com.xycs.lingyuereader.remote.RemoteException
 import com.xycs.lingyuereader.ui.glass.GlassSheet
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /** 一份书源文件最多多大（字节）。 */
-private const val MAX_FILE = 8 * 1024 * 1024
+private const val MAX_FILE = 32 * 1024 * 1024
+
+/** 输入框里最多放多少字：够写好几个链接。 */
+private const val MAX_TYPED = 20_000
 
 /**
- * 导入“阅读”格式的网页书源：粘贴或选文件，认出来的列在下面，挑要用的添加；用不了的说明原因。
- * [kindRow] 是最上面的类型分段。灵阅不附带、不推荐书源，所以这里没有任何书源地址，也不能从链接批量订阅。
+ * 导入“阅读”格式的书源：贴链接或内容、选文件、扫二维码；用过的链接记着，点一下就更新。
+ * 认出来的列在下面，标着新的、有更新、已有；用不了的说明原因。灵阅不附带、不推荐书源，这里没有任何书源地址。
  */
 @Composable
-internal fun WebSourceImport(vm: AppViewModel, padding: PaddingValues, kindRow: @Composable () -> Unit) {
+fun SourceImportScreen(vm: AppViewModel) {
     val context = LocalContext.current
-    val import by vm.catalogs.webImport.collectAsStateWithLifecycle()
+    val model = vm.catalogs.importing
+    val import by model.state.collectAsStateWithLifecycle()
+    val busy by model.busy.collectAsStateWithLifecycle()
+    val links by model.links.collectAsStateWithLifecycle()
+    val offered by model.offered.collectAsStateWithLifecycle()
     val agreed by vm.catalogs.webAgreed.collectAsStateWithLifecycle()
     var law by rememberSaveable { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) vm.catalogs.readWeb {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
-                val out = java.io.ByteArrayOutputStream()
-                val buffer = ByteArray(16 * 1024)
-                while (true) {
-                    val n = input.read(buffer)
-                    if (n < 0) break
-                    out.write(buffer, 0, n)
-                    if (out.size() > MAX_FILE) throw RemoteException("文件太大：书源文件最多 8 MB")
-                }
-                out.toByteArray()
-            } ?: throw RemoteException("打不开这个文件")
-            String(bytes, Charsets.UTF_8)
+    var text by rememberSaveable { mutableStateOf("") }
+    val back = { model.clear(); vm.back(); Unit }
+    BackHandler(onBack = back)
+    LaunchedEffect(offered) {
+        offered?.let {
+            text = it
+            model.clear()
+            model.offer(null)
         }
     }
+    val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.read { withContext(Dispatchers.IO) { String(readUri(context, uri), Charsets.UTF_8) } }
+    }
+    val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) model.read { withContext(Dispatchers.IO) { QrCode.read(readUri(context, uri)) } ?: throw RemoteException("图里没有认出二维码，拍正一点、近一点再试") }
+    }
+    var shot by rememberSaveable { mutableStateOf<String?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        val path = shot
+        if (taken && path != null) model.read {
+            withContext(Dispatchers.IO) { File(path).let { f -> try { QrCode.read(f.readBytes()) } finally { f.delete() } } } ?: throw RemoteException("没有认出二维码，拍正一点、近一点再试")
+        }
+    }
+    fun read(given: String) = model.read { given.ifBlank { throw RemoteException("先贴上书源的链接或内容") } }
 
-    LazyColumn(
-        Modifier.fillMaxSize().overScrollVertical(),
-        contentPadding = PaddingValues(top = padding.calculateTopPadding() + 12.dp, bottom = padding.calculateBottomPadding() + 32.dp),
-        overscrollEffect = null,
-    ) {
-        item { GroupedSection(header = "类型") { row { kindRow() } } }
-        item {
-            GroupedSection(
-                header = "使用前",
-                footer = "灵阅不附带、不推荐任何书源。书源指向哪个网站、有没有权利读那里的书，由添加它的人负责。",
-            ) {
-                row { NavRow("说明与相关法规", subtitle = "哪些能用，哪些违法") { law = true } }
-                row {
-                    ToggleRow("我已看过", agreed, subtitle = "只用来读公版、免费授权，或我自己有权读的内容") { vm.catalogs.agreeWeb(it) }
+    SubPageScaffold(
+        title = "导入书源",
+        onBack = back,
+        // 认出来以后只看结果；要换一份从这里回去。
+        actions = { if (import != null) BarTextAction("换一份", onClick = model::clear) },
+        snackbar = rememberAppMessages(vm),
+        bottomBar = import?.takeIf { it.usable.isNotEmpty() }?.let { now ->
+            {
+                val whole = now.picked.size == now.usable.size
+                OutlineButton(if (whole) "全不选" else "全选", { model.pickAll(!whole) }, Modifier.weight(1f))
+                PrimaryButton("添加 ${now.picked.size} 个", { model.confirm { vm.back() } }, Modifier.weight(1f), enabled = now.picked.isNotEmpty() && agreed && !busy)
+            }
+        },
+    ) { padding ->
+        LazyColumn(
+            Modifier.fillMaxSize().imePadding().overScrollVertical(),
+            contentPadding = PaddingValues(top = padding.calculateTopPadding() + 12.dp, bottom = padding.calculateBottomPadding() + 32.dp),
+            overscrollEffect = null,
+        ) {
+            // 头一回先看说明；看过以后这一段收到最下面，不再挡在前面。
+            if (!agreed) item(key = "law") {
+                GroupedSection(
+                    header = "使用前",
+                    footer = "灵阅不附带、不推荐任何书源。书源指向哪个网站、有没有权利读那里的书，由添加它的人负责。",
+                ) {
+                    row { NavRow("说明与相关法规", subtitle = "哪些能用，哪些违法") { law = true } }
+                    row { ToggleRow("我已看过", false, subtitle = "只用来读公版、免费授权，或我自己有权读的内容") { vm.catalogs.agreeWeb(it) } }
                 }
             }
-        }
-        item {
-            GroupedSection(
-                header = "导入",
-                footer = "认“阅读”3.0 格式的 JSON。书源里的脚本关在灵阅里运行，碰不到你的文件和别的应用；要登录的网站，添加后在书源的“编辑”里登录；要网页视图或解密的用不了。",
-            ) {
-                row {
-                    ActionRow("从剪贴板粘贴", enabled = agreed, disabledHint = if (!agreed) "先看说明，打开上面的开关" else null) {
-                        val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
-                        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                        vm.catalogs.readWeb { text.ifBlank { throw RemoteException("剪贴板是空的") } }
+            if (import == null) item(key = "from") {
+                Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GroupedTextField(
+                        // 整份内容可能有几兆，不往输入框里放：从剪贴板直接读。
+                        text, { text = it.take(MAX_TYPED) }, label = "书源的链接", useLabelAsPlaceholder = true, enabled = agreed, maxLines = 4,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { read(text) }),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (text.isNotBlank()) PrimaryButton(if (busy) "正在取" else "取书源", { read(text) }, enabled = agreed && !busy)
+                }
+            }
+            if (import == null) item(key = "ways") {
+                GroupedSection(footer = if (agreed) "认“阅读”3.0 格式。剪贴板里是链接、“一键导入”的链接，还是整份内容，都认得出来。" else "先看说明，打开上面的开关。") {
+                    row {
+                        ActionRow("从剪贴板粘贴", enabled = agreed && !busy) {
+                            val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
+                            val given = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                            model.read { given.ifBlank { throw RemoteException("剪贴板是空的") } }
+                        }
+                    }
+                    row { ActionRow("选择文件", enabled = agreed && !busy) { file.launch(arrayOf("*/*")) } }
+                    row {
+                        ActionRow("拍二维码", enabled = agreed && !busy) {
+                            val at = File(context.cacheDir, "scan/qr.jpg").apply { parentFile?.mkdirs() }
+                            shot = at.path
+                            runCatching { camera.launch(FileProvider.getUriForFile(context, context.packageName + ".files", at)) }.onFailure { vm.showMessage("打不开相机，可以从相册选") }
+                        }
+                    }
+                    row { ActionRow("从相册选二维码", enabled = agreed && !busy) { photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }
+                }
+            }
+            if (busy) item(key = "busy") { Row(Modifier.fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.Center) { Spinner() } }
+            val now = import
+            if (now == null) {
+                if (links.isNotEmpty()) item(key = "links") {
+                    GroupedSection(header = "用过的链接", footer = "点一下重新取一遍，有更新的会勾上。长按不再记着它。") {
+                        links.forEach { l -> row { NavRow(host(l), subtitle = l, subtitleMaxLines = 1, enabled = agreed && !busy, onLongClick = { model.forget(l) }) { read(l) } } }
                     }
                 }
-                row { ActionRow("选择文件", enabled = agreed) { picker.launch(arrayOf("*/*")) } }
+                if (agreed) item(key = "lawEnd") { GroupedSection { row { NavRow("说明与相关法规", subtitle = "哪些能用，哪些违法") { law = true } } } }
+            } else {
+                val usable = now.usable
+                val not = now.items.indices.filter { now.items[it].found.problem != null }
+                item(key = "found") {
+                    val by = usable.groupingBy { now.items[it].state }.eachCount()
+                    SectionHeader(if (usable.isEmpty()) "没有能用的" else SourceImport.State.entries.filter { it in by }.joinToString(" · ") { "${it.label} ${by[it]} 个" })
+                }
+                items(usable, key = { "u:$it" }) { i ->
+                    val item = now.items[i]
+                    SourceCard { CheckRow(item.found.name, i in now.picked, subtitle = "${item.state.label} · ${host(item.found.url)}") { model.pick(i) } }
+                }
+                if (not.isNotEmpty()) item(key = "not") { SectionHeader("用不了的 ${not.size} 个", Modifier.padding(top = 16.dp)) }
+                items(not, key = { "n:$it" }) { i -> now.items[i].found.let { f -> SourceCard { InfoRow(f.name, subtitle = "${f.problem} · ${host(f.url)}") } } }
             }
         }
-        import?.let { now ->
-            val (usable, not) = now.found.indices.partition { now.found[it].problem == null }
-            if (usable.isNotEmpty()) item { SectionHeader("能用的 ${usable.size} 个，已选 ${now.picked.size} 个") }
-            items(usable.size) { i ->
-                val f = now.found[usable[i]]
-                SourceCard { CheckRow(f.name, usable[i] in now.picked, subtitle = host(f.url)) { vm.catalogs.pickWeb(usable[i]) } }
-            }
-            if (not.isNotEmpty()) item { SectionHeader("用不了的 ${not.size} 个") }
-            items(not.size) { i ->
-                val f = now.found[not[i]]
-                SourceCard { InfoRow(f.name, subtitle = "${f.problem} · ${host(f.url)}") }
-            }
-        }
+        GlassSheet(show = law, title = "说明与相关法规", onDismissRequest = { law = false }) { WebSourceLaw() }
     }
-    GlassSheet(show = law, title = "说明与相关法规", onDismissRequest = { law = false }) { WebSourceLaw() }
 }
+
+private fun readUri(context: Context, uri: Uri): ByteArray = context.contentResolver.openInputStream(uri)?.use { input ->
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(16 * 1024)
+    while (true) {
+        val n = input.read(buffer)
+        if (n < 0) break
+        out.write(buffer, 0, n)
+        if (out.size() > MAX_FILE) throw RemoteException("文件太大：最多 ${MAX_FILE / 1024 / 1024} MB")
+    }
+    out.toByteArray()
+} ?: throw RemoteException("打不开这个文件")
 
 /** 一个书源一张小卡片：一份文件里可能有上千个，用不了整组一张的 [GroupedSection]。 */
 @Composable

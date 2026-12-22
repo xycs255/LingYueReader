@@ -40,8 +40,8 @@ class ShelfModelTest {
         bench.shelf.selectGroup(ShelfPrefs.UNGROUPED)
         assertEquals(listOf("渡灯"), bench.titles())
         bench.shelf.selectGroup(null)
-        bench.shelf.setQuery(" 灯 ")
-        assertEquals(listOf("渡灯"), bench.titles())
+        assertEquals(listOf("渡灯"), bench.shelf.matching(bench.shelf.books.value, " 灯 ").map { it.title })
+        assertEquals("空着不算都像", 0, bench.shelf.matching(bench.shelf.books.value, " ").size)
         assertEquals(emptyList<String>(), bench.said)
     }
 

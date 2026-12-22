@@ -27,21 +27,6 @@ import com.xycs.lingyuereader.ui.glass.GlassDialog
 import com.xycs.lingyuereader.ui.glass.GlassSheet
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
-/** “书源”页顶上：有网页书源时，一起搜和体检。 */
-@Composable
-internal fun WebSourceTools(vm: AppViewModel, catalogs: List<Catalog>) {
-    val web = catalogs.filter { it.kind == CatalogKind.WEB }
-    val broken = web.count { it.health?.broken == true }
-    GroupedSection {
-        iconRow {
-            NavRow("一起搜", icon = LingYueIcons.Search, iconBackground = RowIconColors.Catalog, subtitle = "在导入的书源里一起找一本书") { vm.open(Screen.SourceSearch) }
-        }
-        iconRow {
-            NavRow("书源体检", value = if (broken > 0) "$broken 个读不了" else null, icon = LingYueIcons.Check, iconBackground = RowIconColors.Folder, subtitle = "看看哪些坏了，坏在哪一步") { vm.open(Screen.SourceCheck) }
-        }
-    }
-}
-
 /** “书源”页底下：下载整本时一个网站同时取几章。 */
 @Composable
 internal fun WebSourcePace(vm: AppViewModel) {
@@ -90,7 +75,7 @@ fun SourceCheckScreen(vm: AppViewModel) {
             contentPadding = PaddingValues(top = padding.calculateTopPadding() + 12.dp, bottom = padding.calculateBottomPadding() + 32.dp),
             overscrollEffect = null,
         ) {
-            if (web.isEmpty()) item { EmptyState(LingYueIcons.Check, "没有网页书源", "导入“阅读”格式的书源后，在这里看它们还能不能用。") }
+            if (web.isEmpty()) item { EmptyState(LingYueIcons.Check, "没有网页书源", "导入书源后，在这里看它们还能不能用。") }
             else item(key = "head") {
                 SectionHeader(
                     if (running) "查了 ${web.count { checks[it.id]?.done == true }} 个，还在查"
@@ -114,7 +99,7 @@ fun SourceCheckScreen(vm: AppViewModel) {
             }
             if (!running && broken.isNotEmpty()) item(key = "broken") {
                 GroupedSection(Modifier.padding(top = 20.dp), header = "读不了的 ${broken.size} 个", footer = "网站可能只是一时打不开，过些时候再查一次，还是不行再删。") {
-                    if (broken.any { !it.skipped }) row { ActionRow("一起搜时不搜它们") { vm.catalogs.skip(broken.mapTo(HashSet()) { it.id }, true) } }
+                    if (broken.any { !it.skipped }) row { ActionRow("停用它们") { vm.catalogs.skip(broken.mapTo(HashSet()) { it.id }, true) } }
                     row { ActionRow("删除它们", destructive = true) { confirm = true } }
                 }
             }
@@ -132,7 +117,7 @@ fun SourceCheckScreen(vm: AppViewModel) {
         ) {
             DialogButtons(onDismiss = { confirm = false }, onConfirm = {
                 confirm = false
-                broken.forEach { vm.catalogs.remove(it.id) }
+                vm.catalogs.remove(broken.mapTo(HashSet()) { it.id })
             }, confirmText = "删除", destructive = true)
         }
     }

@@ -162,7 +162,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     val imports = ImportModel(app, viewModelScope, dispatchers.io, clock, library, registry, shelf, jumps, ::showMessage)
 
     private val logins = WebViewCookies()
-    private val web = WebClient(File(app.cacheDir, "webbook"), most = { catalogs.threads.value }, cookies = logins)
+    private val web = WebClient(File(app.cacheDir, "webbook"), most = { catalogs.threads.value }, cookies = logins, rulesOf = { catalogs.rulesOf(it) })
 
     /** 网页书源的书边看边取。 */
     val online: OnlineModel = OnlineModel(viewModelScope, dispatchers.io, web, library, registry, shelf, reading, { catalogs }, jumps, ::showMessage)
@@ -516,6 +516,12 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     }
 
     /** 从书架进搜索，直接搜 [query]。 */
+    /** 别处点了书源的“一键导入”：打开导入页，链接填好，等读者点取。 */
+    fun offerSource(link: String) {
+        catalogs.importing.offer(link)
+        if (navigator.top.screen != Screen.SourceImport) open(Screen.SourceImport)
+    }
+
     fun openShelfSearch(query: String) {
         open(Screen.Search(query = query))
     }
