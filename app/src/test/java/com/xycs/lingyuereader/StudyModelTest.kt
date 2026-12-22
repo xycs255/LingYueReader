@@ -123,8 +123,11 @@ class StudyModelTest {
     fun anAnswerAlreadyInHandIsSavedEvenIfStoppedRightThen() {
         val io = Held()
         val study = model(io)
+        // 回答先扣着：来得快时，写盘会接在后面被 runAll 一起做掉，摆不出“拿到了还没写”。
+        val held = CountDownLatch(1).also { gate = it }
         study.buildSummaries(listOf(0, 1))
         io.runAll() // 分好批，发出去
+        held.countDown()
         waitUntil("回答到了，等着写盘") { io.count == 1 }
         study.cancelSummaries()
         io.runAll()
