@@ -65,7 +65,7 @@ internal class BookContentStore(private val root: File) {
         return entry.sources.map {
             val file = File(dir, it.file)
             require(file.length() <= 128L * 1024 * 1024) { "${it.name} 文件过大，无法预览文本规则" }
-            TextDecoder.decode(file.readBytes())
+            TextDecoder.decode(TextDecoder.Source(file))
         }
     }
 

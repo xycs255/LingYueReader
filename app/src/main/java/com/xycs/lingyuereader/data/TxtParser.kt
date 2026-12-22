@@ -5,7 +5,18 @@ object TxtParser {
     /** 认不出章名时按此长度切段，避免整本书挤在一章里。 */
     private const val SECTION_CHARS = 6000
 
-    fun parse(text: String, isTitle: (String) -> Boolean = ChapterTitles::isTxtChapterTitle): List<Chapter> {
+    fun parse(text: String, isTitle: (String) -> Boolean = ChapterTitles::isTxtChapterTitle): List<Chapter> =
+        chapters(trimmed(text.lineSequence()).map { it to isTitle(it) })
+
+    /** 边读边分章：[lines] 只过一遍，不必先有整本文字。 */
+    fun parse(lines: Sequence<String>, rules: TextRules): List<Chapter> = chapters(rules.titled(trimmed(lines)))
+
+    private fun trimmed(lines: Sequence<String>): Sequence<String> = lines.map { it.trim().trim('　').trim() }.filter { it.isNotEmpty() }
+
+    private val spaces = Regex("""[\s　]+""")
+
+    /** [lines] 是去掉首尾空白的非空行，和它是不是章名。 */
+    private fun chapters(lines: Sequence<Pair<String, Boolean>>): List<Chapter> {
         val chapters = mutableListOf<Chapter>()
         var title: String? = null
         var blocks = mutableListOf<Block>()
@@ -21,12 +32,10 @@ object TxtParser {
             // 没有正文的章名（如“第一卷 某某”）直接略过。
         }
 
-        for (raw in text.lineSequence()) {
-            val line = raw.trim().trim('　').trim()
-            if (line.isEmpty()) continue
-            if (isTitle(line)) {
+        for ((line, isTitle) in lines) {
+            if (isTitle) {
                 flush()
-                title = line.replace(Regex("""[\s　]+"""), " ")
+                title = line.replace(spaces, " ")
                 blocks = mutableListOf()
             } else {
                 blocks += Block.Para(line)

@@ -273,7 +273,7 @@
 
 | 路径 | 作用 |
 | --- | --- |
-| `data/TxtParser.kt`、`ChapterTitles.kt` | TXT 分章与中文数字 |
+| `data/TextDecoder.kt`、`TxtParser.kt`、`ChapterTitles.kt` | TXT 识别编码、边读边解码，分章与中文数字 |
 | `data/EpubParser.kt`、`HtmlText.kt` | EPUB 解析（不依赖第三方库） |
 | `data/MarkdownParser.kt` | Markdown 文稿与文档两种读法 |
 | `data/MobiParser.kt` | MOBI / AZW3（PalmDOC 解压、目录分章、KF8 按文件分章） |
@@ -281,7 +281,10 @@
 | `data/PageBooks.kt`、`PdfPages.kt` | 漫画 CBZ 与 PDF：每页一张图，按需读取 |
 | `data/BookParser.kt` | 格式分派、合集合并、在一本书的正文里找 |
 | `BookSearch.kt`、`ui/SearchScreen.kt` | 搜索页：“本书 / 书架”两个范围共用的搜索状态与取消 / 界面 |
-| `data/Library.kt` | 书架存储与刷新 |
+| `data/Library.kt` | 书架的门面：导入、刷新、改规则、存批注和进度，一把锁排队 |
+| `data/ShelfIndex.kt`、`BookSources.kt`、`BookContentStore.kt`、`MarksFile.kt`、`ShelfProgress.kt` | 书架索引、来源文件的复制和比对、正文缓存与插图、批注文件、进度 |
+| `data/StagedSwaps.kt` | 整组替换目录的事务（刷新、改规则、恢复、字体和词典）：先备好再换，中断了下次打开时退回或换完 |
+| `data/BackupService.kt`、`LibraryBackup.kt`、`BackupParts.kt`、`FontBackup.kt`、`dict/DictionaryBackup.kt` | 备份与恢复：各部件自己声明怎么写、怎么校验、怎么恢复，备份服务只管遍历 |
 | `data/Marks.kt` | 书签、批注、改稿后重新定位与导出 |
 | `data/BookCache.kt` | 解析结果缓存、章节按需加载 |
 | `tts/` | 听书：按句朗读与前台服务；AI 语音的播放与缓存（`AiSpeaker`） |

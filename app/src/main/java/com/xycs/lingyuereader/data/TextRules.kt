@@ -48,6 +48,28 @@ data class TextRules(
 ) {
     val isEmpty: Boolean get() = toc.isBlank() && replace.none { it.enabled }
 
+    /**
+     * 来源解码、净化之后逐行交给 [block]。规则都是按原文查找、不跨行的（多数如此）就一行一行地做，整本不必展开成一个字符串；
+     * 有正则、或写着换行的，得拿整本文字来做，结果一样。
+     */
+    fun <T> cleanLines(source: TextDecoder.Source, block: (Sequence<String>) -> T): T {
+        val active = replace.filter { it.enabled && it.pattern.isNotEmpty() }
+        val crossing = active.any { r -> r.regex || (r.pattern + r.replacement).any { it == '\n' || it == '\r' } }
+        return when {
+            crossing -> block(clean(TextDecoder.decode(source)).lineSequence())
+            active.isEmpty() -> TextDecoder.readLines(source, block)
+            else -> TextDecoder.readLines(source) { lines -> block(lines.map(::clean)) }
+        }
+    }
+
+    /** 各行（已去掉首尾空白、不空）是不是章名；自定义分章规则按 [TITLE_BATCH] 行一批地判，每批各自限时。 */
+    fun titled(lines: Sequence<String>): Sequence<Pair<String, Boolean>> =
+        if (toc.isBlank() || compile(toc) == null) lines.map { it to ChapterTitles.isTxtChapterTitle(it) }
+        else lines.chunked(TITLE_BATCH).flatMap { batch ->
+            val isTitle = titleMatcher(batch.joinToString("\n"))
+            batch.asSequence().map { it to isTitle(it) }
+        }
+
     /** 依次应用启用的净化规则。写错的正则跳过，不影响其他规则；太慢的正则抛 [RegexTooSlowException]。 */
     fun clean(text: String): String = replace.filter { it.enabled && it.pattern.isNotEmpty() }.fold(text) { acc, r ->
         if (r.regex) {
