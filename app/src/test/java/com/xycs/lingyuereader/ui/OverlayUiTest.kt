@@ -5,18 +5,23 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xycs.lingyuereader.MainActivity
+import com.xycs.lingyuereader.testing.ComposeUi
+import com.xycs.lingyuereader.testing.Timeouts
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Rule
@@ -129,6 +134,13 @@ class OverlayUiTest {
         openReaderMenu()
         compose.onNodeWithContentDescription("书内搜索").performClick()
         waitForText("人名、地名、原话")
+        // 从阅读页进来先搜本书，输入框下面能切到书架，带着同一个词直接搜。
+        compose.onNode(hasSetTextAction()).performTextInput("正文二")
+        compose.onNode(hasSetTextAction()).performImeAction()
+        waitForText("共 1 处")
+        ComposeUi(compose, Timeouts.SHORT).click("书架")
+        waitForText("在 1 本书里找到 1 处")
+        waitForText("《测试书》")
     }
 
     @Test

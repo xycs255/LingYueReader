@@ -146,9 +146,12 @@ sealed interface Screen {
         /** 每次跳转都不同：再跳一次同样的目标（比如在目录里点本章，回到章首）也算新的一页，会真的跳过去。 */
         val seq: Long = readerSeq.incrementAndGet(),
     ) : Screen
-    data class Search(val bookId: String) : Screen
-    /** 在书架上所有书的正文里搜索。 */
-    data object LibrarySearch : Screen
+    /** 搜索正文：从阅读页进来带着正在读的书（[bookId]），能在“本书 / 书架”间切换；从书架进来为空，只搜书架。 */
+    data class Search(
+        val bookId: String? = null,
+        /** 每次进来都是新的一页：从结果打开别的书、在那本书里又进搜索，两页各有各的词和结果。 */
+        val seq: Long = readerSeq.incrementAndGet(),
+    ) : Screen
     data class Detail(val bookId: String) : Screen
     data object Dictionaries : Screen
     /** AI 服务（全局）：服务商、模型、密钥。这部书怎么写在 [WorkAi]。 */
@@ -503,61 +506,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
 
-    /** 一次书内搜索的完整状态；查询、结果和运行标记一起更新，避免短暂误报“没有找到”。 */
-    data class BookSearchState(
-        val query: String = "",
-        val hits: List<SearchHit> = emptyList(),
-        val running: Boolean = false,
-        val error: String? = null,
-    )
+    /** 返回栈里每一页搜索各自的词和结果，见 [BookSearch]。 */
+    private val searches = mutableMapOf<Screen.Search, BookSearch>()
 
-    private val _bookSearch = MutableStateFlow(BookSearchState())
-    val bookSearch: StateFlow<BookSearchState> = _bookSearch.asStateFlow()
-
-    /** 全书架搜索：一本书一组结果，边搜边出。 */
-    data class BookHits(val entry: BookEntry, val hits: List<SearchHit>, val more: Boolean)
-    data class LibrarySearchState(
-        val query: String = "",
-        val results: List<BookHits> = emptyList(),
-        /** 已搜完几本、一共几本。 */
-        val done: Int = 0,
-        val total: Int = 0,
-    ) {
-        val running: Boolean get() = done < total
-    }
-
-    private val _librarySearch = MutableStateFlow(LibrarySearchState())
-    val librarySearch: StateFlow<LibrarySearchState> = _librarySearch.asStateFlow()
-    private var librarySearchJob: Job? = null
-
-    /** 每本书最多列多少处：结果按书分组，太多了反而难找。 */
-    private val hitsPerBook = 20
-
-    fun searchLibrary(query: String) {
-        librarySearchJob?.cancel()
-        val q = query.trim()
-        val books = _shelf.value.filterNot { it.format.imageOnly }
-        _librarySearch.value = LibrarySearchState(q, emptyList(), 0, if (q.isEmpty()) 0 else books.size)
-        if (q.isEmpty()) return
-        librarySearchJob = viewModelScope.launch {
-            books.forEachIndexed { i, entry ->
-                val found = withContext(dispatchers.default) {
-                    runCatching {
-                        val content = converted(library.content(entry), _settings.value.chineseConvert)
-                        BookParser.search(content, q, hitsPerBook + 1)
-                    }.getOrDefault(emptyList())
-                }
-                _librarySearch.update { s ->
-                    val results = if (found.isEmpty()) s.results else s.results + BookHits(entry, found.take(hitsPerBook), found.size > hitsPerBook)
-                    s.copy(results = results, done = i + 1)
-                }
-            }
+    /** [page] 这一页搜索。 */
+    fun searchOn(page: Screen.Search): BookSearch = searches.getOrPut(page) {
+        BookSearch(page.bookId, viewModelScope, dispatchers.default, books = { _shelf.value }) { entry ->
+            // 正打开着的那本直接用内存里的；别的（从结果打开过另一本书，再回来搜原来那本）从书架读。
+            _openBook.value?.takeIf { it.entry.id == entry.id }?.content ?: converted(library.content(entry), _settings.value.chineseConvert)
         }
     }
 
-    fun openLibrarySearch(query: String) {
-        open(Screen.LibrarySearch)
-        searchLibrary(query)
+    /** 从书架进搜索，直接搜 [query]。 */
+    fun openShelfSearch(query: String) {
+        val page = Screen.Search()
+        open(page)
+        searchOn(page).submit(query)
+    }
+
+    /** 离开搜索页就停下在跑的搜索：上面压着别的页的先停着，返回时接着搜；出了返回栈的不要了。 */
+    private fun followSearches(stack: List<Screen>) {
+        searches.keys.filterNot { it in stack }.forEach { searches.remove(it)?.stop() }
+        searches.forEach { (page, search) -> if (page == stack.last()) search.resume() else search.stop() }
     }
 
     init {
@@ -586,6 +556,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             library.progressWrites.collect { error -> reportProgressWrite(error) }
         }
+        viewModelScope.launch { _stack.collect { followSearches(it) } }
         // 听书存下的进度（由 ReadAloud 写盘，界面关了也照存）：这里只更新内存里的书架，打开书时从那里读起。
         viewModelScope.launch {
             ReadAloud.saved.collect { saved ->
@@ -1134,11 +1105,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         replaceTop(Screen.Reader(p.bookId, p.chapterIndex, p.block, offset = p.offset, char = p.char, highlight = true))
     }
 
-    /** 最近一次已经到达、存过进度的阅读页（按实例比较：同样的跳转再来一次是新的一页）。 */
-    private var landed: Screen.Reader? = null
+    /**
+     * 已经到达、存过进度的阅读页（记 seq：同样的跳转再来一次是新的一页）。不只记最近一页：从书架搜索的结果打开别的书、
+     * 再一路返回原来那本时，下面那一页也还算到达过，从进度读起，不会又跳回它当初的跳转目标。
+     */
+    private val landed = HashSet<Long>()
     private val lastSavedReaderSeq = HashMap<String, Long>()
 
-    fun landedOn(screen: Screen.Reader): Boolean = landed === screen
+    fun landedOn(screen: Screen.Reader): Boolean = screen.seq in landed
 
     fun saveProgress(chapterIndex: Int, itemIndex: Int, itemOffset: Int, charOffset: Int = 0) {
         val bookId = _openBook.value?.entry?.id ?: return
@@ -1193,7 +1167,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val anchor = if (itemOffset > 0) com.xycs.lingyuereader.data.TextAnchor() else TextAnchors.capture(chapter, itemIndex - 1, charOffset)
         val progress = ReadingProgress(chapterIndex, chapter.title, itemIndex, itemOffset, charOffset, anchor)
         // 跳转的目标已经到了、存过进度：之后重建阅读页就从进度读起（见 ReaderScreen 的 startOf）。
-        (_stack.value.lastOrNull() as? Screen.Reader)?.takeIf { it.bookId == book.entry.id && it.chapterIndex == chapterIndex }?.let { landed = it }
+        (_stack.value.lastOrNull() as? Screen.Reader)?.takeIf { it.bookId == book.entry.id && it.chapterIndex == chapterIndex }?.let { landed += it.seq }
         if (book.entry.progress == progress && !force) return null
         if (book.entry.progress != progress) {
             movesSinceJump++
@@ -2935,44 +2909,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return converter.convert(content)
     }
 
-    private var searchJob: Job? = null
-    private var searchGeneration = 0L
-
-    fun search(query: String) {
-        searchGeneration++
-        searchJob?.cancel()
-        searchJob = null
-        val book = _openBook.value
-        _bookSearch.value = BookSearchState(
-            query = query,
-            running = query.isNotBlank() && book != null,
-            error = if (query.isNotBlank() && book == null) "这本书尚未打开，请返回阅读页后重试" else null,
-        )
-        if (query.isBlank() || book == null) return
-        val generation = searchGeneration
-        searchJob = viewModelScope.launch {
-            try {
-                val hits = withContext(dispatchers.default) {
-                    val worker = currentCoroutineContext()[Job]
-                    BookParser.search(book.content, query, shouldContinue = { worker?.isActive == true })
-                }
-                if (generation == searchGeneration && _bookSearch.value.query == query) {
-                    _bookSearch.value = if (_openBook.value?.content === book.content) {
-                        BookSearchState(query, hits)
-                    } else {
-                        BookSearchState(query, error = "阅读的书已切换，请返回后重试")
-                    }
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                if (generation == searchGeneration && _bookSearch.value.query == query) {
-                    _bookSearch.value = BookSearchState(query, error = "搜索失败，请重试")
-                }
-            }
-        }
-    }
-
     /** 把作品导出到读者选的文件。 */
     fun exportWork(workId: String, format: ExportFormat, uri: Uri) {
         viewModelScope.launch {
@@ -3172,12 +3108,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun open(screen: Screen) {
         if (screen is Screen.Reader && screen.bookId != _returnPoint.value?.bookId) _returnPoint.value = null
-        if (screen is Screen.Search) {
-            searchGeneration++
-            searchJob?.cancel()
-            searchJob = null
-            _bookSearch.value = BookSearchState()
-        }
         _stack.update { it + screen }
     }
 
@@ -3186,10 +3116,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _stack.update { it.dropLast(1) + screen }
     }
 
-    /** 从搜索结果跳到正文：替换掉搜索页和原阅读页，返回时直接回书架。 */
-    fun jumpFromSearch(bookId: String, chapterIndex: Int, blockIndex: Int, charOffset: Int = 0) {
-        // 搜索前读到的地方就是存下的进度。
-        _openBook.value?.entry?.takeIf { it.id == bookId }?.progress?.let { p ->
+    /**
+     * 点了 [page] 这页搜索里的一处。正在读的这本（不管在“本书”还是“书架”里点的）就地跳过去，能“回到刚才”；
+     * 别的书叠在搜索页上面打开，返回先回到结果，再返回是原来读的那本。
+     */
+    fun openHit(page: Screen.Search, entry: BookEntry, hit: SearchHit) {
+        when {
+            // 点开的那本书在详情页里被移除了，回到结果又点它。
+            _shelf.value.none { it.id == entry.id } -> showMessage("《${entry.title}》已不在书架上")
+            entry.id == page.bookId -> jumpFromSearch(entry.id, hit.chapterIndex, hit.blockIndex, hit.charOffset)
+            else -> open(Screen.Reader(entry.id, hit.chapterIndex, hit.blockIndex, char = hit.charOffset, highlight = true))
+        }
+    }
+
+    /** 从搜索结果跳到正在读的这本的正文：替换掉搜索页和原阅读页，返回时直接回书架。 */
+    private fun jumpFromSearch(bookId: String, chapterIndex: Int, blockIndex: Int, charOffset: Int = 0) {
+        // 搜索前读到的地方就是存下的进度。从结果打开过别的书再回来的，打开着的不是这本，进度从书架上取。
+        val entry = _openBook.value?.entry?.takeIf { it.id == bookId } ?: _shelf.value.firstOrNull { it.id == bookId }
+        entry?.progress?.let { p ->
             markJump(ReturnPoint(bookId, p.chapterIndex, p.itemIndex - com.xycs.lingyuereader.ui.HEADER_ITEMS, p.itemOffset, p.charOffset, p.chapterTitle))
         }
         _stack.update { stack ->

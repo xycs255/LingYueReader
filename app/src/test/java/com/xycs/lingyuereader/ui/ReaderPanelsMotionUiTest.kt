@@ -11,7 +11,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.xycs.lingyuereader.AppViewModel
+import com.xycs.lingyuereader.BookHits
+import com.xycs.lingyuereader.SearchResult
+import com.xycs.lingyuereader.SearchScope
 import com.xycs.lingyuereader.data.Block
 import com.xycs.lingyuereader.data.BookEntry
 import com.xycs.lingyuereader.data.BookFormat
@@ -156,7 +158,7 @@ class ReaderPanelsMotionUiTest {
         compose.onNodeWithText("还没有书签", substring = true).assertExists()
     }
 
-    private fun book(id: String, title: String, vararg matches: String) = AppViewModel.BookHits(
+    private fun book(id: String, title: String, vararg matches: String) = BookHits(
         BookEntry(id, title, null, BookFormat.TXT, emptyList(), 0, 0, 1, 100, null),
         matches.mapIndexed { i, m -> SearchHit(0, i, 0, "第一章", "前文", m, "后文") },
         more = false,
@@ -164,23 +166,23 @@ class ReaderPanelsMotionUiTest {
 
     @Test
     fun librarySearchResultsArriveBookByBookWithTheRightContent() {
-        var state by mutableStateOf(AppViewModel.LibrarySearchState("灯", emptyList(), done = 0, total = 3))
+        var state by mutableStateOf(SearchResult("灯", emptyList(), done = 0, total = 3))
         var opened: Pair<String, String>? = null
         compose.setContent {
             LingYueTheme {
-                PaperScaffold { LibrarySearchList(state, PaddingValues()) { book, hit -> opened = book.entry.title to hit.match } }
+                PaperScaffold { SearchResultList(SearchScope.Shelf, state, PaddingValues()) { book, hit -> opened = book.entry.title to hit.match } }
             }
         }
         // 进度写在卡片里的一行，不写在组名里。
         compose.onNodeWithText("正在搜索 0/3 本…").assertExists()
 
-        state = state.copy(results = listOf(book("a", "甲书", "灯塔", "灯火")), done = 1)
+        state = state.copy(books = listOf(book("a", "甲书", "灯塔", "灯火")), done = 1)
         compose.waitForIdle()
         compose.onNodeWithText("正在搜索 1/3 本…").assertExists()
         compose.onNodeWithText("《甲书》 · 2 处").assertExists()
 
         // 第二本接在后面，第一本的命中不变。
-        state = state.copy(results = state.results + book("b", "乙书", "灯笼"), done = 2)
+        state = state.copy(books = state.books + book("b", "乙书", "灯笼"), done = 2)
         compose.waitForIdle()
         compose.onNodeWithText("《甲书》 · 2 处").assertExists()
         compose.onNodeWithText("《乙书》 · 1 处").assertExists()

@@ -215,8 +215,7 @@ fun App(vm: AppViewModel = viewModel()) {
                     },
                 ) { ReaderScreen(vm, screen) }
             }
-            is Screen.Search -> SearchScreen(vm, screen.bookId)
-            Screen.LibrarySearch -> LibrarySearchScreen(vm)
+            is Screen.Search -> SearchScreen(vm, screen)
             is Screen.Detail -> DetailScreen(vm, screen.bookId)
             Screen.Dictionaries -> DictionariesScreen(vm)
             Screen.Ai -> AiScreen(vm)
@@ -344,7 +343,7 @@ internal fun ShelfScreen(vm: AppViewModel) {
                                 useLabelAsPlaceholder = true,
                                 singleLine = true,
                                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { if (query.isNotBlank()) vm.openLibrarySearch(query) }),
+                                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { if (query.isNotBlank()) vm.openShelfSearch(query) }),
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
                             )
                             if (query.isNotBlank()) {
@@ -354,7 +353,7 @@ internal fun ShelfScreen(vm: AppViewModel) {
                                         .padding(horizontal = 20.dp)
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(Radius.Medium))
-                                        .clickable { vm.openLibrarySearch(query) }
+                                        .clickable { vm.openShelfSearch(query) }
                                         .padding(horizontal = 8.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -421,7 +420,7 @@ internal fun ShelfScreen(vm: AppViewModel) {
                     "书名和作者里没有“${query.trim()}”",
                     "可以到所有书的正文里找找。",
                     Modifier.padding(padding),
-                    action = "在正文里搜索" to { vm.openLibrarySearch(query) },
+                    action = "在正文里搜索" to { vm.openShelfSearch(query) },
                 )
                 ShelfView.EMPTY_GROUP -> EmptyState(LingYueIcons.Book, "这个分组里还没有书", "长按书，选“分组…”把它加进来。", Modifier.padding(padding))
                 ShelfView.LIST -> LazyColumn(

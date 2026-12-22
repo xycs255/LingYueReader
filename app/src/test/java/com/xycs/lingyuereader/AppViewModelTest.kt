@@ -266,29 +266,85 @@ class AppViewModelTest {
         vm.ensureLoaded(entry.id)
         waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
         vm.open(Screen.Reader(entry.id))
-        vm.open(Screen.Search(entry.id))
-        vm.search("目标")
-        assertEquals("目标", vm.bookSearch.value.query)
+        val page = Screen.Search(entry.id)
+        vm.open(page)
+        val search = vm.searchOn(page)
+        search.submit("目标")
+        assertEquals("目标", search.state.value.shown.query)
         // 短查询可能在下一条断言前完成；只验证最终结果，不依赖后台调度时序。
-        waitUntilReady { !vm.bookSearch.value.running && vm.bookSearch.value.hits.size == 2 }
-        val second = vm.bookSearch.value.hits[1]
+        waitUntilReady { !search.state.value.shown.running && search.state.value.shown.found == 2 }
+        val second = search.state.value.shown.books.single().hits[1]
         val paragraph = vm.openBook.value!!.content.chapters[second.chapterIndex].blocks[second.blockIndex].displayText!!
         assertEquals(paragraph.indexOf("目标", paragraph.indexOf("目标") + 1), second.charOffset)
-        vm.jumpFromSearch(entry.id, second.chapterIndex, second.blockIndex, second.charOffset)
-        assertEquals(second.charOffset, (vm.stack.value.last() as Screen.Reader).char)
 
-        vm.search("这段文字不存在")
-        waitUntilReady { !vm.bookSearch.value.running }
-        assertTrue(vm.bookSearch.value.hits.isEmpty())
-        assertEquals(null, vm.bookSearch.value.error)
+        search.submit("这段文字不存在")
+        waitUntilReady { !search.state.value.shown.running }
+        assertEquals(0, search.state.value.shown.found)
+        assertEquals(null, search.state.value.shown.error)
 
-        vm.search("目标")
-        vm.search("")
+        search.submit("目标")
+        search.submit("")
         Thread.sleep(100)
         Shadows.shadowOf(Looper.getMainLooper()).idle()
-        assertEquals("", vm.bookSearch.value.query)
-        assertFalse(vm.bookSearch.value.running)
-        assertTrue(vm.bookSearch.value.hits.isEmpty())
+        assertEquals("", search.state.value.shown.query)
+        assertFalse(search.state.value.shown.running)
+        assertEquals(0, search.state.value.shown.found)
+
+        vm.openHit(page, vm.shelf.value.single(), second)
+        assertEquals(second.charOffset, (vm.stack.value.last() as Screen.Reader).char)
+    }
+
+    /**
+     * 从阅读页进搜索、切到书架：点别的书叠在结果上面打开，返回先回到结果（词、范围、结果都在），再返回还是原来那本；
+     * 点中的恰好是正在读的这本，就和在“本书”里点一样，就地跳过去、记下“回到刚才”。
+     */
+    @Test
+    fun shelfHitsOpenOtherBooksOnTopButJumpInPlaceInTheBookBeingRead() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        File(app.filesDir, "books").deleteRecursively()
+        val library = Library(app)
+        fun add(name: String, text: String) =
+            library.add(library.describe(listOf(Uri.fromFile(File(app.cacheDir, "$name.txt").apply { writeText(text) }))), null)
+        val reading = add("渡灯", "第一章 柳岸\n　　沈默撑船。\n第二章 渡口\n　　林月提着灯。\n第三章 夜航\n　　船过了桥。\n")
+        val other = add("夜渡", "第一章 起\n　　老周点灯。\n")
+        val vm = AppViewModel(app)
+        waitUntilReady { vm.shelf.value.size == 2 }
+        vm.ensureLoaded(reading.id)
+        waitUntilReady { vm.openBook.value?.entry?.id == reading.id }
+        // 原来是跳到第三章开始读的，到了以后存过进度。
+        val reader = Screen.Reader(reading.id, 2)
+        vm.open(reader)
+        vm.saveProgress(2, 1, 0, 0)
+        val page = Screen.Search(reading.id)
+        vm.open(page)
+        val search = vm.searchOn(page)
+        search.submit("灯")
+        search.select(SearchScope.Shelf, "灯")
+        waitUntilReady { SearchScope.entries.none { search.state.value.of(it).running } }
+        val results = search.state.value
+        val hits = results.shown.books.associateBy { it.entry.id }
+        assertEquals(setOf(reading.id, other.id), hits.keys)
+
+        vm.openHit(page, hits.getValue(other.id).entry, hits.getValue(other.id).hits.single())
+        assertEquals(listOf(Screen.Shelf, reader, page), vm.stack.value.dropLast(1))
+        assertEquals(other.id, (vm.stack.value.last() as Screen.Reader).bookId)
+        assertNull("换了一本书，不能“回到刚才”", vm.returnPoint.value)
+        vm.ensureLoaded(other.id)
+        waitUntilReady { vm.openBook.value?.entry?.id == other.id }
+        vm.saveProgress(0, 1, 0, 0)
+
+        vm.back()
+        assertEquals(page, vm.stack.value.last())
+        assertTrue("还是原来那一页搜索", vm.searchOn(page) === search)
+        assertEquals(results, search.state.value)
+        assertTrue("下面原来那本照旧从进度读起，不跳回当初的跳转目标", vm.landedOn(reader))
+
+        // 打开着的已经是另一本，点原来那本仍记得搜索前读到哪。
+        vm.openHit(page, hits.getValue(reading.id).entry, hits.getValue(reading.id).hits.single())
+        val landed = vm.stack.value.last() as Screen.Reader
+        assertEquals("搜索页和原来的阅读页都换掉", listOf(Screen.Shelf, landed), vm.stack.value)
+        assertEquals(reading.id to 1, landed.bookId to landed.chapterIndex)
+        assertEquals(reading.id to 2, vm.returnPoint.value?.let { it.bookId to it.chapterIndex })
     }
 
     @Test
