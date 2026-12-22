@@ -103,7 +103,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         override fun contentChanged(id: String) = bookContentChanged(id)
 
         override fun removing(id: String) {
-            if (reading.loadingId == id) reading.cancelLoad()
+            reading.removing(id)
         }
 
         override fun removed(id: String) {
@@ -351,7 +351,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         searches.contentChanged(id)
     }
 
-    /** 换了书、从备份恢复：上一本的速读、伴读、人物表、笔记、翻译、讲书都停下，状态清掉重读。 */
+    /** 换了书、移除了书、从备份恢复：上一本的速读、伴读、人物表、笔记、翻译、讲书都停下，状态清掉重读。 */
     private fun resetBookAi() {
         study.reset()
         translation.reset()

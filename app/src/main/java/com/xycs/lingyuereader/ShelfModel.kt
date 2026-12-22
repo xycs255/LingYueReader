@@ -28,7 +28,7 @@ interface BookChanges {
     /** 正文变了（刷新、改分章规则、从备份恢复）。 */
     fun contentChanged(id: String)
 
-    /** 就要移除了：正在后台打开的先停下。 */
+    /** 就要移除了：正在后台打开的、它的 AI 任务先停下。 */
     fun removing(id: String)
 
     /** 已经从书架上移除。 */

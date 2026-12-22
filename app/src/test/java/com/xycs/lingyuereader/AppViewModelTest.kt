@@ -1,5 +1,9 @@
 package com.xycs.lingyuereader
 
+import com.xycs.lingyuereader.ai.AiConfig
+import com.xycs.lingyuereader.ai.AiPresets
+import com.xycs.lingyuereader.ai.AiStore
+import com.xycs.lingyuereader.ai.TranslateTarget
 import com.xycs.lingyuereader.data.HardWrapsTest
 import com.xycs.lingyuereader.data.TextRules
 import com.xycs.lingyuereader.data.ReplaceRule
@@ -19,6 +23,7 @@ import com.xycs.lingyuereader.data.ReaderSettings
 import com.xycs.lingyuereader.data.ReadingProgress
 import com.xycs.lingyuereader.data.TextAnchors
 import com.xycs.lingyuereader.data.displayText
+import com.xycs.lingyuereader.testing.FakeAiTransport
 import org.json.JSONObject
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -414,6 +419,38 @@ class AppViewModelTest {
         waitUntilReady { vm.reading.book.value?.entry?.id == second.id }
         assertNull(vm.words.selection.value)
         assertNull(vm.words.lookup.value)
+    }
+
+    /** 移除一本书：它还在一批批翻译的停下，不再发请求花钱，也不把译文写回已经删掉的目录。 */
+    @Test
+    fun removingABookStopsItsTranslation() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        File(app.filesDir, "books").deleteRecursively()
+        val secondBatch = CountDownLatch(1)
+        val ai = FakeAiTransport({ "[[1]] a\n[[2]] b" }, beforePiece = { request, _ -> if ("丙" in request.body) secondBatch.await(15, TimeUnit.SECONDS) })
+        (app as LingYueApp).container = AppContainer(aiTransport = ai)
+        AiStore(app).save(AiConfig(enabled = true, preset = AiPresets.LOCAL, baseUrl = "http://127.0.0.1:9/v1", model = "chat"))
+        val library = Library(app)
+        // 六段，每段一千来字：两段一批，共三批。
+        val text = "第一章 起\n" + listOf("甲", "乙", "丙", "丁", "戊", "己").joinToString("") { "　　$it，" + "夜".repeat(1000) + "。\n" }
+        val entry = library.add(library.describe(listOf(Uri.fromFile(File(app.cacheDir, "长夜.txt").apply { writeText(text) }))), null)
+        val vm = AppViewModel(app)
+        waitUntilReady { vm.shelf.books.value.size == 1 }
+        vm.reading.ensureLoaded(entry.id)
+        waitUntilReady { vm.reading.book.value?.entry?.id == entry.id }
+        vm.translation.translate(0, TranslateTarget.ENGLISH)
+        waitUntilReady { ai.requests.size == 2 }
+
+        vm.shelf.remove(entry)
+        waitUntilReady { vm.shelf.books.value.isEmpty() && vm.reading.book.value == null }
+        assertNull(vm.translation.state.value.running)
+        secondBatch.countDown()
+        repeat(30) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertEquals("第三批不再发", 2, ai.requests.size)
+        assertFalse("删掉的目录没有写回来", File(app.filesDir, "books/${entry.id}").exists())
     }
 
     /** 从书架搜索的结果打开读到一半的别的书：命中处会存成新进度，原来读到的地方记进“回到刚才”；返回后不带到别的书里。 */

@@ -138,6 +138,15 @@ class ReadingModel(
         }
     }
 
+    /** 这本书就要移除了：正在打开的停下；最近读的就是它时，它的 AI 任务（翻译、速读这些）也停下，不再花钱、不往删掉的目录里写。 */
+    fun removing(id: String) {
+        if (loadingId == id) cancelLoad()
+        if (lastBookId == id) {
+            lastBookId = null
+            bookSwitched()
+        }
+    }
+
     /** 这本书已经从书架上移除。 */
     fun removed(id: String) {
         if (_book.value?.entry?.id == id) _book.value = null
