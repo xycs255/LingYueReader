@@ -75,8 +75,14 @@ fun BookSearchScreen(vm: AppViewModel) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { if (query.isEmpty()) focus.requestFocus() }
-    fun go(word: String) {
+    val list = rememberLazyListState()
+    // 换了词就从头看起：列表默认守着原来那一项，新冒出来的“书架上”会被顶栏盖住。
+    fun type(word: String) {
         query = word
+        list.requestScrollToItem(0)
+    }
+    fun go(word: String) {
+        type(word)
         keyboard?.hide()
         if (using.isEmpty()) { if (word.isNotBlank()) vm.openShelfSearch(word) } else model.start(word, using)
     }
@@ -90,14 +96,14 @@ fun BookSearchScreen(vm: AppViewModel) {
                 GroupedTextField(
                     value = query,
                     onValueChange = {
-                        query = it
+                        type(it)
                         if (it.isEmpty()) model.clear()
                     },
                     label = "书名或作者",
                     useLabelAsPlaceholder = true,
                     singleLine = true,
                     leadingIcon = { Icon(LingYueIcons.Search, contentDescription = null, tint = LocalGroupedColors.current.secondary, modifier = Modifier.padding(start = 12.dp, end = 4.dp)) },
-                    trailingIcon = { if (query.isNotEmpty()) BarIconButton(LingYueIcons.Close, "清空", { query = ""; model.clear() }, tint = LocalGroupedColors.current.secondary) },
+                    trailingIcon = { if (query.isNotEmpty()) BarIconButton(LingYueIcons.Close, "清空", { type(""); model.clear() }, tint = LocalGroupedColors.current.secondary) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { go(query) }),
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
@@ -111,7 +117,6 @@ fun BookSearchScreen(vm: AppViewModel) {
     ) { padding ->
         val c = LocalGroupedColors.current
         val now = state
-        val list = rememberLazyListState()
         val atEnd by remember { derivedStateOf { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it >= list.layoutInfo.totalItemsCount - 4 } == true } }
         // 滚到底了，还有下一页的书源接着取。
         LaunchedEffect(atEnd, now?.running, now?.page) { if (atEnd && now != null && now.books.isNotEmpty()) model.more() }
