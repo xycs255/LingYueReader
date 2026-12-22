@@ -1,5 +1,8 @@
 package com.xycs.lingyuereader
 
+import com.xycs.lingyuereader.data.HardWrapsTest
+import com.xycs.lingyuereader.data.TextRules
+import com.xycs.lingyuereader.data.ReplaceRule
 import android.app.Application
 import android.content.Context
 import android.net.Uri
@@ -231,6 +234,45 @@ class AppViewModelTest {
         waitUntilReady { (vm.stack.value.lastOrNull() as? Screen.Reader)?.bookId == entry.id }
         assertTrue(vm.messages.last.value.orEmpty().contains("原文件有改动"))
         assertEquals(1, vm.shelf.value.size)
+    }
+
+    /** 改了对所有书生效的规则：正打开着的书马上换成新的正文，书架上的章数跟着变；不用它的书不动。 */
+    @Test
+    fun savingGlobalRulesReloadsTheOpenBook() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        File(app.filesDir, "books").deleteRecursively()
+        val library = Library(app)
+        val source = File(app.cacheDir, "渡灯.txt").apply { writeText("第一章 渡口\n　　广告。\n第二章 过河\n　　林月来了。\n") }
+        val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
+        val vm = AppViewModel(app)
+        waitUntilReady { vm.shelf.value.any { it.id == entry.id } }
+        vm.ensureLoaded(entry.id)
+        waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
+
+        var saved = false
+        vm.saveGlobalRules(listOf(ReplaceRule("广告。"))) { saved = true }
+        waitUntilReady { saved && vm.openBook.value?.content?.chapters?.size == 1 }
+        waitUntilReady { vm.shelf.value.single().chapterCount == 1 }
+        assertTrue(vm.messages.last.value.orEmpty().contains("各书下次打开时重新整理"))
+
+        library.saveRules(library.list().single(), TextRules(skipGlobal = true))
+        val open = vm.openBook.value
+        vm.saveGlobalRules(emptyList()) { saved = false }
+        waitUntilReady { !saved && !vm.busy.value }
+        assertTrue(open === vm.openBook.value)
+    }
+
+    /** 导入时认出定宽折断的旧式 TXT：接好，并说一声在哪里关。 */
+    @Test
+    fun importingAHardWrappedTextSaysItWasJoined() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        File(app.filesDir, "books").deleteRecursively()
+        val vm = AppViewModel(app)
+        val body = (0 until 20).joinToString("\n") { HardWrapsTest.wrap("　　" + HardWrapsTest.paragraph(it, 120), 70).joinToString("\n") }
+        val source = File(app.cacheDir, "旧书.txt").apply { writeText("第一章 渡口\n$body\n") }
+        vm.importBooks(listOf(Library.Picked(Uri.fromFile(source), "旧书.txt")), merge = false, title = null)
+        waitUntilReady { vm.messages.last.value.orEmpty().contains("已加入 1 本书") }
+        assertEquals("已加入 1 本书，折断的行已接回成段（可在“净化与分章”里关掉）", vm.messages.last.value)
     }
 
     @Test

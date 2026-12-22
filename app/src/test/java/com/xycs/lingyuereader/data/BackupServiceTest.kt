@@ -54,6 +54,7 @@ class BackupServiceTest {
             listOf(
                 vocabularyPart(vocabulary), statsPart(stats),
                 writingPart(works::backupReport, works::validateBackup, works::restoreBackupReport),
+                globalRulesPart(library.globalRules),
                 voicePart({ offline }, { offline = it }, { installed }, { ai }, { ai = it }),
                 DictionaryBackup(dictionaries, dictLimit), FontBackup(fonts, fontLimit),
             ),
@@ -71,7 +72,7 @@ class BackupServiceTest {
 
     private fun wipe() {
         listOf("books", "dicts", "fonts", "writing").forEach { File(files, it).deleteRecursively() }
-        listOf("vocabulary.json", "stats.json").forEach { File(files, it).delete() }
+        listOf("vocabulary.json", "stats.json", "text-rules.json").forEach { File(files, it).delete() }
         context.getSharedPreferences("reader", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
@@ -108,6 +109,7 @@ class BackupServiceTest {
         prefs.importJson(JSONObject().put("dailyGoal", JSONObject().put("i", 45)).put("ttsRate", JSONObject().put("f", 1.5)))
         dictionary("v2_zlib_utf8.mdx", "v2_zlib_utf8.mdd", "style.css")
         dictionaries.setBuiltinEnabled(false)
+        library.saveGlobalRules(listOf(ReplaceRule("本站广告")))
         fonts.import("楷体 新.ttf", fontFile.inputStream())
         offline = OfflineVoiceConfig(enabled = true, model = OfflineModels.MELO.id, voices = mapOf(OfflineModels.KOKORO.id to "5"))
         ai = AiConfig(enabled = true, keys = mapOf("deepseek" to "sk-main-secret"), speech = SpeechConfig(
@@ -154,6 +156,7 @@ class BackupServiceTest {
         assertEquals(listOf("渡"), other.vocabulary.list().map { it.word })
         assertEquals(1, other.stats.days().size)
         assertEquals(listOf("沈默的稿子"), other.works.list().map { it.title })
+        assertEquals(listOf(ReplaceRule("本站广告")), other.library.globalRules.read())
         assertEquals(45, other.prefs.settings().dailyGoal)
         assertEquals(1.5f, other.prefs.settings().ttsRate, 0f)
         assertFalse(other.dictionaries.settings().builtinEnabled)
@@ -181,7 +184,7 @@ class BackupServiceTest {
                 "books/${entry.id}/s0.txt", "books/${entry.id}/marks.json", "books/${entry.id}/progress.json"),
             names.filter { known.matches(it) },
         )
-        assertEquals(setOf("data/voice.json", "dicts/dicts.json"), names.filterNot { known.matches(it) || it.count { c -> c == '/' } > 1 || it.startsWith("fonts/") }.toSet())
+        assertEquals(setOf("data/voice.json", "data/text-rules.json", "dicts/dicts.json"), names.filterNot { known.matches(it) || it.count { c -> c == '/' } > 1 || it.startsWith("fonts/") }.toSet())
         val manifest = JSONObject(String(entries(phone.backup().first).getValue("lingyue-backup.json")))
         assertEquals(setOf("format", "createdAt", "settings"), manifest.keys().asSequence().toSet())
         assertEquals(1, manifest.getInt("format"))
@@ -193,7 +196,7 @@ class BackupServiceTest {
         val entry = phone.fill()
         val new = entries(phone.backup().first)
         val v1 = new.filterKeys { it == "lingyue-backup.json" || it == "books/index.json" || it.endsWith("/s0.txt") }
-        val v2 = new.filterKeys { !it.startsWith("fonts/") && !it.startsWith("dicts/") && it != "data/voice.json" }
+        val v2 = new.filterKeys { !it.startsWith("fonts/") && !it.startsWith("dicts/") && it != "data/voice.json" && it != "data/text-rules.json" }
         for (old in listOf(v1, v2)) {
             phone.library.remove(entry.id)
             val voice = phone.offline

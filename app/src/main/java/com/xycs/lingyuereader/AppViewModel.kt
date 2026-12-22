@@ -27,6 +27,8 @@ import com.xycs.lingyuereader.data.BackupService
 import com.xycs.lingyuereader.data.FontBackup
 import com.xycs.lingyuereader.data.statsPart
 import com.xycs.lingyuereader.data.vocabularyPart
+import com.xycs.lingyuereader.data.globalRulesPart
+import com.xycs.lingyuereader.data.ReplaceRule
 import com.xycs.lingyuereader.data.voicePart
 import com.xycs.lingyuereader.data.writingPart
 import com.xycs.lingyuereader.dict.DictionaryBackup
@@ -928,6 +930,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun bookRules(id: String): TextRules = withContext(dispatchers.io) { library.rules(id) }
 
+    /** 对所有书生效的净化规则。 */
+    suspend fun globalRules(): List<ReplaceRule> = withContext(dispatchers.io) { library.globalRules.read() }
+
+    /** 保存对所有书生效的规则；各书下次打开时才重新整理，正打开着、正在听的那几本现在就重新加载。 */
+    fun saveGlobalRules(rules: List<ReplaceRule>, onSaved: () -> Unit) {
+        viewModelScope.launch {
+            beginBusy()
+            val live = setOfNotNull(
+                _openBook.value?.entry?.id, loadingBookId, ReadAloud.state.value?.bookId,
+                _summaries.value.bookId, _translate.value.bookId, _companion.value.bookId, _talk.value.bookId,
+            )
+            val shelf = _shelf.value
+            val result = try {
+                withContext(dispatchers.io) {
+                    runCatching { if (library.saveGlobalRules(rules)) shelf.filter { it.id in live && library.usesGlobalRules(it) } else emptyList() }
+                }
+            } finally {
+                endBusy()
+            }
+            result.onSuccess { changed ->
+                changed.forEach { bookContentChanged(it.id) }
+                onSaved()
+            }
+            showMessage(result.fold({ "已保存，各书下次打开时重新整理" }, { "保存失败：${it.message}" }))
+        }
+    }
+
     /** 这本书每行定宽折断时折在多宽（汉字算 2），不是这种排法为空。 */
     suspend fun wrappedAt(entry: BookEntry): Int? = withContext(dispatchers.io) { library.wrappedAt(entry) }
 
@@ -1076,6 +1105,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 从搜索结果打开的：“回到刚才”记的是书架上存着的进度，书重新分过章的话章号已经不对，换成刚按正文找回的。
                 if (_returnPoint.value != null && _returnPoint.value == readingPoint(entry)) _returnPoint.value = readingPoint(loaded.entry)
                 _openBook.value = loaded
+                // 打开时按新的全局规则重新整理过：书架上的章数跟着变。
+                if (loaded.content.chapters.size != entry.chapterCount) loadShelf()
                 if (corruptMarks) showMessage("《${entry.title}》的书签批注文件损坏，原文件已保留；已停止写入，可从备份恢复")
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -2652,6 +2683,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     writingAi.forget()
                     writing.restoreBackupReport(json).also { writingAi.forget() }
                 },
+                globalRulesPart(library.globalRules),
                 voicePart({ _offlineVoice.value.config }, ::saveOfflineConfig, offlineFiles::installedIds, { aiConfig.value }, ::saveAiConfig),
                 DictionaryBackup(dictionaries),
                 FontBackup(fontStore),

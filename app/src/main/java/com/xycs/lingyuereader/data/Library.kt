@@ -65,7 +65,9 @@ class Library(private val context: Context) {
     internal val appContext: Context get() = context
 
     private val index = ShelfIndex(root)
-    private val contents = BookContentStore(root)
+    /** 对所有书生效的净化规则。 */
+    internal val globalRules = GlobalRules(File(context.filesDir, GlobalRules.FILE))
+    private val contents = BookContentStore(root, globalRules::read)
     private val sources = BookSources(context)
 
     /** 整组替换书目录的事务；测试里可以在每一步停下来看现场。 */
@@ -324,6 +326,13 @@ class Library(private val context: Context) {
     /** 按 [rules] 试解析，不写缓存（规则页预览分章用）。 */
     fun previewWith(entry: BookEntry, rules: TextRules): BookContent = contents.previewWith(entry, rules)
 
+    /** 改对所有书生效的规则，返回是否真的变了。不在这里重做各书，下次打开哪本再整理哪本。 */
+    @Synchronized
+    fun saveGlobalRules(rules: List<ReplaceRule>): Boolean = globalRules.write(rules)
+
+    /** 这本书会不会用全局规则（没关掉，又是 TXT 或 Markdown）。 */
+    fun usesGlobalRules(entry: BookEntry): Boolean = contents.usesGlobalRules(contents.rules(entry.id), entry.sources)
+
     /** TXT 来源里有没有每行定宽折断的；有就是折在多宽（汉字算 2），没有或读不出时为空。 */
     fun wrappedAt(entry: BookEntry): Int? = contents.wrappedAt(File(root, entry.id), entry.sources)
 
@@ -368,7 +377,21 @@ class Library(private val context: Context) {
     // ---------- 正文、书签 ----------
 
     /** 读出一本书。优先用缓存（只读目录，章节按需加载）；缓存不在或过期时重新解析并写缓存。 */
-    fun content(entry: BookEntry): BookContent = contents.content(entry)
+    fun content(entry: BookEntry): BookContent = contents.content(entry, rebuilt = { recount(entry.id) })
+
+    /** 重新整理过的书（多半是改了全局规则），书架上的章数、字数跟着改。写不进去不要紧，不影响看书。 */
+    private fun recount(id: String) {
+        runCatching {
+            synchronized(this) {
+                val entry = index.read().first.firstOrNull { it.id == id } ?: return
+                // 等锁的时候书可能又换过，按现在的正文算。
+                val now = contents.content(entry)
+                val (chapters, chars) = now.chapters.size to now.charCount
+                if (chapters == 0 || chapters == entry.chapterCount && chars == entry.charCount) return
+                update { list -> list.map { if (it.id == id) it.copy(chapterCount = chapters, charCount = chars) else it } }
+            }
+        }
+    }
 
     /** 书籍目录里的文件（解出的插图、封面）。 */
     fun bookFile(id: String, name: String): File = File(File(root, id), name)

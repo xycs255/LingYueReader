@@ -56,6 +56,10 @@ private fun checked(bytes: ByteArray?, validate: (String) -> Unit): Pair<ByteArr
 internal fun vocabularyPart(vocabulary: Vocabulary) =
     JsonPart("vocabulary.json", "生词本", { checked(vocabulary.raw(), vocabulary::validateBackup) }, vocabulary::validateBackup) { json, _ -> vocabulary.merge(json) }
 
+/** 对所有书生效的净化规则；每本书自己的跟着书走。 */
+internal fun globalRulesPart(rules: GlobalRules) =
+    JsonPart(GlobalRules.FILE, "净化规则", { checked(rules.raw(), rules::validateBackup) }, rules::validateBackup) { json, _ -> rules.merge(json) }
+
 internal fun statsPart(stats: ReadingStats) =
     JsonPart("stats.json", "阅读统计", { checked(stats.raw(), stats::validateBackup) }, stats::validateBackup) { json, _ -> stats.merge(json) }
 

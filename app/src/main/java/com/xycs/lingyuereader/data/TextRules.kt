@@ -47,8 +47,10 @@ data class TextRules(
     val toc: String = "",
     /** 把每行定宽折断的旧式 TXT 接回成段（见 [HardWraps]）；认不出是定宽折行的，开着也不动。只对 TXT 有用。 */
     val joinLines: Boolean = false,
+    /** 这本书不用对所有书生效的净化规则（[GlobalRules]）。 */
+    val skipGlobal: Boolean = false,
 ) {
-    val isEmpty: Boolean get() = toc.isBlank() && !joinLines && replace.none { it.enabled }
+    val isEmpty: Boolean get() = toc.isBlank() && !joinLines && !skipGlobal && replace.none { it.enabled }
 
     /**
      * 来源解码、净化之后逐行交给 [block]。规则都是按原文查找、不跨行的（多数如此）就一行一行地做，整本不必展开成一个字符串；
@@ -127,7 +129,10 @@ data class TextRules(
             }
         },
         // 开着才写：没开的书 rules.json 和以前一字不差，缓存不必重建。
-    ).apply { if (joinLines) put("joinLines", true) }
+    ).apply {
+        if (joinLines) put("joinLines", true)
+        if (skipGlobal) put("skipGlobal", true)
+    }
 
     companion object {
         const val MAX_TITLE = 60
@@ -144,6 +149,7 @@ data class TextRules(
                 },
                 toc = o.optString("toc"),
                 joinLines = o.optBoolean("joinLines"),
+                skipGlobal = o.optBoolean("skipGlobal"),
             )
         }
 

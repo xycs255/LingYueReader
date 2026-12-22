@@ -185,6 +185,39 @@ class BookRulesUiTest {
         assertEquals(Screen.BookRules("b1"), vm.stack.value[vm.stack.value.size - 2])
     }
 
+    /** 从这一页进去改对所有书生效的规则：存好回来，这一页没保存的改动还在，预览按新规则重算。 */
+    @Test
+    fun globalRulesAreEditedOverThePageWithoutLosingItsChanges() {
+        File(context.filesDir, "text-rules.json").delete()
+        openRules()
+        compose.onNodeWithText("【章名】").performClick()
+        waitForText("将分为 3 章")
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText("对所有书生效的规则"))
+        compose.onNodeWithText("对所有书生效的规则").performClick()
+        waitForText("还没有规则。加在这里的")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("查找"))
+        compose.onNodeWithText("查找").performTextInput("【楔子】")
+        waitForText("将匹配 1 处")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("添加"))
+        compose.onNodeWithText("添加").performClick()
+        waitForText("匹配 1 处")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("保存"))
+        ui.waitForEnabled("保存")
+        ui.click("保存")
+        waitForText("1 条")
+        assertEquals("【楔子】", JSONObject(File(context.filesDir, "text-rules.json").readText()).getJSONArray("replace").getJSONObject(0).getString("pattern"))
+        // 【楔子】删掉以后，它下面那段成了“开篇”，仍是 3 章；选的分章格式没有丢。
+        waitForText("将分为 3 章")
+        waitForText("开篇")
+        assertFalse(File(context.filesDir, "books/b1/rules.json").exists())
+        // “已保存”的提示条还盖在底部（它自己也是一张能滚的列表）：不靠滚动和手指位置，直接按那个按钮。
+        ui.waitForEnabled("保存并重新分章")
+        compose.onNodeWithText("保存并重新分章").performSemanticsAction(SemanticsActions.OnClick)
+        waitForChapters(3)
+        assertEquals(TextRules.TOC_PRESETS.first { it.label == "【章名】" }.pattern, JSONObject(File(context.filesDir, "books/b1/rules.json").readText()).getString("toc"))
+    }
+
     @Test
     fun unsavedRulesSurviveRotation() {
         openRules()

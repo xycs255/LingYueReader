@@ -8,15 +8,26 @@ import java.util.concurrent.ConcurrentHashMap
  * 书的内容：解析来源副本、解出插图和封面、写缓存（`cache.bin`、`img/`），以后只读缓存。
  * 这些都能从来源副本重建，不进备份。只碰书目录里的这几样，不写书架索引。
  */
-internal class BookContentStore(private val root: File) {
-    /** 读出一本书。优先用缓存（只读目录，章节按需加载）；缓存不在或过期时重新解析并写缓存。 */
-    fun content(entry: BookEntry): BookContent {
+internal class BookContentStore(
+    private val root: File,
+    /** 对所有书生效的净化规则（[GlobalRules]）。 */
+    private val globalRules: () -> List<ReplaceRule>,
+) {
+    /**
+     * 读出一本书。优先用缓存（只读目录，章节按需加载）；缓存不在或过期时重新解析并写缓存。
+     * 重新解析过就调 [rebuilt]（那时不拿着锁）：书架上记的章数、字数可能要跟着改。
+     */
+    fun content(entry: BookEntry, rebuilt: () -> Unit = {}): BookContent {
         val dir = File(root, entry.id)
-        BookCache.read(File(dir, CACHE), fingerprint(dir, entry.sources))?.let { return it }
+        fun cached() = BookCache.read(File(dir, CACHE), fingerprint(dir, entry.sources, globalFor(rulesIn(dir), entry.sources)))
+        cached()?.let { return it }
+        var built = false
         // 同一本书只许一处重建（全书架搜索和打开书可能同时触发）：两处一起写缓存、清插图目录会把对方的弄坏。
-        synchronized(buildLocks.getOrPut(dir.path) { Any() }) {
-            return BookCache.read(File(dir, CACHE), fingerprint(dir, entry.sources)) ?: build(dir, entry.sources)
+        val content = synchronized(buildLocks.getOrPut(dir.path) { Any() }) {
+            cached() ?: build(dir, entry.sources).also { built = true }
         }
+        if (built) rebuilt()
+        return content
     }
 
     private val buildLocks = ConcurrentHashMap<String, Any>()
@@ -36,20 +47,57 @@ internal class BookContentStore(private val root: File) {
      * 解析来源文件，把 EPUB 里用到的插图和封面解到书籍目录，写缓存，再从缓存读回（释放解析时占用的内存）。
      */
     fun build(dir: File, sources: List<SourceRef>): BookContent {
-        val parsed = BookParser.parse(load(dir, sources), rulesIn(dir))
-        val withImages = extractImages(dir, sources, parsed)
-        val fingerprint = fingerprint(dir, sources)
+        val rules = rulesIn(dir)
+        // 只读一次：解析到一半规则又改了，指纹仍是解析时用的那份，下次打开就会再整理。
+        val global = globalFor(rules, sources)
+        val parsed = parse(dir, sources, rules, global)
+        val withImages = extractImages(dir, sources, parsed.content)
+        val fingerprint = fingerprint(dir, sources, global) + if (parsed.complete) "" else "|incomplete"
         val cacheFile = File(dir, CACHE)
         BookCache.write(cacheFile, withImages, fingerprint)
         return BookCache.read(cacheFile, fingerprint) ?: withImages
     }
 
-    /** 来源副本的大小和修改时间、文本规则，加上缓存版本；任一变化都会让缓存作废。 */
-    private fun fingerprint(dir: File, sources: List<SourceRef>): String =
+    /** [complete] 为假：有全局规则这次没能跑（正则通道占满了），缓存只用这一回，下次打开再整理。 */
+    private class Parsed(val content: BookContent, val complete: Boolean)
+
+    /** 这本书用得上的全局规则：关掉了、没有 TXT 和 Markdown 来源的书没有。 */
+    private fun globalFor(rules: TextRules, sources: List<SourceRef>): List<ReplaceRule> =
+        if (!usesGlobalRules(rules, sources)) emptyList() else globalRules().filter { it.enabled && it.pattern.isNotEmpty() }
+
+    fun usesGlobalRules(rules: TextRules, sources: List<SourceRef>): Boolean =
+        !rules.skipGlobal && sources.any { BookParser.formatOf(it.name).let { f -> f == BookFormat.TXT || f == BookFormat.MARKDOWN } }
+
+    /**
+     * 解析：先做这本书自己的净化规则，再做全局的。全局规则不是为这一本写的，不能害得它打不开：
+     * 哪条在这本书上太慢就跳过哪条，把整本都删空了就都不用。这本书自己的规则太慢照旧抛出。
+     */
+    private fun parse(dir: File, sources: List<SourceRef>, rules: TextRules, global: List<ReplaceRule>): Parsed {
+        val files = load(dir, sources)
+        var extra = global
+        var complete = true
+        while (extra.isNotEmpty()) {
+            try {
+                val content = BookParser.parse(files, rules.copy(replace = rules.replace + extra))
+                if (content.chapters.isNotEmpty()) return Parsed(content, complete)
+                break
+            } catch (slow: RegexTooSlowException) {
+                val rest = extra.filterNot { it.regex && it.pattern == slow.pattern }
+                if (rest.size == extra.size) throw slow
+                if (slow.busy) complete = false
+                extra = rest
+            }
+        }
+        return Parsed(BookParser.parse(files, rules), complete)
+    }
+
+    /** 来源副本的大小和修改时间、文本规则（自己的和用上的全局规则），加上缓存版本；任一变化都会让缓存作废。 */
+    private fun fingerprint(dir: File, sources: List<SourceRef>, global: List<ReplaceRule>): String =
         "v${BookCache.VERSION}|" + sources.joinToString("|") { s ->
             val f = File(dir, s.file)
             "${s.file}:${f.length()}:${f.lastModified()}"
-        } + rulesIn(dir).let { if (it.isEmpty) "" else "|rules:" + it.toJson().toString().hashCode() }
+        } + rulesIn(dir).let { if (it.isEmpty) "" else "|rules:" + it.toJson().toString().hashCode() } +
+            if (global.isEmpty()) "" else "|global:" + TextRules(global).toJson().toString().hashCode()
 
     fun rulesIn(dir: File): TextRules {
         val f = File(dir, RULES)
@@ -76,7 +124,8 @@ internal class BookContentStore(private val root: File) {
     }
 
     /** 按 [rules] 试解析，不写缓存（规则页预览分章用）。 */
-    fun previewWith(entry: BookEntry, rules: TextRules): BookContent = BookParser.parse(load(File(root, entry.id), entry.sources), rules)
+    fun previewWith(entry: BookEntry, rules: TextRules): BookContent =
+        parse(File(root, entry.id), entry.sources, rules, globalFor(rules, entry.sources)).content
 
     /**
      * 把书内路径（“来源序号|路径”）的图片解出到 img/ 目录，块里的路径改成文件名；找不到或不支持的图片去掉。
