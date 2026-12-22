@@ -13,16 +13,16 @@ object Inline : CoroutineDispatcher() {
 /** 派出来先攒着，由测试决定什么时候做：用来摆出“这一件还没做完，另一件又来了”。 */
 class Held : CoroutineDispatcher() {
     private val waiting = ArrayDeque<Runnable>()
-    val count: Int get() = waiting.size
+    val count: Int get() = synchronized(waiting) { waiting.size }
 
     override fun dispatch(context: CoroutineContext, block: Runnable) {
-        waiting += block
+        synchronized(waiting) { waiting += block }
     }
 
-    fun runNext() = waiting.removeFirst().run()
+    fun runNext() = synchronized(waiting) { waiting.removeFirst() }.run()
 
     fun runAll() {
-        while (waiting.isNotEmpty()) runNext()
+        while (count > 0) runNext()
     }
 }
 

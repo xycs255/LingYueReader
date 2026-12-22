@@ -86,6 +86,20 @@ class ShelfModelTest {
     }
 
     @Test
+    fun closingTheAppWhileTheShelfIsStillBeingReadIsNotAnError() {
+        val io = Held()
+        val bench = ModelBench(io)
+        val starting = bench.scope.launch { bench.shelf.start() }
+        io.runNext() // 转旧进度那一步做完，正在读书架
+        assertEquals(1, io.count)
+        starting.cancel()
+        io.runAll()
+        assertTrue(starting.isCancelled)
+        assertEquals("取消不是读不出来，不提示", emptyList<String>(), bench.said)
+        assertEquals("停下就是停下，不接着往下做", false, bench.shelf.loaded.value)
+    }
+
+    @Test
     fun removingABookTellsTheOthersBeforeAndAfter() {
         val bench = ModelBench()
         val a = bench.add("甲.txt", "第一章 起\n　　甲书正文。\n")

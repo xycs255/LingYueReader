@@ -92,11 +92,7 @@ class ShelfModel(
         // 旧版的进度在书架索引里：读书架前一次性转成每本书一个进度文件（幂等，旧字段留着）。
         // 转不了（书架只读、写不进去）也照常读书架：读的时候新文件没有就用旧字段。
         withContext(io) { runCatching { library.migrateProgress() } }
-        try {
-            load()
-        } catch (error: Exception) {
-            message(error.message ?: "书架读取失败；原文件已保留")
-        }
+        load()
         // 启动时没撤销完的书架事务：书架降为只读，告诉读者。
         library.startupProblem?.let { message(it) }
         // 上次没收拾完的临时目录、无主的书目录，在后台清理。
