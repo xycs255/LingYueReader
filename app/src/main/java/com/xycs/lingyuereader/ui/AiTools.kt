@@ -169,7 +169,7 @@ private fun CharacterSheet(vm: AppViewModel, chapter: Int, block: Int, char: Int
     val c = LocalGroupedColors.current
     val state by vm.characters.collectAsStateWithLifecycle()
     val config by vm.aiConfig.collectAsStateWithLifecycle()
-    val book by vm.openBook.collectAsStateWithLifecycle()
+    val book by vm.reading.book.collectAsStateWithLifecycle()
     LaunchedEffect(chapter, block, char) { vm.loadCharacters(chapter, block, char) }
     val table = state.table
     SheetNavBar(
@@ -243,7 +243,7 @@ private fun NotesSheet(vm: AppViewModel) {
     val c = LocalGroupedColors.current
     val context = LocalContext.current
     val state by vm.readingNotes.collectAsStateWithLifecycle()
-    val book by vm.openBook.collectAsStateWithLifecycle()
+    val book by vm.reading.book.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.loadReadingNotes() }
     val title = book?.entry?.title.orEmpty()
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
@@ -358,7 +358,7 @@ private fun shareMarkdown(context: android.content.Context, subject: String, tex
 private fun TranslateSheet(vm: AppViewModel, chapter: Int, onClose: () -> Unit) {
     val c = LocalGroupedColors.current
     val state by vm.translate.collectAsStateWithLifecycle()
-    val book by vm.openBook.collectAsStateWithLifecycle()
+    val book by vm.reading.book.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.loadTranslations() }
     val ch = book?.content?.chapters?.getOrNull(chapter)
     val translated = ch?.let { state.translations.of(chapter, it.title) } != null
@@ -419,7 +419,7 @@ private fun TranslateSheet(vm: AppViewModel, chapter: Int, onClose: () -> Unit) 
 private fun CompanionSheet(vm: AppViewModel, chapter: Int, onDiscuss: (String) -> Unit) {
     val c = LocalGroupedColors.current
     val state by vm.companion.collectAsStateWithLifecycle()
-    val book by vm.openBook.collectAsStateWithLifecycle()
+    val book by vm.reading.book.collectAsStateWithLifecycle()
     LaunchedEffect(chapter) {
         if (state.chapter != chapter || state.bookId != book?.entry?.id || (state.data == null && !state.loading)) vm.openCompanion(chapter)
     }

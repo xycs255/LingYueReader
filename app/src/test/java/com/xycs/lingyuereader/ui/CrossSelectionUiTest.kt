@@ -113,7 +113,7 @@ class CrossSelectionUiTest {
     fun rapidNotesAreAllSaved() {
         openBook()
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
-        compose.runOnUiThread { repeat(30) { vm.addNote(0, it % 10, 0, 2, "", MarkColor.YELLOW) } }
+        compose.runOnUiThread { repeat(30) { vm.marks.addNote(0, it % 10, 0, 2, "", MarkColor.YELLOW) } }
         val marks = File(context.filesDir, "books/b1/marks.json")
         compose.waitUntil(10_000) { marks.isFile && JSONObject(marks.readText()).getJSONArray("notes").length() == 30 }
         // 再等一会儿，确认没有更旧的快照晚到把它盖掉。

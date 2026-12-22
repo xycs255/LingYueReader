@@ -124,7 +124,7 @@ private fun MenuTopBar(
     settings: ReaderSettings,
     palette: ReaderPalette,
 ) {
-    val marks by vm.marks.collectAsStateWithLifecycle()
+    val marks by vm.marks.all.collectAsStateWithLifecycle()
     val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
     val pos = place.pos
     val bookmarked = marks.bookmarks.any { it.chapterIndex == place.chapterIndex && it.itemIndex == pos.item.coerceAtLeast(HEADER_ITEMS) }
@@ -150,7 +150,7 @@ private fun MenuTopBar(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        IconButton(onClick = { vm.toggleBookmark(place.chapterIndex, pos.block.coerceAtLeast(0), pos.char) }) {
+        IconButton(onClick = { vm.marks.toggleBookmark(place.chapterIndex, pos.block.coerceAtLeast(0), pos.char) }) {
             Icon(
                 if (bookmarked) LingYueIcons.FavoritesFill else LingYueIcons.Favorites,
                 contentDescription = if (bookmarked) "删除书签" else "加书签",

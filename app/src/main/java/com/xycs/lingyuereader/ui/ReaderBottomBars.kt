@@ -47,7 +47,7 @@ internal fun BoxScope.ReaderBottomBars(
     autoLines: Float,
     bottomInset: Dp,
 ) {
-    val returnPoint by vm.returnPoint.collectAsStateWithLifecycle()
+    val returnPoint by vm.reading.returnPoint.collectAsStateWithLifecycle()
     val back = returnPoint?.takeIf { it.bookId == bookId }
     val state = overlays.state
     val bar = state.bottomBar(listening != null, back != null)
@@ -58,7 +58,7 @@ internal fun BoxScope.ReaderBottomBars(
         exit = Effects.exit(slideOutVertically(Motion.exit()) { it / 2 } + fadeOut(Motion.exit())),
         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset + 4.dp),
     ) {
-        back?.let { ReturnChip(it.chapterTitle, palette, onReturn = vm::jumpBack, onDismiss = vm::clearReturnPoint) }
+        back?.let { ReturnChip(it.chapterTitle, palette, onReturn = vm.reading::jumpBack, onDismiss = vm.reading::clearReturnPoint) }
     }
     AnimatedVisibility(
         visible = bar == ReaderBottomBar.LISTENING,
@@ -72,7 +72,7 @@ internal fun BoxScope.ReaderBottomBars(
                 palette,
                 onSettings = { overlays.change { open(ReaderSheet.ReadAloud) } },
                 returnChapter = back?.chapterTitle,
-                onReturn = vm::jumpBack,
+                onReturn = vm.reading::jumpBack,
             )
         }
     }

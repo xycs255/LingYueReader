@@ -117,8 +117,8 @@ class AppContainerTest {
         // 地址不会被连：请求走假通道。
         vm.saveAiConfig(AiConfig(enabled = true, preset = AiPresets.LOCAL, baseUrl = "http://127.0.0.1:9/v1", model = "chat"))
         waitUntil { vm.shelf.books.value.any { it.id == entry.id } }
-        vm.ensureLoaded(entry.id)
-        waitUntil { vm.openBook.value?.entry?.id == entry.id }
+        vm.reading.ensureLoaded(entry.id)
+        waitUntil { vm.reading.book.value?.entry?.id == entry.id }
 
         vm.translateChapter(0, TranslateTarget.ENGLISH)
         waitUntil { vm.translate.value.running == null && vm.translate.value.translations.chapters.containsKey(0) }

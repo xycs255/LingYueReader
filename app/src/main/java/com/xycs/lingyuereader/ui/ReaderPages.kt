@@ -202,7 +202,7 @@ private fun ScrollPages(
     speakingChapter: Int,
     onTap: (xFraction: Float) -> Unit,
 ) {
-    val marks by vm.marks.collectAsStateWithLifecycle()
+    val marks by vm.marks.all.collectAsStateWithLifecycle()
     val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
     // 注音的字表在后台读：读好之前不排版。不然先按没有拼音排、恢复了位置，
     // 字表到了行高一变，阅读位置就在段内往前漂（翻页模式同理，见下面）。
@@ -276,7 +276,7 @@ private fun VerticalPages(
     cache: ChapterCache<List<VerticalLayout.VPage>>,
     onTap: (xFraction: Float) -> Unit,
 ) {
-    val marks by vm.marks.collectAsStateWithLifecycle()
+    val marks by vm.marks.all.collectAsStateWithLifecycle()
     val lookup by vm.lookup.collectAsStateWithLifecycle()
     val chapterIndex = place.chapterIndex
     // 竖排画字用的字体：导入的字体要读整个文件，到后台读；内置字体不读文件，直接给。
@@ -333,7 +333,7 @@ private fun TurnedPages(
     cache: PageCache,
     onTap: (xFraction: Float) -> Unit,
 ) {
-    val marks by vm.marks.collectAsStateWithLifecycle()
+    val marks by vm.marks.all.collectAsStateWithLifecycle()
     val chapterIndex = place.chapterIndex
     // 注音的字表在后台读：读好之前不分页，免得先按没有拼音分一次、字表到了再分一次，页码对不上。
     if (loaded.pending) return

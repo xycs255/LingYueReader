@@ -43,7 +43,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 fun ReaderScreen(vm: AppViewModel, screen: Screen.Reader) {
     val settings by vm.settings.reader.collectAsStateWithLifecycle()
-    val book by vm.openBook.collectAsStateWithLifecycle()
+    val book by vm.reading.book.collectAsStateWithLifecycle()
     // 白天黑夜由应用的深浅色说了算（见 readerShownTheme）：应用是深色就换墨夜；自己开了跟随环境光的，很暗时也换、昏暗时压暗背景；日落后偏暖。
     // 墨水屏 / 省电模式：不读光线传感器，不变暖，书页纯黑白，配色不渐变。
     val eInk = settings.eInk
@@ -71,7 +71,7 @@ fun ReaderScreen(vm: AppViewModel, screen: Screen.Reader) {
         }
     }
 
-    LaunchedEffect(screen.bookId) { vm.ensureLoaded(screen.bookId) }
+    LaunchedEffect(screen.bookId) { vm.reading.ensureLoaded(screen.bookId) }
     KeepScreenOn(settings.keepScreenOn)
     OrientationLock(settings.orientation)
     Brightness(settings.brightness)
@@ -141,7 +141,7 @@ private fun Reader(
     // 人物表在本机：打开书时读进来，查词时认人名。
     LaunchedEffect(entry.id) { vm.loadCharacters() }
     val overlays = remember { ReaderOverlays() }
-    val session = remember(screen) { vm.readingSession(entry.id) }
+    val session = remember(screen) { vm.reading.session(entry.id) }
     val place = rememberReadingPlace(session, screen, entry, content, sourceContent, beforeLeaving = overlays::closeMenu)
 
     val aloud by ReadAloud.state.collectAsStateWithLifecycle()

@@ -70,14 +70,14 @@ class AppViewModelTest {
         val char = sourceChapter.blocks[block].displayText!!.indexOf(sourceWord)
         val vm = AppViewModel(app)
         waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
-        vm.ensureLoaded(entry.id)
-        waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
+        vm.reading.ensureLoaded(entry.id)
+        waitUntilReady { vm.reading.book.value?.entry?.id == entry.id }
 
         vm.settings.update { it.copy(chineseConvert = mode) }
-        waitUntilReady { vm.openBook.value?.content?.chapters?.single()?.blocks?.any { block ->
+        waitUntilReady { vm.reading.book.value?.content?.chapters?.single()?.blocks?.any { block ->
             block.displayText?.contains(convertedWord) == true
         } == true }
-        vm.toggleBookmark(0, block, char)
+        vm.marks.toggleBookmark(0, block, char)
         val marksFile = library.bookFile(entry.id, "marks.json")
         waitUntilReady { marksFile.isFile && runCatching { Marks.fromJson(JSONObject(marksFile.readText())).bookmarks.size }.getOrDefault(0) == 1 }
         val persisted = Marks.fromJson(JSONObject(marksFile.readText())).bookmarks.single()
@@ -88,21 +88,21 @@ class AppViewModelTest {
         // 新 ViewModel 相当于重新启动后从磁盘加载书架、设置与书签。
         val restartedInConvertedMode = AppViewModel(app)
         waitUntilReady { restartedInConvertedMode.shelf.books.value.any { it.id == entry.id } }
-        restartedInConvertedMode.ensureLoaded(entry.id)
-        waitUntilReady { restartedInConvertedMode.openBook.value?.entry?.id == entry.id }
-        assertFalse(restartedInConvertedMode.marks.value.bookmarks.single().lost)
-        assertEquals(char, restartedInConvertedMode.marks.value.bookmarks.single().charOffset)
+        restartedInConvertedMode.reading.ensureLoaded(entry.id)
+        waitUntilReady { restartedInConvertedMode.reading.book.value?.entry?.id == entry.id }
+        assertFalse(restartedInConvertedMode.marks.all.value.bookmarks.single().lost)
+        assertEquals(char, restartedInConvertedMode.marks.all.value.bookmarks.single().charOffset)
 
         vm.settings.update { it.copy(chineseConvert = ChineseConvert.NONE) }
-        waitUntilReady { vm.openBook.value?.content?.chapters?.single()?.title == title }
-        assertFalse(vm.marks.value.bookmarks.single().lost)
-        assertEquals(char, vm.marks.value.bookmarks.single().charOffset)
+        waitUntilReady { vm.reading.book.value?.content?.chapters?.single()?.title == title }
+        assertFalse(vm.marks.all.value.bookmarks.single().lost)
+        assertEquals(char, vm.marks.all.value.bookmarks.single().charOffset)
         val restartedInOriginalMode = AppViewModel(app)
         waitUntilReady { restartedInOriginalMode.shelf.books.value.any { it.id == entry.id } }
-        restartedInOriginalMode.ensureLoaded(entry.id)
-        waitUntilReady { restartedInOriginalMode.openBook.value?.entry?.id == entry.id }
-        assertFalse(restartedInOriginalMode.marks.value.bookmarks.single().lost)
-        assertEquals(char, restartedInOriginalMode.marks.value.bookmarks.single().charOffset)
+        restartedInOriginalMode.reading.ensureLoaded(entry.id)
+        waitUntilReady { restartedInOriginalMode.reading.book.value?.entry?.id == entry.id }
+        assertFalse(restartedInOriginalMode.marks.all.value.bookmarks.single().lost)
+        assertEquals(char, restartedInOriginalMode.marks.all.value.bookmarks.single().charOffset)
     }
 
     @Test
@@ -198,10 +198,10 @@ class AppViewModelTest {
         assertTrue(vm.messages.last.value.orEmpty().contains("读不出"))
         vm.messages.clearLast()
 
-        vm.ensureLoaded(good.id)
-        waitUntilReady { vm.openBook.value?.entry?.id == good.id }
+        vm.reading.ensureLoaded(good.id)
+        waitUntilReady { vm.reading.book.value?.entry?.id == good.id }
         // 进度单独存在这本书的 progress.json：索引里有坏记录也存得下，索引不动。
-        vm.saveProgress(0, 1, 0, 1)
+        vm.reading.saveProgress(0, 1, 0, 1)
         waitUntilReady { library.list().single().progress?.charOffset == 1 }
         assertEquals(null, vm.messages.last.value)
         // 改书架索引的写入（这里是分组）被拒绝：提示，不崩溃。
@@ -246,20 +246,20 @@ class AppViewModelTest {
         val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
         val vm = AppViewModel(app)
         waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
-        vm.ensureLoaded(entry.id)
-        waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
+        vm.reading.ensureLoaded(entry.id)
+        waitUntilReady { vm.reading.book.value?.entry?.id == entry.id }
 
         var saved = false
         vm.saveGlobalRules(listOf(ReplaceRule("广告。"))) { saved = true }
-        waitUntilReady { saved && vm.openBook.value?.content?.chapters?.size == 1 }
+        waitUntilReady { saved && vm.reading.book.value?.content?.chapters?.size == 1 }
         waitUntilReady { vm.shelf.books.value.single().chapterCount == 1 }
         assertTrue(vm.messages.last.value.orEmpty().contains("各书下次打开时重新整理"))
 
         library.saveRules(library.list().single(), TextRules(skipGlobal = true))
-        val open = vm.openBook.value
+        val open = vm.reading.book.value
         vm.saveGlobalRules(emptyList()) { saved = false }
         waitUntilReady { !saved && !vm.busy.value }
-        assertTrue(open === vm.openBook.value)
+        assertTrue(open === vm.reading.book.value)
     }
 
     /** 导入时认出定宽折断的旧式 TXT：接好，并说一声在哪里关。 */
@@ -284,19 +284,19 @@ class AppViewModelTest {
         val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
         val vm = AppViewModel(app)
         waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
-        vm.ensureLoaded(entry.id)
-        waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
+        vm.reading.ensureLoaded(entry.id)
+        waitUntilReady { vm.reading.book.value?.entry?.id == entry.id }
 
         // 翻进第二章：栈顶记的是“第二章开头”。在那里读了一阵、存过进度之后，重建阅读页要用进度。
         val jump = Screen.Reader(entry.id, 1, null)
         vm.open(jump)
-        assertFalse(vm.landedOn(jump))
-        vm.saveProgress(1, 2, 0, 0)
-        assertTrue(vm.landedOn(jump))
+        assertFalse(vm.reading.landedOn(jump))
+        vm.reading.saveProgress(1, 2, 0, 0)
+        assertTrue(vm.reading.landedOn(jump))
         // 再跳一次同样的目标是新的一页：还没到达。
         val again = Screen.Reader(entry.id, 1, null)
         assertFalse(again == jump)
-        assertFalse(vm.landedOn(again))
+        assertFalse(vm.reading.landedOn(again))
     }
 
     @Test
@@ -308,8 +308,8 @@ class AppViewModelTest {
         val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
         val vm = AppViewModel(app)
         waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
-        vm.ensureLoaded(entry.id)
-        waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
+        vm.reading.ensureLoaded(entry.id)
+        waitUntilReady { vm.reading.book.value?.entry?.id == entry.id }
         vm.open(Screen.Reader(entry.id))
         val page = Screen.Search(entry.id)
         vm.open(page)
@@ -319,7 +319,7 @@ class AppViewModelTest {
         // 短查询可能在下一条断言前完成；只验证最终结果，不依赖后台调度时序。
         waitUntilReady { !search.state.value.shown.running && search.state.value.shown.found == 2 }
         val second = search.state.value.shown.books.single().hits[1]
-        val paragraph = vm.openBook.value!!.content.chapters[second.chapterIndex].blocks[second.blockIndex].displayText!!
+        val paragraph = vm.reading.book.value!!.content.chapters[second.chapterIndex].blocks[second.blockIndex].displayText!!
         assertEquals(paragraph.indexOf("目标", paragraph.indexOf("目标") + 1), second.charOffset)
 
         search.submit("这段文字不存在")
@@ -354,12 +354,12 @@ class AppViewModelTest {
         val other = add("夜渡", "第一章 起\n　　老周点灯。\n")
         val vm = AppViewModel(app)
         waitUntilReady { vm.shelf.books.value.size == 2 }
-        vm.ensureLoaded(reading.id)
-        waitUntilReady { vm.openBook.value?.entry?.id == reading.id }
+        vm.reading.ensureLoaded(reading.id)
+        waitUntilReady { vm.reading.book.value?.entry?.id == reading.id }
         // 原来是跳到第三章开始读的，到了以后存过进度。
         val reader = Screen.Reader(reading.id, 2)
         vm.open(reader)
-        vm.saveProgress(2, 1, 0, 0)
+        vm.reading.saveProgress(2, 1, 0, 0)
         val page = Screen.Search(reading.id)
         vm.open(page)
         val search = vm.searches.on(page)
@@ -373,23 +373,23 @@ class AppViewModelTest {
         vm.openHit(page, hits.getValue(other.id).entry, hits.getValue(other.id).hits.single())
         assertEquals(listOf(Screen.Shelf, reader, page), vm.stack.value.dropLast(1))
         assertEquals(other.id, (vm.stack.value.last() as Screen.Reader).bookId)
-        assertNull("那本没读过，没有“刚才”可回", vm.returnPoint.value)
-        vm.ensureLoaded(other.id)
-        waitUntilReady { vm.openBook.value?.entry?.id == other.id }
-        vm.saveProgress(0, 1, 0, 0)
+        assertNull("那本没读过，没有“刚才”可回", vm.reading.returnPoint.value)
+        vm.reading.ensureLoaded(other.id)
+        waitUntilReady { vm.reading.book.value?.entry?.id == other.id }
+        vm.reading.saveProgress(0, 1, 0, 0)
 
         vm.back()
         assertEquals(page, vm.stack.value.last())
         assertTrue("还是原来那一页搜索", vm.searches.on(page) === search)
         assertEquals(results, search.state.value)
-        assertTrue("下面原来那本照旧从进度读起，不跳回当初的跳转目标", vm.landedOn(reader))
+        assertTrue("下面原来那本照旧从进度读起，不跳回当初的跳转目标", vm.reading.landedOn(reader))
 
         // 打开着的已经是另一本，点原来那本仍记得搜索前读到哪。
         vm.openHit(page, hits.getValue(reading.id).entry, hits.getValue(reading.id).hits.single())
         val landed = vm.stack.value.last() as Screen.Reader
         assertEquals("搜索页和原来的阅读页都换掉", listOf(Screen.Shelf, landed), vm.stack.value)
         assertEquals(reading.id to 1, landed.bookId to landed.chapterIndex)
-        assertEquals(reading.id to 2, vm.returnPoint.value?.let { it.bookId to it.chapterIndex })
+        assertEquals(reading.id to 2, vm.reading.returnPoint.value?.let { it.bookId to it.chapterIndex })
     }
 
     /** 从书架搜索的结果打开读到一半的别的书：命中处会存成新进度，原来读到的地方记进“回到刚才”；返回后不带到别的书里。 */
@@ -409,13 +409,13 @@ class AppViewModelTest {
         library.saveProgress(half.id, ReadingProgress(0, chapter.title, block + 1, 0, char, TextAnchors.capture(chapter, block, char)))
         val vm = AppViewModel(app)
         waitUntilReady { vm.shelf.books.value.size == 2 }
-        vm.ensureLoaded(reading.id)
-        waitUntilReady { vm.openBook.value?.entry?.id == reading.id }
+        vm.reading.ensureLoaded(reading.id)
+        waitUntilReady { vm.reading.book.value?.entry?.id == reading.id }
         val reader = Screen.Reader(reading.id)
         vm.open(reader)
-        vm.saveProgress(0, 1, 0, 0)
+        vm.reading.saveProgress(0, 1, 0, 0)
         // 正在读的这本自己也有一个“回到刚才”，打开别的书时该换掉。
-        vm.markJump(ReturnPoint(reading.id, 0, 0, 0, 0, "第一章 柳岸"))
+        vm.reading.markJump(ReturnPoint(reading.id, 0, 0, 0, 0, "第一章 柳岸"))
         val page = Screen.Search(reading.id)
         vm.open(page)
         val search = vm.searches.on(page)
@@ -424,35 +424,35 @@ class AppViewModelTest {
         val book = search.state.value.shown.books.single()
 
         vm.openHit(page, book.entry, book.hits.single())
-        assertEquals(half.id, vm.returnPoint.value?.bookId)
-        vm.ensureLoaded(half.id)
-        waitUntilReady { vm.openBook.value?.entry?.id == half.id }
+        assertEquals(half.id, vm.reading.returnPoint.value?.bookId)
+        vm.reading.ensureLoaded(half.id)
+        waitUntilReady { vm.reading.book.value?.entry?.id == half.id }
         // 落到命中处，存成新进度；记着的仍是原来读到的章、段、字。
-        vm.saveProgress(0, 1, 0, 0)
+        vm.reading.saveProgress(0, 1, 0, 0)
         val point = ReturnPoint(half.id, 1, block, 0, char, chapter.title)
-        assertEquals(point, vm.returnPoint.value)
+        assertEquals(point, vm.reading.returnPoint.value)
 
         // 返回搜索、再返回原来那本：别的书的“回到刚才”不留着。
         vm.back()
-        assertNull(vm.returnPoint.value)
+        assertNull(vm.reading.returnPoint.value)
         vm.back()
         assertEquals(reader, vm.stack.value.last())
-        assertNull(vm.returnPoint.value)
+        assertNull(vm.reading.returnPoint.value)
 
         // 从书架进搜索打开也一样记；点“回到刚才”落回去，再返回仍是结果。
-        vm.ensureLoaded(half.id)
-        waitUntilReady { vm.openBook.value?.entry?.id == half.id }
-        vm.saveProgress(1, block + 1, 0, char)
+        vm.reading.ensureLoaded(half.id)
+        waitUntilReady { vm.reading.book.value?.entry?.id == half.id }
+        vm.reading.saveProgress(1, block + 1, 0, char)
         vm.back()
         vm.openShelfSearch("点灯")
         val fromShelf = vm.stack.value.last() as Screen.Search
         waitUntilReady { !vm.searches.on(fromShelf).state.value.shown.running }
         vm.openHit(fromShelf, book.entry, book.hits.single())
-        assertEquals(point, vm.returnPoint.value)
-        vm.jumpBack()
+        assertEquals(point, vm.reading.returnPoint.value)
+        vm.reading.jumpBack()
         val landed = vm.stack.value.last() as Screen.Reader
         assertEquals(listOf(half.id, 1, block, char), listOf(landed.bookId, landed.chapterIndex, landed.blockIndex, landed.char))
-        assertNull(vm.returnPoint.value)
+        assertNull(vm.reading.returnPoint.value)
         vm.back()
         assertEquals(fromShelf, vm.stack.value.last())
     }
@@ -468,14 +468,14 @@ class AppViewModelTest {
         marks.writeText("{broken")
         val vm = AppViewModel(app)
         waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
-        vm.ensureLoaded(entry.id)
-        waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
+        vm.reading.ensureLoaded(entry.id)
+        waitUntilReady { vm.reading.book.value?.entry?.id == entry.id }
         assertTrue(vm.messages.last.value.orEmpty().contains("书签批注文件损坏"))
         assertTrue(File(marks.path + ".damaged").isFile)
-        val block = vm.openBook.value!!.sourceContent.chapters[0].blocks.indexOfFirst { it.displayText != null }
-        vm.toggleBookmark(0, block, 0)
+        val block = vm.reading.book.value!!.sourceContent.chapters[0].blocks.indexOfFirst { it.displayText != null }
+        vm.marks.toggleBookmark(0, block, 0)
         assertEquals("{broken", marks.readText())
-        assertTrue(vm.marks.value.bookmarks.isEmpty())
+        assertTrue(vm.marks.all.value.bookmarks.isEmpty())
         assertTrue(vm.messages.last.value.orEmpty().contains("请从备份恢复"))
     }
 
@@ -498,24 +498,24 @@ class AppViewModelTest {
         waitUntilReady { vm.shelf.loaded.value }
         assertTrue("启动时转成了进度文件", progressFile.isFile)
         assertEquals(3, vm.shelf.books.value.single().progress?.charOffset)
-        vm.ensureLoaded(entry.id)
-        waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
+        vm.reading.ensureLoaded(entry.id)
+        waitUntilReady { vm.reading.book.value?.entry?.id == entry.id }
 
         // 进度文件的位置被目录占着：写不进去。
         progressFile.delete()
         progressFile.mkdirs()
         val page = Screen.Reader(entry.id, 0, 0)
         vm.open(page)
-        runBlocking { withTimeout(5_000) { requireNotNull(vm.flushProgressFor(entry.id, 0, 1, 0, 5, page.seq)).join() } }
+        runBlocking { withTimeout(5_000) { requireNotNull(vm.reading.flushProgressFor(entry.id, 0, 1, 0, 5, page.seq)).join() } }
         waitUntilReady { vm.messages.last.value.orEmpty().contains("保存阅读进度失败") }
         assertEquals("写不进去也不丢", 5, SharedLibrary.get(app).list().single().progress?.charOffset)
         vm.messages.clearLast()
-        runBlocking { withTimeout(5_000) { requireNotNull(vm.flushProgressFor(entry.id, 0, 1, 0, 6, page.seq)).join() } }
+        runBlocking { withTimeout(5_000) { requireNotNull(vm.reading.flushProgressFor(entry.id, 0, 1, 0, 6, page.seq)).join() } }
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertEquals("同一种失败只提示一次", null, vm.messages.last.value)
         // 位置腾出来了：下次存的时候写下去。
         progressFile.delete()
-        runBlocking { withTimeout(5_000) { requireNotNull(vm.flushProgressFor(entry.id, 0, 1, 0, 7, page.seq)).join() } }
+        runBlocking { withTimeout(5_000) { requireNotNull(vm.reading.flushProgressFor(entry.id, 0, 1, 0, 7, page.seq)).join() } }
         assertEquals(7, Library(app).list().single().progress?.charOffset)
     }
 
@@ -528,19 +528,19 @@ class AppViewModelTest {
         val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
         val vm = AppViewModel(app)
         waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
-        vm.ensureLoaded(entry.id)
-        waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
+        vm.reading.ensureLoaded(entry.id)
+        waitUntilReady { vm.reading.book.value?.entry?.id == entry.id }
         val oldPage = Screen.Reader(entry.id, 0, 0)
         vm.open(oldPage)
-        vm.saveProgressFor(entry.id, 0, 1, 0, 1, oldPage.seq)
+        vm.reading.saveProgressFor(entry.id, 0, 1, 0, 1, oldPage.seq)
         val newPage = Screen.Reader(entry.id, 0, 0)
         vm.replaceTop(newPage)
         // 退出时不让主线程等写盘：写在应用级协程里，等它写完再看盘上。
-        val flushed = requireNotNull(vm.flushProgressFor(entry.id, 0, 1, 0, 4, newPage.seq))
+        val flushed = requireNotNull(vm.reading.flushProgressFor(entry.id, 0, 1, 0, 4, newPage.seq))
         runBlocking { withTimeout(5_000) { flushed.join() } }
         assertEquals(4, library.list().single { it.id == entry.id }.progress!!.charOffset)
         // 旧页面退出时的那一次不写（不返回写盘任务），盘上还是新页面存的。
-        assertNull(vm.flushProgressFor(entry.id, 0, 1, 0, 1, oldPage.seq))
+        assertNull(vm.reading.flushProgressFor(entry.id, 0, 1, 0, 1, oldPage.seq))
         Thread.sleep(100)
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertEquals(4, library.list().single { it.id == entry.id }.progress!!.charOffset)
@@ -555,8 +555,8 @@ class AppViewModelTest {
         val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
         val vm = AppViewModel(app)
         waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
-        vm.ensureLoaded(entry.id)
-        waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
+        vm.reading.ensureLoaded(entry.id)
+        waitUntilReady { vm.reading.book.value?.entry?.id == entry.id }
         val page = Screen.Reader(entry.id, 0, 0)
         vm.open(page)
         val held = CountDownLatch(1)
@@ -570,7 +570,7 @@ class AppViewModelTest {
         try {
             assertTrue(held.await(2, TimeUnit.SECONDS))
             val started = System.nanoTime()
-            vm.flushProgressFor(entry.id, 0, 1, 0, 3, page.seq)
+            vm.reading.flushProgressFor(entry.id, 0, 1, 0, 3, page.seq)
             val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
             assertTrue("主线程不等写盘，实际 ${elapsed}ms", elapsed < 1_000)
         } finally {
@@ -590,8 +590,8 @@ class AppViewModelTest {
         val table = library.bookFile(entry.id, "ai-characters.json").apply { writeText("{broken") }
         val vm = AppViewModel(app)
         waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
-        vm.ensureLoaded(entry.id)
-        waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
+        vm.reading.ensureLoaded(entry.id)
+        waitUntilReady { vm.reading.book.value?.entry?.id == entry.id }
         vm.loadCharacters(0, 0, 2)
         waitUntilReady { vm.characters.value.error != null }
         assertTrue(vm.characters.value.error.orEmpty().contains("读取失败"))
@@ -693,17 +693,17 @@ class AppViewModelTest {
             library.saveRules(entry, TextRules())
             val vm = AppViewModel(app)
             waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
-            vm.ensureLoaded(entry.id)
-            waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
+            vm.reading.ensureLoaded(entry.id)
+            waitUntilReady { vm.reading.book.value?.entry?.id == entry.id }
             vm.startReadAloud(0, 10 * same.size, 0, startPaused = true)
             waitUntilReady { com.xycs.lingyuereader.tts.ReadAloud.state.value?.current != null }
 
             vm.saveRules(entry, TextRules(joinLines = true))
-            waitUntilReady { vm.openBook.value?.content?.chapters?.single()?.blocks?.size == 20 && !vm.busy.value }
+            waitUntilReady { vm.reading.book.value?.content?.chapters?.single()?.blocks?.size == 20 && !vm.busy.value }
             runBlocking { com.xycs.lingyuereader.tts.ReadAloud.flushSaves() }
             waitUntilReady { true }
             assertEquals(11, library.list().single().progress!!.itemIndex)
-            assertEquals(11, vm.openBook.value!!.entry.progress!!.itemIndex)
+            assertEquals(11, vm.reading.book.value!!.entry.progress!!.itemIndex)
         } finally {
             com.xycs.lingyuereader.tts.ReadAloud.stop()
             com.xycs.lingyuereader.tts.ReadAloud.resetForTest()
@@ -769,17 +769,17 @@ class AppViewModelTest {
 
             val vm = AppViewModel(app)
             waitUntilReady { vm.shelf.books.value.any { it.id == entry.id } }
-            vm.ensureLoaded(entry.id)
-            waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
+            vm.reading.ensureLoaded(entry.id)
+            waitUntilReady { vm.reading.book.value?.entry?.id == entry.id }
             vm.startReadAloud(0, 2, 0, startPaused = true)
             waitUntilReady { com.xycs.lingyuereader.tts.ReadAloud.state.value?.current != null }
 
             vm.restore(Uri.fromFile(file))
             waitUntilReady { vm.messages.last.value.orEmpty().contains("已恢复 1 本书") && !vm.busy.value }
             runBlocking { com.xycs.lingyuereader.tts.ReadAloud.flushSaves() }
-            waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
+            waitUntilReady { vm.reading.book.value?.entry?.id == entry.id }
             assertEquals(8, library.list().single().progress!!.itemIndex)
-            assertEquals(8, vm.openBook.value!!.entry.progress!!.itemIndex)
+            assertEquals(8, vm.reading.book.value!!.entry.progress!!.itemIndex)
         } finally {
             com.xycs.lingyuereader.tts.ReadAloud.stop()
             com.xycs.lingyuereader.tts.ReadAloud.resetForTest()

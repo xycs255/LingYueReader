@@ -48,7 +48,7 @@ internal fun ReaderPanels(
     val context = LocalContext.current
     val sheet = overlays.state.sheet
     val footnote = overlays.state.footnote
-    val marks by vm.marks.collectAsStateWithLifecycle()
+    val marks by vm.marks.all.collectAsStateWithLifecycle()
     val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
     val aiSession by vm.ai.collectAsStateWithLifecycle()
     val summaryState by vm.summaries.collectAsStateWithLifecycle()
@@ -78,9 +78,9 @@ internal fun ReaderPanels(
                 overlays.closeSheet()
                 place.jumpAt(ch, block, char)
             },
-            onDeleteBookmark = vm::deleteBookmark,
-            onDeleteNote = vm::deleteNote,
-            onExportNotes = { vm.notesMarkdown()?.let { shareText(context, "《${entry.title}》批注", it) } },
+            onDeleteBookmark = vm.marks::deleteBookmark,
+            onDeleteNote = vm.marks::deleteNote,
+            onExportNotes = { vm.marks.markdown()?.let { shareText(context, "《${entry.title}》批注", it) } },
             tint = appTint,
             bookTitle = entry.title,
             author = entry.author,
@@ -163,14 +163,14 @@ internal fun ReaderPanels(
                     overlays.closeSheet()
                 },
                 onBookmark = {
-                    vm.toggleBookmark(paragraph.chapter, paragraph.block, 0)
+                    vm.marks.toggleBookmark(paragraph.chapter, paragraph.block, 0)
                     overlays.closeSheet()
                 },
                 onSave = { start, end, note, color ->
-                    vm.addNote(paragraph.chapter, paragraph.block, start, end, note, color)
+                    vm.marks.addNote(paragraph.chapter, paragraph.block, start, end, note, color)
                     overlays.closeSheet()
                 },
-                onDeleteNote = vm::deleteNote,
+                onDeleteNote = vm.marks::deleteNote,
                 initialSelection = paragraph.selection,
                 tint = appTint,
             )

@@ -109,16 +109,16 @@ class NavigationRestoreTest {
         val saved = SavedStateHandle()
         val vm = start(saved)
         vm.open(Screen.Reader(book.id, 0, 0, highlight = true))
-        vm.ensureLoaded(book.id)
-        until("书打开") { vm.openBook.value?.entry?.id == book.id }
-        vm.saveProgress(1, 1, 0, 3)
+        vm.reading.ensureLoaded(book.id)
+        until("书打开") { vm.reading.book.value?.entry?.id == book.id }
+        vm.reading.saveProgress(1, 1, 0, 3)
         until("进度存下") { library.list().single().progress?.chapterIndex == 1 }
         val back = start(killed(saved, vm))
         // 阅读页一进来就要书，那时书架还没读出来：读出来以后接着打开。
-        until("回来以后书自己打开") { back.openBook.value?.entry?.id == book.id }
+        until("回来以后书自己打开") { back.reading.book.value?.entry?.id == book.id }
         val reader = back.stack.value.last() as Screen.Reader
         assertEquals("不回到当初跳去的那一章，也不再亮一下", listOf(null, null, false), listOf(reader.chapterIndex, reader.blockIndex, reader.highlight))
-        assertEquals(1, back.openBook.value!!.entry.progress!!.chapterIndex)
+        assertEquals(1, back.reading.book.value!!.entry.progress!!.chapterIndex)
         assertEquals(1, back.shelf.books.value.size)
     }
 

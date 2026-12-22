@@ -97,15 +97,15 @@ class AiReadingFixesTest {
         val vm = AppViewModel(app)
         vm.saveAiConfig(aiConfig())
         waitUntil { vm.shelf.books.value.any { it.id == entry.id } }
-        vm.ensureLoaded(entry.id)
-        waitUntil { vm.openBook.value?.entry?.id == entry.id }
+        vm.reading.ensureLoaded(entry.id)
+        waitUntil { vm.reading.book.value?.entry?.id == entry.id }
         return vm to entry.id
     }
 
     @Test
     fun openingTheTalkPanelOnlyReadsSavedScripts() {
         val (vm, id) = openBook()
-        val title = vm.openBook.value!!.content.chapters[0].title
+        val title = vm.reading.book.value!!.content.chapters[0].title
         answer = { """{"title":"林月进山","lines":[{"s":0,"t":"今天讲林月。"},{"s":1,"t":"她去了哪？"}]}""" }
 
         // 打开面板、换形式：没存过稿子就什么也不发。
