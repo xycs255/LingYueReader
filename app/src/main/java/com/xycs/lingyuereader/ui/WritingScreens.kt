@@ -1061,8 +1061,8 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
         }
     }
     val latest by rememberUpdatedState(current)
-    // 切到后台（可能被系统杀掉）时马上存。
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+    // 切到后台（可能被系统杀掉）、离开这一页时马上存：等换页动画放完再存，这时又打开这一章，读到的是旧的。
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
         latest?.text?.toString()?.let { vm.writing.save(workId, chapterId, it) }
     }
     // 离开这一章：存，并存一个历史版本。

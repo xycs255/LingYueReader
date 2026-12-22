@@ -2,6 +2,7 @@ package com.xycs.lingyuereader.ui
 
 import android.content.Context
 import android.os.Bundle
+import android.os.Looper
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -28,6 +29,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import java.io.File
@@ -157,5 +159,25 @@ class PageStatesUiTest {
         compose.waitForIdle()
         assertEquals(listOf<Screen>(Screen.Shelf), vm.stack.value)
         assertEquals("回到原来那一栏", HomeTab.Write, vm.homeTab.value)
+    }
+
+    /** 刚打的字还没到自动保存就返回：一返回就存，不等换页动画放完（这时又打开这一份，读到的是新的）。 */
+    @Test
+    fun textTypedJustBeforeLeavingIsSavedAsThePageLeaves() {
+        open(Screen.PackDoc(workId, docId))
+        ui.waitFor(hasSetTextAction() and hasText("撑船的人。", substring = true))
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.onNode(hasSetTextAction() and hasText("撑船的人。", substring = true)).performTextInput("沈默的师姐，")
+        back()
+        repeat(4) { compose.mainClock.advanceTimeByFrame() }
+        val file = WorkStore(File(context.filesDir, "writing"))
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while ("师姐" !in file.packText(workId, docId) && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertTrue(file.packText(workId, docId), "师姐" in file.packText(workId, docId))
+        compose.mainClock.autoAdvance = true
     }
 }
