@@ -138,7 +138,7 @@ object BookParser {
             BookFormat.CBZ -> PageBooks.comic(source)
             BookFormat.PDF -> PageBooks.pdf(source, pdfAspects(requireNotNull(source.file) { "PDF 需要先存成文件" }))
             BookFormat.MARKDOWN -> BookContent(null, null, MarkdownParser.parse(rules.clean(TextDecoder.decode(source.text)), fallback))
-            else -> BookContent(null, null, rules.cleanLines(source.text) { lines -> TxtParser.parse(lines, rules) })
+            else -> BookContent(null, null, rules.bookLines(source.text, TxtParser::chapters))
         }
     }
 

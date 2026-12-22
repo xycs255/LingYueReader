@@ -27,6 +27,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.data.ReplaceRule
 import com.xycs.lingyuereader.data.TextRules
+import com.xycs.lingyuereader.data.BookFormat
+import com.xycs.lingyuereader.data.BookParser
 import com.xycs.lingyuereader.data.RegexTooSlowException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -64,6 +66,9 @@ fun BookRulesScreen(vm: AppViewModel, bookId: String) {
     var rulesRead by rememberSaveable { mutableStateOf(false) }
     var toc by rememberSaveable { mutableStateOf("") }
     var rules by rememberSaveable(stateSaver = RulesSaver) { mutableStateOf(listOf<ReplaceRule>()) }
+    var joinLines by rememberSaveable { mutableStateOf(false) }
+    // 折在多宽（汉字算 2）：0 是还在看，-1 是没有定宽折行。
+    var wrappedAt by remember { mutableStateOf(0) }
     var source by remember { mutableStateOf<String?>(null) }
     var chapters by remember { mutableStateOf<List<String>?>(null) }
     // 试分章时正则太慢、被放弃了（或上一个太慢的正则还在跑）：这时不让保存。
@@ -80,12 +85,14 @@ fun BookRulesScreen(vm: AppViewModel, bookId: String) {
             val r = vm.bookRules(e.id)
             toc = r.toc
             rules = r.replace
+            joinLines = r.joinLines
             rulesRead = true
         }
         source = vm.bookSourceText(e)
+        wrappedAt = vm.wrappedAt(e) ?: -1
     }
     val loaded = rulesRead && source != null
-    val current = TextRules(rules, toc.trim())
+    val current = TextRules(rules, toc.trim(), joinLines)
     // 分章正则的写法像会灾难性回溯（如 (\w+\s?)+）：先不试分章，免得丢下一条停不下来的线程；作者点“仍然试一下”再试。
     val tocRisk = current.toc.takeIf { it.isNotBlank() && TextRules.error(it) == null }?.let(TextRules::risky)
     val tocHeld = tocRisk != null && current.toc !in allowed
@@ -173,6 +180,18 @@ fun BookRulesScreen(vm: AppViewModel, bookId: String) {
                     if (list != null && list.size > 1) {
                         val shown = list.take(12) + if (list.size > 12) listOf("……", list.last()) else emptyList()
                         shown.forEach { title -> row { Text(title, color = if (title == "……") c.secondary else c.label, fontSize = TypeScale.Body, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) } }
+                    }
+                }
+                if (entry.sources.any { BookParser.formatOf(it.name) == BookFormat.TXT }) {
+                    GroupedSection(
+                        header = "段落",
+                        footer = when {
+                            wrappedAt > 0 -> "这本书每行约 ${wrappedAt / 2} 个字就折断，一段拆成了好几行。打开后接回一段，批注和进度跟着换。"
+                            wrappedAt < 0 -> "这本书没有每行定宽折断，打开也不会变。"
+                            else -> null
+                        },
+                    ) {
+                        row { ToggleRow("接回折断的行", joinLines) { joinLines = it } }
                     }
                 }
                 GroupedSection(header = "净化规则") {

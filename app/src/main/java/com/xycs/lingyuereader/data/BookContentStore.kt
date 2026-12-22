@@ -69,6 +69,12 @@ internal class BookContentStore(private val root: File) {
         }
     }
 
+    /** TXT 来源里有没有每行定宽折断的；有就是折在多宽（汉字算 2），没有或读不出时为空。 */
+    fun wrappedAt(dir: File, sources: List<SourceRef>): Int? = sources.firstNotNullOfOrNull { s ->
+        if (BookParser.formatOf(s.name) != BookFormat.TXT) null
+        else runCatching { TextDecoder.readLines(File(dir, s.file), HardWraps::detect)?.width }.getOrNull()
+    }
+
     /** 按 [rules] 试解析，不写缓存（规则页预览分章用）。 */
     fun previewWith(entry: BookEntry, rules: TextRules): BookContent = BookParser.parse(load(File(root, entry.id), entry.sources), rules)
 

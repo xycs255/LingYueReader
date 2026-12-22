@@ -189,6 +189,11 @@ class Library(private val context: Context) {
                 throw IllegalArgumentException("这本书已在书架上，可使用刷新更新内容")
             }
             checkCancelled()
+            // 新书还没有批注和进度，认得出是定宽折行的旧式 TXT 就直接接好；不想要可以在“净化与分章”里关掉。
+            if (contents.wrappedAt(dir, refs) != null) {
+                File(dir, BookContentStore.RULES).writeText(TextRules(joinLines = true).toJson().toString())
+            }
+            checkCancelled()
             val content = contents.build(dir, refs)
             checkCancelled()
             require(content.chapters.isNotEmpty()) { "没有读出正文" }
@@ -292,13 +297,18 @@ class Library(private val context: Context) {
     /**
      * 复制一份书目录、改好（[change]）、重新解析，都成了再整个换上去，索引条目跟着换成 [updated]。
      * 规则、插图和缓存都只改副本：重解析失败不能让原书变得不可读。持有本实例的锁时调用。
+     * [moveMarks] 在副本里改批注的位置（见 [JoinedText]），和正文一起换上去。
      */
-    private fun replaceBook(entry: BookEntry, staging: File, change: (File) -> Unit, unreadable: String = "没有读出正文", updated: (BookEntry, BookContent) -> BookEntry): BookContent {
+    private fun replaceBook(
+        entry: BookEntry, staging: File, change: (File) -> Unit, unreadable: String = "没有读出正文",
+        moveMarks: (File, BookContent) -> Unit = { _, _ -> }, updated: (BookEntry, BookContent) -> BookEntry,
+    ): BookContent {
         val next = File(staging, "next")
         check(File(root, entry.id).copyRecursively(next)) { "无法复制书籍文件" }
         change(next)
         val content = contents.build(next, entry.sources)
         require(content.chapters.isNotEmpty()) { unreadable }
+        moveMarks(next, content)
         return swaps.swap(staging, mapOf(entry.id to next)) {
             index.write(index.read().first.map { if (it.id == entry.id) updated(it, content) else it })
             // build 返回的章节懒读暂存目录；提交前先从正式路径重新打开。
@@ -314,18 +324,42 @@ class Library(private val context: Context) {
     /** 按 [rules] 试解析，不写缓存（规则页预览分章用）。 */
     fun previewWith(entry: BookEntry, rules: TextRules): BookContent = contents.previewWith(entry, rules)
 
-    /** 保存文本规则并重新解析。 */
-    @Synchronized
+    /** TXT 来源里有没有每行定宽折断的；有就是折在多宽（汉字算 2），没有或读不出时为空。 */
+    fun wrappedAt(entry: BookEntry): Int? = contents.wrappedAt(File(root, entry.id), entry.sources)
+
+    /**
+     * 保存文本规则并重新解析。批注、进度的位置在打开书时按原文重新找（[Marks.resolve]、[ReadingPositions]）；
+     * 开关“接回折断的行”时段号全变了，这里就按“全书第几个字”先换好（[JoinedText]）。
+     */
     fun saveRules(entry: BookEntry, rules: TextRules): BookContent {
+        var moved: Pair<ReadingProgress, ReadingProgress>? = null
+        val content = saveRules(entry, rules) { from, to -> moved = from to to }
+        // 进度另走它的队列（写锁在书架的锁外面拿）；这期间又翻了页的不动。没换成也不要紧，打开时按原文找。
+        moved?.let { (from, to) -> runCatching { progress.update(entry.id) { if (it == from) to else null } } }
+        return content
+    }
+
+    @Synchronized
+    private fun saveRules(entry: BookEntry, rules: TextRules, progressMoved: (ReadingProgress, ReadingProgress) -> Unit): BookContent {
         swaps.requireNoneUnfinished()
         require(File(root, entry.id).isDirectory) { "书籍文件不存在" }
+        val joins = contents.rules(entry.id).joinLines != rules.joinLines
+        val old = if (joins) runCatching { contents.content(entry) }.getOrNull() else null
         val staging = swaps.newStage(entry.id)
         try {
-            return replaceBook(entry, staging, { next ->
+            return replaceBook(entry, staging, change = { next ->
                 val file = File(next, BookContentStore.RULES)
                 if (rules.isEmpty && rules.replace.isEmpty()) check(!file.exists() || file.delete()) { "无法清除旧文本规则" }
                 else file.writeText(rules.toJson().toString())
-            }, unreadable = "新规则没有读出正文") { old, content -> old.copy(chapterCount = content.chapters.size, charCount = content.charCount) }
+            }, unreadable = "新规则没有读出正文", moveMarks = { next, content ->
+                val moved = old?.let { JoinedText.between(it, content) }
+                if (moved != null) {
+                    // 批注文件坏了读不出时不碰它，照旧由打开书的地方提示。
+                    val marks = runCatching { MarksFile.read(next) }.getOrNull()
+                    if (marks != null && marks != Marks()) MarksFile.write(next, moved.marks(marks))
+                    progress.current(entry.id)?.progress?.let { from -> moved.progress(from)?.let { progressMoved(from, it) } }
+                }
+            }) { old, content -> old.copy(chapterCount = content.chapters.size, charCount = content.charCount) }
         } finally {
             swaps.discardUnstarted(staging)
         }

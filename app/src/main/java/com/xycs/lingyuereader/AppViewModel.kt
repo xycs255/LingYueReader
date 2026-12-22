@@ -851,6 +851,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val groups = if (merge) listOf(files) else files.map { listOf(it) }
             val failed = mutableListOf<String>()
             var added = 0
+            var joined = 0
             var cancelled = false
             try {
                 withContext(dispatchers.io) {
@@ -858,8 +859,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     groups.forEach { group ->
                         context.ensureActive()
                         try {
-                            library.add(group, if (merge) title else null) { context.ensureActive() }
+                            val entry = library.add(group, if (merge) title else null) { context.ensureActive() }
                             added++
+                            if (library.rules(entry.id).joinLines) joined++
                         } catch (error: CancellationException) {
                             throw error
                         } catch (error: Exception) {
@@ -878,6 +880,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             if (isNotEmpty()) append("；")
                             append("已加入 $added 本书")
                         }
+                        // 自动接的行说一声，不想要的知道去哪里关。
+                        if (joined > 0) append(if (added == 1) "，折断的行已接回成段" else "，其中 $joined 本折断的行已接回成段").append("（可在“净化与分章”里关掉）")
                         if (failed.isNotEmpty()) {
                             if (isNotEmpty()) append("；")
                             append("导入失败：${failed.joinToString("、")}")
@@ -923,6 +927,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- 净化与分章规则 ----------
 
     suspend fun bookRules(id: String): TextRules = withContext(dispatchers.io) { library.rules(id) }
+
+    /** 这本书每行定宽折断时折在多宽（汉字算 2），不是这种排法为空。 */
+    suspend fun wrappedAt(entry: BookEntry): Int? = withContext(dispatchers.io) { library.wrappedAt(entry) }
 
     /** 来源文件全文（净化规则预览用）。 */
     suspend fun bookSourceText(entry: BookEntry): String = withContext(dispatchers.io) { library.sourceTexts(entry).joinToString("\n") }

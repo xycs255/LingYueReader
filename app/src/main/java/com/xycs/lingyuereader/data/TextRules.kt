@@ -45,8 +45,10 @@ data class TextRules(
     val replace: List<ReplaceRule> = emptyList(),
     /** 自定义分章正则，匹配到的整行作为章名；为空时用内置的自动识别。 */
     val toc: String = "",
+    /** 把每行定宽折断的旧式 TXT 接回成段（见 [HardWraps]）；认不出是定宽折行的，开着也不动。只对 TXT 有用。 */
+    val joinLines: Boolean = false,
 ) {
-    val isEmpty: Boolean get() = toc.isBlank() && replace.none { it.enabled }
+    val isEmpty: Boolean get() = toc.isBlank() && !joinLines && replace.none { it.enabled }
 
     /**
      * 来源解码、净化之后逐行交给 [block]。规则都是按原文查找、不跨行的（多数如此）就一行一行地做，整本不必展开成一个字符串；
@@ -56,19 +58,27 @@ data class TextRules(
         val active = replace.filter { it.enabled && it.pattern.isNotEmpty() }
         val crossing = active.any { r -> r.regex || (r.pattern + r.replacement).any { it == '\n' || it == '\r' } }
         return when {
-            crossing -> block(clean(TextDecoder.decode(source)).lineSequence())
+            crossing -> clean(TextDecoder.decode(source)).let { text -> block(text.lineSequence()) }
             active.isEmpty() -> TextDecoder.readLines(source, block)
             else -> TextDecoder.readLines(source) { lines -> block(lines.map(::clean)) }
         }
     }
 
-    /** 各行（已去掉首尾空白、不空）是不是章名；自定义分章规则按 [TITLE_BATCH] 行一批地判，每批各自限时。 */
-    fun titled(lines: Sequence<String>): Sequence<Pair<String, Boolean>> =
-        if (toc.isBlank() || compile(toc) == null) lines.map { it to ChapterTitles.isTxtChapterTitle(it) }
-        else lines.chunked(TITLE_BATCH).flatMap { batch ->
+    /** 各行是不是章名（去掉首尾空白再看，空行不是）；自定义分章规则按 [TITLE_BATCH] 行一批地判，每批各自限时。 */
+    fun titled(lines: Sequence<String>): Sequence<Pair<String, Boolean>> {
+        fun judge(line: String, isTitle: (String) -> Boolean) = TxtParser.trimmed(line).let { line to (it.isNotEmpty() && isTitle(it)) }
+        if (toc.isBlank() || compile(toc) == null) return lines.map { judge(it, ChapterTitles::isTxtChapterTitle) }
+        return lines.chunked(TITLE_BATCH).flatMap { batch ->
             val isTitle = titleMatcher(batch.joinToString("\n"))
-            batch.asSequence().map { it to isTitle(it) }
+            batch.asSequence().map { judge(it, isTitle) }
         }
+    }
+
+    /** 解码、净化、认章名、接回折断的行，逐行交给 [block]。接行要先把全文看一遍才知道折在哪个宽度。 */
+    fun <T> bookLines(source: TextDecoder.Source, block: (Sequence<Pair<String, Boolean>>) -> T): T {
+        val layout = if (joinLines) cleanLines(source, HardWraps::detect) else null
+        return cleanLines(source) { lines -> block(titled(lines).let { if (layout != null) HardWraps.join(it, layout) else it }) }
+    }
 
     /** 依次应用启用的净化规则。写错的正则跳过，不影响其他规则；太慢的正则抛 [RegexTooSlowException]。 */
     fun clean(text: String): String = replace.filter { it.enabled && it.pattern.isNotEmpty() }.fold(text) { acc, r ->
@@ -116,7 +126,8 @@ data class TextRules(
                 put(JSONObject().put("pattern", r.pattern).put("replacement", r.replacement).put("regex", r.regex).put("enabled", r.enabled))
             }
         },
-    )
+        // 开着才写：没开的书 rules.json 和以前一字不差，缓存不必重建。
+    ).apply { if (joinLines) put("joinLines", true) }
 
     companion object {
         const val MAX_TITLE = 60
@@ -132,6 +143,7 @@ data class TextRules(
                     ReplaceRule(r.optString("pattern"), r.optString("replacement"), r.optBoolean("regex"), r.optBoolean("enabled", true))
                 },
                 toc = o.optString("toc"),
+                joinLines = o.optBoolean("joinLines"),
             )
         }
 
