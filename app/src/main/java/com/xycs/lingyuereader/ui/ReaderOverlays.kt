@@ -13,7 +13,7 @@ import com.xycs.lingyuereader.data.TapZones
  * 规则（都是纯函数，见 [ReaderOverlayState]，单元测试 ReaderOverlaysTest 一条条对着）：
  *  1. 面板（[ReaderSheet]）同时只开一个，开新的就换掉旧的；一开面板菜单就收起，关掉以后菜单不再回来。
  *  2. AI 工具、注释、大图各开各的，不碰菜单。从菜单里点 AI 的哪一项，菜单在点的那一下就收起。
- *  3. 跳走（换章、目录、书签、进度条、章末下一章）、开始听书、开始自动滚动、长按选字时菜单收起。
+ *  3. 跳走（换章、目录、书签、进度条）、开始听书、开始自动滚动、长按选字时菜单收起。
  *  4. 点一下正文，按先后只做一件事：有划选先取消划选；自动滚动着（菜单没开）是暂停 / 继续；菜单开着就收起；
  *     没开“点按翻页”就叫出菜单；其余看点在九宫格的哪一格。
  *  5. 返回键先关盖在最上面的一层：查词 → AI 面板 → AI 工具 → 注释 → 面板 → 大图。
@@ -29,7 +29,8 @@ internal sealed interface ReaderSheet {
     data object Catalog : ReaderSheet
     /** 阅读设置；[more] 为真时从“更多设置”那页开始（底栏的“更多”），否则从“外观”开始。 */
     data class Settings(val more: Boolean = false) : ReaderSheet
-    data class Paragraph(val block: Int, val selection: IntRange? = null) : ReaderSheet
+    /** 第 [chapter] 章的第 [block] 段。滚动模式几章同在屏幕上，不一定是眼前那章。 */
+    data class Paragraph(val chapter: Int, val block: Int, val selection: IntRange? = null) : ReaderSheet
     /** 跨段落划线。 */
     data object MultiNote : ReaderSheet
     data class Card(val content: QuoteCardContent) : ReaderSheet
@@ -64,12 +65,16 @@ internal data class ReaderOverlayState(
     /** 自动滚动：开着时点正文是暂停 / 继续。 */
     val autoScroll: Boolean = false,
     val autoPaused: Boolean = false,
+    /** 从哪一章的章末点开的“AI 伴读”；从菜单里开的为空，按眼前那一章。 */
+    val companionOf: Int? = null,
 ) {
     fun open(sheet: ReaderSheet) = copy(sheet = sheet, menu = false)
 
     fun closeMenu() = copy(menu = false)
 
     fun startAutoScroll() = copy(autoScroll = true, autoPaused = false, menu = false)
+
+    fun openTool(tool: AiTool, companionOf: Int? = null) = copy(aiTool = tool, companionOf = companionOf)
 
     fun stopAutoScroll() = copy(autoScroll = false)
 

@@ -175,12 +175,12 @@ private fun MenuTopBar(
                                     when (item) {
                                         AiMenuItem.RECAP -> vm.startRecap(place.chapterIndex, block, pos.char)
                                         AiMenuItem.ASK_BOOK -> vm.startAskBook(place.chapterIndex, block, pos.char)
-                                        AiMenuItem.HISTORY -> overlays.change { copy(aiTool = AiTool.HISTORY) }
-                                        AiMenuItem.CHARACTERS -> overlays.change { copy(aiTool = AiTool.CHARACTERS) }
-                                        AiMenuItem.NOTES -> overlays.change { copy(aiTool = AiTool.NOTES) }
-                                        AiMenuItem.COMPANION -> overlays.change { copy(aiTool = AiTool.COMPANION) }
-                                        AiMenuItem.TALK -> overlays.change { copy(aiTool = AiTool.TALK) }
-                                        AiMenuItem.TRANSLATE -> overlays.change { copy(aiTool = AiTool.TRANSLATE) }
+                                        AiMenuItem.HISTORY -> overlays.change { openTool(AiTool.HISTORY) }
+                                        AiMenuItem.CHARACTERS -> overlays.change { openTool(AiTool.CHARACTERS) }
+                                        AiMenuItem.NOTES -> overlays.change { openTool(AiTool.NOTES) }
+                                        AiMenuItem.COMPANION -> overlays.change { openTool(AiTool.COMPANION) }
+                                        AiMenuItem.TALK -> overlays.change { openTool(AiTool.TALK) }
+                                        AiMenuItem.TRANSLATE -> overlays.change { openTool(AiTool.TRANSLATE) }
                                     }
                                 },
                             )

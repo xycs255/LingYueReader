@@ -12,6 +12,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -49,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.AppViewModel
+import com.xycs.lingyuereader.ReadingPlace
 import com.xycs.lingyuereader.data.ReaderSettings
 import com.xycs.lingyuereader.ui.glass.readerSurface
 import kotlinx.coroutines.CoroutineScope
@@ -56,9 +58,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text
 
-/** 子组件登记的“翻一页”动作，供点按两侧和音量键共用。 */
+/** 正文区登记的动作：翻一页（点按两侧、音量键、定时翻页共用），滚动模式还有正在滚的正文。 */
 internal class Turner {
     var turn: ((Boolean) -> Unit)? = null
+
+    /** 滚动模式正在滚的正文（自动滚动、听书跟随、选字拖到边缘用）；翻页、竖排时为空。 */
+    var feed: ScrollFeed? = null
 }
 
 /** 拖到离上下边缘这么近时开始自动滚动。 */
@@ -95,21 +100,22 @@ internal fun tapReader(vm: AppViewModel, overlays: ReaderOverlays, turner: Turne
  * 松手后可拖两端把手微调。
  */
 @Composable
-internal fun rememberSelectionTracker(vm: AppViewModel, overlays: ReaderOverlays, touch: ReaderTouch, chapterIndex: Int): SelectionTracker {
+internal fun rememberSelectionTracker(vm: AppViewModel, overlays: ReaderOverlays, touch: ReaderTouch, place: ReadingPlace, turner: Turner): SelectionTracker {
     val density = LocalDensity.current
     val edgePx = with(density) { EDGE_ZONE.toPx() }
     val liftPx = with(density) { HANDLE_LIFT.toPx() }
     val selectHaptic = LocalHapticFeedback.current
     val ringScope = rememberCoroutineScope()
-    val tracker = remember(vm, chapterIndex) {
+    // 换章、跳转重建正文时换一个；滚动模式滚进下一章不换，正拖着的不断。
+    val tracker = remember(vm, place) {
         SelectionTracker(
-            onPress = { block, char ->
+            onPress = { chapter, block, char ->
                 // 长按选中一个词：轻震一下，蓄力环迸开，告诉手指已经抓住了。
                 selectHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 touch.ring.burst(ringScope)
                 // 开始选字就收起菜单，免得挡住操作条。
                 overlays.closeMenu()
-                vm.pressText(chapterIndex, block, char)
+                vm.pressText(chapter, block, char)
             },
             onDrag = vm::dragText,
             onRelease = vm::releaseText,
@@ -129,9 +135,9 @@ internal fun rememberSelectionTracker(vm: AppViewModel, overlays: ReaderOverlays
     // 拖到上下边缘：滚动模式下一直滚，滚的同时按手指位置更新选区。
     LaunchedEffect(tracker, tracker.edge) {
         val dir = tracker.edge
-        while (dir != 0 && tracker.mode != null) {
-            val scroll = tracker.scroller ?: break
-            scroll(dir * edgePx * 0.2f)
+        while (dir != 0 && tracker.mode != null && !tracker.pastChapter(dir)) {
+            val feed = turner.feed ?: break
+            feed.listState.scrollBy(dir * edgePx * 0.2f)
             tracker.retrack(edgePx, liftPx)
             delay(16)
         }

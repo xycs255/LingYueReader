@@ -7,9 +7,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,12 +29,15 @@ import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.Position
 import com.xycs.lingyuereader.ReadingPlace
 import com.xycs.lingyuereader.Screen
+import com.xycs.lingyuereader.data.Block
 import com.xycs.lingyuereader.data.PageMode
 import com.xycs.lingyuereader.data.ReaderSettings
 import com.xycs.lingyuereader.data.Utterance
 import com.xycs.lingyuereader.data.layoutKey
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** 正文的上下边距。不随状态栏显隐变化，否则一开菜单翻页模式就要重新分页。 */
@@ -71,12 +74,11 @@ internal fun rememberReaderStyles(vm: AppViewModel, settings: ReaderSettings, pa
 
 /** 正在选的、正在查的字：划选优先，没有划选时是查词面板开着的那个词。 */
 @Composable
-internal fun rememberSelected(vm: AppViewModel, chapterIndex: Int): Highlight? {
+internal fun rememberSelected(vm: AppViewModel): Highlight? {
     val textSelection by vm.selection.collectAsStateWithLifecycle()
     val lookup by vm.lookup.collectAsStateWithLifecycle()
-    return textSelection?.takeIf { it.chapterIndex == chapterIndex }
-        ?.let { Highlight(it.start.block, it.start.char, it.end.block, it.end.char, handles = !it.dragging) }
-        ?: lookup?.takeIf { it.chapterIndex == chapterIndex }?.let { l -> l.range?.let { Highlight(l.block, it.first, l.block, it.last, handles = false) } }
+    return textSelection?.let { Highlight(it.chapterIndex, it.start.block, it.start.char, it.end.block, it.end.char, handles = !it.dragging) }
+        ?: lookup?.let { l -> l.range?.let { Highlight(l.chapterIndex, l.block, it.first, l.block, it.last, handles = false) } }
 }
 
 /** 跳过来的那一段：亮一下再慢慢褪掉（墨水屏上不渐变，亮两秒后消失）。 */
@@ -115,18 +117,12 @@ internal fun ReaderPages(
     turner: Turner,
     /** 正在选的、正在查的字。 */
     selected: Highlight?,
-    /** 听书时正在读的一句（本章内）。 */
+    /** 听书时正在读的一句，和它在哪一章。 */
     speaking: Utterance?,
+    speakingChapter: Int,
     onTap: (xFraction: Float) -> Unit,
 ) {
     val content = place.content
-    val chapter = place.chapter
-    // 本章正文：没在内存里时到后台读（读盘、繁简转换），滚动模式读好之前只露出纸。拿着它，免得软引用被回收后又在界面线程上重读。
-    var chapterBlocks by remember(chapter) { mutableStateOf(chapter.takeIf { it.isLoaded }?.blocks) }
-    val io = readerIo()
-    LaunchedEffect(chapter) {
-        if (chapterBlocks == null) chapterBlocks = withContext(io) { chapter.blocks }
-    }
     // 翻页模式分好的页：换章时阅读区重建，这份留着，前后章不必重分。
     val pageCache = remember(content) { PageCache() }
     // 竖排排好的页，同上。
@@ -141,17 +137,30 @@ internal fun ReaderPages(
         LocalImageZoom provides { overlays.change { copy(zoomed = it) } },
     ) {
         if (settings.pageMode == PageMode.SCROLL) {
-            if (chapterBlocks != null) ScrollPages(vm, screen, place, overlays, settings, loaded, insets, tracker, turner, selected, speaking, onTap)
+            ScrollPages(vm, screen, place, overlays, settings, loaded, insets, images, tracker, turner, selected, speaking, speakingChapter, onTap)
         } else {
+            KeepChapterLoaded(place)
+            val spoken = speaking.takeIf { speakingChapter == place.chapterIndex }
             // 书页夹在两摞纸中间（书页厚度），翻页时两摞跟着换。
             PagesBetweenEdges(place, settings, palette, pageTurn) {
                 if (settings.pageMode == PageMode.VERTICAL) {
-                    VerticalPages(vm, screen, place, settings, loaded, insets, turner, speaking, pageTurn, verticalCache, onTap)
+                    VerticalPages(vm, screen, place, settings, loaded, insets, turner, spoken, pageTurn, verticalCache, onTap)
                 } else {
-                    TurnedPages(vm, screen, place, overlays, settings, loaded, insets, tracker, turner, selected, speaking, pageTurn, pageCache, onTap)
+                    TurnedPages(vm, screen, place, overlays, settings, loaded, insets, tracker, turner, selected, spoken, pageTurn, pageCache, onTap)
                 }
             }
         }
+    }
+}
+
+/** 翻页、竖排：本章正文没在内存里时到后台读好拿着，免得软引用被回收后又在界面线程上重读。 */
+@Composable
+private fun KeepChapterLoaded(place: ReadingPlace) {
+    val chapter = place.chapter
+    val blocks = remember(chapter) { mutableStateOf(chapter.takeIf { it.isLoaded }?.blocks) }
+    val io = readerIo()
+    LaunchedEffect(chapter) {
+        if (blocks.value == null) blocks.value = withContext(io) { chapter.blocks }
     }
 }
 
@@ -175,6 +184,7 @@ private fun PagesBetweenEdges(place: ReadingPlace, settings: ReaderSettings, pal
     )
 }
 
+/** 滚动模式：从 [place] 那里开始排，往后滚到别的章只是位置变了，正文不重建。 */
 @Composable
 private fun ScrollPages(
     vm: AppViewModel,
@@ -184,46 +194,71 @@ private fun ScrollPages(
     settings: ReaderSettings,
     loaded: LoadedStyles,
     insets: ReaderInsets,
+    images: BookImages,
     tracker: SelectionTracker,
     turner: Turner,
     selected: Highlight?,
     speaking: Utterance?,
+    speakingChapter: Int,
     onTap: (xFraction: Float) -> Unit,
 ) {
     val marks by vm.marks.collectAsStateWithLifecycle()
     val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
-    val chapterIndex = place.chapterIndex
-    val chapter = place.chapter
     // 注音的字表在后台读：读好之前不排版。不然先按没有拼音排、恢复了位置，
     // 字表到了行高一变，阅读位置就在段内往前漂（翻页模式同理，见下面）。
     if (loaded.pending) return
+    val chapters = place.content.chapters
+    val io = readerIo()
     key(screen, place.content, settings.layoutKey) {
         val start = remember { place.pos }
-        val listState = rememberLazyListState(start.item, start.offset)
-        ScrollReader(
-            chapter = chapter,
-            chapterIndex = chapterIndex,
-            nextTitle = place.content.chapters.getOrNull(chapterIndex + 1)?.title,
-            styles = loaded.styles,
-            marks = marks,
-            listState = listState,
-            topInset = insets.top,
-            bottomInset = insets.bottom,
-            onTap = onTap,
-            selector = tracker,
-            startItem = start.item,
-            startChar = start.char,
-            onFootnote = { overlays.change { copy(footnote = it) } },
-            selected = selected,
-            onPosition = { item, _, char, fraction ->
-                place.moveTo(Position(chapterIndex, item, 0, char, fraction, "${(fraction * 100).toInt()}%"))
-            },
-            onNext = { place.goTo(chapterIndex + 1) },
-            registerTurner = { turner.turn = it },
-            registerScroller = { tracker.scroller = it },
-            speaking = speaking,
-            onCompanion = { overlays.change { copy(aiTool = AiTool.COMPANION) } }.takeIf { aiConfig.ready },
-        )
+        // 正文没在内存里时到后台读（读盘、繁简转换），读好之前只露出纸。
+        var sections by remember { mutableStateOf(firstSections(chapters, start.chapter, start.item, onlyLoaded = true)) }
+        LaunchedEffect(Unit) {
+            if (sections == null) sections = withContext(io) { firstSections(chapters, start.chapter, start.item, onlyLoaded = false) }
+        }
+        sections?.let { first ->
+            val feed = remember {
+                ScrollFeed(place.content, start, first) { index ->
+                    withContext(io) { chapters[index].blocks.also { measureImages(it, images) } }
+                }
+            }
+            // 开头那几章等不及量，先排出来再从开始的地方往上量：往回滚到时已经知道多高。
+            LaunchedEffect(feed) {
+                withContext(io) {
+                    measureImages(first.first().blocks.take(start.item).asReversed(), images)
+                    first.forEach { measureImages(it.blocks, images) }
+                }
+            }
+            DisposableEffect(feed) {
+                turner.feed = feed
+                onDispose { if (turner.feed === feed) turner.feed = null }
+            }
+            ScrollReader(
+                feed = feed,
+                styles = loaded.styles,
+                marks = marks,
+                topInset = insets.top,
+                bottomInset = insets.bottom,
+                onTap = onTap,
+                selector = remember(tracker) { tracker::inChapter },
+                onFootnote = { overlays.change { copy(footnote = it) } },
+                selected = selected,
+                onPosition = { place.moveTo(Position(it.chapter, it.item, 0, it.char, it.fraction, "${(it.fraction * 100).toInt()}%")) },
+                registerTurner = { turner.turn = it },
+                speaking = speaking,
+                speakingChapter = speakingChapter,
+                landingChapter = screen.chapterIndex ?: -1,
+                onCompanion = { chapter: Int -> overlays.change { openTool(AiTool.COMPANION, companionOf = chapter) } }.takeIf { aiConfig.ready },
+            )
+        }
+    }
+}
+
+/** 先量好插图的高宽比（只读图片头）：滚到时一次就排对高度，不会先占个位再变高，把正看着的行推走。 */
+private suspend fun measureImages(blocks: List<Block>, images: BookImages) {
+    for (block in blocks) if (block is Block.Image) {
+        currentCoroutineContext().ensureActive()
+        images.aspect(block.src)
     }
 }
 
@@ -317,7 +352,7 @@ private fun TurnedPages(
             topInset = insets.top + PAGE_HEADER,
             bottomInset = insets.bottom,
             onTap = onTap,
-            selector = tracker,
+            selector = remember(tracker, chapterIndex) { tracker.inChapter(chapterIndex) },
             onFootnote = { overlays.change { copy(footnote = it) } },
             selected = selected,
             onPosition = { block, char, fraction, label ->

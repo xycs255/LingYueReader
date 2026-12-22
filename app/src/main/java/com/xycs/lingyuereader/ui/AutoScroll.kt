@@ -1,6 +1,6 @@
 package com.xycs.lingyuereader.ui
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -15,7 +15,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,7 +52,7 @@ internal fun autoScrollLines(vm: AppViewModel, settings: ReaderSettings): Float 
 
 /**
  * 自动滚动：滚动模式按“每分钟几行”匀速滚，翻页模式按同样的速度定时翻页；
- * 菜单、面板、划选打开时暂停（见 [ReaderOverlayState.autoRuns]）；章末接着下一章，书末停下。
+ * 菜单、面板、划选打开时暂停（见 [ReaderOverlayState.autoRuns]）；过了章末接着是下一章，书末停下。
  */
 @Composable
 internal fun RunAutoScroll(
@@ -67,7 +66,8 @@ internal fun RunAutoScroll(
 ) {
     val textSelection by vm.selection.collectAsStateWithLifecycle()
     val linePx = with(LocalDensity.current) { (settings.fontSize * settings.lineHeight).sp.toPx() }
-    val chapterIndex = place.chapterIndex
+    // 滚动模式滚过章界不停顿，不跟着眼前的章重来；翻页模式翻进下一章重新计时。
+    val chapterIndex = if (settings.pageMode == PageMode.SCROLL) null else place.chapterIndex
     val lastChapter = place.content.chapters.lastIndex
     val autoActive = overlays.state.autoRuns(selecting = textSelection != null)
     LaunchedEffect(autoActive, autoLines, settings.pageMode, chapterIndex) {
@@ -81,11 +81,12 @@ internal fun RunAutoScroll(
                 last = now
                 if (dt == 0L) continue
                 val want = pxPerMs * dt
-                // 换章后新的列表还没登记滚动函数，等下一帧。
-                val got = tracker.scroller?.invoke(want) ?: continue
-                if (got < want * 0.5f) {
-                    // 滚到章末：有下一章就接着读，没有就停。
-                    if (chapterIndex < lastChapter) place.goTo(chapterIndex + 1) else overlays.change { stopAutoScroll() }
+                // 跳到别处后新的列表还没登记，等下一帧。
+                val feed = turner.feed ?: continue
+                val got = feed.listState.scrollBy(want)
+                // 到了全书末尾就停；只是下一章还没读好接上来，等它。
+                if (got < want * 0.5f && feed.atBookEnd) {
+                    overlays.change { stopAutoScroll() }
                     break
                 }
             }

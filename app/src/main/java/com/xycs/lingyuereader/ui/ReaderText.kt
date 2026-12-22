@@ -22,7 +22,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -30,7 +29,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.input.pointer.changedToUp
@@ -500,7 +498,8 @@ internal class Landing(val block: Int, val alpha: () -> Float)
 
 internal val LocalLanding = androidx.compose.runtime.staticCompositionLocalOf<Landing?> { null }
 
-internal data class Highlight(val startBlock: Int, val startChar: Int, val endBlock: Int, val endChar: Int, val handles: Boolean) {
+/** 第 [chapter] 章里选中的一段。 */
+internal data class Highlight(val chapter: Int, val startBlock: Int, val startChar: Int, val endBlock: Int, val endChar: Int, val handles: Boolean) {
     /** 这一块里被选中的范围（块文字长 [length]）；不在选区里返回空。 */
     fun rangeIn(block: Int, length: Int): IntRange? {
         if (block < startBlock || block > endBlock || length <= 0) return null
@@ -527,8 +526,8 @@ internal interface TextSelector {
  */
 @Composable
 internal fun SelectionHandles(tracker: SelectionTracker, highlight: Highlight, color: Color) {
-    tracker.caret(highlight.startBlock, highlight.startChar, atLineEnd = false)?.let { SelectionHandle(it, isStart = true, color, tracker) }
-    tracker.caret(highlight.endBlock, highlight.endChar + 1, atLineEnd = true)?.let { SelectionHandle(it, isStart = false, color, tracker) }
+    tracker.caret(highlight.chapter, highlight.startBlock, highlight.startChar, atLineEnd = false)?.let { SelectionHandle(highlight.chapter, it, isStart = true, color, tracker) }
+    tracker.caret(highlight.chapter, highlight.endBlock, highlight.endChar + 1, atLineEnd = true)?.let { SelectionHandle(highlight.chapter, it, isStart = false, color, tracker) }
 }
 
 /** 把手圆点的直径；选字操作条也按它让出位置。 */
@@ -539,7 +538,7 @@ internal val HANDLE_DOT = 7.dp
  * 圆点落在行与行之间的空白里，不像水滴形把手那样盖住下一行的字。能按到的范围是以圆点为中心 48dp 见方。
  */
 @Composable
-private fun SelectionHandle(caret: Rect, isStart: Boolean, color: Color, tracker: SelectionTracker) {
+private fun SelectionHandle(chapter: Int, caret: Rect, isStart: Boolean, color: Color, tracker: SelectionTracker) {
     val touch = 48.dp
     val current by rememberUpdatedState(caret)
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -559,10 +558,10 @@ private fun SelectionHandle(caret: Rect, isStart: Boolean, color: Color, tracker
                 IntOffset((caret.left - touch.toPx() / 2).roundToInt(), (dotY - touch.toPx() / 2).roundToInt())
             }
             .size(touch)
-            .pointerInput(isStart, tracker) {
+            .pointerInput(isStart, tracker, chapter) {
                 awaitEachGesture {
                     awaitFirstDown().consume()
-                    tracker.beginHandle(isStart, Offset(current.left, current.center.y))
+                    tracker.beginHandle(chapter, isStart, Offset(current.left, current.center.y))
                 }
             }
             .semantics { contentDescription = if (isStart) "选区起点" else "选区终点" },

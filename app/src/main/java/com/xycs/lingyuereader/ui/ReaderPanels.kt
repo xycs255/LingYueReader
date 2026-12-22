@@ -146,7 +146,7 @@ internal fun ReaderPanels(
         }
     }
     val paragraph = sheet as? ReaderSheet.Paragraph
-    val paragraphText = paragraph?.let { place.chapter.blocks.getOrNull(it.block)?.displayText }
+    val paragraphText = paragraph?.let { place.content.chapters.getOrNull(it.chapter)?.blocks?.getOrNull(it.block)?.displayText }
     GlassSheet(
         show = paragraph != null && paragraphText != null,
         title = null,
@@ -156,18 +156,18 @@ internal fun ReaderPanels(
         if (paragraph != null && paragraphText != null) {
             ParagraphSheet(
                 text = paragraphText,
-                notes = marks.notesIn(place.chapterIndex, paragraph.block),
+                notes = marks.notesIn(paragraph.chapter, paragraph.block),
                 palette = palette,
                 onCopy = {
                     copyText(context, it)
                     overlays.closeSheet()
                 },
                 onBookmark = {
-                    vm.toggleBookmark(place.chapterIndex, paragraph.block, 0)
+                    vm.toggleBookmark(paragraph.chapter, paragraph.block, 0)
                     overlays.closeSheet()
                 },
                 onSave = { start, end, note, color ->
-                    vm.addNote(place.chapterIndex, paragraph.block, start, end, note, color)
+                    vm.addNote(paragraph.chapter, paragraph.block, start, end, note, color)
                     overlays.closeSheet()
                 },
                 onDeleteNote = vm::deleteNote,
@@ -244,7 +244,7 @@ internal fun ReaderPanels(
     AiTools(vm, overlays, place, palette, appTint)
     LookupOverlay(vm, palette, appTint, onDismiss = { dismiss(ReaderLayer.LOOKUP) }) { l ->
         vm.closeLookup()
-        if (l.chapterIndex == place.chapterIndex) overlays.change { open(ReaderSheet.Paragraph(l.block, l.range)) }
+        overlays.change { open(ReaderSheet.Paragraph(l.chapterIndex, l.block, l.range)) }
     }
 }
 
@@ -252,8 +252,11 @@ internal fun ReaderPanels(
 @Composable
 private fun AiTools(vm: AppViewModel, overlays: ReaderOverlays, place: ReadingPlace, palette: ReaderPalette, tint: Color) {
     val pos = place.pos
+    // 屏幕下半截露出别的章的章末、从那里点开的伴读：按那一章，算读到了它的末尾。
+    val companion = overlays.state.companionOf?.takeIf { it != place.chapterIndex }?.let { it to place.content.chapters[it].blocks.lastIndex }
+    val (chapter, block) = companion ?: (place.chapterIndex to pos.block)
     AiToolSheets(
-        overlays.state.aiTool, vm, palette, tint, place.chapterIndex, pos.block.coerceAtLeast(0), pos.char,
+        overlays.state.aiTool, vm, palette, tint, chapter, block.coerceAtLeast(0), if (companion != null) 0 else pos.char,
         onClose = { overlays.change { close(ReaderLayer.AI_TOOL) } },
     )
 }

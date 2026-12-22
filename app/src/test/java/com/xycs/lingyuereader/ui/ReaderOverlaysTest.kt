@@ -17,7 +17,7 @@ class ReaderOverlaysTest {
     private val none = ReaderOverlayState()
     private val menu = none.copy(menu = true)
     private val sheets = listOf(
-        ReaderSheet.Catalog, ReaderSheet.Settings(), ReaderSheet.Settings(more = true), ReaderSheet.Paragraph(3, 1..4),
+        ReaderSheet.Catalog, ReaderSheet.Settings(), ReaderSheet.Settings(more = true), ReaderSheet.Paragraph(0, 3, 1..4),
         ReaderSheet.MultiNote, ReaderSheet.Card(QuoteCardContent("渡口的灯亮了一夜。", "渡灯", null, "第一章")), ReaderSheet.ReadAloud,
     )
 

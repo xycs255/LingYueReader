@@ -16,21 +16,23 @@ import androidx.compose.ui.text.TextLayoutResult
  *   划选可以跨段落；
  * - 长按选字（[press]）或按住把手（[beginHandle]）后，后续的移动由阅读区统一跟踪（[track]），
  *   起手的那一段即使滚出屏幕被回收，拖动也不会断；
+ * - 滚动模式几章连着排，登记时要说是哪一章（[inChapter]）；选字不跨章，拖到别的章里算到这一章的头尾为止；
  * - 手指靠近上下边缘时给出 [edge]，滚动模式据此自动滚动。
  *
  * 手感上的几处处理参照 Android 系统 TextView（AOSP Editor）和 Compose 的选字：
  * 行间回差、放大镜锁在行中线、长按后先过触摸容差再开始划、换行后把选字点抬到手指上方、松手时撤回抬手那一下的抖动。
  */
 internal class SelectionTracker(
-    private val onPress: (block: Int, char: Int) -> Unit,
+    private val onPress: (chapter: Int, block: Int, char: Int) -> Unit,
     private val onDrag: (block: Int, char: Int) -> Unit,
     private val onRelease: () -> Unit,
     /** [lineChanged]：这次换到了另一行（或另一段），按词对齐。 */
     private val onHandle: (start: Boolean, block: Int, cursor: Int, lineChanged: Boolean) -> Unit,
-) : TextSelector {
+) {
     enum class Mode { SELECT, START_HANDLE, END_HANDLE }
 
     private class Entry(
+        val chapter: Int,
         val block: Int,
         var coords: LayoutCoordinates,
         var layout: TextLayoutResult,
@@ -61,11 +63,11 @@ internal class SelectionTracker(
     var edge by mutableIntStateOf(0)
         private set
 
-    /** 滚动模式登记的滚动函数（翻页模式没有，跨段只在当前页内）。 */
-    var scroller: (suspend (Float) -> Float)? = null
-
     private var last: Offset? = null
     private var lastTime = 0L
+
+    /** 正在选第几章的字。 */
+    private var chapter = -1
 
     /** 长按的位置；手指离开它超过 [touchSlop] 后才开始划选（[moved]）。 */
     private var pressAt = Offset.Unspecified
@@ -77,20 +79,32 @@ internal class SelectionTracker(
     /** 划选时手指换过行：之后选的是手指上方一点的字，手指不挡住正在选的那行（AOSP 的做法）。 */
     private var lifted = false
 
-    override fun press(block: Int, char: Int) {
+    /** 第 [chapter] 章正文用的那一份回调。 */
+    fun inChapter(chapter: Int): TextSelector = object : TextSelector {
+        override fun press(block: Int, char: Int) = this@SelectionTracker.press(chapter, block, char)
+
+        override fun register(key: Any, block: Int, coords: LayoutCoordinates, layout: TextLayoutResult, toChar: (Int) -> Int, toLayout: (Int) -> Int) =
+            this@SelectionTracker.register(key, chapter, block, coords, layout, toChar, toLayout)
+
+        override fun unregister(key: Any) = this@SelectionTracker.unregister(key)
+    }
+
+    private fun press(chapter: Int, block: Int, char: Int) {
+        this.chapter = chapter
         mode = Mode.SELECT
         reset()
         pressAt = finger
         // 一按住就在这一行出放大镜，不等手指移动。
         if (finger.isSpecified) resolve(finger, caret = false)
-        onPress(block, char)
+        onPress(chapter, block, char)
     }
 
     /** 手指和把手光标的相对位置，按下时定下。 */
     private var grab: Offset? = null
 
-    /** 按住了选区起点或终点的把手，[caret] 是那一端光标所在行的中点（阅读区坐标）。之后的移动由阅读区跟踪。 */
-    fun beginHandle(start: Boolean, caret: Offset) {
+    /** 按住了选区（在第 [chapter] 章）起点或终点的把手，[caret] 是那一端光标所在行的中点（阅读区坐标）。之后的移动由阅读区跟踪。 */
+    fun beginHandle(chapter: Int, start: Boolean, caret: Offset) {
+        this.chapter = chapter
         mode = if (start) Mode.START_HANDLE else Mode.END_HANDLE
         reset()
         moved = true
@@ -130,10 +144,10 @@ internal class SelectionTracker(
     private class Step(val time: Long, val block: Int, val offset: Int, val lineChanged: Boolean)
     private val history = ArrayDeque<Step>()
 
-    override fun register(key: Any, block: Int, coords: LayoutCoordinates, layout: TextLayoutResult, toChar: (Int) -> Int, toLayout: (Int) -> Int) {
+    private fun register(key: Any, chapter: Int, block: Int, coords: LayoutCoordinates, layout: TextLayoutResult, toChar: (Int) -> Int, toLayout: (Int) -> Int) {
         val e = entries[key]
-        if (e == null || e.block != block) {
-            entries[key] = Entry(block, coords, layout, toChar, toLayout)
+        if (e == null || e.block != block || e.chapter != chapter) {
+            entries[key] = Entry(chapter, block, coords, layout, toChar, toLayout)
         } else {
             e.coords = coords
             e.layout = layout
@@ -141,7 +155,7 @@ internal class SelectionTracker(
         version++
     }
 
-    override fun unregister(key: Any) {
+    private fun unregister(key: Any) {
         if (entries.remove(key) != null) version++
     }
 
@@ -189,6 +203,17 @@ internal class SelectionTracker(
         }
     }
 
+    /** 拖到边缘自动滚动时，相邻那章（[direction] 向下为 1、向上为 -1）的字已经到了屏幕中间：选字不跨章，不必再滚。 */
+    fun pastChapter(direction: Int): Boolean {
+        val r = root?.takeIf { it.isAttached } ?: return false
+        val middle = r.size.height / 2f
+        return entries.values.any { e ->
+            if (!e.coords.isAttached || (e.chapter - chapter) * direction <= 0) return@any false
+            val b = r.localBoundingBoxOf(e.coords, clipBounds = false)
+            if (direction > 0) b.top < middle else b.bottom > middle
+        }
+    }
+
     /** 自动滚动后，手指没动但下面的字变了：按上次的位置再算一次。 */
     fun retrack(edgeSize: Float, handleLift: Float) {
         last?.let { track(it, edgeSize, handleLift) }
@@ -229,7 +254,7 @@ internal class SelectionTracker(
         }
     }
 
-    /** 阅读区里某点落在哪一块的哪个字上；不在任何块里时取上下最近的块。 */
+    /** 阅读区里某点落在正在选的这一章哪一块的哪个字上；不在任何块里时取上下最近的块。 */
     private fun resolve(p: Offset, caret: Boolean): Pair<Int, Int>? {
         val r = root?.takeIf { it.isAttached } ?: return null
         val width = r.size.width.toFloat()
@@ -237,7 +262,7 @@ internal class SelectionTracker(
         var best: Pair<Entry, Rect>? = null
         var bestDistance = Float.MAX_VALUE
         for (e in entries.values) {
-            if (!e.coords.isAttached) continue
+            if (e.chapter != chapter || !e.coords.isAttached) continue
             val b = r.localBoundingBoxOf(e.coords, clipBounds = false)
             // 翻页或滚动时屏外文字可能还登记着，只从当前可见的块中选最近者。
             if (b.right <= 0f || b.left >= width || b.bottom <= 0f || b.top >= height) continue
@@ -286,17 +311,17 @@ internal class SelectionTracker(
     }
 
     /**
-     * 第 [block] 块文字里光标 [cursor]（字缝，0 是第一个字前面）在阅读区里的位置：
+     * 第 [chapter] 章第 [block] 块文字里光标 [cursor]（字缝，0 是第一个字前面）在阅读区里的位置：
      * left = right = 光标的横坐标，top、bottom 是它所在行的上下沿。不在屏幕上时为空。
      * [atLineEnd] 为真时，正好落在换行处的光标算上一行的行尾（选区终点），否则算下一行的行首（起点）。
      * 读 [version] 以便滚动、翻页时跟着走。
      */
-    fun caret(block: Int, cursor: Int, atLineEnd: Boolean): Rect? {
+    fun caret(chapter: Int, block: Int, cursor: Int, atLineEnd: Boolean): Rect? {
         version
         val r = root?.takeIf { it.isAttached } ?: return null
         val width = r.size.width.toFloat()
         for (e in entries.values) {
-            if (e.block != block || !e.coords.isAttached) continue
+            if (e.chapter != chapter || e.block != block || !e.coords.isAttached) continue
             val len = e.layout.layoutInput.text.length
             val o = e.toLayout(cursor)
             // 翻页时一段可能拆在两页，各页只管自己那一截。
@@ -319,7 +344,7 @@ internal class SelectionTracker(
         version
         val r = root?.takeIf { it.isAttached } ?: return null
         val width = r.size.width.toFloat()
-        fun visible(block: Int) = entries.values.filter { it.block == block && it.coords.isAttached }
+        fun visible(block: Int) = entries.values.filter { it.chapter == h.chapter && it.block == block && it.coords.isAttached }
             .map { it to r.localBoundingBoxOf(it.coords, clipBounds = false) }
             .firstOrNull { (_, b) -> b.right > 0f && b.left < width }
         fun lineTop(e: Entry, b: Rect, char: Int): Float? {
@@ -337,7 +362,7 @@ internal class SelectionTracker(
         // 选区里没有一块在屏幕上（翻到别的页、滚走了）：不显示操作条，免得浮在不相干的文字上。
         val height = r.size.height.toFloat()
         val anyShown = entries.values.any { e ->
-            e.block in h.startBlock..h.endBlock && e.coords.isAttached &&
+            e.chapter == h.chapter && e.block in h.startBlock..h.endBlock && e.coords.isAttached &&
                 r.localBoundingBoxOf(e.coords, clipBounds = false).let { b -> b.right > 0f && b.left < width && b.bottom > 0f && b.top < height }
         }
         if (!anyShown) return null

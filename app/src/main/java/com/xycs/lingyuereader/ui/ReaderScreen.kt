@@ -30,6 +30,7 @@ import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.data.BookContent
 import com.xycs.lingyuereader.data.BookEntry
+import com.xycs.lingyuereader.data.PageMode
 import com.xycs.lingyuereader.data.PageTransition
 import com.xycs.lingyuereader.data.ReaderSettings
 import com.xycs.lingyuereader.data.ReaderTheme
@@ -145,14 +146,17 @@ private fun Reader(
 
     val aloud by ReadAloud.state.collectAsStateWithLifecycle()
     val listening = aloud?.takeIf { it.bookId == entry.id }
-    RunSession(session, place, listening) { chapter, block -> place.follow(chapter, block) }
     SystemBars(darkBackground = palette.isDark, hidden = settings.fullscreen && !overlays.state.menu)
 
     val turner = remember { Turner() }
+    // 听书读进别的章：滚动模式那章就在上下接着，滚过去；不在列表里、或别的翻页方式，换到那一章。
+    RunSession(session, place, listening) { chapter, block ->
+        if (turner.feed?.show(chapter, block) != true) place.follow(chapter, block)
+    }
     val touch = remember { ReaderTouch() }
     val currentSettings by rememberUpdatedState(settings)
     val onTap: (Float) -> Unit = { x -> tapReader(vm, overlays, turner, touch, currentSettings, x) }
-    val tracker = rememberSelectionTracker(vm, overlays, touch, place.chapterIndex)
+    val tracker = rememberSelectionTracker(vm, overlays, touch, place, turner)
     val autoLines = autoScrollLines(vm, settings)
     RunAutoScroll(vm, overlays, place, settings, autoLines, tracker, turner)
     ReaderVolumeKeys(vm, overlays, settings.volumeKeys, playing = listening?.playing == true, turner)
@@ -161,7 +165,8 @@ private fun Reader(
     val insets = readerInsets(settings.fullscreen)
     val images = remember(entry.id) { BookImages { name -> vm.bookFile(entry.id, name) } }
     DisposableEffect(images) { onDispose { images.close() } }
-    val selected = rememberSelected(vm, place.chapterIndex)
+    // 滚动模式几章同在屏幕上，选的不一定是眼前这章的字；别的翻页方式只管正开着的这一章。
+    val selected = rememberSelected(vm)?.takeIf { settings.pageMode == PageMode.SCROLL || it.chapter == place.chapterIndex }
 
     Box(Modifier.fillMaxSize().background(palette.background).readerGestures(vm, overlays, touch, tracker, settings)) {
         // 书页：正文和页脚。
@@ -169,7 +174,8 @@ private fun Reader(
             ReaderPages(
                 vm, screen, place, overlays, settings, palette, loaded, insets, images, tracker, turner,
                 selected = selected,
-                speaking = listening?.takeIf { it.chapterIndex == place.chapterIndex }?.current,
+                speaking = listening?.current,
+                speakingChapter = listening?.chapterIndex ?: -1,
                 onTap = onTap,
             )
             ReaderFooter(vm, overlays, place, settings, palette)

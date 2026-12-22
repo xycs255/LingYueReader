@@ -31,7 +31,7 @@ internal fun rememberReadingPlace(
 
 /** 存进度、记阅读时长和字数。单独成一块：位置一直在变，只重组这里。 */
 @Composable
-internal fun RunSession(session: ReadingSession, place: ReadingPlace, listening: ReadAloudState?, onListeningMoved: (chapter: Int, block: Int?) -> Unit) {
+internal fun RunSession(session: ReadingSession, place: ReadingPlace, listening: ReadAloudState?, onListeningMoved: suspend (chapter: Int, block: Int?) -> Unit) {
     DisposableEffect(session) {
         session.enter(listening?.chapterIndex)
         onDispose {}

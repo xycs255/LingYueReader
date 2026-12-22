@@ -72,10 +72,9 @@ internal fun SelectionActions(
             onHighlight = { vm.annotateSelection(MarkColor.YELLOW, "") },
             onAnnotate = {
                 textSelection?.let { sel ->
-                    if (sel.chapterIndex != place.chapterIndex) return@let
                     if (sel.singleBlock) {
                         vm.clearSelection()
-                        overlays.change { open(ReaderSheet.Paragraph(sel.start.block, sel.start.char..sel.end.char)) }
+                        overlays.change { open(ReaderSheet.Paragraph(sel.chapterIndex, sel.start.block, sel.start.char..sel.end.char)) }
                     } else {
                         overlays.change { open(ReaderSheet.MultiNote) }
                     }
@@ -87,7 +86,8 @@ internal fun SelectionActions(
             },
             onCard = {
                 vm.selectionText()?.let { text ->
-                    overlays.change { open(ReaderSheet.Card(QuoteCardContent(text, entry.title, entry.author, place.chapter.title))) }
+                    val chapter = place.content.chapters[textSelection?.chapterIndex ?: place.chapterIndex]
+                    overlays.change { open(ReaderSheet.Card(QuoteCardContent(text, entry.title, entry.author, chapter.title))) }
                 }
                 vm.clearSelection()
             },

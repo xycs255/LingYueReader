@@ -1,13 +1,13 @@
 package com.xycs.lingyuereader.ui
 
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.lazy.LazyListState
+import com.xycs.lingyuereader.Position
 import com.xycs.lingyuereader.data.Block
+import com.xycs.lingyuereader.data.BookContent
 import com.xycs.lingyuereader.data.Chapter
 import com.xycs.lingyuereader.data.Marks
 import com.xycs.lingyuereader.data.ReaderSettings
@@ -42,16 +42,14 @@ class ScrollPositionTest {
     fun reportsAFewTimesWhileScrollingAndTheFinalPositionWhenItStops() {
         val chapter = Chapter("第一章", (1..80).map { Block.Para("第${it}段，城门口排着长队，挑担的、推车的、牵驴的，一直排到护城河边。") })
         val reports = mutableListOf<Int>()
-        lateinit var list: LazyListState
+        val feed = ScrollFeed(BookContent("渡灯", null, listOf(chapter)), Position(0, 0, 0, 0), listOf(ScrollSection(0, chapter.blocks)))
         lateinit var scope: CoroutineScope
         compose.setContent {
-            list = rememberLazyListState()
             scope = rememberCoroutineScope()
             ScrollReader(
-                chapter = chapter, chapterIndex = 0, nextTitle = null,
-                styles = ReaderStyles(ReaderSettings(), ReaderTheme.PAPER.palette()), marks = Marks(), listState = list,
-                topInset = 0.dp, bottomInset = 0.dp, onTap = {}, selector = noSelect,
-                onPosition = { item, _, _, _ -> reports += item }, onNext = {}, registerTurner = {},
+                styles = ReaderStyles(ReaderSettings(), ReaderTheme.PAPER.palette()), marks = Marks(), feed = feed,
+                topInset = 0.dp, bottomInset = 0.dp, onTap = {}, selector = { noSelect },
+                onPosition = { reports += it.item }, registerTurner = {},
             )
         }
         compose.waitForIdle()
@@ -59,13 +57,13 @@ class ScrollPositionTest {
         compose.mainClock.autoAdvance = false
         // 一秒钟、60 帧，每帧滚 12 像素。
         repeat(60) {
-            scope.launch { list.scrollBy(12f) }
+            scope.launch { feed.listState.scrollBy(12f) }
             compose.mainClock.advanceTimeByFrame()
         }
         assertTrue("滚动中报了 ${reports.size} 次", reports.size in 2..8)
         compose.mainClock.advanceTimeBy(400)
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
-        assertEquals(list.firstVisibleItemIndex, reports.last())
+        assertEquals(feed.listState.firstVisibleItemIndex, reports.last())
     }
 }
