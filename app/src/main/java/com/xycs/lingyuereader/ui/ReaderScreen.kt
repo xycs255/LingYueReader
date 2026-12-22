@@ -295,13 +295,6 @@ private fun startOf(screen: Screen.Reader, entry: BookEntry, sourceContent: Book
 internal fun followListening(before: Int?, now: Int?, playing: Boolean, shown: Int): Int? =
     now?.takeIf { it != before && playing && it != shown }
 
-/** 横排分页坐标包含视觉缩进，进度与书签始终使用不含缩进的原文坐标。 */
-internal fun pageSourceChar(chapter: com.xycs.lingyuereader.data.Chapter, block: Int, layoutChar: Int, indent: Boolean): Int =
-    (layoutChar - (chapter.blocks.getOrNull(block)?.let { indentOf(it, indent) } ?: 0)).coerceAtLeast(0)
-
-internal fun pageLayoutChar(chapter: com.xycs.lingyuereader.data.Chapter, block: Int, sourceChar: Int, indent: Boolean): Int =
-    sourceChar + (chapter.blocks.getOrNull(block)?.let { indentOf(it, indent) } ?: 0)
-
 private sealed interface ReaderSheet {
     data object Catalog : ReaderSheet
     /** 阅读设置；[more] 为真时从“更多设置”那页开始（底栏的“更多”），否则从“外观”开始。 */
@@ -814,7 +807,7 @@ private fun Reader(
                             PagedReader(
                                 content = content,
                                 chapterIndex = chapterIndex,
-                                start = PageStart(start.block, pageLayoutChar(chapter, start.block, start.char, settings.indent), fromEnd && start == initial),
+                                start = PageStart(start.block, start.char, fromEnd && start == initial),
                                 styles = styles,
                                 mode = settings.pageMode,
                                 marks = marks,
@@ -826,7 +819,7 @@ private fun Reader(
                                 onFootnote = { footnote = it },
                                 selected = selected,
                                 onPosition = { block, char, fraction, label ->
-                                    pos = Position(chapterIndex, block + HEADER_ITEMS, 0, pageSourceChar(chapter, block, char, settings.indent), fraction, label)
+                                    pos = Position(chapterIndex, block + HEADER_ITEMS, 0, char, fraction, label)
                                 },
                                 onChapterChange = { index, fromEnd -> vm.replaceTop(Screen.Reader(entry.id, index, null, fromEnd)) },
                                 registerTurner = { turner.turn = it },

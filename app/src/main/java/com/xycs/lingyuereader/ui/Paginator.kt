@@ -24,17 +24,17 @@ internal sealed interface PageItem {
     data class Whole(val block: Int) : PageItem
 }
 
-internal data class Page(val items: List<PageItem>) {
+internal data class Page(val items: List<PageItem>) : ReadingPage {
     /** 本页第一项对应的块（章名页记为 -1）与块内起始字。 */
-    val firstBlock: Int
+    override val firstBlock: Int
         get() = when (val first = items.firstOrNull()) {
             is PageItem.Slice -> first.block
             is PageItem.Whole -> first.block
             else -> -1
         }
-    val firstChar: Int get() = (items.firstOrNull() as? PageItem.Slice)?.start ?: 0
+    override val firstChar: Int get() = (items.firstOrNull() as? PageItem.Slice)?.start ?: 0
 
-    fun contains(block: Int, char: Int): Boolean = items.any {
+    override fun contains(block: Int, char: Int): Boolean = items.any {
         when (it) {
             is PageItem.Slice -> it.block == block && char >= it.start && (char < it.end || it.isEnd)
             is PageItem.Whole -> it.block == block
@@ -195,6 +195,30 @@ internal class Paginator(
 
     private fun px(dp: Float): Float = dp * density.density
 }
+
+/** 横排按 [paginator] 分页；版心 [widthPx] × [heightPx]。排版文字带段首缩进，和原文字位差出缩进的字数。 */
+internal class HorizontalPaging(
+    override val key: Any,
+    private val paginator: Paginator,
+    private val widthPx: Int,
+    private val heightPx: Int,
+    private val indent: Boolean,
+) : ChapterPaging<Page> {
+    override fun paginate(chapter: Chapter, checkpoint: () -> Unit): List<Page> = paginator.paginate(chapter, widthPx, heightPx, checkpoint)
+
+    override fun pageAt(pages: List<Page>, block: Int, char: Int): Int = pages.indexOfFirst { it.contains(block, char) }.coerceAtLeast(0)
+
+    override fun layoutChar(chapter: Chapter, block: Int, sourceChar: Int): Int = pageLayoutChar(chapter, block, sourceChar, indent)
+
+    override fun sourceChar(chapter: Chapter, block: Int, layoutChar: Int): Int = pageSourceChar(chapter, block, layoutChar, indent)
+}
+
+/** 横排分页坐标包含视觉缩进，进度与书签始终使用不含缩进的原文坐标。 */
+internal fun pageSourceChar(chapter: Chapter, block: Int, layoutChar: Int, indent: Boolean): Int =
+    (layoutChar - (chapter.blocks.getOrNull(block)?.let { indentOf(it, indent) } ?: 0)).coerceAtLeast(0)
+
+internal fun pageLayoutChar(chapter: Chapter, block: Int, sourceChar: Int, indent: Boolean): Int =
+    sourceChar + (chapter.blocks.getOrNull(block)?.let { indentOf(it, indent) } ?: 0)
 
 /**
  * 分好的页，按章留着。翻进下一章时，阅读区按新的位置重建，这时新的本章、上一章都已分过，只要再分新的下一章，

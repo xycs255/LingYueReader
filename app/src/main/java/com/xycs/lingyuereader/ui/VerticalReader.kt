@@ -10,19 +10,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.animation.core.tween
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -42,11 +34,6 @@ import com.xycs.lingyuereader.data.Marks
 import com.xycs.lingyuereader.data.Utterance
 import com.xycs.lingyuereader.data.displayText
 import com.xycs.lingyuereader.dict.WordFinder
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * 竖排：字从上往下排成一列，列从右往左排，页也从右往左翻（下一页在左边）。
@@ -65,7 +52,7 @@ internal class VerticalLayout(private val rows: Int, private val columns: Int, p
         val last: Int get() = if (char < 0) char else char + (text.length - 1).coerceAtLeast(0)
     }
 
-    data class VPage(val columns: List<List<Cell>>, val image: String? = null, val imageBlock: Int = -1) {
+    data class VPage(val columns: List<List<Cell>>, val image: String? = null, val imageBlock: Int = -1) : ReadingPage {
         private val cells get() = columns.flatten().filter { it.char >= 0 }
         /** Canvas 字形本身没有 Compose 文字语义；按右到左、上到下的阅读顺序交给屏幕阅读器。 */
         fun spokenText(imageAlt: String? = null): String = if (image != null) {
@@ -81,12 +68,12 @@ internal class VerticalLayout(private val rows: Int, private val columns: Int, p
                 .ifEmpty { "空白页" }
         }
         // 整页都是表格时没有带字位的格子：取第一个属于正文块的格子，不然进度会记成第 0 段。
-        val firstBlock: Int get() = if (image != null) imageBlock else cells.firstOrNull()?.block
+        override val firstBlock: Int get() = if (image != null) imageBlock else cells.firstOrNull()?.block
             ?: columns.flatten().firstOrNull { it.block >= 0 }?.block ?: 0
-        val firstChar: Int get() = if (image != null) 0 else cells.firstOrNull()?.char ?: 0
+        override val firstChar: Int get() = if (image != null) 0 else cells.firstOrNull()?.char ?: 0
 
         /** 这一页是否含块 [block] 的第 [char] 个字。 */
-        fun contains(block: Int, char: Int): Boolean =
+        override fun contains(block: Int, char: Int): Boolean =
             if (image != null) imageBlock == block else cells.any { it.block == block && char in it.char..it.last }
 
         fun lastPosition(): Pair<Int, Int>? = if (image != null) imageBlock to 0 else cells.lastOrNull()?.let { it.block to it.last }
@@ -238,6 +225,17 @@ internal class VerticalLayout(private val rows: Int, private val columns: Int, p
     }
 }
 
+/**
+ * 竖排按 [layout] 排页。格子里记的就是原文字位，不用换算；章名、空列、表格没有字位，
+ * 不是每个位置都有哪一页“含”它，所以按每页的开头找：最后一个从这个位置或更前面开始的页。
+ */
+internal class VerticalPaging(override val key: Any, private val layout: VerticalLayout) : ChapterPaging<VerticalLayout.VPage> {
+    override fun paginate(chapter: Chapter, checkpoint: () -> Unit): List<VerticalLayout.VPage> = layout.layout(chapter, checkpoint)
+
+    override fun pageAt(pages: List<VerticalLayout.VPage>, block: Int, char: Int): Int =
+        pages.indexOfLast { p -> p.firstBlock < block || (p.firstBlock == block && p.firstChar <= char) }.coerceAtLeast(0)
+}
+
 /** 相邻章还没排好时，两端占位的那一页：只有纸。 */
 private val BLANK_PAGE = VerticalLayout.VPage(emptyList())
 
@@ -280,91 +278,23 @@ internal fun VerticalReader(
         val columns = (widthPx / colW).toInt().coerceAtLeast(2)
         val layout = remember(rows, columns, styles.settings.indent) { VerticalLayout(rows, columns, styles.settings.indent) }
 
-        val cacheKey = listOf(rows, columns, styles.settings.indent)
-
-        // 排版要先读出整章（读盘、繁简转换），只在后台线程里调。
-        fun pagesOf(index: Int, checkpoint: () -> Unit): List<VerticalLayout.VPage>? = content.chapters.getOrNull(index)?.let { c ->
-            pageCache.get(cacheKey, index) { layout.layout(c, checkpoint) }
-        }
-        val chapter = content.chapters[chapterIndex]
-        // 本章在后台排好之前只露出纸；邻章等本章画出来、书页停着时再排（见下面）。
-        var ready by remember(chapter, layout) { mutableStateOf(pageCache.peek(cacheKey, chapterIndex)) }
-        LaunchedEffect(chapter, layout) {
-            if (ready == null) ready = withContext(Dispatchers.Default) { pagesOf(chapterIndex) { ensureActive() } }
-        }
-        val pages = ready ?: run {
-            // 还在排版：轻点照样能叫出菜单、翻页（左边是下一页）。
+        val paging = remember(layout) { VerticalPaging(listOf(rows, columns, styles.settings.indent), layout) }
+        val book = rememberPagedChapter(content, chapterIndex, start, paging, pageCache) ?: run {
+            // 还在排版，只露出纸：轻点照样能叫出菜单、翻页（左边是下一页）。
             Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onTap = { onTap(1f - it.x / size.width) }) })
             return@BoxWithConstraints
         }
-        val hasPrev = chapterIndex > 0
-        val hasNext = chapterIndex < content.chapters.lastIndex
-        var prev by remember(chapterIndex, content, layout) { mutableStateOf(pageCache.peek(cacheKey, chapterIndex - 1)) }
-        var next by remember(chapterIndex, content, layout) { mutableStateOf(pageCache.peek(cacheKey, chapterIndex + 1)) }
-        // 两端各多放一页：位置先占好，相邻章排好之前那一页只有纸。
-        val lead = if (hasPrev) 1 else 0
-        val count = lead + pages.size + if (hasNext) 1 else 0
-
-        // 最近停在哪一页的开头：重新排版时按它找回所在的页（见 PagedReader）。
-        val settledAt = remember { arrayOfNulls<Pair<Int, Int>>(1) }
-        val startPage = remember(pages, start) {
-            val at = settledAt[0]
-            when {
-                at != null -> pages.indexOfLast { p -> p.firstBlock < at.first || (p.firstBlock == at.first && p.firstChar <= at.second) }.coerceAtLeast(0)
-                start.fromEnd -> pages.lastIndex
-                start.block == null -> 0
-                else -> pages.indexOfLast { p ->
-                    p.firstBlock < start.block || (p.firstBlock == start.block && p.firstChar <= start.char)
-                }.coerceAtLeast(0)
-            }
-        }
-        val pageCount by rememberUpdatedState(count)
-        val pager = remember(pages) { PagerState(lead + startPage) { pageCount } }
-        val scope = rememberCoroutineScope()
-        LaunchedEffect(chapterIndex, content, layout) {
-            if ((!hasNext || next != null) && (!hasPrev || prev != null)) return@LaunchedEffect
-            // 先让这一章画出来，再趁书页停着时排；往后翻的多，先排下一章。
-            repeat(2) { withFrameNanos { } }
-            snapshotFlow { pager.isScrollInProgress }.first { !it }
-            if (next == null) next = withContext(Dispatchers.Default) { pagesOf(chapterIndex + 1) { ensureActive() } }
-            withFrameNanos { }
-            snapshotFlow { pager.isScrollInProgress }.first { !it }
-            if (prev == null) prev = withContext(Dispatchers.Default) { pagesOf(chapterIndex - 1) { ensureActive() } }
-        }
-        DisposableEffect(pager) {
-            registerTurner { forward ->
-                scope.launch {
-                    val target = (pager.currentPage + if (forward) 1 else -1).coerceIn(0, count - 1)
-                    if (Effects.noMotion) pager.scrollToPage(target) else pager.animateScrollToPage(target, animationSpec = tween(Motion.TURN, easing = Motion.Standard))
-                }
-            }
-            onDispose { }
-        }
-        LaunchedEffect(speaking, pages) {
-            val u = speaking ?: return@LaunchedEffect
-            val target = pages.indexOfFirst { it.contains(u.block, u.start) }
-            if (target >= 0 && pager.currentPage != lead + target && !pager.isScrollInProgress) pager.scrollToPage(lead + target)
-        }
-        if (turn != null) {
-            LaunchedEffect(pager, pages) {
-                turn.chapterShare = 1f / pages.size
-                snapshotFlow { pager.currentPage + pager.currentPageOffsetFraction - pager.settledPage }
-                    .collect { turn.progress = it.coerceIn(-1f, 1f) }
-            }
-        }
-        LaunchedEffect(pager, pages) {
-            snapshotFlow { pager.settledPage }.collect { p ->
-                when {
-                    hasPrev && p == 0 -> onChapterChange(chapterIndex - 1, true)
-                    hasNext && p == count - 1 -> onChapterChange(chapterIndex + 1, false)
-                    else -> {
-                        val i = (p - lead).coerceIn(pages.indices)
-                        settledAt[0] = pages[i].firstBlock to pages[i].firstChar
-                        onPosition(pages[i].firstBlock, pages[i].firstChar, (i + 1f) / pages.size, "${i + 1}/${pages.size} 页")
-                    }
-                }
-            }
-        }
+        val pager = book.pager
+        PagedChapterEffects(
+            book, turn, speaking, registerTurner,
+            flipTo = {
+                if (Effects.noMotion) pager.scrollToPage(it) else pager.animateScrollToPage(it, animationSpec = tween(Motion.TURN, easing = Motion.Standard))
+            },
+            // 听书换页直接换过去，不滑。
+            followTo = { pager.scrollToPage(it) },
+            onPosition = onPosition,
+            onChapterChange = onChapterChange,
+        )
 
         val bold = styles.settings.boldText
         val paint = remember(typeface, fontPx, styles.palette.text, bold) {
@@ -385,11 +315,8 @@ internal fun VerticalReader(
 
         // 下一页在左边：倒过来排。
         HorizontalPager(state = pager, reverseLayout = true, beyondViewportPageCount = 1, modifier = Modifier.fillMaxSize().clipToBook(inset)) { p ->
-            val (pageChapter, page) = when {
-                hasPrev && p == 0 -> chapterIndex - 1 to (prev?.last() ?: BLANK_PAGE)
-                hasNext && p == count - 1 -> chapterIndex + 1 to (next?.first() ?: BLANK_PAGE)
-                else -> chapterIndex to pages[p - lead]
-            }
+            val (pageChapter, spread) = book.at(p)
+            val page = spread.firstOrNull() ?: BLANK_PAGE
             val notes = remember(marks, pageChapter) { marks.notes.filter { it.chapterIndex == pageChapter } }
             fun cellAt(x: Float, y: Float, width: Float): VerticalLayout.Cell? {
                 val k = ((width - paddingPx - x) / colW).toInt()
@@ -401,8 +328,7 @@ internal fun VerticalReader(
                     .fillMaxSize()
                     .then(if (Effects.noMotion) Modifier.graphicsLayer {
                         // reverseLayout 的下一页在左侧；抵消手势位移，停稳后才换页。
-                        val r = p - (pager.currentPage + pager.currentPageOffsetFraction)
-                        translationX = r * size.width
+                        translationX = book.offsetOf(p) * size.width
                         alpha = if (p == pager.settledPage) 1f else 0f
                     } else Modifier)
                     .bookPage(inset)
