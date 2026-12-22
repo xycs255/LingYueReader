@@ -58,7 +58,6 @@ import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 // ---------- 编辑器、设置共用的几样 ----------
@@ -370,7 +369,7 @@ fun WorkAiScreen(vm: AppViewModel, workId: String) {
                         vm.writingAi.updateAssist(workId) { it.copy(temperature = t) }
                     },
                 )
-                TextButton(text = "取消", onClick = { temperatureOpen = false }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                OutlineButton("取消", onClick = { temperatureOpen = false }, modifier = Modifier.padding(top = 12.dp))
             }
         }
     }
@@ -507,7 +506,7 @@ private fun PhraseListScreen(
                                 GroupedRow {
                                     Text(b, color = c.label, fontSize = TypeScale.Body, modifier = Modifier.weight(1f))
                                     IconButton(onClick = { onDelete(b) }) {
-                                        Icon(LingYueIcons.Delete, contentDescription = deleteDescription(b), tint = c.destructive)
+                                        Icon(LingYueIcons.Delete, contentDescription = deleteDescription(b), tint = c.danger)
                                     }
                                 }
                             }

@@ -118,6 +118,31 @@ class ThemeContrastTest {
         }
     }
 
+    /** 删除、出错用的正红：在卡片和页面上都读得清，而且真的是红。 */
+    @Test
+    fun dangerIsReadableRedEverywhere() {
+        for ((name, c) in cases()) {
+            assertContrast("$name 正红在卡片上", c.danger, c.cell)
+            assertContrast("$name 正红在页面底上", c.danger, c.background)
+            assertTrue("$name 是红：${c.danger}", c.danger.red > c.danger.green * 1.4f && c.danger.red > c.danger.blue * 1.4f)
+        }
+    }
+
+    /** 墨水屏的配色只有黑白灰，字都读得清；卡片和页面一样白，靠描边分。 */
+    @Test
+    fun eInkColorsAreGreyAndReadable() {
+        for (dark in listOf(false, true)) {
+            val c = readerGroupedColors(Effects.eInkPalette(dark), Color.Red)
+            listOf(c.background, c.cell, c.label, c.secondary, c.tint, c.danger, c.ink, c.track, c.cardEdge, c.outline).forEach {
+                assertTrue("$it 不是灰的", it.red == it.green && it.green == it.blue)
+            }
+            listOf(c.label, c.secondary, c.tint, c.danger).forEach { assertContrast("墨水屏 $dark", it, c.cell) }
+            assertContrast("墨水屏 $dark 主按钮", c.onInk, c.ink)
+            assertEquals(c.label, c.cardEdge)
+        }
+        assertEquals("平时的卡片没有描边", Color.Transparent, paperAppColors(false).let { it.grouped(it.primary, false) }.cardEdge)
+    }
+
     @Test
     fun suggestionKindsAreDistinctAndReadable() {
         for ((name, c) in cases()) {

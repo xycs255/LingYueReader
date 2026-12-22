@@ -1,6 +1,16 @@
 package com.xycs.lingyuereader.ui
 
-import com.xycs.lingyuereader.ui.glass.PaperCard
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -37,10 +47,8 @@ import com.xycs.lingyuereader.SearchResult
 import com.xycs.lingyuereader.SearchScope
 import com.xycs.lingyuereader.data.SearchHit
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.PressFeedbackType
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /**
@@ -66,7 +74,7 @@ fun SearchScreen(vm: AppViewModel, page: Screen.Search) {
         title = "搜索",
         onBack = { vm.back() },
         barBottom = {
-            Column(Modifier.padding(horizontal = 12.dp).padding(top = 8.dp, bottom = if (page.bookId == null) 8.dp else 4.dp)) {
+            Column(Modifier.padding(horizontal = Spacing.Page).padding(top = 8.dp, bottom = if (page.bookId == null) 8.dp else 4.dp)) {
                 GroupedTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -140,7 +148,13 @@ internal fun SearchResultList(
                             GroupedSection(Modifier.padding(top = 8.dp)) { row { LoadingRow(runningText(scope, result)) } }
                         }
                     } else {
-                        SmallTitle(foundText(scope, result), textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        Text(
+                            foundText(scope, result),
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            fontSize = TypeScale.Caption,
+                            lineHeight = TypeScale.CaptionLine,
+                            modifier = Modifier.fillMaxWidth().padding(start = 36.dp, end = 36.dp, top = 12.dp, bottom = 12.dp),
+                        )
                     }
                 }
             }
@@ -148,18 +162,33 @@ internal fun SearchResultList(
         result.books.forEach { book ->
             // 一本书搜完整组接在后面：书名和各处命中淡入，已有的不动。只搜本书时不用再写书名。
             if (scope == SearchScope.Shelf) item(key = "book-" + book.entry.id) {
-                Text(
-                    "《${book.entry.title}》" + if (book.more) " · 只列前 ${book.hits.size} 处" else " · ${book.hits.size} 处",
-                    style = MiuixTheme.textStyles.title4,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier
+                Row(
+                    Modifier
                         .animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())
-                        .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 8.dp),
-                )
+                        .fillMaxWidth()
+                        .padding(start = 36.dp, end = 36.dp, top = 12.dp, bottom = 8.dp)
+                        .semantics(mergeDescendants = true) { heading() },
+                ) {
+                    Text(book.entry.title, style = TypeScale.title, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).alignByBaseline())
+                    Text(
+                        if (book.more) "只列前 ${book.hits.size} 处" else "${book.hits.size} 处",
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        fontSize = TypeScale.Caption,
+                        lineHeight = TypeScale.CaptionLine,
+                        modifier = Modifier.padding(start = 12.dp).alignByBaseline(),
+                    )
+                }
             }
             // 同一段（表格这类按块定位的）可能有几处命中落在同一位置，键带上序号。
-            itemsIndexed(book.hits, key = { i, _ -> "hit-${book.entry.id}-$i" }) { _, hit ->
-                HitCard(hit, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) { onOpen(book, hit) }
+            // 一本书的命中连成一张卡片，照旧一行行懒加载。
+            itemsIndexed(book.hits, key = { i, _ -> "hit-${book.entry.id}-$i" }) { i, hit ->
+                ProvideGroupedColors {
+                    GroupedListCell(
+                        first = i == 0,
+                        last = i == book.hits.lastIndex,
+                        modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()),
+                    ) { HitRow(hit) { onOpen(book, hit) } }
+                }
             }
         }
     }
@@ -176,32 +205,35 @@ private fun foundText(scope: SearchScope, result: SearchResult): String = when (
     SearchScope.Shelf -> "在 ${result.books.size} 本书里找到 ${result.found} 处"
 }
 
-/** 一处命中：章名，下面是前后文，搜的词加粗、用强调色。 */
+/** 一处命中：上面章名（次墨小字），下面是前后文（宋体），搜的词加粗、用强调色。 */
 @Composable
-private fun HitCard(hit: SearchHit, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    PaperCard(
-        modifier = modifier.padding(horizontal = 12.dp).padding(bottom = 10.dp).fillMaxWidth(),
-        // 卡片默认没有内边距：不留的话字贴着边，还会被圆角切掉。
-        insideMargin = PaddingValues(horizontal = Spacing.Card, vertical = 12.dp),
-        // 按下时下沉；减少动效时不动（墨水屏上下沉一下只会留残影）。
-        pressFeedbackType = if (Effects.noMotion) PressFeedbackType.None else PressFeedbackType.Sink,
-        onClick = onClick,
+private fun HitRow(hit: SearchHit, onClick: () -> Unit) {
+    val c = LocalGroupedColors.current
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(if (pressed) c.pressed else Color.Transparent)
+            .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = Spacing.Card, vertical = 14.dp),
     ) {
-        Column(Modifier.fillMaxWidth()) {
-            Text(hit.chapterTitle, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.primary)
-            Text(
-                buildAnnotatedString {
-                    if (hit.before.length >= 18) append("…")
-                    append(hit.before)
-                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.primary)) {
-                        append(hit.match)
-                    }
-                    append(hit.after)
-                    append("…")
-                },
-                style = MiuixTheme.textStyles.body2,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-        }
+        Text(hit.chapterTitle, color = c.secondary, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine)
+        Text(
+            buildAnnotatedString {
+                if (hit.before.length >= 18) append("…")
+                append(hit.before)
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = c.tint)) {
+                    append(hit.match)
+                }
+                append(hit.after)
+                append("…")
+            },
+            color = c.label,
+            fontFamily = Fonts.Song,
+            fontSize = TypeScale.Body,
+            lineHeight = 26.sp, // 书里的原话比列表文字（22）松一点，样稿 15/26
+            modifier = Modifier.padding(top = 4.dp),
+        )
     }
 }

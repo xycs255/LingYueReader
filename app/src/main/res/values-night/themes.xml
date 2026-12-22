@@ -1,0 +1,6 @@
+<resources>
+    <!-- 系统是深色时，启动画面和第一帧之前的窗口也是墨夜的纸色，不闪一下白。 -->
+    <style name="Theme.LingYue" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#1A1714</item>
+    </style>
+</resources>

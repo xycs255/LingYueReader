@@ -1,5 +1,8 @@
 package com.xycs.lingyuereader
 
+import androidx.core.graphics.drawable.toDrawable
+import androidx.compose.ui.graphics.toArgb
+import com.xycs.lingyuereader.ui.PaperTokens
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -10,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.initializer
@@ -44,6 +48,8 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
             }
+            // 窗口底色跟着应用外观：手动选了深色、系统却是浅色时，页面画出来之前也不闪白。
+            LaunchedEffect(dark) { window.setBackgroundDrawable(PaperTokens.of(dark).paper.toArgb().toDrawable()) }
             // 阅读页按书页本身设置系统栏；其余页面跟随应用外观，包括手动选择的深色模式。
             SideEffect {
                 if (stack.lastOrNull() !is Screen.Reader) {

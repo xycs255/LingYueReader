@@ -1,5 +1,7 @@
 package com.xycs.lingyuereader.ui.glass
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -140,21 +142,45 @@ fun GlassDialog(
     val grouped = currentGroupedColorsOrTheme()
     val inner: @Composable () -> Unit = { ProvideGroupedColorsValue(grouped, content) }
     if (Effects.noMotion) {
-        StillDialog(show, title, summary, onDismissRequest, grouped.background, grouped.separator, inner)
+        StillDialog(show, title, summary, onDismissRequest, grouped.background, grouped.separator, grouped.label, grouped.secondary, inner)
         return
     }
     // 对话框的圆角比卡片大一档：贴底弹出的一整块，和底部面板是一类。
     val shape = RoundedCornerShape(DIALOG_RADIUS)
     OverlayDialog(
         show = show,
-        title = title,
-        summary = summary,
         modifier = Modifier.testTag(DIALOG_TEST_TAG).border(Spacing.Hairline, edgeOn(grouped.background, grouped.separator, grouped.label), shape),
         backgroundColor = grouped.background,
         cornerRadius = DIALOG_RADIUS,
         onDismissRequest = onDismissRequest,
-        content = inner,
-    )
+    ) {
+        DialogHeading(title, summary, grouped.label, grouped.secondary)
+        inner()
+    }
+}
+
+/** 对话框的标题（宋体 20/28 半粗）和说明（次墨 15/22），居中；自己排，不用 miuix 的黑体标题。 */
+@Composable
+private fun DialogHeading(title: String?, summary: String?, titleColor: Color, summaryColor: Color) {
+    if (title != null) {
+        Text(
+            title,
+            color = titleColor,
+            style = TypeScale.title,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).semantics { heading() },
+        )
+    }
+    if (summary != null) {
+        Text(
+            summary,
+            color = summaryColor,
+            fontSize = TypeScale.Body,
+            lineHeight = TypeScale.BodyLine,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+        )
+    }
 }
 
 /** 对话框、底部面板的圆角。 */
@@ -166,7 +192,7 @@ const val DIALOG_TEST_TAG = "glass-dialog"
 /**
  * 不动的对话框：减少动效时用。miuix 的对话框没有关动画的开关（进出场写死在 OverlayDialog 里，只认 show），
  * 换成系统对话框窗口、关掉窗口动画：直接出现、直接消失，点外面或按返回就关。纸色底、细线描边，
- * 边距、标题和说明的字照 miuix 的对话框。
+ * 边距照 miuix 的对话框，标题和说明同 [DialogHeading]。
  */
 @Composable
 private fun StillDialog(
@@ -176,6 +202,8 @@ private fun StillDialog(
     onDismissRequest: (() -> Unit)?,
     background: Color,
     line: Color,
+    titleColor: Color,
+    summaryColor: Color,
     content: @Composable () -> Unit,
 ) {
     if (!show) return
@@ -212,25 +240,7 @@ private fun StillDialog(
                     .clickable(interactionSource = null, indication = null) {}
                     .padding(horizontal = inside.width, vertical = inside.height),
             ) {
-                if (title != null) {
-                    Text(
-                        title,
-                        color = DialogDefaults.titleColor(),
-                        style = MiuixTheme.textStyles.title4,
-                        fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                    )
-                }
-                if (summary != null) {
-                    Text(
-                        summary,
-                        color = DialogDefaults.summaryColor(),
-                        style = MiuixTheme.textStyles.body1,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                    )
-                }
+                DialogHeading(title, summary, titleColor, summaryColor)
                 content()
             }
         }

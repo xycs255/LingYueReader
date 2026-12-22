@@ -100,7 +100,12 @@ fun DictionariesScreen(vm: AppViewModel) {
                         "查词结果按这里的顺序排列，点“编辑”可以调整顺序或删除。在线查询会打开浏览器。"
                     },
                 ) {
-                    if (tasks.any { it.kind == TaskKind.DICTIONARIES }) row { LoadingRow("正在导入并建立索引……") }
+                    if (tasks.any { it.kind == TaskKind.DICTIONARIES }) row {
+                        Column(Modifier.fillMaxWidth().padding(Spacing.Card), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("正在导入并建立索引……", color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine)
+                            BusyLine()
+                        }
+                    }
                     settings.dicts.forEachIndexed { i, d ->
                         row {
                             val detail = buildString {
@@ -162,7 +167,7 @@ private fun EditingDictRow(
                 .semantics { contentDescription = "删除" },
             contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.size(22.dp).clip(CircleShape).background(c.destructive), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(22.dp).clip(CircleShape).background(c.danger), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(width = 10.dp, height = 2.dp).background(Color.White))
             }
         }

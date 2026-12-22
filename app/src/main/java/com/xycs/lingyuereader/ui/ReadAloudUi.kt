@@ -1,5 +1,8 @@
 package com.xycs.lingyuereader.ui
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.heading
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.text.style.TextAlign
@@ -51,7 +54,7 @@ internal fun ReadAloudBar(
     onSettings: () -> Unit,
 ) {
     // 出错用阅读面板配色里的删除色（随书页深浅调过），不用强调色——强调色在这里是“播放”的意思。
-    val danger = remember(palette) { readerGroupedColors(palette, palette.accent).destructive }
+    val danger = remember(palette) { readerGroupedColors(palette, palette.accent).danger }
     Row(
         Modifier
             .windowInsetsPadding(WindowInsets.navigationBars)
@@ -120,7 +123,7 @@ private fun timerLabel(timer: SleepTimer): String? = when (timer) {
 }
 
 /**
- * 听书面板，苹果分组面板的样子：顶上是进度和大号的上一句 / 播放 / 下一句，下面是语速滑块、定时关闭，
+ * 听书面板：顶上是第几句和上一句 / 播放（墨色）/ 下一句，下面是语速滑块、定时关闭（两行胶囊），
  * 最后一行“听书声音 ›”去“我的 → 听书声音”（用哪种声音、选声音、离线模型、AI 朗读都在那一页设）。
  */
 @Composable
@@ -137,14 +140,15 @@ internal fun ReadAloudSheet(
         val c = LocalGroupedColors.current
         var rate by remember(state.bookId) { mutableStateOf(state.rate) }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            SheetNavBar("听书", back = null) {}
+            Text("听书", color = c.label, style = TypeScale.title, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 4.dp).semantics { heading() })
             Text(
                 if (state.sentences > 0) "${state.chapterTitle} · 第 ${state.sentence + 1} / ${state.sentences} 句" else state.chapterTitle,
                 color = c.secondary,
                 fontSize = TypeScale.Caption,
+                lineHeight = TypeScale.CaptionLine,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp).padding(top = 2.dp),
                 textAlign = TextAlign.Center,
             )
             Row(
@@ -159,12 +163,12 @@ internal fun ReadAloudSheet(
                     Modifier
                         .size(64.dp)
                         .clip(CircleShape)
-                        .background(c.tint)
+                        .background(c.ink)
                         .clickable(role = Role.Button, onClick = ReadAloud::toggle)
                         .semantics { contentDescription = if (state.playing) "暂停听书" else "继续听书" },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(if (state.playing) LingYueIcons.Pause else LingYueIcons.Play, contentDescription = null, tint = c.onTint, modifier = Modifier.size(30.dp))
+                    Icon(if (state.playing) LingYueIcons.Pause else LingYueIcons.Play, contentDescription = null, tint = c.onInk, modifier = Modifier.size(30.dp))
                 }
                 IconButton(onClick = ReadAloud::nextSentence) {
                     Icon(LingYueIcons.ChevronForward, contentDescription = "下一句", tint = c.label, modifier = Modifier.size(30.dp))
@@ -194,22 +198,29 @@ internal fun ReadAloudSheet(
                 SleepTimer.EndOfChapter -> 0
                 is SleepTimer.At -> t.minutes
             }
-            GroupedSection(
-                header = "定时关闭",
-                footer = listOfNotNull(
-                    timerLabel(state.timer)?.let { "$it。" },
-                    if (state.aiLabel != null) "锁屏后继续朗读，可在通知栏、耳机或蓝牙按键上暂停、切换上下句。"
-                    else "使用系统的“文字转语音”引擎。锁屏后继续朗读，可在通知栏、耳机或蓝牙按键上暂停、切换上下句。",
-                ).joinToString(""),
-            ) {
-                listOf<Pair<Int?, String>>(null to "不定时", 15 to "15 分钟", 30 to "30 分钟", 60 to "60 分钟", 0 to "本章结束").forEach { (minutes, label) ->
-                    row { CheckRow(label, minutes == selected) { onTimer(minutes) } }
-                }
-            }
+            TimerPicker(selected, timerLabel(state.timer), onTimer)
             onVoiceSettings?.let { open ->
-                GroupedSection(footer = "用哪种声音（系统、离线、AI）、选声音、下载离线模型，都在这里设。") {
+                GroupedSection(footer = "锁屏后接着读，通知栏、耳机都能暂停、换句。") {
                     row { NavRow("听书声音", value = voiceSummary(state), onClick = open) }
                 }
+            }
+        }
+    }
+}
+
+/** 定时关闭：几个胶囊排成两行，选中的垫朱浅（墨水屏黑底白字）；定了时，标题右边写还剩多久。 */
+@Composable
+private fun TimerPicker(selected: Int?, remaining: String?, onTimer: (Int?) -> Unit) {
+    val c = LocalGroupedColors.current
+    Row(Modifier.fillMaxWidth().padding(start = 36.dp, end = 36.dp, bottom = 6.dp)) {
+        Text("定时关闭", color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, modifier = Modifier.weight(1f).semantics { heading() })
+        if (remaining != null) Text(remaining, color = c.tint, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
+    }
+    Column(Modifier.padding(start = Spacing.Page, end = Spacing.Page, bottom = 20.dp).selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf<Pair<Int?, String>>(null to "不定时", 15 to "15 分钟", 30 to "30 分钟", 60 to "60 分钟", 0 to "本章结束").chunked(3).forEach { line ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                line.forEach { (minutes, label) -> ChoicePill(label, minutes == selected, Modifier.weight(1f)) { onTimer(minutes) } }
+                repeat(3 - line.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

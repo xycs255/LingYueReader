@@ -146,7 +146,7 @@ class CrashLogUiTest {
         assertEquals(1, CrashLog.entries().size)
         compose.waitUntil(10_000) { compose.onAllNodesWithText("上次灵阅意外退出了").fetchSemanticsNodes().isEmpty() }
         openCrashLog()
-        waitForText("闪退 · ")
+        waitForText("IndexOutOfBoundsException")
         compose.onNodeWithText("IndexOutOfBoundsException：Index 12 out of bounds for length 3", substring = true).performClick()
         waitForText("灵阅闪退记录")
         compose.onNodeWithText("复制").performClick()

@@ -212,7 +212,7 @@ internal fun PackBudgetRow(budget: PackBudget?, error: String?, onOpen: () -> Un
         if (budget.record != null) LimitLine("整个请求", "约 ${budget.inputTokens} / 最多 ${budget.budgetTokens} token", budget.inputTokens, budget.budgetTokens)
         budget.materialLimit?.let { LimitLine("资料上限", "${packWords(budget.materialChars)} / ${packWords(it)}", budget.materialChars, it) }
         if (misses.isNotEmpty()) {
-            Text("${misses.size} 份设定放不下，省掉了一部分 · 点开看是哪几份", color = c.destructive, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
+            Text("${misses.size} 份设定放不下，省掉了一部分 · 点开看是哪几份", color = c.danger, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
         }
     }
 }
@@ -262,7 +262,7 @@ internal fun PackBudgetDialog(budget: PackBudget, onDismiss: () -> Unit, onSetti
         Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             // 放不下的最要紧，放在最前面。
             if (budget.misses.isNotEmpty()) {
-                Text("放不下、省掉了一部分的 ${budget.misses.size} 份", color = c.destructive, fontSize = TypeScale.Caption, fontWeight = FontWeight.Medium)
+                Text("放不下、省掉了一部分的 ${budget.misses.size} 份", color = c.danger, fontSize = TypeScale.Caption, fontWeight = FontWeight.Medium)
                 budget.misses.forEach { m -> MissLine(m) }
             }
             if (r != null) {
@@ -302,7 +302,7 @@ private fun MissLine(m: BudgetMiss) {
     Column(Modifier.padding(vertical = 4.dp)) {
         Text(
             (if (m.whole) "整份没带 · " else "省掉一部分 · ") + m.title,
-            color = c.destructive, fontSize = TypeScale.Caption, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            color = c.danger, fontSize = TypeScale.Caption, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
         Text(missReason(m), color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
     }

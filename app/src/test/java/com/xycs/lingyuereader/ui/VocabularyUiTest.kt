@@ -55,7 +55,7 @@ class VocabularyUiTest {
         ui.waitForText("yín háng")
         ui.click("今天要复习 2 个词")
         ui.waitForText("1 / 2")
-        ui.click("看释义")
+        ui.click("点一下看释义")
         ui.click("记得")
         ui.waitForText("2 / 2")
         // 没记住的这一轮最后再出现一次。

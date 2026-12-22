@@ -3,27 +3,7 @@ package com.xycs.lingyuereader.ui
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
-import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
-import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
-import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
-import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.captureToImage
@@ -38,7 +18,6 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -57,7 +36,6 @@ import com.xycs.lingyuereader.data.WorkStore
 import com.xycs.lingyuereader.testing.AppIdling
 import com.xycs.lingyuereader.testing.ComposeUi
 import com.xycs.lingyuereader.testing.FakeAiTransport
-import kotlinx.coroutines.suspendCancellableCoroutine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -67,10 +45,8 @@ import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import top.yukonga.miuix.kmp.basic.Text
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.coroutines.resume
 
 /**
  * 写作台的选中改（docs/writing-v2.md 第四节 3）：选中一段，菜单里点“选中改”，挑润色 / 按要求改；
@@ -121,54 +97,13 @@ class WritingDeskReviseUiTest {
     private val ui by lazy { ComposeUi(compose) }
     private val store get() = WorkStore(writingDir)
 
-    /** 代替系统操作条：记下要显示的菜单，关掉时结束。 */
-    private class FakeToolbar : TextContextMenuProvider {
-        var shown by mutableStateOf<TextContextMenuDataProvider?>(null)
-        private var finish: (() -> Unit)? = null
-        val session = object : TextContextMenuSession {
-            override fun close() {
-                finish?.invoke()
-            }
-        }
-
-        override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
-            try {
-                suspendCancellableCoroutine { cont ->
-                    shown = dataProvider
-                    finish = { if (cont.isActive) cont.resume(Unit) }
-                }
-            } finally {
-                shown = null
-                finish = null
-            }
-        }
-    }
-
-    private val toolbar = FakeToolbar()
-
     private fun open(): AppViewModel {
         AppIdling.register(compose)
         // 自己给工厂：默认的工厂按第一个用例的 Application 建 ViewModel（读的是那个用例的目录）。
         val vm = ViewModelProvider(compose.activity, viewModelFactory { initializer { AppViewModel(compose.activity.application) } })[AppViewModel::class.java]
         compose.setContent {
             LingYueTheme(Appearance(mode = ThemeMode.LIGHT, blur = false, liquidGlass = false)) {
-                CompositionLocalProvider(LocalTextContextMenuToolbarProvider provides toolbar) {
-                    Box(Modifier.fillMaxSize()) {
-                        App(vm)
-                        toolbar.shown?.let { data ->
-                            Box(Modifier.fillMaxSize().padding(top = 150.dp), contentAlignment = Alignment.TopCenter) {
-                                Row(Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFF2B2B2B)).padding(horizontal = 4.dp)) {
-                                    data.data().components.filterIsInstance<TextContextMenuItem>().forEach { item ->
-                                        Text(
-                                            item.label, color = Color.White, fontSize = 13.sp, maxLines = 1, softWrap = false,
-                                            modifier = Modifier.clickable { item.onClick(toolbar.session) }.padding(horizontal = 7.dp, vertical = 12.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                App(vm)
             }
         }
         compose.runOnUiThread { vm.open(Screen.Editor(workId, chapterId)) }
@@ -189,16 +124,36 @@ class WritingDeskReviseUiTest {
         }
     }
 
-    /** 双击第一行选中一个词、叫出菜单，点“选中改”。返回选中的那几个字在正文里的位置。 */
-    private fun reviseAWord(): IntRange {
+    /** 双击第一行选中一个词、等菜单浮出来。返回选中的那几个字在正文里的位置。 */
+    private fun selectAWord(): IntRange {
         waitForSteadyEditor()
         compose.onNodeWithContentDescription("正文").performTouchInput { doubleClick(Offset(112.dp.toPx(), 10.dp.toPx())) }
-        ui.waitFor(what = "菜单弹出") { toolbar.shown != null }
+        ui.waitForDescription("更多操作")
         val sel = compose.onNodeWithContentDescription("正文").fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
         assertTrue("双击选中了一个词：$sel", sel.length >= 2 && sel.max <= first.length)
+        return sel.min until sel.max
+    }
+
+    /** 选中一个词，点菜单“⋯”里的“选中改”打开面板。 */
+    private fun reviseAWord(): IntRange {
+        val picked = selectAWord()
+        ui.clickDescription("更多操作")
         ui.click("选中改")
         ui.waitFor(hasContentDescription("收起选中改"))
-        return sel.min until sel.max
+        return picked
+    }
+
+    /** 横条上的“润色”点了就改，不用先开面板；菜单收起，差异照样在正文里逐处收。 */
+    @Test
+    fun polishOnTheMenuBarRunsStraightAway() {
+        open()
+        val r = selectAWord()
+        answers[AiFeature.EDIT] = "独" + text.substring(r)
+        ui.click("润色")
+        ui.waitFor(hasContentDescription("收下第 1 处"))
+        assertTrue("点过以后菜单收起", !ui.exists(hasContentDescription("更多操作")))
+        ui.clickDescription("收下第 1 处")
+        ui.waitFor(what = "改法收进正文") { editorText() == text.substring(0, r.first) + "独" + text.substring(r.first) }
     }
 
     @Test

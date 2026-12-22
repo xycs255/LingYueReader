@@ -103,17 +103,13 @@ import com.xycs.lingyuereader.pageKey
 import com.xycs.lingyuereader.data.BookEntry
 import com.xycs.lingyuereader.data.BookParser
 import com.xycs.lingyuereader.data.Library
-import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
@@ -342,13 +338,11 @@ internal fun ShelfScreen(vm: AppViewModel) {
                         }
                         if (busy) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                                modifier = Modifier.fillMaxWidth().padding(start = Spacing.Page, end = if (importing) 6.dp else Spacing.Page),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                LinearProgressIndicator(Modifier.weight(1f))
-                                if (importing) {
-                                    TextButton(text = "取消导入", onClick = vm.imports::cancel, modifier = Modifier.heightIn(min = 48.dp))
-                                }
+                                BusyLine(Modifier.weight(1f))
+                                if (importing) TextAction("取消导入", vm.imports::cancel)
                             }
                         }
                     }
@@ -478,7 +472,7 @@ private fun GroupChips(vm: AppViewModel, groups: List<String>, selected: String?
                 OutlineButton("删除分组", {
                     vm.shelf.renameGroup(g, null)
                     editing = null
-                }, Modifier.weight(1f))
+                }, Modifier.weight(1f), destructive = true)
                 PrimaryButton("改名", {
                     vm.shelf.renameGroup(g, name)
                     editing = null
@@ -607,8 +601,10 @@ private fun ShelfItem(entry: BookEntry, vm: AppViewModel, modifier: Modifier = M
         // 书名占满整格宽（最多两行），“⋯”挪到下面进度那一行的右边：以前和书名同排，长书名被挤成“长安的荔 / 枝”这样的断行。
         Text(
             entry.title,
-            style = MiuixTheme.textStyles.body2,
-            fontWeight = FontWeight.Medium,
+            fontSize = TypeScale.Body,
+            lineHeight = TypeScale.BodyLine,
+            fontFamily = Fonts.Song,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 8.dp),
@@ -616,7 +612,8 @@ private fun ShelfItem(entry: BookEntry, vm: AppViewModel, modifier: Modifier = M
         Box(Modifier.fillMaxWidth().height(20.dp)) {
             Text(
                 shelfProgress(entry),
-                style = MiuixTheme.textStyles.footnote2,
+                fontSize = TypeScale.Footnote,
+                lineHeight = TypeScale.FootnoteLine,
                 color = if (entry.progress != null) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -671,10 +668,11 @@ private fun ShelfRow(entry: BookEntry, vm: AppViewModel, modifier: Modifier = Mo
                 BookCover(entry.title, "", modifier = open.track, cover = entry.cover?.let { vm.shelf.bookFile(entry.id, it) }, compact = true)
             }
             Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                Text(entry.title, style = MiuixTheme.textStyles.title4, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(entry.title, fontSize = TypeScale.Headline, lineHeight = TypeScale.HeadlineLine, fontFamily = Fonts.Song, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     listOfNotNull(entry.author, entry.format.label).joinToString(" · "),
-                    style = MiuixTheme.textStyles.footnote1,
+                    fontSize = TypeScale.Caption,
+                    lineHeight = TypeScale.CaptionLine,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -682,7 +680,8 @@ private fun ShelfRow(entry: BookEntry, vm: AppViewModel, modifier: Modifier = Mo
                 )
                 Text(
                     progressLabel(entry),
-                    style = MiuixTheme.textStyles.footnote2,
+                    fontSize = TypeScale.Footnote,
+                    lineHeight = TypeScale.FootnoteLine,
                     color = MiuixTheme.colorScheme.primary,
                     modifier = Modifier.padding(top = 4.dp),
                 )
@@ -756,8 +755,8 @@ internal fun BookDialogs(entry: BookEntry, vm: AppViewModel, dialogs: BookDialog
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(
-                    text = "添加",
+                PillButton(
+                    "添加",
                     enabled = newName.isNotBlank(),
                     onClick = {
                         val g = newName.trim()
@@ -911,7 +910,8 @@ private fun ImportDialog(files: List<Library.Picked>, vm: AppViewModel) {
         if (merge) {
             Text(
                 "按章号排序 · 同章以后面的文件为准",
-                style = MiuixTheme.textStyles.footnote1,
+                fontSize = TypeScale.Caption,
+                lineHeight = TypeScale.CaptionLine,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.padding(top = 10.dp),
             )

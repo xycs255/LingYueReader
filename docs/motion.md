@@ -36,7 +36,7 @@
 | `out(进场)` | 进场的七成：`SHORT` → 126 ms，`MEDIUM` → 196 ms | 离场（`exit()` 传的是对应进场的时长） |
 | `COLOR_REDUCED` | 100 ms | 系统关了动画时颜色的淡变 |
 | `SCRIM` | 24% 墨色 | 弹层、侧栏后面压暗书页 |
-| `BREATH` + `Breath` 缓动 | 1400 ms 一呼一吸，cubic-bezier(0.42, 0, 0.58, 1) | 在等的墨点、AI 写字时的光标；只给原地的透明度 |
+| `BREATH` + `Breath` 缓动 | 1400 ms 一呼一吸，cubic-bezier(0.42, 0, 0.58, 1) | 在等的墨点、AI 写字时的光标（只动透明度）；忙着时的细进度条（`BusyLine`，只重画） |
 | `PALETTE` | 3000 ms | 书页配色随环境光、日落变暖渐变 |
 | `REST_FADE_IN` / `REST_FADE_OUT` | 1500 / 1200 ms | 远眺提醒的远景淡入淡出 |
 | `MARKER_HOLD` + `MARKER_FADE` | 500 + 1400 ms | 滚动模式翻一屏后底边那道短线 |

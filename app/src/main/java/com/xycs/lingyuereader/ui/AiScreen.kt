@@ -49,12 +49,10 @@ import com.xycs.lingyuereader.ui.glass.PaperScaffold
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /**
@@ -276,7 +274,7 @@ fun AiScreen(vm: AppViewModel) {
                 AnimatedVisibility(config.enabled && !config.complete, enter = sectionEnter(), exit = sectionExit()) {
                     Text(
                         "填好接口地址、模型和密钥（局域网模型可不填密钥）后，AI 功能才会出现在阅读界面里。",
-                        color = c.destructive,
+                        color = c.danger,
                         fontSize = TypeScale.Caption,
                         modifier = Modifier.padding(horizontal = 28.dp),
                     )
@@ -297,16 +295,18 @@ fun AiScreen(vm: AppViewModel) {
                     modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                 )
                 Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TextButton(
-                        text = if (q == null) "取消" else "删除",
+                    OutlineButton(
+                        if (q == null) "取消" else "删除",
                         onClick = {
                             if (q != null) update(config.copy(asks = config.asks.filterIndexed { j, _ -> j != i }))
                             editing = null
                         },
                         modifier = Modifier.weight(1f),
+                        destructive = q != null,
+                        icon = LingYueIcons.Delete.takeIf { q != null },
                     )
-                    TextButton(
-                        text = "保存",
+                    PrimaryButton(
+                        "保存",
                         enabled = label.isNotBlank() && instruction.isNotBlank(),
                         onClick = {
                             val next = QuickAsk(label.trim(), instruction.trim())
@@ -314,7 +314,6 @@ fun AiScreen(vm: AppViewModel) {
                             editing = null
                         },
                         modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
                     )
                 }
             }

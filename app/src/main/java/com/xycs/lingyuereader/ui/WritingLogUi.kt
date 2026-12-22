@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,25 +27,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.data.WriteRecord
 import com.xycs.lingyuereader.ui.glass.GlassDialog
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /**
- * 对话框底下只有一个键（“好”“关闭”）：整宽。[primary] 时是强调色底配 onTint 的字，否则是灰底正文色。
- * 配色取设置页的（阅读页的面板里也跟着书页配色），不用 miuix 写死的主色。
+ * 对话框底下只有一个键（“好”“关闭”）：整宽。[primary] 时是墨色的主按钮，否则是描边的次要按钮。
  */
 @Composable
 internal fun DialogOkButton(text: String, primary: Boolean = true, onClick: () -> Unit) {
-    val c = LocalGroupedColors.current
-    val (fill, content) = if (primary) buttonColors(c) else c.fill to c.label
-    TextButton(
-        text = text,
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-        colors = ButtonDefaults.textButtonColors(color = fill, textColor = content),
-    )
+    val at = Modifier.padding(top = 16.dp)
+    if (primary) PrimaryButton(text, onClick, at) else OutlineButton(text, onClick, at)
 }
 
 /**

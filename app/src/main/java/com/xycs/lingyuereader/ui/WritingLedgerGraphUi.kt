@@ -47,7 +47,6 @@ import com.xycs.lingyuereader.data.StoryLedger
 import com.xycs.lingyuereader.ui.glass.GlassDialog
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 
 internal enum class LedgerVisualTab(val title: String) {
     PEOPLE("人物"), PROMISES("伏笔"), KNOWLEDGE("知情"), RECORDS("全部记录")
@@ -218,7 +217,7 @@ internal fun LazyListScope.ledgerPeopleGraph(
                     picking = false
                     onState(LedgerQuickState(who, aspect, null))
                 })
-                TextButton(text = "取消", onClick = { picking = false }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                OutlineButton("取消", onClick = { picking = false }, modifier = Modifier.padding(top = 12.dp))
             }
         }
     }

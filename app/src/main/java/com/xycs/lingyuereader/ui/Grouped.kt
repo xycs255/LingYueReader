@@ -65,6 +65,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -135,7 +137,6 @@ import androidx.compose.ui.unit.sp
 import com.xycs.lingyuereader.ai.SuggestKind
 import com.xycs.lingyuereader.ui.glass.PaperMenu
 import com.xycs.lingyuereader.ui.glass.PaperScaffold
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
@@ -144,7 +145,6 @@ import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.SwitchDefaults
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -252,7 +252,7 @@ internal data class GroupedColors(
     val tint: Color,
     /** 强调色底上的字和图标（主按钮、选中的胶囊）。 */
     val onTint: Color,
-    /** 删除、出错。 */
+    /** 标在字上、图上要和强调色分得开的“坏”（错字划线、没同步的点、删掉的字）；和强调色太近时转过色相。按钮和文字用 [danger]。 */
     val destructive: Color,
     /** 提醒、该处理了（卡片底上的小字也读得清，≥ 4.5:1）。 */
     val warning: Color,
@@ -272,6 +272,10 @@ internal data class GroupedColors(
     val raised: Color = cell,
     /** 进度条、热力图的底槽。 */
     val track: Color = fill,
+    /** 删除的按钮、菜单项、出错的说明：正红。和朱挨得近也不转色相——这些地方有字、有图标、有描边，不靠颜色分。 */
+    val danger: Color = destructive,
+    /** 卡片的描边：墨水屏上卡片和页面一样白，靠这道黑线分；平时没有。 */
+    val cardEdge: Color = Color.Transparent,
 ) {
     /** 分段控件选中格上的字：墨色，在 [segment] 上不够 4.5:1 时往黑或白里调到够。 */
     val segmentLabel: Color = label.readableOn(listOf(segment))
@@ -289,6 +293,10 @@ private val WarningLight = PaperTokens.Light.ochre
 internal val WarningDark = PaperTokens.Dark.ochre
 private val SuccessLight = Color(0xFF15803D)
 internal val SuccessDark = Color(0xFF5FBF7A)
+
+/** 正红：删除、出错（[GroupedColors.danger]），用的时候再按卡片底调到够对比度。 */
+private val DangerLight = Color(0xFFA8171C)
+private val DangerDark = Color(0xFFF15B4F)
 
 /**
  * 删除色、提醒色：和强调色太像（朱砂和正红、琥珀和橙）时转开一点色相，提醒色还要和删除色分开，
@@ -330,6 +338,7 @@ internal fun Colors.grouped(tint: Color, dark: Boolean): GroupedColors {
         accentSoft = if (tint == primary) primaryContainer else lerp(surface, tint, if (dark) 0.18f else 0.10f),
         raised = surfaceContainerHigh,
         track = surfaceContainerHighest,
+        danger = (if (dark) DangerDark else DangerLight).readableOn(cards),
     )
 }
 
@@ -344,6 +353,7 @@ internal fun groupedColors(dark: Boolean, tint: Color, elevated: Boolean = false
  */
 internal fun readerGroupedColors(palette: ReaderPalette, tint: Color): GroupedColors {
     val dark = palette.background.luminance() < 0.5f
+    if (palette == Effects.eInkPalette(dark)) return eInkGroupedColors(dark)
     val bg = palette.background
     fun up(c: Color, f: Float) = lerp(c, Color.White, f)
     return if (dark) {
@@ -374,6 +384,7 @@ internal fun readerGroupedColors(palette: ReaderPalette, tint: Color): GroupedCo
             accentSoft = lerp(sheet, tint, 0.18f),
             raised = up(cell, 0.06f),
             track = lerp(cell, palette.text, 0.16f),
+            danger = DangerDark.readableOn(listOf(cell, sheet)),
         )
     } else {
         val sheet = up(bg, 0.45f)
@@ -401,8 +412,27 @@ internal fun readerGroupedColors(palette: ReaderPalette, tint: Color): GroupedCo
             accentSoft = lerp(sheet, tint, 0.10f),
             raised = Color.White,
             track = lerp(cell, palette.text, 0.12f),
+            danger = DangerLight.readableOn(listOf(cell, sheet)),
         )
     }
+}
+
+/**
+ * 墨水屏的配色：只有黑、白和两种灰（次要字、进度的底槽）。卡片和页面一样白，靠一道黑线分；选中的是黑底白字。
+ * [dark] 是黑底白字的那一套。
+ */
+internal fun eInkGroupedColors(dark: Boolean): GroupedColors {
+    val paper = if (dark) Color.Black else Color.White
+    val ink = if (dark) Color.White else Color.Black
+    val soft = if (dark) Color(0xFFCCCCCC) else Color(0xFF333333)
+    val track = if (dark) Color(0xFF555555) else Color(0xFFC4C4C4)
+    return GroupedColors(
+        background = paper, cell = paper, pressed = track, separator = ink, label = ink, secondary = soft,
+        tertiary = if (dark) Color(0xFF999999) else Color(0xFF666666),
+        fill = lerp(paper, ink, 0.1f), segment = ink, tint = ink, onTint = paper, destructive = ink, warning = ink, success = ink,
+        switchOn = ink, dark = dark, ink = ink, onInk = paper, outline = ink, accentSoft = lerp(paper, ink, 0.12f),
+        raised = paper, track = track, danger = ink, cardEdge = ink,
+    )
 }
 
 /** 阅读页里的面板用 [readerGroupedColors]。 */
@@ -430,7 +460,10 @@ internal fun currentGroupedColorsOrNull(): GroupedColors? = if (LocalGroupedColo
 /** 直接提供一套配色（同时记下“已经提供过”）。 */
 @Composable
 internal fun ProvideGroupedColorsValue(colors: GroupedColors, content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalGroupedColors provides colors, LocalGroupedColorsProvided provides true, content = content)
+    val selection = remember(colors) { selectionColors(colors.tint, colors.background) }
+    CompositionLocalProvider(
+        LocalGroupedColors provides colors, LocalGroupedColorsProvided provides true, LocalTextSelectionColors provides selection, content = content,
+    )
 }
 
 /**
@@ -496,8 +529,7 @@ internal fun GroupedSection(
                     .padding(horizontal = Spacing.Page)
                     .fillMaxWidth()
                     .animateHeightChanges()
-                    .clip(RoundedCornerShape(Radius.Large))
-                    .background(c.cell),
+                    .cardSurface(c),
             ) {
                 scope.rows.forEachIndexed { i, row ->
                     // 行与行之间一道 0.5dp 细线，从文字起头处画起；画在行的顶边上，不占高度。
@@ -508,6 +540,10 @@ internal fun GroupedSection(
         if (footer != null) FooterText(footer, Modifier.padding(start = 36.dp, end = 36.dp, top = 8.dp))
     }
 }
+
+/** 卡片的底：浅纸色、18dp 圆角；墨水屏上再描一道黑线（[GroupedColors.cardEdge]）。 */
+internal fun Modifier.cardSurface(c: GroupedColors, shape: Shape = RoundedCornerShape(Radius.Large)): Modifier =
+    clip(shape).background(c.cell).then(if (c.cardEdge == Color.Transparent) Modifier else Modifier.border(1.dp, c.cardEdge, shape))
 
 /**
  * 组名：卡片上方一行次墨小字（13/18 中等字重，字距 0.08），离屏幕边 36dp（和卡片里的字对齐），下面留 6dp。
@@ -756,11 +792,13 @@ internal fun ActionRow(
     enabled: Boolean = true,
     centered: Boolean = false,
     disabledHint: String? = null,
+    icon: ImageVector? = null,
     onClick: () -> Unit,
 ) {
     val c = LocalGroupedColors.current
-    val accent = if (destructive) c.destructive else c.tint
+    val accent = if (destructive) c.danger else c.tint
     GroupedRow(onClick = onClick, enabled = enabled) {
+        if (icon != null) Icon(icon, contentDescription = null, tint = if (enabled) accent else accent.copy(alpha = DISABLED_ACTION_ALPHA), modifier = Modifier.padding(end = 10.dp).size(20.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp), horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
             Text(
                 title,
@@ -940,7 +978,7 @@ internal fun LabeledSliderRow(
  * 开关关着时的轨道和把手：轨道是描边色（比细线深一档的米灰），把手和开着时一样是纸色。
  * 开着是墨色轨道（纸本里强调色只留给要你决定的地方，开关用墨）；墨水屏灰阶下靠把手的位置分。
  */
-internal fun switchOffTrack(c: GroupedColors): Color = c.outline
+internal fun switchOffTrack(c: GroupedColors): Color = if (c.cardEdge == Color.Transparent) c.outline else c.track
 
 internal fun switchOffThumb(c: GroupedColors): Color = c.onInk
 
@@ -1040,7 +1078,7 @@ internal fun LingYueSlider(
         steps = steps,
         onValueChangeFinished = onValueChangeFinished,
         // 滑块和开关一样用墨色：强调色只留给要你决定的地方。
-        colors = SliderDefaults.sliderColors(foregroundColor = c.ink),
+        colors = SliderDefaults.sliderColors(foregroundColor = c.ink, backgroundColor = c.track),
     )
 }
 
@@ -1530,7 +1568,7 @@ internal fun PrimaryButton(
 
 /**
  * 次要按钮：和 [PrimaryButton] 一样高、两头全圆，透明底、0.5dp 描边、墨色字（“回去改”“先看细纲”“取消”）。
- * 默认整宽（[fill] 为假时按字宽）。
+ * 默认整宽（[fill] 为假时按字宽）。删除类（[destructive]）字换成正红，底和描边不变；[icon] 放在字的左边。
  */
 @Composable
 internal fun OutlineButton(
@@ -1539,10 +1577,12 @@ internal fun OutlineButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     fill: Boolean = true,
+    destructive: Boolean = false,
+    icon: ImageVector? = null,
 ) {
     val c = LocalGroupedColors.current
     val source = remember { MutableInteractionSource() }
-    val content by animateColorAsState(if (enabled) c.label else c.tertiary, Motion.color(), label = "outlineText")
+    val content by animateColorAsState(if (!enabled) c.tertiary else if (destructive) c.danger else c.label, Motion.color(), label = "outlineText")
     Box(
         modifier
             .then(if (fill) Modifier.fillMaxWidth() else Modifier)
@@ -1553,8 +1593,23 @@ internal fun OutlineButton(
             .clickable(interactionSource = source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = content, fontSize = TypeScale.Body, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
+        Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (icon != null) Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(18.dp))
+            Text(label, color = content, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** 一行字右边的文字按钮（“知道了”“取消导入”）：朱色 15sp 中等字重，没有底和边；能点 48dp 高。 */
+@Composable
+internal fun TextAction(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val c = currentGroupedColorsOrTheme()
+    Box(
+        modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clip(RoundedCornerShape(Radius.Medium))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = if (enabled) c.tint else c.tertiary, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
@@ -1585,11 +1640,11 @@ internal fun PillButton(
 ) {
     val c = LocalGroupedColors.current
     val source = remember { MutableInteractionSource() }
-    val accent = if (destructive) c.destructive else c.tint
+    val accent = if (destructive) c.danger else c.tint
     val (fillColor, text) = when {
         style == PillStyle.Filled || !enabled -> buttonColors(c, filled = style == PillStyle.Filled, enabled = enabled, destructive = destructive)
         style == PillStyle.Tinted -> (if (destructive) accent.copy(alpha = 0.12f) else c.accentSoft) to accent
-        else -> Color.Transparent to (if (destructive) c.destructive else c.label)
+        else -> Color.Transparent to (if (destructive) c.danger else c.label)
     }
     val background by animateColorAsState(fillColor, Motion.color(), label = "pillFill")
     val content by animateColorAsState(text, Motion.color(), label = "pillText")
@@ -1616,14 +1671,36 @@ internal fun PillButton(
     }
 }
 
+/** 几选一的胶囊（定时关闭）：看着 44dp 高，能点 48dp；选中的垫朱浅、朱色字，墨水屏上黑底白字。读屏是单选。 */
+@Composable
+internal fun ChoicePill(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val c = LocalGroupedColors.current
+    val solid = c.cardEdge != Color.Transparent
+    val back by animateColorAsState(if (!selected) c.accentSoft.copy(alpha = 0f) else if (solid) c.ink else c.accentSoft, Motion.color(), label = "choiceBack")
+    val text by animateColorAsState(if (!selected) c.label else if (solid) c.onInk else c.tint, Motion.color(), label = "choiceText")
+    Box(
+        modifier.heightIn(min = 48.dp).selectable(selected = selected, interactionSource = null, indication = null, role = Role.RadioButton, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(Radius.Full).background(back)
+                .then(if (selected) Modifier else Modifier.border(Spacing.Hairline, c.outline, Radius.Full))
+                .padding(horizontal = 6.dp, vertical = 9.dp),
+            contentAlignment = Alignment.Center,
+        ) { Text(label, color = text, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, maxLines = 1) }
+    }
+}
+
 /**
  * 实心按钮（主按钮、实心胶囊、对话框的确认键）的底色和字色：墨色底配纸色字（纸本只有一种实心按钮）；删除类红底白字——
  * miuix 的删除色配白字不到 4.5:1（浅色 #E94634 只有 3.9:1），把红压深到够为止，不换成黑字；不可用时浅纸底灰字。
  */
 internal fun buttonColors(c: GroupedColors, filled: Boolean = true, enabled: Boolean = true, destructive: Boolean = false): Pair<Color, Color> = when {
     !enabled -> c.fill to c.tertiary
-    !filled -> c.fill to (if (destructive) c.destructive else c.label)
-    destructive -> c.destructive.readableOn(listOf(Color.White)) to Color.White
+    !filled -> c.fill to (if (destructive) c.danger else c.label)
+    // 墨水屏没有红：和墨色主按钮一样，靠字说清楚。
+    destructive && c.danger == c.ink -> c.ink to c.onInk
+    destructive -> c.danger.readableOn(listOf(Color.White)) to Color.White
     else -> c.ink to c.onInk
 }
 
@@ -1977,7 +2054,7 @@ internal fun ErrorText(text: String, modifier: Modifier = Modifier) {
     val c = LocalGroupedColors.current
     Text(
         text,
-        color = c.destructive,
+        color = c.danger,
         fontSize = TypeScale.Body,
         lineHeight = TypeScale.BodyLine,
         modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -2540,6 +2617,28 @@ internal fun FillBar(
         val r = CornerRadius(this.size.height / 2)
         drawRoundRect(c.track, cornerRadius = r)
         if (shown > 0f) drawRoundRect(color, size = Size(maxOf(this.size.height, this.size.width * shown), this.size.height), cornerRadius = r)
+    }
+}
+
+/**
+ * 在忙、不知道还要多久（导入、备份、建索引）：3dp 的细线，底是底槽色，朱色的一截从左走到右再重来。
+ * 减少动效时那一截停在中间不动。知道进度的用 [FillBar]。读屏报“进度不确定”。
+ */
+@Composable
+internal fun BusyLine(modifier: Modifier = Modifier) {
+    val c = currentGroupedColorsOrTheme()
+    val sweep = if (Effects.noMotion) null else rememberInfiniteTransition(label = "busyLine").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(Motion.BREATH, easing = Motion.Breath)), label = "busyLineAt",
+    )
+    Canvas(modifier.fillMaxWidth().height(3.dp).semantics { progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate }) {
+        val r = CornerRadius(size.height / 2)
+        drawRoundRect(c.track, cornerRadius = r)
+        // 从左边外面进、右边外面出；在绘制时读位置，只重画，不重组。
+        val w = size.width * 0.38f
+        val x = if (sweep == null) (size.width - w) / 2 else -w + (size.width + w) * sweep.value
+        val from = x.coerceAtLeast(0f)
+        val to = (x + w).coerceAtMost(size.width)
+        if (to > from) drawRoundRect(c.tint, topLeft = Offset(from, 0f), size = Size(to - from, size.height), cornerRadius = r)
     }
 }
 

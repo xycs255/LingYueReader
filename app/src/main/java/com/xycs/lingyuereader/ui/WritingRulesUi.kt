@@ -42,7 +42,6 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /** 一章的统计，一行说完。 */
@@ -169,7 +168,7 @@ fun WorkRulesScreen(vm: AppViewModel, workId: String) {
                                 row {
                                     GroupedRow {
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text(u.text, color = c.destructive, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine)
+                                            Text(u.text, color = c.danger, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine)
                                             Text("${u.doc} · 第 ${u.line} 行", color = c.secondary, fontSize = TypeScale.Footnote)
                                         }
                                     }
@@ -237,7 +236,7 @@ private fun RulesDraftDialog(text: String, replacing: Boolean, onDismiss: () -> 
         if (parsed.unknown.isNotEmpty()) {
             Text(
                 "没看懂：" + parsed.unknown.take(3).joinToString("；") { it.text },
-                color = c.destructive,
+                color = c.danger,
                 fontSize = TypeScale.Caption,
                 lineHeight = TypeScale.CaptionLine,
                 maxLines = 3,

@@ -89,7 +89,6 @@ import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.abs
@@ -460,7 +459,7 @@ private fun OutlineVolumeRow(
                 ListPopupColumn {
                     TreeMenuAction("改名", c.label) { actions.onDismissVolumeMenu(); actions.onRenameVolume(volume) }
                     TreeMenuAction("卷摘要", c.label) { actions.onDismissVolumeMenu(); actions.onVolumeDigest(volume) }
-                    if (canDelete) TreeMenuAction("删除本卷", c.destructive) { actions.onDismissVolumeMenu(); actions.onDeleteVolume(volume) }
+                    if (canDelete) TreeMenuAction("删除本卷", c.danger) { actions.onDismissVolumeMenu(); actions.onDeleteVolume(volume) }
                 }
             }
         }
@@ -555,7 +554,7 @@ internal fun ChapterMenuPopup(show: Boolean, chapter: WorkChapter, actions: Outl
                 TreeMenuAction("上移", c.label) { onDismiss(); actions.onMoveChapter(chapter, -1) }
                 TreeMenuAction("下移", c.label) { onDismiss(); actions.onMoveChapter(chapter, 1) }
                 if (chapter.id in actions.revertable) TreeMenuAction("撤回这一章的收尾", c.label) { onDismiss(); actions.onRevertSync(chapter) }
-                TreeMenuAction("删除", c.destructive) { onDismiss(); actions.onDeleteChapter(chapter) }
+                TreeMenuAction("删除", c.danger) { onDismiss(); actions.onDeleteChapter(chapter) }
             }
         }
     }
@@ -683,7 +682,7 @@ private fun TreeMenuAction(label: String, color: Color, onClick: () -> Unit) {
             .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = color, style = MiuixTheme.textStyles.body2, modifier = Modifier.weight(1f))
+        Text(label, color = color, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine, modifier = Modifier.weight(1f))
     }
 }
 
