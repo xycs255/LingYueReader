@@ -87,8 +87,8 @@ internal class ReaderTouch {
 /** 点一下正文：做什么由浮层的规则定（见 [ReaderOverlayState.tap]），[x] 是横向位置 0..1。 */
 internal fun tapReader(vm: AppViewModel, overlays: ReaderOverlays, turner: Turner, touch: ReaderTouch, settings: ReaderSettings, x: Float) {
     val action = tapActionAt(settings.tapZones, x, touch.y)
-    when (val tap = overlays.state.tap(vm.selection.value != null, settings.tapToTurn, action)) {
-        ReaderTap.ClearSelection -> vm.clearSelection()
+    when (val tap = overlays.state.tap(vm.words.selection.value != null, settings.tapToTurn, action)) {
+        ReaderTap.ClearSelection -> vm.words.clearSelection()
         is ReaderTap.TurnPage -> turner.turn?.invoke(tap.forward)
         is ReaderTap.Overlays -> overlays.change { tap.state }
         ReaderTap.Nothing -> {}
@@ -115,15 +115,15 @@ internal fun rememberSelectionTracker(vm: AppViewModel, overlays: ReaderOverlays
                 touch.ring.burst(ringScope)
                 // 开始选字就收起菜单，免得挡住操作条。
                 overlays.closeMenu()
-                vm.pressText(chapter, block, char)
+                vm.words.pressText(chapter, block, char)
             },
-            onDrag = vm::dragText,
-            onRelease = vm::releaseText,
-            onHandle = vm::moveSelectionHandle,
+            onDrag = vm.words::dragText,
+            onRelease = vm.words::releaseText,
+            onHandle = vm.words::moveSelectionHandle,
         )
     }
     // 划选、拖把手时选区每变一格轻震一下（系统和 Compose 都这样），手指能感觉到走了几个字。
-    val textSelection by vm.selection.collectAsStateWithLifecycle()
+    val textSelection by vm.words.selection.collectAsStateWithLifecycle()
     val selectionEnds = textSelection?.let { it.start to it.end }
     var lastEnds by remember { mutableStateOf(selectionEnds) }
     LaunchedEffect(selectionEnds) {
@@ -240,7 +240,7 @@ private fun Modifier.pinchFontSize(vm: AppViewModel, touch: ReaderTouch, haptic:
             if (startDistance <= 0f) {
                 startDistance = d.coerceAtLeast(1f)
                 startSize = fontSize()
-                vm.clearSelection()
+                vm.words.clearSelection()
             }
             val next = (startSize * d / startDistance).coerceIn(14f, 30f)
             // 每跨过一个整数字号轻轻震一下。

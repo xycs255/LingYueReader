@@ -87,7 +87,7 @@ internal object RowIconColors {
  */
 @Composable
 fun MeScreen(vm: AppViewModel) {
-    val dicts by vm.dictSettings.collectAsStateWithLifecycle()
+    val dicts by vm.dictionaries.settings.collectAsStateWithLifecycle()
     val shelf by vm.shelf.books.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val settings by vm.settings.reader.collectAsStateWithLifecycle()
@@ -121,7 +121,7 @@ fun MeScreen(vm: AppViewModel) {
     }
 
     LaunchedEffect(Unit) {
-        vm.reloadDicts()
+        vm.dictionaries.reload()
     }
 
     ProvideGroupedColors {

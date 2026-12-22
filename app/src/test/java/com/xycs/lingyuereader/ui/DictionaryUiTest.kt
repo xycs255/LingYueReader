@@ -156,7 +156,7 @@ class DictionaryUiTest {
         // 手指还按着时测试框架不替主线程排空消息，自己排。
         compose.waitUntil(10_000) {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            vm.selection.value?.anchorIsWord == true
+            vm.words.selection.value?.anchorIsWord == true
         }
         body.performTouchInput {
             moveTo(Offset(men.center.x, centerY))

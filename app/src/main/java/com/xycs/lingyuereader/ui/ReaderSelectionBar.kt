@@ -55,7 +55,7 @@ internal fun SelectionActions(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    val textSelection by vm.selection.collectAsStateWithLifecycle()
+    val textSelection by vm.words.selection.collectAsStateWithLifecycle()
     val aiConfig by vm.ai.config.collectAsStateWithLifecycle()
     val bounds = selected?.takeIf { textSelection?.dragging == false }?.let(tracker::bounds)
     // 选区没了时操作条还留在原处淡出，不一下子消失。
@@ -66,14 +66,14 @@ internal fun SelectionActions(
         SelectionBar(
             visible = bounds != null,
             palette = palette,
-            onLookup = vm::lookupSelection.takeIf { textSelection?.singleBlock == true },
-            onAskAi = vm::askAiAboutSelection.takeIf { aiConfig.ready },
+            onLookup = vm.words::lookupSelection.takeIf { textSelection?.singleBlock == true },
+            onAskAi = vm.words::askAi.takeIf { aiConfig.ready },
             // 划线：直接用黄色划上，不弹面板；要写批注、换颜色点“批注”。
-            onHighlight = { vm.annotateSelection(MarkColor.YELLOW, "") },
+            onHighlight = { vm.words.annotateSelection(MarkColor.YELLOW, "") },
             onAnnotate = {
                 textSelection?.let { sel ->
                     if (sel.singleBlock) {
-                        vm.clearSelection()
+                        vm.words.clearSelection()
                         overlays.change { open(ReaderSheet.Paragraph(sel.chapterIndex, sel.start.block, sel.start.char..sel.end.char)) }
                     } else {
                         overlays.change { open(ReaderSheet.MultiNote) }
@@ -81,15 +81,15 @@ internal fun SelectionActions(
                 }
             },
             onCopy = {
-                vm.selectionText()?.let { copyText(context, it) }
-                vm.clearSelection()
+                vm.words.selectionText()?.let { copyText(context, it) }
+                vm.words.clearSelection()
             },
             onCard = {
-                vm.selectionText()?.let { text ->
+                vm.words.selectionText()?.let { text ->
                     val chapter = place.content.chapters[textSelection?.chapterIndex ?: place.chapterIndex]
                     overlays.change { open(ReaderSheet.Card(QuoteCardContent(text, entry.title, entry.author, chapter.title))) }
                 }
-                vm.clearSelection()
+                vm.words.clearSelection()
             },
             modifier = Modifier.layout { measurable, constraints ->
                 val bar = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))

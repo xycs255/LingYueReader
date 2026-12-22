@@ -34,11 +34,11 @@ internal fun BoxScope.ReaderOverlayHost(
     nightCause: NightCause?,
 ) {
     val listening = aloud?.takeIf { it.bookId == entry.id }
-    val lookup by vm.lookup.collectAsStateWithLifecycle()
+    val lookup by vm.words.lookup.collectAsStateWithLifecycle()
     val aiSession by vm.ai.session.collectAsStateWithLifecycle()
     val dismiss: (ReaderLayer) -> Unit = { layer ->
         when (layer) {
-            ReaderLayer.LOOKUP -> vm.closeLookup()
+            ReaderLayer.LOOKUP -> vm.words.closeLookup()
             ReaderLayer.AI -> vm.ai.close()
             else -> overlays.change { close(layer) }
         }

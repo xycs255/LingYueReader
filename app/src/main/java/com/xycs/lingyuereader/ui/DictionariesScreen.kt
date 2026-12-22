@@ -51,16 +51,16 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
  */
 @Composable
 fun DictionariesScreen(vm: AppViewModel) {
-    val settings by vm.dictSettings.collectAsStateWithLifecycle()
+    val settings by vm.dictionaries.settings.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val tasks by vm.tasks.collectAsStateWithLifecycle()
     val snackbar = rememberAppMessages(vm)
     var removing by remember { mutableStateOf<DictInfo?>(null) }
     var editing by remember { mutableStateOf(false) }
     // 一次多选：.mdx 和同名的 .mdd、.css 一起选。
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.importDictionaries(it) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.dictionaries.import(it) }
 
-    LaunchedEffect(Unit) { vm.reloadDicts() }
+    LaunchedEffect(Unit) { vm.dictionaries.reload() }
     if (settings.dicts.isEmpty()) editing = false
 
     SubPageScaffold(
@@ -90,7 +90,7 @@ fun DictionariesScreen(vm: AppViewModel) {
         ) {
             item {
                 GroupedSection(header = "内置", footer = "Unihan 字典（读音、部首、笔画）与 CC-CEDICT 词典（英文释义），离线可用。") {
-                    row { ToggleRow("基础字典与词典", settings.builtinEnabled, onChange = vm::setBuiltinDictEnabled) }
+                    row { ToggleRow("基础字典与词典", settings.builtinEnabled, onChange = vm.dictionaries::setBuiltinEnabled) }
                 }
                 GroupedSection(
                     header = "导入的词典",
@@ -113,11 +113,11 @@ fun DictionariesScreen(vm: AppViewModel) {
                                     detail = detail,
                                     canMoveUp = i > 0,
                                     canMoveDown = i < settings.dicts.lastIndex,
-                                    onMove = { up -> vm.moveDict(d.id, up) },
+                                    onMove = { up -> vm.dictionaries.move(d.id, up) },
                                     onDelete = { removing = d },
                                 )
                             } else {
-                                ToggleRow(d.title, d.enabled, subtitle = detail) { vm.setDictEnabled(d.id, it) }
+                                ToggleRow(d.title, d.enabled, subtitle = detail) { vm.dictionaries.setEnabled(d.id, it) }
                             }
                         }
                     }
@@ -131,7 +131,7 @@ fun DictionariesScreen(vm: AppViewModel) {
                 DialogButtons(
                     onDismiss = { removing = null },
                     onConfirm = {
-                        vm.removeDict(d.id)
+                        vm.dictionaries.remove(d.id)
                         removing = null
                     },
                     confirmText = "删除",

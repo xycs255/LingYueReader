@@ -90,12 +90,12 @@ internal fun LookupSheet(
     tint: Color = palette.accent,
 ) {
     val context = LocalContext.current
-    val vocab by vm.vocab.collectAsStateWithLifecycle()
+    val vocab by vm.vocabulary.words.collectAsStateWithLifecycle()
     val aiReady by vm.ai.config.collectAsStateWithLifecycle()
     val aiGloss by vm.ai.gloss.collectAsStateWithLifecycle()
     // 开了 AI 助手才有“AI 释义”；只显示当前这个词的。
     val gloss = aiGloss?.takeIf { it.word == lookup.word }?.turn
-    val ai = AiGlossState(aiReady.ready, gloss, vm::glossLookup)
+    val ai = AiGlossState(aiReady.ready, gloss, vm.words::askGloss)
     // 人物表里有这个名字：顶上显示人物卡（本机数据，不联网）。
     val characters by vm.characters.collectAsStateWithLifecycle()
     val person = remember(lookup.word, characters) { vm.characterFor(lookup.word) }
@@ -119,8 +119,8 @@ internal fun LookupSheet(
             SheetNavBar("查词", back = null, action = "管理词典" to onManage) {}
             Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (lookup.range != null) {
-                    AdjustButton(LingYueIcons.ChevronBackward, "选区向前多一个字") { vm.adjustSelection(-1, 0) }
-                    AdjustButton(LingYueIcons.ChevronForward, "选区开头少一个字") { vm.adjustSelection(1, 0) }
+                    AdjustButton(LingYueIcons.ChevronBackward, "选区向前多一个字") { vm.words.adjustSelection(-1, 0) }
+                    AdjustButton(LingYueIcons.ChevronForward, "选区开头少一个字") { vm.words.adjustSelection(1, 0) }
                 }
                 Text(
                     lookup.word,
@@ -132,14 +132,14 @@ internal fun LookupSheet(
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                 )
                 if (lookup.range != null) {
-                    AdjustButton(LingYueIcons.ChevronBackward, "选区结尾少一个字") { vm.adjustSelection(0, -1) }
-                    AdjustButton(LingYueIcons.ChevronForward, "选区向后多一个字") { vm.adjustSelection(0, 1) }
+                    AdjustButton(LingYueIcons.ChevronBackward, "选区结尾少一个字") { vm.words.adjustSelection(0, -1) }
+                    AdjustButton(LingYueIcons.ChevronForward, "选区向后多一个字") { vm.words.adjustSelection(0, 1) }
                 }
             }
             Row(Modifier.padding(horizontal = 16.dp).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val inVocab = vocab.any { it.word == lookup.word }
                 ActionTile(if (inVocab) "已在生词本" else "收入生词本", if (inVocab) LingYueIcons.StarFill else LingYueIcons.Star, Modifier.weight(1f)) {
-                    if (inVocab) vm.removeFromVocabulary(lookup.word) else vm.addToVocabulary()
+                    if (inVocab) vm.vocabulary.remove(lookup.word) else vm.words.addToVocabulary()
                 }
                 ActionTile("复制", LingYueIcons.Copy, Modifier.weight(1f)) { copyText(context, lookup.word) }
                 if (lookup.range != null) ActionTile("划线·批注", LingYueIcons.Highlight, Modifier.weight(1f), onAnnotate)
@@ -203,7 +203,7 @@ internal fun LookupSheet(
                                         modifier = Modifier
                                             .clip(Radius.Full)
                                             .background(c.fill)
-                                            .clickable(role = Role.Button) { vm.lookupWord(w) }
+                                            .clickable(role = Role.Button) { vm.words.lookupWord(w) }
                                             .padding(horizontal = 14.dp, vertical = 7.dp),
                                     )
                                 }
@@ -239,7 +239,7 @@ private fun CompactLookup(lookup: Lookup, inVocab: Boolean, vm: AppViewModel, ai
             Spacer(Modifier.weight(1f))
             if (lookup.range != null) RoundIcon(LingYueIcons.Highlight, "划线·批注", active = false, onClick = onAnnotate)
             RoundIcon(if (inVocab) LingYueIcons.StarFill else LingYueIcons.Star, if (inVocab) "已在生词本" else "收入生词本", active = true) {
-                if (inVocab) vm.removeFromVocabulary(lookup.word) else vm.addToVocabulary()
+                if (inVocab) vm.vocabulary.remove(lookup.word) else vm.words.addToVocabulary()
             }
         }
         if (person != null) CharacterCard(person)
@@ -408,14 +408,14 @@ private fun CharCell(ch: CharEntry) {
 @Composable
 private fun ImportedSection(dict: DictInfo, entries: List<MdictEntry>, vm: AppViewModel) {
     val c = LocalGroupedColors.current
-    val styles = vm.dictStyles(dict.id).joinToString("") { """<link rel="stylesheet" href="$it">""" }
+    val styles = vm.dictionaries.styles(dict.id).joinToString("") { """<link rel="stylesheet" href="$it">""" }
     val text = c.label.hex()
     val accent = c.tint.hex()
     val raw = entries.joinToString("""<hr style="border:none;border-top:1px solid $text;opacity:.15">""") { localResourceUrls(it.html) }
     // 图片先在后台从词典里取出来直接嵌进网页（data: 地址），不靠 WebView 再去请求——
     // 不同 WebView 对拦截自定义地址的处理不一，嵌进去最稳；找不到的记下来。
     val inlined by produceState<Pair<String, List<String>>?>(null, raw, dict.id) {
-        value = withContext(Dispatchers.IO) { inlineImages(raw) { path -> vm.dictResource(dict.id, path) } }
+        value = withContext(Dispatchers.IO) { inlineImages(raw) { path -> vm.dictionaries.resource(dict.id, path) } }
     }
     val loaded = inlined
     if (loaded == null) {
@@ -478,8 +478,8 @@ private fun DictWebView(dictId: String, html: String, vm: AppViewModel, modifier
                 settings.javaScriptEnabled = false
                 webViewClient = DictWebClient(
                     dictId = dictId,
-                    resource = { path -> vm.dictResource(dictId, path) },
-                    onEntry = vm::lookupWord,
+                    resource = { path -> vm.dictionaries.resource(dictId, path) },
+                    onEntry = vm.words::lookupWord,
                     onLink = { url -> openUrl(context, url) },
                     // 拦截在后台线程里调，回到主线程再记。
                     onMissing = { path -> post { missing(path) } },

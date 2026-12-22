@@ -182,8 +182,8 @@ internal fun ReaderPanels(
         background = readerGroupedColors(palette, appTint).background,
         onDismissRequest = { dismiss(ReaderLayer.SHEET) },
     ) {
-        MultiNoteSheet(vm.selectionText().orEmpty(), palette, appTint) { color, note ->
-            vm.annotateSelection(color, note)
+        MultiNoteSheet(vm.words.selectionText().orEmpty(), palette, appTint) { color, note ->
+            vm.words.annotateSelection(color, note)
             overlays.closeSheet()
         }
     }
@@ -243,7 +243,7 @@ internal fun ReaderPanels(
     }
     AiTools(vm, overlays, place, palette, appTint)
     LookupOverlay(vm, palette, appTint, onDismiss = { dismiss(ReaderLayer.LOOKUP) }) { l ->
-        vm.closeLookup()
+        vm.words.closeLookup()
         overlays.change { open(ReaderSheet.Paragraph(l.chapterIndex, l.block, l.range)) }
     }
 }
@@ -263,7 +263,7 @@ private fun AiTools(vm: AppViewModel, overlays: ReaderOverlays, place: ReadingPl
 
 @Composable
 private fun LookupOverlay(vm: AppViewModel, palette: ReaderPalette, tint: Color, onDismiss: () -> Unit, onAnnotate: (Lookup) -> Unit) {
-    val lookup by vm.lookup.collectAsStateWithLifecycle()
+    val lookup by vm.words.lookup.collectAsStateWithLifecycle()
     // 面板收起的动画期间还要显示内容，记住最后一次查的词。
     var last by remember { mutableStateOf<Lookup?>(null) }
     lookup?.let { last = it }
@@ -280,7 +280,7 @@ private fun LookupOverlay(vm: AppViewModel, palette: ReaderPalette, tint: Color,
                 vm = vm,
                 onAnnotate = { onAnnotate(l) },
                 onManage = {
-                    vm.closeLookup()
+                    vm.words.closeLookup()
                     vm.open(Screen.Dictionaries)
                 },
                 tint = tint,

@@ -64,7 +64,7 @@ internal fun RunAutoScroll(
     tracker: SelectionTracker,
     turner: Turner,
 ) {
-    val textSelection by vm.selection.collectAsStateWithLifecycle()
+    val textSelection by vm.words.selection.collectAsStateWithLifecycle()
     val linePx = with(LocalDensity.current) { (settings.fontSize * settings.lineHeight).sp.toPx() }
     // 滚动模式滚过章界不停顿，不跟着眼前的章重来；翻页模式翻进下一章重新计时。
     val chapterIndex = if (settings.pageMode == PageMode.SCROLL) null else place.chapterIndex

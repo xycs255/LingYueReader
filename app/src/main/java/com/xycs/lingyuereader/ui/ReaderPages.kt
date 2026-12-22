@@ -65,7 +65,7 @@ internal fun rememberReaderStyles(vm: AppViewModel, settings: ReaderSettings, pa
     // 注音要读字表，后台准备好再用。结果记着是为哪个开关读的：刚打开注音、字表还没读完时算“还在准备”；
     // 读不出字表时不注音，照常排版（不然阅读页一直空着）。
     val pinyinLoad by produceState<Pair<Boolean, com.xycs.lingyuereader.dict.PinyinAnnotator?>?>(null, settings.pinyin) {
-        value = settings.pinyin to if (settings.pinyin) vm.pinyinAnnotator() else null
+        value = settings.pinyin to if (settings.pinyin) vm.dictionaries.pinyinAnnotator() else null
     }
     val annotator = pinyinLoad?.second
     val styles = remember(settings, palette, chinese, customFont, annotator) { ReaderStyles(settings, palette, chinese, customFont, annotator) }
@@ -75,8 +75,8 @@ internal fun rememberReaderStyles(vm: AppViewModel, settings: ReaderSettings, pa
 /** 正在选的、正在查的字：划选优先，没有划选时是查词面板开着的那个词。 */
 @Composable
 internal fun rememberSelected(vm: AppViewModel): Highlight? {
-    val textSelection by vm.selection.collectAsStateWithLifecycle()
-    val lookup by vm.lookup.collectAsStateWithLifecycle()
+    val textSelection by vm.words.selection.collectAsStateWithLifecycle()
+    val lookup by vm.words.lookup.collectAsStateWithLifecycle()
     return textSelection?.let { Highlight(it.chapterIndex, it.start.block, it.start.char, it.end.block, it.end.char, handles = !it.dragging) }
         ?: lookup?.let { l -> l.range?.let { Highlight(l.chapterIndex, l.block, it.first, l.block, it.last, handles = false) } }
 }
@@ -277,7 +277,7 @@ private fun VerticalPages(
     onTap: (xFraction: Float) -> Unit,
 ) {
     val marks by vm.marks.all.collectAsStateWithLifecycle()
-    val lookup by vm.lookup.collectAsStateWithLifecycle()
+    val lookup by vm.words.lookup.collectAsStateWithLifecycle()
     val chapterIndex = place.chapterIndex
     // 竖排画字用的字体：导入的字体要读整个文件，到后台读；内置字体不读文件，直接给。
     var verticalFace by remember(settings.font, settings.serif) {
@@ -302,7 +302,7 @@ private fun VerticalPages(
             topInset = insets.top,
             bottomInset = insets.bottom,
             onTap = onTap,
-            onLongPress = { block, char -> vm.lookupAt(chapterIndex, block, char) },
+            onLongPress = { block, char -> vm.words.lookupAt(chapterIndex, block, char) },
             onPosition = { block, char, fraction, label ->
                 place.moveTo(Position(chapterIndex, block + HEADER_ITEMS, 0, char, fraction, label))
             },

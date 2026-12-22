@@ -139,68 +139,6 @@ private const val SAVED_STACK = "stack"
 private const val PREVIEW_ORDER = "preview-order.json"
 
 
-/** 阅读页里正在查的词：在哪一块的哪一段（[range] 为空表示从相关词语、链接跳来的，不在正文里）。 */
-data class Lookup(
-    val chapterIndex: Int,
-    val block: Int,
-    val range: IntRange?,
-    val word: String,
-    val result: LookupResult? = null,
-    /** 词在书里的原句（从正文选的才有），收进生词本时用。 */
-    val context: String = "",
-)
-
-/** 正文里的一个字：第几块里的第几个字（不含段首缩进）。 */
-data class TextPos(val block: Int, val char: Int) : Comparable<TextPos> {
-    override fun compareTo(other: TextPos): Int = compareValuesBy(this, other, { it.block }, { it.char })
-}
-
-/**
- * 正文里划选的文字，可以跨段落：从 [start] 到 [end]（含）。[anchorStart]..[anchorEnd] 是长按选出的词，
- * 拖动时选区总包含它；[dragging] 为真表示手指还没松开。
- */
-data class TextSelection(
-    val chapterIndex: Int,
-    val start: TextPos,
-    val end: TextPos,
-    val anchorStart: TextPos,
-    val anchorEnd: TextPos,
-    val dragging: Boolean,
-    /** 长按处是不是一个能查的词（标点、空白不是）。 */
-    val anchorIsWord: Boolean,
-) {
-    val singleBlock: Boolean get() = start.block == end.block
-}
-
-/**
- * 划选按词伸缩的规则，参照 Android 系统 TextView（AOSP Editor）和 Compose 的 CharacterWithWordAccelerate：
- * - 长按后不松手拖动，按整词伸缩；
- * - 拖把手时，往外拉、且原来停在词的边界上，就对齐到新词的边界；往回收按单字走，方便微调；换了一行时对齐到词。
- * [wordOf] 给出某个字所在的词（这一块里的范围），还没切好词时为空，按单字处理。
- */
-internal object SelectionSnap {
-    fun drag(sel: TextSelection, p: TextPos, wordOf: (TextPos) -> IntRange?): TextSelection {
-        val w = wordOf(p)
-        val lo = if (w != null) TextPos(p.block, w.first) else p
-        val hi = if (w != null) TextPos(p.block, w.last) else p
-        return sel.copy(start = minOf(sel.anchorStart, lo), end = maxOf(sel.anchorEnd, hi))
-    }
-
-    /** 终点把手拖到 [p]（选区的最后一个字）后，终点落在哪。 */
-    fun end(sel: TextSelection, p: TextPos, lineChanged: Boolean, wordOf: (TextPos) -> IntRange?): TextPos {
-        val w = wordOf(p) ?: return p
-        val atBoundary = wordOf(sel.end)?.let { sel.end.char == it.last } ?: true
-        return if (lineChanged || (p > sel.end && atBoundary)) TextPos(p.block, w.last) else p
-    }
-
-    /** 起点把手拖到 [p]（选区的第一个字）后，起点落在哪。 */
-    fun start(sel: TextSelection, p: TextPos, lineChanged: Boolean, wordOf: (TextPos) -> IntRange?): TextPos {
-        val w = wordOf(p) ?: return p
-        val atBoundary = wordOf(sel.start)?.let { sel.start.char == it.first } ?: true
-        return if (lineChanged || (p < sel.start && atBoundary)) TextPos(p.block, w.first) else p
-    }
-}
-
 /**
  * [saved] 由系统替应用存着：进程在后台被杀掉、再从最近任务回来时，返回栈和首页标签在里面（见 [SavedStack]）；
  * 从最近任务里划掉再打开是全新的启动，里面是空的。
@@ -217,13 +155,11 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
 
     private val library = com.xycs.lingyuereader.data.SharedLibrary.get(app)
     private val writes = WriteQueue(viewModelScope, dispatchers.io, ::showMessage)
-    private val vocabulary = Vocabulary(java.io.File(app.filesDir, "vocabulary.json"), clock)
+    private val vocabularyStore = Vocabulary(java.io.File(app.filesDir, "vocabulary.json"), clock)
     private val statsStore = ReadingStats(java.io.File(app.filesDir, "stats.json"))
     /** 阅读统计。 */
     val stats = StatsModel(viewModelScope, dispatchers.io, statsStore, ::showMessage)
-    private val _vocab = MutableStateFlow<List<VocabWord>>(emptyList())
-    val vocab: StateFlow<List<VocabWord>> = _vocab.asStateFlow()
-    private val dictionaries = Dictionaries(app)
+    private val dictStore = Dictionaries(app)
 
     private val workStore = com.xycs.lingyuereader.data.WorkStore(java.io.File(app.filesDir, "writing"))
 
@@ -240,53 +176,6 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     /** 写作：作品、正文、码字统计。 */
     val writing = WritingModel(workStore, viewModelScope) { showMessage(it) }
 
-    private val _dictSettings = MutableStateFlow(DictSettings())
-    val dictSettings: StateFlow<DictSettings> = _dictSettings.asStateFlow()
-
-    private val _lookup = MutableStateFlow<Lookup?>(null)
-    val lookup: StateFlow<Lookup?> = _lookup.asStateFlow()
-    private val _selection = MutableStateFlow<TextSelection?>(null)
-    val selection: StateFlow<TextSelection?> = _selection.asStateFlow()
-    private var pressJob: Job? = null
-
-    /** 各段切好的词（书、章、块 → 词的范围），划选按词伸缩时用；在后台切，没切好时按单字。 */
-    private val segmented = HashMap<Triple<String, Int, Int>, List<IntRange>>()
-    private val segmenting = HashSet<Triple<String, Int, Int>>()
-
-    private fun wordsOf(chapterIndex: Int, block: Int): List<IntRange>? {
-        val id = reading.book.value?.entry?.id ?: return null
-        val key = Triple(id, chapterIndex, block)
-        segmented[key]?.let { return it }
-        val text = blockText(chapterIndex, block)?.takeIf { it.isNotEmpty() } ?: return null
-        if (segmenting.add(key)) {
-            viewModelScope.launch {
-                val words = withContext(dispatchers.io) { runCatching { WordFinder.words(text, dictionaries::isWord) }.getOrNull() }
-                segmenting.remove(key)
-                if (words != null) {
-                    if (segmented.size > 300) segmented.clear()
-                    segmented[key] = words
-                }
-            }
-        }
-        return null
-    }
-
-    /** 某个字所在的词；还没切好时为空。 */
-    private fun wordAt(chapterIndex: Int, p: TextPos): IntRange? {
-        val words = wordsOf(chapterIndex, p.block) ?: return null
-        var lo = 0
-        var hi = words.lastIndex
-        while (lo <= hi) {
-            val mid = (lo + hi) ushr 1
-            val w = words[mid]
-            when {
-                p.char < w.first -> hi = mid - 1
-                p.char > w.last -> lo = mid + 1
-                else -> return w
-            }
-        }
-        return null
-    }
     private val prefs = Prefs(app)
     private val autoBackups = AutoBackup(app)
     private val _autoBackup = MutableStateFlow(autoBackups.state())
@@ -409,6 +298,13 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     /** 本机 AI 模型。 */
     val localAi = LocalAiModel(app, viewModelScope, dispatchers.io, DeviceModelFiles(java.io.File(app.filesDir, "llm")), registry, assistant, ai, ::showMessage)
 
+    // ---------- 词典、生词本、查词 ----------
+
+    val dictionaries = DictionaryModel(app, viewModelScope, dispatchers.io, dictStore, registry, library::describe, ::showMessage)
+    val vocabulary = VocabularyModel(viewModelScope, dispatchers.io, clock, vocabularyStore, assistant, ::showMessage)
+    /** 在正文里选字、查词。 */
+    val words = WordsModel(viewModelScope, dispatchers.io, dictStore, vocabulary, marks, assistant, reading.book, ::showMessage)
+
     /** 从书架进搜索，直接搜 [query]。 */
     fun openShelfSearch(query: String) {
         open(Screen.Search(query = query))
@@ -462,8 +358,8 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
             maybeAutoBackup()
             com.xycs.lingyuereader.reminder.GoalReminder.schedule(getApplication())
         }
-        viewModelScope.launch { _dictSettings.value = withContext(dispatchers.io) { dictionaries.settings() } }
-        reloadVocabulary()
+        dictionaries.reload()
+        vocabulary.reload()
         stats.reload()
         writing.reload()
         // 翻页时合并写的进度在后台写盘：写不进去提示一次，写好了再失败才再提示（进度留在书架的队列里，稍后重试）。
@@ -542,27 +438,6 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         editorTips.edit { putBoolean("tabs_tip", true) }
     }
     private fun aiBook(): AiBook? = reading.book.value?.let { AiBook(it.entry.id, it.entry.title, it.entry.author, it.content) }
-
-    /** 划选后问 AI：把选中的文字和所在段落带进面板，选区收起。 */
-    fun askAiAboutSelection() {
-        val sel = _selection.value ?: return
-        val text = selectionText()?.takeIf { it.isNotBlank() } ?: return
-        val book = aiBook() ?: return
-        val chapter = book.content.chapters.getOrNull(sel.chapterIndex)
-        // 上下文：选区所在的段落；太长时取选区前后各一截。
-        val paragraphs = (sel.start.block..sel.end.block).mapNotNull { blockText(sel.chapterIndex, it) }.joinToString("\n")
-        val context = if (paragraphs.length <= AiPrompts.CONTEXT_CHARS) {
-            paragraphs
-        } else {
-            val half = AiPrompts.CONTEXT_CHARS / 2
-            val at = sel.start.char.coerceIn(0, paragraphs.length)
-            val from = (at - half).coerceAtLeast(0)
-            paragraphs.substring(from, (from + AiPrompts.CONTEXT_CHARS).coerceAtMost(paragraphs.length))
-        }
-        val pieces = selectionPieces(sel).map { (b, r) -> NoteRange(b, r.first, r.last + 1) }
-        _selection.value = null
-        assistant.startSelection(book, text, context, chapter?.title.orEmpty(), sel.chapterIndex, pieces)
-    }
 
     // ---------- 读书笔记 ----------
 
@@ -939,66 +814,6 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         }
     }
 
-    // ---------- 生词本 AI ----------
-
-    /** 正在生成的生词例句：词 → 进行中的回答。 */
-    private val _vocabAi = MutableStateFlow<Map<String, AiTurn>>(emptyMap())
-    val vocabAi: StateFlow<Map<String, AiTurn>> = _vocabAi.asStateFlow()
-    private val _vocabFilling = MutableStateFlow(false)
-    val vocabFilling: StateFlow<Boolean> = _vocabFilling.asStateFlow()
-
-    /** 生词的 AI 例句和用法：边出边显示，答完存进生词本。 */
-    fun vocabExample(word: String) {
-        val w = _vocab.value.firstOrNull { it.word == word } ?: return
-        if (_vocabAi.value[word]?.loading == true) return
-        _vocabAi.update { it + (word to AiTurn(word)) }
-        viewModelScope.launch {
-            try {
-                val text = assistant.complete(null, AiStudy.example(w.word, DictGloss.clean(w.gloss), w.context), AnswerLength.SHORT, whole = false) { piece ->
-                    _vocabAi.update { m -> m[word]?.let { t -> m + (word to t.copy(answer = t.answer + piece)) } ?: m }
-                }
-                _vocab.value = withContext(dispatchers.io) { vocabulary.annotate(word, example = text.trim()); vocabulary.list() }
-                _vocabAi.update { it - word }
-            } catch (e: CancellationException) {
-                _vocabAi.update { it - word }
-                throw e
-            } catch (e: Exception) {
-                val message = (e as? AiException)?.message ?: "出错了：${e.message}"
-                _vocabAi.update { m -> m + (word to AiTurn(word, loading = false, error = message)) }
-            }
-        }
-    }
-
-    /** 给没有释义的生词一批批补上中文释义（带原句，按语境释义）。 */
-    fun fillVocabGlosses() {
-        if (_vocabFilling.value) return
-        val blanks = _vocab.value.filter { DictGloss.clean(it.gloss).isBlank() }
-        if (blanks.isEmpty()) {
-            showMessage("每个词都有释义了")
-            return
-        }
-        _vocabFilling.value = true
-        viewModelScope.launch {
-            var filled = 0
-            try {
-                for (batch in blanks.chunked(AiStudy.GLOSS_BATCH)) {
-                    val answer = assistant.complete(null, AiStudy.glosses(batch.map { it.word to it.context }), AnswerLength.SHORT)
-                    val got = AiStudy.parseGlosses(answer, batch.map { it.word }.toSet())
-                    withContext(dispatchers.io) { got.forEach { (w, rg) -> vocabulary.annotate(w, gloss = rg.second, reading = rg.first) } }
-                    filled += got.size
-                    _vocab.value = withContext(dispatchers.io) { vocabulary.list() }
-                }
-                showMessage(if (filled > 0) "已给 $filled 个词补上释义" else "没能补上释义，请稍后再试")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                showMessage(((e as? AiException)?.message ?: "补释义失败：${e.message}") + if (filled > 0) "（已补 $filled 个）" else "")
-            } finally {
-                _vocabFilling.value = false
-            }
-        }
-    }
-
     // ---------- 人物表 ----------
 
     /** 人物表的状态：表（没整理过时为空）、正在整理时的进度、出错、读到处还有多少字没整理。 */
@@ -1100,317 +915,6 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         super.onCleared()
     }
 
-    /** 查词面板里的“AI 释义”。 */
-    fun glossLookup() {
-        val l = _lookup.value ?: return
-        assistant.gloss(aiBook(), l.word, l.context)
-    }
-
-    // ---------- 查词 ----------
-
-    private fun blockText(chapterIndex: Int, block: Int): String? =
-        reading.book.value?.content?.chapters?.getOrNull(chapterIndex)?.blocks?.getOrNull(block)?.displayText
-
-    /** 长按正文某个字：先选出它所在的词；松手前接着拖就扩大选区（可以拖到别的段落）。 */
-    fun pressText(chapterIndex: Int, block: Int, offset: Int) {
-        _lookup.value = null
-        // 当前章已在内存里，先同步选中按住的字，免得找词期间的拖动落空。
-        val text = blockText(chapterIndex, block)?.takeIf { it.isNotEmpty() } ?: return
-        val at = TextPos(block, offset.coerceIn(0, text.lastIndex))
-        val pressed = TextSelection(chapterIndex, at, at, at, at, dragging = true, anchorIsWord = false)
-        _selection.value = pressed
-        // 前后几段也在后台切好词。
-        for (b in (block - 2)..(block + 4)) if (b >= 0 && b != block) wordsOf(chapterIndex, b)
-        val key = reading.book.value?.entry?.id?.let { Triple(it, chapterIndex, block) }
-        pressJob = viewModelScope.launch {
-            // 顺手把按住的这段整段切好词，接着拖动时按词伸缩。
-            val (word, words) = withContext(dispatchers.io) {
-                runCatching { WordFinder.wordAt(text, at.char, dictionaries::isWord) }.getOrNull() to
-                    runCatching { WordFinder.words(text, dictionaries::isWord) }.getOrNull()
-            }
-            if (key != null && words != null) segmented[key] = words
-            word ?: return@launch
-            _selection.update { sel ->
-                if (sel == null || sel.anchorStart != pressed.anchorStart || !sel.dragging) return@update sel
-                val ws = TextPos(block, word.first)
-                val we = TextPos(block, word.last)
-                sel.copy(start = minOf(sel.start, ws), end = maxOf(sel.end, we), anchorStart = ws, anchorEnd = we, anchorIsWord = true)
-            }
-        }
-    }
-
-    /** 竖排时长按某个字：直接查它所在的词。 */
-    fun lookupAt(chapterIndex: Int, block: Int, char: Int) {
-        val text = blockText(chapterIndex, block)?.takeIf { it.isNotEmpty() } ?: return
-        val at = char.coerceIn(0, text.lastIndex)
-        viewModelScope.launch {
-            val word = withContext(dispatchers.io) {
-                runCatching { WordFinder.wordAt(text, at, dictionaries::isWord) }.getOrNull()
-            } ?: return@launch
-            lookupRange(chapterIndex, block, word)
-        }
-    }
-
-    /** 把位置限制在这一块的文字里；空块（插图、分隔线）返回空。 */
-    private fun clampPos(chapterIndex: Int, block: Int, char: Int): TextPos? {
-        val len = blockText(chapterIndex, block)?.length ?: return null
-        if (len == 0) return null
-        return TextPos(block, char.coerceIn(0, len - 1))
-    }
-
-    /** 长按后拖到某个字：选区从长按的词伸到这个字所在的词。 */
-    fun dragText(block: Int, offset: Int) {
-        val sel = _selection.value ?: return
-        val p = clampPos(sel.chapterIndex, block, offset) ?: return
-        _selection.value = SelectionSnap.drag(sel, p) { wordAt(sel.chapterIndex, it) }
-    }
-
-    /** 松手：没拖动就直接查长按的词，拖过了就留着选区（显示把手和操作条）。 */
-    fun releaseText() {
-        val job = pressJob
-        viewModelScope.launch {
-            job?.join()
-            val sel = _selection.value ?: return@launch
-            if (!sel.dragging) return@launch
-            if (sel.start == sel.anchorStart && sel.end == sel.anchorEnd) {
-                _selection.value = null
-                if (sel.anchorIsWord) lookupRange(sel.chapterIndex, sel.start.block, sel.start.char..sel.end.char)
-            } else {
-                _selection.value = sel.copy(dragging = false)
-            }
-        }
-    }
-
-    /** 拖动选区的起点或终点把手到某块的光标位置 [cursor]（字与字之间）。 */
-    fun moveSelectionHandle(start: Boolean, block: Int, cursor: Int, lineChanged: Boolean = false) {
-        val sel = _selection.value ?: return
-        val wordOf = { p: TextPos -> wordAt(sel.chapterIndex, p) }
-        val next = if (start) {
-            val p = clampPos(sel.chapterIndex, block, cursor) ?: return
-            sel.copy(start = minOf(SelectionSnap.start(sel, p, lineChanged, wordOf), sel.end))
-        } else {
-            val p = clampPos(sel.chapterIndex, block, cursor - 1) ?: return
-            sel.copy(end = maxOf(SelectionSnap.end(sel, p, lineChanged, wordOf), sel.start))
-        }
-        _selection.value = next.copy(anchorStart = next.start, anchorEnd = next.end)
-    }
-
-    /** 选区在各块里的文字（块号 → 范围），跨段时每段一份。 */
-    private fun selectionPieces(sel: TextSelection): List<Pair<Int, IntRange>> = (sel.start.block..sel.end.block).mapNotNull { b ->
-        val len = blockText(sel.chapterIndex, b)?.length ?: return@mapNotNull null
-        if (len == 0) return@mapNotNull null
-        val s = if (b == sel.start.block) sel.start.char else 0
-        val e = if (b == sel.end.block) sel.end.char else len - 1
-        if (s > e) null else b to (s.coerceIn(0, len - 1)..e.coerceIn(0, len - 1))
-    }
-
-    fun selectionText(): String? = _selection.value?.let { sel ->
-        selectionPieces(sel).mapNotNull { (b, r) -> blockText(sel.chapterIndex, b)?.substring(r.first, r.last + 1) }.joinToString("\n")
-    }
-
-    fun clearSelection() {
-        _selection.value = null
-    }
-
-    /** 查划选的文字（只在一段之内时）。 */
-    fun lookupSelection() {
-        val sel = _selection.value ?: return
-        if (!sel.singleBlock) return
-        _selection.value = null
-        lookupRange(sel.chapterIndex, sel.start.block, sel.start.char..sel.end.char)
-    }
-
-    /** 跨段划线：每段一条划线，批注文字记在最后一段上。 */
-    fun annotateSelection(color: MarkColor, note: String) {
-        val sel = _selection.value ?: return
-        val pieces = selectionPieces(sel)
-        pieces.forEachIndexed { i, (b, r) ->
-            marks.addNote(sel.chapterIndex, b, r.first, r.last + 1, if (i == pieces.lastIndex) note else "", color)
-        }
-        _selection.value = null
-        showMessage("已划线 ${pieces.size} 段")
-    }
-
-    private fun lookupRange(chapterIndex: Int, block: Int, range: IntRange) {
-        val text = blockText(chapterIndex, block) ?: return
-        if (range.last >= text.length) return
-        showLookup(
-            Lookup(chapterIndex, block, range, text.substring(range.first, range.last + 1).trim(), context = Vocabulary.contextOf(text, range)),
-        )
-    }
-
-    /** 手动调整选词范围：左右各伸缩一个字。 */
-    fun adjustSelection(startDelta: Int, endDelta: Int) {
-        val current = _lookup.value ?: return
-        val range = current.range ?: return
-        val book = reading.book.value ?: return
-        val text = book.content.chapters.getOrNull(current.chapterIndex)?.blocks?.getOrNull(current.block)?.displayText ?: return
-        val start = (range.first + startDelta).coerceIn(0, text.lastIndex)
-        val end = (range.last + endDelta).coerceIn(start, text.lastIndex)
-        if (start == range.first && end == range.last) return
-        showLookup(current.copy(range = start..end, word = text.substring(start, end + 1), result = null))
-    }
-
-    /** 查另一个词（相关词语、词典里的链接）：不再对应正文里的选区。 */
-    fun lookupWord(word: String) {
-        val current = _lookup.value ?: return
-        if (word.isBlank()) return
-        showLookup(current.copy(word = word, range = null, result = null))
-    }
-
-    private fun showLookup(l: Lookup) {
-        assistant.clearGloss(keep = l.word)
-        _lookup.value = l
-        viewModelScope.launch {
-            val result = withContext(dispatchers.io) { runCatching { dictionaries.lookup(l.word) }.getOrNull() }
-            _lookup.update { if (it?.word == l.word) it.copy(result = result ?: LookupResult(l.word, emptyList(), emptyList(), emptyList(), emptyList())) else it }
-        }
-    }
-
-    // ---------- 生词本 ----------
-
-    fun reloadVocabulary() {
-        viewModelScope.launch {
-            try {
-                _vocab.value = withContext(dispatchers.io) { vocabulary.list() }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                showMessage("生词本读取失败，原文件已保留：${error.message ?: "请从备份恢复"}")
-            }
-        }
-    }
-
-    private fun changeVocabulary(success: String? = null, action: () -> Unit) {
-        viewModelScope.launch {
-            try {
-                _vocab.value = withContext(dispatchers.io) { action(); vocabulary.list() }
-                if (success != null) showMessage(success)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                showMessage("生词本保存失败，原文件已保留：${error.message ?: "写入出错"}")
-            }
-        }
-    }
-
-    /** 把查词面板里的词收进生词本：释义摘要取内置词典或导入词典的第一条。 */
-    fun addToVocabulary() {
-        val l = _lookup.value ?: return
-        val book = reading.book.value
-        val r = l.result
-        val word = r?.words?.firstOrNull()
-        val char = r?.chars?.firstOrNull()?.takeIf { l.word.codePointCount(0, l.word.length) == 1 }
-        // 导入词典的一条往往先是目录、部首笔画，挑出读音和带义项编号的那几段。
-        val imported = r?.imported?.firstOrNull()?.second?.firstOrNull()?.html?.let { DictGloss.summarize(it) }
-        val reading = word?.pinyin ?: char?.readings?.firstOrNull() ?: imported?.reading ?: ""
-        val gloss = when {
-            word != null -> word.definitions.take(3).joinToString("；")
-            char != null && char.definition.isNotBlank() -> char.definition
-            else -> imported?.gloss ?: ""
-        }
-        val entry = VocabWord(
-            word = l.word,
-            reading = reading,
-            gloss = gloss,
-            context = l.context,
-            bookId = book?.entry?.id ?: "",
-            bookTitle = book?.entry?.title ?: "",
-            addedAt = clock.stamp(),
-        )
-        changeVocabulary("已收入生词本") { vocabulary.add(entry) }
-    }
-
-    fun removeFromVocabulary(word: String) {
-        changeVocabulary { vocabulary.remove(word) }
-    }
-
-    /** 撤销删除：[w] 是删除前的那条记录，原样放回第 [index] 个位置。 */
-    fun restoreToVocabulary(w: VocabWord, index: Int) {
-        changeVocabulary { vocabulary.restore(w, index) }
-    }
-
-    fun setMastered(word: String, mastered: Boolean) {
-        changeVocabulary { vocabulary.setMastered(word, mastered) }
-    }
-
-    fun reviewWord(word: String, known: Boolean) {
-        changeVocabulary { vocabulary.review(word, known) }
-    }
-
-    fun vocabularyMarkdown(words: List<VocabWord>): String = vocabulary.toMarkdown(words)
-
-    fun closeLookup() {
-        assistant.clearGloss()
-        _lookup.value = null
-    }
-
-    fun dictResource(dictId: String, path: String): ByteArray? = dictionaries.resource(dictId, path)
-
-    private var annotator: com.xycs.lingyuereader.dict.PinyinAnnotator? = null
-
-    /** 注音用的拼音标注器；第一次要读字表，较慢。 */
-    suspend fun pinyinAnnotator(): com.xycs.lingyuereader.dict.PinyinAnnotator? = annotator ?: withContext(dispatchers.io) {
-        runCatching { dictionaries.pinyinAnnotator() }.getOrNull()
-    }?.also { annotator = it }
-
-    fun dictStyles(dictId: String): List<String> = dictionaries.looseStyles(dictId)
-
-    // ---------- 词典管理 ----------
-
-    fun reloadDicts() {
-        viewModelScope.launch { _dictSettings.value = withContext(dispatchers.io) { dictionaries.settings() } }
-    }
-
-    fun importDictionaries(uris: List<Uri>) {
-        if (uris.isEmpty()) return
-        task(TaskKind.DICTIONARIES) {
-            val result = withContext(dispatchers.io) {
-                runCatching {
-                    val resolver = getApplication<Application>().contentResolver
-                    dictionaries.import(library.describe(uris)) { p -> resolver.openInputStream(p.uri)!! }
-                }
-            }
-            reloadDicts()
-            showMessage(result.fold(
-                { r ->
-                    buildString {
-                        if (r.added.isNotEmpty()) append("已导入：${r.added.joinToString("、")}")
-                        if (r.failed.isNotEmpty()) {
-                            if (isNotEmpty()) append("；")
-                            append("导入失败：${r.failed.joinToString("、")}")
-                        }
-                    }
-                },
-                { "导入失败：${it.message}" },
-            ))
-        }
-    }
-
-    /** 改词典的开关、次序、删词典：写不进去（磁盘满、上次恢复还没撤销完）时说一声，不让它把应用带崩。 */
-    private fun changeDicts(change: () -> Unit) {
-        viewModelScope.launch(dispatchers.io) {
-            runCatching(change).onFailure { showMessage("词典没有改成：${it.message ?: "写入出错"}") }
-            reloadDicts()
-        }
-    }
-
-    fun setBuiltinDictEnabled(enabled: Boolean) {
-        changeDicts { dictionaries.setBuiltinEnabled(enabled) }
-    }
-
-    fun setDictEnabled(id: String, enabled: Boolean) {
-        changeDicts { dictionaries.setEnabled(id, enabled) }
-    }
-
-    fun moveDict(id: String, up: Boolean) {
-        changeDicts { dictionaries.move(id, up) }
-    }
-
-    fun removeDict(id: String) {
-        changeDicts { dictionaries.remove(id) }
-    }
-
     fun backup(uri: Uri) {
         task(TaskKind.BACKUP) {
             var copyingToDestination = false
@@ -1491,7 +995,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         BackupService(
             library.backupRoom, library.archive,
             listOf(
-                vocabularyPart(vocabulary),
+                vocabularyPart(vocabularyStore),
                 statsPart(statsStore),
                 writingPart(writing::backupReport, workStore::validateBackup) { json ->
                     // Stop old candidate writers before replacing the bytes they were working from.
@@ -1500,7 +1004,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
                 },
                 globalRulesPart(library.globalRules),
                 voicePart({ voices.offline.value.config }, voices::saveOfflineConfig, offlineFiles::installedIds, { ai.config.value }, ai::saveConfig),
-                DictionaryBackup(dictionaries),
+                DictionaryBackup(dictStore),
                 FontBackup(fontStore),
             ),
             settings = prefs::exportJson, applySettings = prefs::importJson, now = clock::now,
@@ -1523,9 +1027,9 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
                     // 附加数据有问题不影响恢复书：各部件自己成败，没成的最后一起说。
                     input.use { stream -> backups.restore(stream) { restoredBooks = it.books } }
                 }
-                reloadVocabulary()
+                vocabulary.reload()
                 stats.reload()
-                reloadDicts()
+                dictionaries.reload()
                 settings.reload()
                 shelf.reloadPrefs()
                 // 设置里可能换了阅读目标或提醒开关：按恢复后的设置重新排闹钟。
