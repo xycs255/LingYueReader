@@ -23,6 +23,7 @@ import okhttp3.Callback
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.HttpUrl
+import okhttp3.Interceptor
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -52,8 +53,8 @@ import kotlin.coroutines.resumeWithException
  * 也可以整本取完（[take]）拼成一份 EPUB，照普通的书进书架。
  *
  * 快，但不给网站添乱：每个网站同时最多 [most] 个请求、一个接一个隔 [gap] 毫秒，书源自己要求慢的照它的来，
- * 网站说太多就减半、放慢（见 [SiteGate]）。遵守网站的 robots.txt，不带 Cookie 和登录状态；
- * 遇到登录、付费、验证码就停下说明，不绕过去。书源的脚本取网页也走这里，守同样的规矩。
+ * 网站说太多就减半、放慢（见 [SiteGate]）。遵守网站的 robots.txt，遇到付费、验证码就停下说明，不绕过去。
+ * 读者在书源里登录过的（[Catalog.loginSite]），请求带上登录状态（[cookies]），只发给那家网站。书源的脚本取网页也走这里，守同样的规矩。
  * 取过的章节存在缓存（[cache]）里，中断后接着取，刷新时只取新的。
  */
 class WebClient(
@@ -62,10 +63,12 @@ class WebClient(
     private val gap: Long = 50L,
     /** 没取成时隔多久再试（第二次加倍）。 */
     private val again: Long = 1_000L,
+    private val cookies: LoginCookies? = null,
 ) {
     // OkHttp 自己对一个网站只放五个，放宽到不碍事：多少由 [SiteGate] 管。
     private val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS)
-        .dispatcher(Dispatcher().apply { maxRequestsPerHost = 32 }).connectionPool(ConnectionPool(most + 1, 1, TimeUnit.MINUTES)).build()
+        .dispatcher(Dispatcher().apply { maxRequestsPerHost = 32 }).connectionPool(ConnectionPool(most + 1, 1, TimeUnit.MINUTES))
+        .addNetworkInterceptor(::withLogin).build()
     private val gates = ConcurrentHashMap<String, SiteGate>()
     private val robots = ConcurrentHashMap<String, Robots>()
     private val askingRobots = Mutex()
@@ -76,12 +79,29 @@ class WebClient(
 
     private class Page(val url: String, val node: WebBody)
 
+    /** 请求上的标记：这个书源登录过 [site] 这家网站。 */
+    private class Login(val site: String)
+
+    /** 每一跳都看一次：跳转到别家网站时不带登录状态。网站换了新的登录状态就存下。 */
+    private fun withLogin(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        val store = cookies?.takeIf { request.tag(Login::class.java)?.site == siteOf(request.url) } ?: return chain.proceed(request)
+        val url = request.url.toString()
+        val mine = store.read(url)
+        return chain.proceed(if (mine.isEmpty()) request else request.newBuilder().header("Cookie", mine).build())
+            .also { r -> r.headers("Set-Cookie").forEach { store.write(url, it) } }
+    }
+
     /**
      * 一次浏览、搜索，或取书时的一个工人：书源，加上这一次里脚本共用的变量。同时只能取一页（几个工人各用各的）。
      * [hurry]：读者正等着，排在下载前面。
      */
     private inner class Session(catalog: Catalog, val hurry: Boolean, private val job: Job?) {
         val source = source(catalog)
+        /** 登录过的网站；没登录时为空串。 */
+        val login = catalog.loginSite
+        /** 在这以前取的章节不算（见 [Catalog.loginAt]）。 */
+        val since = catalog.loginAt
         // 脚本里取网页要等结果：在原来的线程上等，跟着 [job] 一起取消。
         val script = WebScript(source, fetch = { r -> runBlocking(job ?: EmptyCoroutineContext) { exchange(prepare(r)) } }, cancelled = { job?.isActive == false })
         val rules get() = script.rules
@@ -207,7 +227,8 @@ class WebClient(
                 val (found, set) = script.own {
                     val url = rules.url(node, source.chapterUrl, page.url)
                     val name = rules.text(node, source.chapterName, page.url).oneLine()
-                    Triple(url, name, url.isNotEmpty() && source.paid.isNotEmpty() && rules.text(node, source.paid, page.url).let { it.isNotEmpty() && it != "false" && it != "0" && it != "null" })
+                    Triple(url, name, url.isNotEmpty() && source.paid.isNotEmpty() && rules.text(node, source.paid, page.url).let { yes(it) } &&
+                        !(session.login.isNotEmpty() && source.bought.isNotEmpty() && yes(rules.text(node, source.bought, page.url))))
                 }
                 val (url, name, locked) = found
                 when {
@@ -223,6 +244,8 @@ class WebClient(
         return WebOutline(start, title, author, intro.joinToString("\n"), chapters.values.toList(), paid, HashMap(script.variables), script.book)
     }
 
+    private fun yes(s: String) = s.isNotEmpty() && s != "false" && s != "0" && s != "null"
+
     /** 边看边取：只取目录，做成一份每章只有一句说明的 EPUB，等 [open] 来拿；正文读到哪章再取哪章（[chapter]）。 */
     suspend fun begin(catalog: Catalog, bookUrl: String): WebOutline = withContext(Dispatchers.IO) {
         outline(session(catalog, hurry = true), bookUrl).also { o ->
@@ -235,10 +258,10 @@ class WebClient(
 
     /** 取 [outline] 的第 [index] 章，存进 [keep]（见 [OnlineBook]）；已经有了就不取。[hurry]：读者正等着这一章。 */
     suspend fun chapter(catalog: Catalog, outline: WebOutline, index: Int, keep: File, hurry: Boolean): Unit = withContext(Dispatchers.IO) {
-        if (File(keep, chapterFile(outline.chapters[index].url)).isFile) return@withContext
+        if (File(keep, chapterFile(outline.chapters[index].url)).since(catalog.loginAt) != null) return@withContext
         val session = session(catalog, hurry)
         fetch(session, outline, index, outline.chapters.mapTo(HashSet()) { it.url }, keep, spare = chaptersOf(catalog, session.source))
-            ?: throw RemoteException("网站上没有这一章的正文")
+            ?: throw RemoteException("没有取到正文：网站上没有这一章，或要登录才能看")
     }
 
     /**
@@ -253,7 +276,7 @@ class WebClient(
         val urls = all.mapTo(HashSet()) { it.url }
         val files = arrayOfNulls<File>(all.size)
         val missing = BooleanArray(all.size)
-        all.forEachIndexed { i, c -> files[i] = File(folder, chapterFile(c.url)).takeIf { it.isFile } }
+        all.forEachIndexed { i, c -> files[i] = File(folder, chapterFile(c.url)).since(session.since) }
         val left = ArrayDeque(all.indices.filter { files[it] == null })
         var done = all.size - left.size
         var stopped: Pair<Int, Exception>? = null
@@ -295,6 +318,9 @@ class WebClient(
         Taken(all.size, missing.count { it }, outline.paid)
     }
 
+    /** 有这个文件，而且是 [time] 以后存的。 */
+    private fun File.since(time: Long): File? = takeIf { it.isFile && it.lastModified() >= time }
+
     /** 取一章存进 [folder]，返回那个文件；[spare] 里有就直接抄过来。网站上没有这一章时为空。 */
     private suspend fun fetch(session: Session, outline: WebOutline, index: Int, urls: Set<String>, folder: File, spare: File?): File? {
         val item = outline.chapters[index]
@@ -304,8 +330,8 @@ class WebClient(
         val lock = fetching.getOrPut(key) { Mutex() }
         try {
             lock.withLock {
-                if (file.isFile) return file
-                val other = spare?.let { File(it, name) }?.takeIf { it.isFile }
+                file.since(session.since)?.let { return it }
+                val other = spare?.let { File(it, name) }?.since(session.since)
                 val text = if (other != null) other.readText() else {
                     session.at(outline)
                     session.script.variables.putAll(item.kept)
@@ -367,13 +393,14 @@ class WebClient(
     private class Missing : IOException("找不到这一页")
 
     /** 准备好的一个请求。 */
-    private class Asked(val request: Request, val charset: String?, val pause: Long)
+    private class Asked(val request: Request, val charset: String?, val pause: Long, val login: Boolean)
 
     private fun request(session: Session, request: WebRequest): Asked {
         val source = session.source
         val url = request.url.substringBefore('#').toHttpUrlOrNull() ?: throw RemoteException("地址不对：${request.url}")
         val headers = source.headers(session.rules) + request.headers
         val built = Request.Builder().url(url).apply {
+            if (session.login.isNotEmpty()) tag(Login::class.java, Login(session.login))
             header("User-Agent", AGENT)
             headers.forEach { (k, v) -> header(k, v) }
             request.post?.let { body ->
@@ -381,7 +408,7 @@ class WebClient(
                 post(body.toByteArray(charsetOf(request.charset) ?: Charsets.UTF_8).toRequestBody((headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value ?: type).toMediaType()))
             }
         }.build()
-        return Asked(built, request.charset, source.pause)
+        return Asked(built, request.charset, source.pause, session.login.isNotEmpty())
     }
 
     private suspend fun ask(asked: Asked, hurry: Boolean): WebAnswer {
@@ -390,12 +417,15 @@ class WebClient(
         when (got.code) {
             in 200..299 -> Unit
             404, 410 -> throw Missing()
-            401, 402, 403 -> throw RemoteException("网站不让看（${got.code}）：可能要登录、付费或验证，灵阅不绕过")
+            401, 402, 403 -> throw RemoteException(
+                if (asked.login) "网站不让看（${got.code}）：登录可能过期了，可以在书源的“编辑”里重新登录；要付费或验证的，灵阅不绕过"
+                else "网站不让看（${got.code}）：可能要登录、付费或验证，灵阅不绕过。有账号的话，可以在书源的“编辑”里登录",
+            )
             429, 503 -> throw RemoteException("网站嫌请求太多（${got.code}），过一会儿再试")
             else -> throw RemoteException("网站出错（${got.code}）")
         }
         val charset = charsetOf(asked.charset) ?: got.charset ?: sniff(got.bytes) ?: Charsets.UTF_8
-        return WebAnswer(got.url, String(got.bytes, charset), got.code, got.headers - setOf("Set-Cookie", "set-cookie"))
+        return WebAnswer(got.url, String(got.bytes, charset), got.code, got.headers.filterKeys { !it.equals("Set-Cookie", true) })
     }
 
     private fun charsetOf(name: String?): Charset? = name?.let { runCatching { Charset.forName(it.trim()) }.getOrNull() }

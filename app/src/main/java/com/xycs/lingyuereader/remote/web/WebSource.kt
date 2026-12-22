@@ -1,6 +1,7 @@
 package com.xycs.lingyuereader.remote.web
 
 import com.xycs.lingyuereader.remote.RemoteException
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -16,8 +17,8 @@ data class WebCategory(val title: String, val url: String)
 /**
  * 一个“阅读”（Legado）格式的网页书源：一段 JSON，写着某个网站怎么搜索、目录和正文在网页的哪里。
  *
- * 只取不用登录就能读的部分。书源里的脚本可以运行（见 [WebScript]）；Cookie、登录、验证码、网页视图和解密不支持，
- * 用到它们的书源在导入时就说明用不了（[problem]），不会试着绕过去。
+ * 书源里的脚本可以运行（见 [WebScript]）；验证码、网页视图和解密不支持，用到它们的书源在导入时就说明用不了（[problem]），
+ * 不会试着绕过去。要登录的网站由读者在网站自己的网页上登录（[loginPage]），书源自带的登录脚本不用。
  */
 class WebSource internal constructor(private val json: JSONObject) {
     val name: String = json.optString("bookSourceName").trim().ifEmpty { "未命名书源" }
@@ -67,8 +68,9 @@ class WebSource internal constructor(private val json: JSONObject) {
     val chapterName = toc.rule("chapterName")
     val chapterUrl = toc.rule("chapterUrl")
     val nextToc = toc.rule("nextTocUrl")
-    /** 标着要付费的章节：不取。 */
+    /** 标着要付费的章节：不取，除非读者登录了、网站又标着他已经买过（[bought]）。 */
     val paid = toc.rule("isVip")
+    val bought = toc.rule("isPay").takeIf { WebRules.unsupported(it) == null }.orEmpty()
 
     val body = content.rule("content")
     val nextBody = content.rule("nextContentUrl")
@@ -99,6 +101,13 @@ class WebSource internal constructor(private val json: JSONObject) {
     }
 
     private var headerMap: Map<String, String>? = null
+
+    /** 从哪一页登录：书源写了网址就用它，但得是同一家网站，不然书源能把读者带到假的登录页去；没写就从首页。 */
+    val loginPage: String get() {
+        val home = url.toHttpUrlOrNull() ?: return url
+        return text("loginUrl").takeIf { it.isNotEmpty() && !it.startsWith("javascript:", true) && !scripted(it) && it.none { c -> c.isWhitespace() || c == '{' } }
+            ?.let(home::resolve)?.takeIf { siteOf(it) == siteOf(home) }?.toString() ?: home.toString()
+    }
 
     /** 固定的请求头，也可能要用脚本算。Cookie 和 Authorization 是别人的登录状态，去掉。 */
     internal fun headers(rules: WebRules): Map<String, String> {

@@ -96,7 +96,7 @@ internal class WebScript(
             ScriptableObject.putProperty(scope, "chapter", record(cx, scope, chapter))
             ScriptableObject.putProperty(scope, "title", chapter["title"].orEmpty())
             ScriptableObject.putProperty(scope, "cache", store(cx, scope, memory))
-            // 不带登录状态：读 Cookie 总是空的。
+            // 登录状态不给脚本看：读 Cookie 总是空的。读者登录过的，请求时由 [WebClient] 带上。
             ScriptableObject.putProperty(scope, "cookie", host(cx, scope, mapOf("getCookie" to { "" }, "getKey" to { "" }, "removeCookie" to { "" }, "setCookie" to { "" })))
             return fromJs(cx, scope, cx.evaluateString(scope, code, "书源脚本", 1, null))
         } catch (e: WrappedException) {

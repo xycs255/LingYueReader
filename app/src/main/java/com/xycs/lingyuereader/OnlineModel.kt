@@ -122,9 +122,11 @@ class OnlineModel(
         val key = entry.id to chapter
         running[key]?.let { return it }
         if (chapter !in book.outline.chapters.indices) return null
-        if (withContext(io) { book.file(chapter).isFile }) {
+        // 登录以前取的可能只有试读的几段：再取一次，取不到就还用旧的。
+        val old = withContext(io) { book.file(chapter).takeIf { it.isFile }?.let { it.lastModified() to it.readText() } }
+        if (old != null) {
             place(entry.id, chapter)
-            return null
+            if (old.first >= (catalogs().webSource(entry.sources.single().uri!!)?.loginAt ?: 0L)) return null
         }
         running[key]?.let { return it }
         _failed.update { it - key }
@@ -133,7 +135,10 @@ class OnlineModel(
                 val catalog = catalogs().webSource(entry.sources.single().uri!!) ?: throw RemoteException("这本书的书源已经删除")
                 web.chapter(catalog, book.outline, chapter, book.folder, hurry)
                 arrivals.update { it + 1 }
-                place(entry.id, chapter)
+                if (old == null) place(entry.id, chapter)
+                else withContext(io) { book.file(chapter).takeIf { it.isFile }?.readLines() }?.takeIf { it.joinToString("\n") != old.second }?.let { lines ->
+                    placing.withLock { reading.replaceChapter(entry.id, chapter, OnlineBook.blocks(book.outline.chapters[chapter].name, lines)) }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

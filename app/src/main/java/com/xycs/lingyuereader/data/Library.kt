@@ -295,6 +295,8 @@ class Library(private val context: Context) {
         if (changed.isEmpty()) return RefreshResult(0, failed)
         replaceBook(entry, staging, { next ->
             changed.forEach { (s, fresh) -> fresh.copyTo(File(next, s.file), overwrite = true) }
+            // 复制以后时间都变成现在了，改回去：登录以前取的章节要认得出来。
+            File(dir, WEB).listFiles()?.forEach { File(File(next, WEB), it.name).setLastModified(it.lastModified()) }
             // 边看边取的换成了整本：正文都在里面了，一章章存着的不再要。
             if (onlineIn(next, entry.sources) == null) File(next, WEB).deleteRecursively()
         }) { old, content ->

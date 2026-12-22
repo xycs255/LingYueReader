@@ -183,6 +183,7 @@ private fun CatalogRow(cat: Catalog, onEdit: () -> Unit, onOpen: () -> Unit) {
 fun CatalogEditScreen(vm: AppViewModel, catalogId: String?) {
     val catalogs by vm.catalogs.list.collectAsStateWithLifecycle()
     val existing = remember(catalogId) { catalogs.firstOrNull { it.id == catalogId } }
+    val saved = catalogs.firstOrNull { it.id == catalogId }
     // 没保存的输入旋转屏幕后还在。
     var kind by rememberSaveable { mutableStateOf(existing?.kind ?: CatalogKind.OPDS) }
     var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
@@ -202,6 +203,9 @@ fun CatalogEditScreen(vm: AppViewModel, catalogId: String?) {
         username = username.trim(),
         password = password,
         rules = existing?.rules.orEmpty(),
+        // 登录页回来以后已经变了，不能用一进来时的。
+        loginSite = saved?.loginSite.orEmpty(),
+        loginAt = saved?.loginAt ?: 0L,
     )
     val importing = kind == CatalogKind.WEB && existing == null
     val webImport by vm.catalogs.webImport.collectAsStateWithLifecycle()
@@ -236,6 +240,18 @@ fun CatalogEditScreen(vm: AppViewModel, catalogId: String?) {
                 GroupedSection(header = "阅读书源", footer = "要换规则，重新导入同一个书源就行。") {
                     row { GroupedTextField(value = name, onValueChange = { name = it }, label = "名称", singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) }
                     row { InfoRow("网站", subtitle = draft.url) }
+                }
+                if (saved != null) GroupedSection(
+                    header = "账号",
+                    footer = "只给信得过的书源登录：规则是别人写的，会用你的账号去读这个网站。有的网站不许用程序读，账号可能被限制。\n" +
+                        "在网站自己的网页上登录，灵阅不经手密码，只记住登录状态：留在这台手机上，不进备份，只发给这家网站。",
+                ) {
+                    if (saved.loginSite.isEmpty()) row { ActionRow("登录网站") { vm.open(Screen.CatalogLogin(saved.id)) } }
+                    else {
+                        row { InfoRow("已登录", subtitle = saved.loginSite) }
+                        row { ActionRow("重新登录") { vm.open(Screen.CatalogLogin(saved.id)) } }
+                        row { ActionRow("退出登录", destructive = true) { vm.catalogs.logout(saved.id) } }
+                    }
                 }
             } else GroupedSection(header = "类型") { row { kindRow() } }
             if (kind != CatalogKind.WEB) GroupedSection(

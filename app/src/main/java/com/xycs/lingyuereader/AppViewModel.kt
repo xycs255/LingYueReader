@@ -32,6 +32,7 @@ import com.xycs.lingyuereader.dict.DictionaryBackup
 import com.xycs.lingyuereader.reminder.GoalReminder
 import com.xycs.lingyuereader.remote.CatalogStore
 import com.xycs.lingyuereader.remote.web.WebClient
+import com.xycs.lingyuereader.remote.web.WebViewCookies
 import com.xycs.lingyuereader.tts.OfflineModelFiles
 import com.xycs.lingyuereader.tts.OfflineVoiceStore
 import com.xycs.lingyuereader.tts.ReadAloud
@@ -160,7 +161,8 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     /** 导入书、从别的应用打开。 */
     val imports = ImportModel(app, viewModelScope, dispatchers.io, clock, library, registry, shelf, jumps, ::showMessage)
 
-    private val web = WebClient(File(app.cacheDir, "webbook"))
+    private val logins = WebViewCookies()
+    private val web = WebClient(File(app.cacheDir, "webbook"), cookies = logins)
 
     /** 网页书源的书边看边取。 */
     val online: OnlineModel = OnlineModel(viewModelScope, dispatchers.io, web, library, registry, shelf, reading, { catalogs }, jumps, ::showMessage)
@@ -168,7 +170,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     /** 书源（OPDS、WebDAV、网页书源）。 */
     val catalogs: CatalogModel = CatalogModel(
         viewModelScope, dispatchers.default, CatalogStore(app), web, registry,
-        importBooks = { files, title -> imports.importBooks(files, merge = false, title = title) }, online, ::showMessage,
+        importBooks = { files, title -> imports.importBooks(files, merge = false, title = title) }, online, logins, clock::now, ::showMessage,
     ).also { library.remote = it::open }
 
     /** 净化与分章规则。 */
@@ -414,6 +416,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         navigator.removeIf { s ->
             when (s) {
                 is Screen.CatalogBrowse -> s.catalogId !in sources
+                is Screen.CatalogLogin -> s.catalogId !in sources
                 is Screen.CatalogEdit -> s.catalogId != null && s.catalogId !in sources
                 else -> s.ofBook?.let { it !in books } ?: false
             }

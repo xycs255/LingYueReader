@@ -23,6 +23,10 @@ data class Catalog(
     val password: String = "",
     /** 网页书源的规则（“阅读”格式的 JSON），见 [com.xycs.lingyuereader.remote.web.WebSource]；别的种类为空。 */
     val rules: String = "",
+    /** 网页书源：读者登录过的是哪家网站（见 [com.xycs.lingyuereader.remote.web.siteOf]），登录状态只发给它；没登录时为空。 */
+    val loginSite: String = "",
+    /** 什么时候登录的：在这以前取的章节可能只有试读的那几段，读到时再取一次。 */
+    val loginAt: Long = 0L,
 ) {
     /** 地址以 http:// 开头又填了密码：密码会明文传输。 */
     val insecure: Boolean get() = url.trim().startsWith("http://", ignoreCase = true) && (username.isNotEmpty() || password.isNotEmpty())
@@ -34,6 +38,7 @@ data class Catalog(
         .put("id", id).put("kind", kind.name).put("name", name).put("url", url)
         .put("username", username).put("password", password)
         .apply { if (rules.isNotEmpty()) put("rules", rules) }
+        .apply { if (loginSite.isNotEmpty()) put("loginSite", loginSite).put("loginAt", loginAt) }
 
     internal companion object {
         fun fromJson(o: JSONObject): Catalog? = runCatching {
@@ -45,6 +50,8 @@ data class Catalog(
                 username = o.optString("username"),
                 password = o.optString("password"),
                 rules = o.optString("rules"),
+                loginSite = o.optString("loginSite"),
+                loginAt = o.optLong("loginAt"),
             )
         }.getOrNull()
     }

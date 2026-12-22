@@ -44,6 +44,8 @@ sealed interface Screen {
     data object Catalogs : Screen
     /** 添加（[catalogId] 为空）或编辑书源。 */
     data class CatalogEdit(val catalogId: String?) : Screen
+    /** 在网站自己的网页上登录（网页书源）。 */
+    data class CatalogLogin(val catalogId: String) : Screen
     /** 浏览一个书源的某一页（[url] 为空时是书源的首页）。 */
     data class CatalogBrowse(val catalogId: String, val url: String = "", val title: String = "") : Screen
     /** 主题设置（界面的深浅色、配色、玻璃效果等）。 */

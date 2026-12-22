@@ -221,6 +221,7 @@ fun App(vm: AppViewModel = viewModel()) {
             Screen.ReadAloudVoice -> ReadAloudVoiceScreen(vm)
             Screen.Catalogs -> CatalogsScreen(vm)
             is Screen.CatalogEdit -> CatalogEditScreen(vm, screen.catalogId)
+            is Screen.CatalogLogin -> WebLoginScreen(vm, screen.catalogId)
             is Screen.CatalogBrowse -> CatalogBrowseScreen(vm, screen)
             Screen.Theme -> ThemeScreen(vm)
             is Screen.BookRules -> BookRulesScreen(vm, screen.bookId)

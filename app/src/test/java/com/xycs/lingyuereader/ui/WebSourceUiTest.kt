@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.webkit.CookieManager
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
@@ -145,6 +146,25 @@ class WebSourceUiTest {
         // 翻页模式也一样：换成翻页，后面那章没来时照样能读这一章。
         compose.runOnUiThread { vm.settings.update { it.copy(pageMode = PageMode.SLIDE) } }
         ui.waitForText("沈默提着灯")
+
+        // 在网站自己的网页上登录；没登录上就点“完成”不算数，登录上了记住是哪家，能退出。
+        val source = vm.catalogs.list.value.single().id
+        compose.runOnUiThread { vm.open(Screen.CatalogEdit(source)) }
+        ui.click("登录网站", scroll = true)
+        ui.waitForText("没有加密，密码会明文传输", substring = true)
+        ui.click("完成")
+        ui.waitFor { vm.stack.value.last() is Screen.CatalogLogin && vm.catalogs.list.value.single().loginSite.isEmpty() }
+        compose.runOnUiThread { CookieManager.getInstance().setCookie(site, "sid=1") }
+        ui.click("完成")
+        ui.waitForText("已登录")
+        shot("login")
+        assertEquals("127.0.0.1", vm.catalogs.list.value.single().loginSite)
+        ui.click("保存")
+        assertEquals("改名字不丢登录", "127.0.0.1", vm.catalogs.list.value.single().loginSite)
+        compose.runOnUiThread { vm.open(Screen.CatalogEdit(source)) }
+        ui.click("退出登录", scroll = true)
+        ui.waitForText("登录网站")
+        assertTrue(CookieManager.getInstance().getCookie(site).isNullOrEmpty())
 
         // 第二章网站不让看：说明原因；能看了，重试就来。
         compose.runOnUiThread { vm.open(Screen.Reader(book.id, chapterIndex = 1)) }

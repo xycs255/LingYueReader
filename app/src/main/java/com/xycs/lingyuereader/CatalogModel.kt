@@ -14,8 +14,10 @@ import com.xycs.lingyuereader.remote.RemoteException
 import com.xycs.lingyuereader.remote.RemoteFile
 import com.xycs.lingyuereader.remote.RemoteItem
 import com.xycs.lingyuereader.remote.RemotePage
+import com.xycs.lingyuereader.remote.web.LoginCookies
 import com.xycs.lingyuereader.remote.web.WebClient
 import com.xycs.lingyuereader.remote.web.WebSource
+import com.xycs.lingyuereader.remote.web.siteOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +28,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
 
@@ -48,6 +52,8 @@ class CatalogModel(
     private val registry: TaskRegistry,
     private val importBooks: (List<Library.Picked>, String?) -> Job?,
     private val online: WebShelf,
+    private val logins: LoginCookies,
+    private val now: () -> Long,
     private val message: (String?) -> Unit,
 ) {
     private val _list = MutableStateFlow(store.load())
@@ -119,6 +125,41 @@ class CatalogModel(
         return true
     }
 
+    /** 从哪一页登录这个网页书源的网站。 */
+    fun loginPage(catalog: Catalog): String = runCatching { WebSource(JSONObject(catalog.rules)).loginPage }.getOrDefault(catalog.url)
+
+    /** 读者在网页上登录好了：记下是哪家网站，以后这个书源的请求带上登录状态。返回记上了没有。 */
+    fun loggedIn(id: String): Boolean {
+        val catalog = _list.value.firstOrNull { it.id == id } ?: return false
+        val url = catalog.url.toHttpUrlOrNull()
+        if (url == null || listOf(url.toString(), loginPage(catalog)).all { logins.read(it).isEmpty() }) {
+            message("还没有登录状态：先在网页里登录，再点“完成”")
+            return false
+        }
+        save(catalog.copy(loginSite = siteOf(url), loginAt = now() / 1_000 * 1_000)) // 有的手机文件时间只记到秒
+        message("登录状态已记下")
+        return true
+    }
+
+    fun logout(id: String) {
+        val catalog = _list.value.firstOrNull { it.id == id } ?: return
+        save(catalog.copy(loginSite = "", loginAt = 0L))
+        forgetLogin(catalog)
+        message("已退出登录")
+    }
+
+    /** 登录到一半离开：网页留下的东西不留着。 */
+    fun loginAbandoned() {
+        if (_list.value.none { it.loginSite.isNotEmpty() }) logins.clear()
+    }
+
+    /** [catalog] 不再用它的登录状态了；同一家网站还有别的书源登录着就留着。 */
+    private fun forgetLogin(catalog: Catalog) {
+        val left = _list.value.filter { it.loginSite.isNotEmpty() }
+        if (left.isEmpty()) logins.clear()
+        else if (left.none { it.loginSite == catalog.loginSite }) listOf(catalog.url, loginPage(catalog)).distinct().forEach(logins::forget)
+    }
+
     fun save(c: Catalog) {
         val list = _list.value
         val next = if (list.any { it.id == c.id }) list.map { if (it.id == c.id) c else it } else list + c
@@ -129,9 +170,11 @@ class CatalogModel(
 
     fun remove(id: String) {
         if (_list.value.any { it.id == id && it.kind == CatalogKind.WEB }) scope.launch { withContext(worker) { web.forget(id) } }
+        val gone = _list.value.firstOrNull { it.id == id }
         val next = _list.value.filterNot { it.id == id }
         _list.value = next
         store.save(next)
+        if (gone?.loginSite?.isNotEmpty() == true) forgetLogin(gone)
     }
 
     /** 打开书源里的一个文件（下载和本地导入走同一条路，见 [Library.remote]）。 */

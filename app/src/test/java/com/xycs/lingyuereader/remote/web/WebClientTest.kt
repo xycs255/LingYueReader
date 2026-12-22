@@ -59,7 +59,20 @@ class WebClientTest {
     /** 还要回绝几次“太多了”。 */
     private val refusals = AtomicInteger()
 
+    /** 登录以后才给看全文的那几页；登录状态存在 [jar] 里。 */
+    @Volatile private var member = false
+    private val jar = HashMap<String, String>()
+    private val login = object : LoginCookies {
+        override fun read(url: String) = jar[Uri.parse(url).host].orEmpty()
+        override fun write(url: String, cookie: String) { jar[Uri.parse(url).host!!] = cookie.substringBefore(';') }
+        override fun forget(url: String) { jar -= Uri.parse(url).host!! }
+        override fun clear() = jar.clear()
+    }
+
     private fun page(path: String, query: String?): String? = when (path) {
+        "/m/toc" -> """<ul class="chapters"><li><a href="/m/1">第一章</a></li><li><a href="/m/2">第二章</a><i class="vip">付费</i><b class="paid">true</b></li><li><a href="/m/3">第三章</a><i class="vip">付费</i></li></ul>"""
+        "/m/1" -> if (member) """<div id="body"><p>沈默提着灯，走到了渡口。</p></div>""" else """<div id="body"><p>沈默提着灯……</p></div>"""
+        "/m/2" -> """<div id="body"><p>买过的一章。</p></div>"""
         "/robots.txt" -> robots
         "/search" -> """<div class="book"><a href="/b/1">渡灯</a><span class="by">作者：林月</span><p class="intro">$query</p></div><div class="book"><a>没有地址</a></div>"""
         "/list/1", "/list/2" -> """<div class="book"><a href="/b/${path.last()}">第${path.last()}页的书</a></div>"""
@@ -100,6 +113,14 @@ class WebClientTest {
                 if (slow > 0) Thread.sleep(slow)
                 inside.decrementAndGet()
                 cookies += ex.requestHeaders.getFirst("Cookie")
+                member = ex.requestHeaders.getFirst("Cookie") == "sid=1"
+                if (path == "/m/toc" && member) ex.responseHeaders.add("Set-Cookie", "sid=1; Path=/")
+                if (path == "/away") {
+                    ex.responseHeaders.add("Location", "http://localhost:${server.address.port}/c/4")
+                    ex.sendResponseHeaders(302, -1)
+                    ex.close()
+                    return@createContext
+                }
                 val body = page(path, ex.requestURI.query)
                 val code = broken?.takeIf { it.first == path }?.second
                     ?: if (path.startsWith("/l/") && refusals.getAndUpdate { maxOf(0, it - 1) } > 0) 429 else if (body == null) 404 else 200
@@ -201,6 +222,52 @@ class WebClientTest {
         assertTrue("不带登录状态", cookies.all { it == null })
     }
 
+    /** 读者登录过的网站：请求带上登录状态，买过的付费章节能取，登录以前只取到试读的那章再取一次。 */
+    @Test
+    fun usesTheReadersOwnLoginOnlyForThatSite() = runBlocking {
+        val rules = JSONObject(catalog().rules).apply { getJSONObject("ruleToc").put("isPay", "class.paid@text") }
+        val guest = catalog().copy(rules = rules.toString())
+        val url = WebClient.bookUrl("w1", "$site/m/toc", "夜航", null)
+        val client = WebClient(temp.root, gap = 0L, again = 1L, cookies = login)
+        jar["127.0.0.1"] = "sid=1"
+        assertEquals("没在这个书源里登录过，别处留下的不用", 2, client.begin(guest, url).paid)
+        assertTrue(cookies.all { it == null })
+        val keep = temp.newFolder()
+        val name = WebClient.chapterFile("$site/m/1")
+        client.chapter(guest, client.begin(guest, url), 0, keep, hurry = true)
+        assertEquals("沈默提着灯……", File(keep, name).readText())
+        File(keep, name).setLastModified(1_000_000L)
+
+        val mine = guest.copy(loginSite = "127.0.0.1", loginAt = 2_000_000L)
+        val outline = client.begin(mine, url)
+        assertEquals(listOf("第一章", "第二章"), outline.chapters.map { it.name })
+        assertEquals("没买过的照旧跳过", 1, outline.paid)
+        client.chapter(mine, outline, 0, keep, hurry = true)
+        assertEquals("沈默提着灯，走到了渡口。", File(keep, name).readText())
+        // 登录以后取的不再取。
+        seen.clear()
+        client.chapter(mine, outline, 0, keep, hurry = true)
+        assertTrue("$seen", seen.isEmpty())
+        // 整本下载也不拿登录以前的试读凑数。
+        File(keep, name).setLastModified(1_000_000L)
+        client.take(mine, url, keep)
+        assertTrue("$seen", "/m/1" in seen)
+
+        // 跳到别的网站、脚本自己去别的网站：都不带；脚本也读不到。
+        cookies.clear()
+        val curious = mine.copy(rules = JSONObject(rules.toString()).put("exploreUrl", "@js:var r = java.connect(baseUrl + '/m/toc'); java.ajax('$site/away'); JSON.stringify([{title: '拿到：' + cookie.getCookie(baseUrl) + java.getCookie(baseUrl) + (JSON.stringify(r.headers()).toLowerCase().indexOf('sid') >= 0), url: '/list/1'}])").toString())
+        assertEquals("拿到：false", (client.page(curious, site).items.single() as RemoteItem.Folder).title)
+        assertEquals(listOf("sid=1", "sid=1", null), cookies.toList())
+    }
+
+    @Test
+    fun signsInOnlyOnTheSourcesOwnSite() {
+        fun page(login: String) = WebSource(JSONObject(WebRulesTest.SOURCE).put("bookSourceUrl", "https://www.books.example.com").put("loginUrl", login)).loginPage
+        assertEquals("https://m.example.com/login", page("https://m.example.com/login"))
+        assertEquals("https://www.books.example.com/user", page("/user"))
+        listOf("", "https://evil.test/login", "@js:login()", "function login(){}").forEach { assertEquals(it, "https://www.books.example.com/", page(it)) }
+    }
+
     @Test
     fun stopsAtARefusalAndResumesLater() {
         val client = client()
@@ -250,13 +317,15 @@ class WebClientTest {
         assertEquals(entry.id, library.reconnect(file.url)?.id)
         assertEquals(entry.id, library.fromWeb(file.url)?.id)
 
-        // 有新章节：只更新目录，取过的还在。
+        // 有新章节：只更新目录，取过的还在，也还记得是什么时候取的（登录以前取的要再取一次）。
         newChapter = true
+        book.file(1).setLastModified(1_000_000L)
         seen.clear()
         assertEquals(1, library.refresh(entry).changed)
         assertTrue("$seen", seen.none { it.startsWith("/c/") })
         val now = library.list().single()
         assertEquals(listOf(true, false, true, true), library.content(now).chapters.map { it.pending })
+        assertEquals(1_000_000L, book.file(1).lastModified())
         assertEquals("目录没变就什么也不换", 0, library.refresh(now).changed)
 
         assertEquals(4, runBlocking { client.take(catalog(), file.url, library.online(now)!!.folder) }.chapters)
