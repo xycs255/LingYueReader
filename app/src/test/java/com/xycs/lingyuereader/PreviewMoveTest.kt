@@ -81,7 +81,7 @@ class PreviewMoveTest {
 
     /** 当书预览，等书加载好（阅读页进来时会调 ensureLoaded，这里替它调）。 */
     private fun preview(vm: AppViewModel, before: Int): String {
-        vm.previewWork(workId, null)
+        vm.writingFiles.preview(workId, null)
         waitUntil("预览没有打开") { vm.stack.value.size > before && vm.stack.value.last() is Screen.Reader }
         val bookId = (vm.stack.value.last() as Screen.Reader).bookId
         vm.reading.ensureLoaded(bookId)
@@ -157,7 +157,7 @@ class PreviewMoveTest {
         vm.back()
         moveLowerSecondToTheFront(vm)
 
-        vm.previewWork(workId, null)
+        vm.writingFiles.preview(workId, null)
         preview(vm, start)
         settle()
         assertEquals("应停在原来读的下卷第一章", 3, Library(app).list().single { it.id == bookId }.progress?.chapterIndex)

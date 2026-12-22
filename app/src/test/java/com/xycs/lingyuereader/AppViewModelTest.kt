@@ -130,7 +130,7 @@ class AppViewModelTest {
         val original = target.readBytes()
 
         val vm = AppViewModel(app)
-        vm.backup(Uri.fromFile(target))
+        vm.backups.backup(Uri.fromFile(target))
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
         while ((vm.messages.last.value == null || vm.busy.value) && System.nanoTime() < deadline) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
@@ -160,7 +160,7 @@ class AppViewModelTest {
 
         val file = File(app.cacheDir, "viewmodel-restore.zip").apply { writeBytes(backup.toByteArray()) }
         val vm = AppViewModel(app)
-        vm.restore(Uri.fromFile(file))
+        vm.backups.restore(Uri.fromFile(file))
 
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
         while ((vm.messages.last.value == null || vm.busy.value) && System.nanoTime() < deadline) {
@@ -639,7 +639,7 @@ class AppViewModelTest {
 
         val vm = AppViewModel(app)
         waitUntilReady { vm.messages.last.value.orEmpty().contains("阅读统计读取失败") }
-        vm.restore(Uri.fromFile(file))
+        vm.backups.restore(Uri.fromFile(file))
         waitForMessage(vm, "已恢复")
 
         val message = vm.messages.last.value.orEmpty()
@@ -668,7 +668,7 @@ class AppViewModelTest {
 
         val vm = AppViewModel(app)
         waitUntilReady { vm.messages.last.value.orEmpty().contains("阅读统计读取失败") }
-        vm.backup(Uri.fromFile(target))
+        vm.backups.backup(Uri.fromFile(target))
         waitForMessage(vm, "已备份")
 
         val message = vm.messages.last.value.orEmpty()
@@ -774,7 +774,7 @@ class AppViewModelTest {
             vm.voices.start(0, 2, 0, startPaused = true)
             waitUntilReady { com.xycs.lingyuereader.tts.ReadAloud.state.value?.current != null }
 
-            vm.restore(Uri.fromFile(file))
+            vm.backups.restore(Uri.fromFile(file))
             waitUntilReady { vm.messages.last.value.orEmpty().contains("已恢复 1 本书") && !vm.busy.value }
             runBlocking { com.xycs.lingyuereader.tts.ReadAloud.flushSaves() }
             waitUntilReady { vm.reading.book.value?.entry?.id == entry.id }

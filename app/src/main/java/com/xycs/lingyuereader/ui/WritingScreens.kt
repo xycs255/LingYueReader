@@ -588,7 +588,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
     )
 
     val launchers = ExportFormat.entries.associateWith { f ->
-        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(f.mime)) { uri -> uri?.let { vm.exportWork(workId, f, it) } }
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(f.mime)) { uri -> uri?.let { vm.writingFiles.export(workId, f, it) } }
     }
 
     SubPageScaffold(
@@ -688,7 +688,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
                             // 有该回收的伏笔时卡片上写着“N 条该回收”：点进去直接是“伏笔”标签，不落在人物上再自己找。
                             openLedger = { vm.open(Screen.WorkLedger(workId, promises = (promises?.due ?: 0) > 0)) },
                             openAi = { vm.open(Screen.WorkAi(workId)) },
-                            preview = { vm.previewWork(workId, null, page = here) },
+                            preview = { vm.writingFiles.preview(workId, null, page = here) },
                             openChanges = { vm.open(Screen.WorkChanges(workId)) },
                             openRules = { vm.open(Screen.WorkRules(workId)) },
                             openChapterMenu = { mapMenu = it.id },
@@ -961,7 +961,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
     var row by remember(workId, chapterId) { mutableStateOf<EditorRow?>(null) }
     // 菜单挪到了底部：第一次打开新编辑器时提示一次，整个应用只提示这一次（不分作品）。
     // 真显示出来了才记成提示过（见下面提示那里）；旋转屏幕重建时记着还没看过的，接着提示。
-    var tabsTip by rememberSaveable { mutableStateOf(vm.editorTabsTipPending()) }
+    var tabsTip by rememberSaveable { mutableStateOf(vm.editorTips.tabsPending()) }
     val assists by vm.writingAi.assists.collectAsStateWithLifecycle()
     val aiConfig by vm.ai.config.collectAsStateWithLifecycle()
     // 写作台（v2）：本章要点、待收块、选中改、“AI 收到了什么”，状态都在 vm.desk（转屏、离开页面都还在）。
@@ -1296,8 +1296,8 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
             }
             EditorEntry.RENAME -> renaming = true
             // 预览、听稿要用刚打的字：不等自动保存，先存一次（排在预览前面落盘）。
-            EditorEntry.PREVIEW -> { saveNow(); vm.previewWork(workId, chapterId, page = here) }
-            EditorEntry.LISTEN -> { saveNow(); vm.previewWork(workId, chapterId, listen = true, page = here) }
+            EditorEntry.PREVIEW -> { saveNow(); vm.writingFiles.preview(workId, chapterId, page = here) }
+            EditorEntry.LISTEN -> { saveNow(); vm.writingFiles.preview(workId, chapterId, listen = true, page = here) }
             EditorEntry.NEW_CHAPTER -> work?.volumeOf(chapterId)?.let { volume -> vm.writing.addChapter(workId, volume.id) { goTo(it.id, "“${it.title}”建好了") } }
             EditorEntry.PACK -> vm.open(Screen.WorkPack(workId))
             EditorEntry.WORK_AI -> vm.open(Screen.WorkAi(workId))
@@ -1810,7 +1810,7 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                 }
                 AnimatedVisibility(tabsTip && current != null, enter = barEnter(), exit = barExit()) {
                     // 进了界面才算提示过：正文还没读出来就离开、旋转，下次照样提示。
-                    SideEffect { if (vm.editorTabsTipPending()) vm.editorTabsTipShown() }
+                    SideEffect { if (vm.editorTips.tabsPending()) vm.editorTips.tabsShown() }
                     EditorTip("菜单挪到底部了：标点 / 查 / 整理 / 更多") { tabsTip = false }
                 }
                 // 底栏：左边“标点 / 查 / 整理 / 更多”四个标签，右边 ✦ 推荐。点标签在上面展开一排大图标，再点一次收起。

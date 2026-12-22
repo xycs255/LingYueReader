@@ -92,7 +92,7 @@ fun MeScreen(vm: AppViewModel) {
     val busy by vm.busy.collectAsStateWithLifecycle()
     val settings by vm.settings.reader.collectAsStateWithLifecycle()
     val appearance by vm.settings.appearance.collectAsStateWithLifecycle()
-    val auto by vm.autoBackup.collectAsStateWithLifecycle()
+    val auto by vm.backups.auto.collectAsStateWithLifecycle()
     val ai by vm.ai.config.collectAsStateWithLifecycle()
     val offline by vm.voices.offline.collectAsStateWithLifecycle()
     val catalogs by vm.catalogs.list.collectAsStateWithLifecycle()
@@ -101,10 +101,10 @@ fun MeScreen(vm: AppViewModel) {
     var confirmRestore by remember { mutableStateOf<Uri?>(null) }
 
     val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-        uri?.let(vm::backup)
+        uri?.let(vm.backups::backup)
     }
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> confirmRestore = uri }
-    val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> uri?.let(vm::setBackupFolder) }
+    val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> uri?.let(vm.backups::setFolder) }
     // 闪退记录有几条（回到这页时重读）。
     var crashCount by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(Unit) { crashCount = withContext(Dispatchers.IO) { com.xycs.lingyuereader.CrashLog.entries().size } }
@@ -219,12 +219,12 @@ fun MeScreen(vm: AppViewModel) {
                             }
                             row {
                                 ToggleRow("自动备份到文件夹", auto.enabled, enabled = !busy, icon = LingYueIcons.Timer, iconBackground = RowIconColors.Timer) { on ->
-                                    if (on) folderLauncher.launch(null) else vm.disableAutoBackup()
+                                    if (on) folderLauncher.launch(null) else vm.backups.disableAuto()
                                 }
                             }
                             if (auto.enabled) {
                                 row { NavRow("备份位置", auto.label, icon = LingYueIcons.Folder, iconBackground = RowIconColors.Folder) { folderLauncher.launch(null) } }
-                                row { NavRow("现在备份一次", icon = LingYueIcons.Upload, iconBackground = RowIconColors.Upload, enabled = !busy, onClick = vm::backupNow) }
+                                row { NavRow("现在备份一次", icon = LingYueIcons.Upload, iconBackground = RowIconColors.Upload, enabled = !busy, onClick = vm.backups::backupNow) }
                             }
                         }
                         GroupedSection(header = "关于", footer = "灵阅：开源、无广告，默认不联网（只在你使用 AI 服务、书源或下载离线语音模型时联网）。代码以 Apache-2.0 发布；楷体用的是霞鹜文楷（SIL OFL 1.1，许可证随安装包附在 assets/licenses 里）。") {
@@ -258,7 +258,7 @@ fun MeScreen(vm: AppViewModel) {
                     DialogButtons(
                         onDismiss = { confirmRestore = null },
                         onConfirm = {
-                            vm.restore(uri)
+                            vm.backups.restore(uri)
                             confirmRestore = null
                         },
                         confirmText = "恢复",

@@ -261,7 +261,7 @@ class WritingAiUiTest {
             }
         }
         var items: List<com.xycs.lingyuereader.data.PackImportItem>? = null
-        compose.runOnUiThread { vm.viewModelScope.launch { items = vm.readImportFiles(listOf(android.net.Uri.fromFile(zip))) } }
+        compose.runOnUiThread { vm.viewModelScope.launch { items = vm.writingFiles.readFiles(listOf(android.net.Uri.fromFile(zip))) } }
         ui.waitFor { items != null }
         assertEquals(
             listOf("人物设定档案" to false, "已定正文_第1-2章" to true, "正文写作约定" to false),

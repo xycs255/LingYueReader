@@ -159,10 +159,10 @@ fun WorkPackScreen(vm: AppViewModel, workId: String, initialPreview: List<PackIm
             }
         }
     }
-    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) load { vm.readImportFiles(uris) } }
-    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> uri?.let { load { vm.readImportFolder(it) } } }
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) load { vm.writingFiles.readFiles(uris) } }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> uri?.let { load { vm.writingFiles.readFolder(it) } } }
     val work = vm.writing.works.collectAsStateWithLifecycle().value.firstOrNull { it.id == workId }
-    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri -> uri?.let { vm.exportPack(workId, it) } }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri -> uri?.let { vm.writingFiles.exportPack(workId, it) } }
 
     SubPageScaffold(
         if (preview != null) "导入设定包" else "设定包",

@@ -86,7 +86,7 @@ class AsyncJumpTest {
     fun aFinishedPreviewDoesNotOpenOverAnotherPage() {
         val vm = start()
         vm.open(Screen.Work(workId))
-        vm.previewWork(workId, null, listen = true)
+        vm.writingFiles.preview(workId, null, listen = true)
         vm.back()
         until("做好了说一声") { vm.messages.last.value.orEmpty().contains("预览做好了") && !vm.busy.value }
         assertEquals(listOf(Screen.Shelf), vm.stack.value)

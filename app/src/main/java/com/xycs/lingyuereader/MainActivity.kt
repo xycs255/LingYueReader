@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         // 退到后台时，离上次自动备份满一天就备份一次。
-        vm.maybeAutoBackup()
+        vm.backups.maybeAuto()
     }
 
     override fun onNewIntent(intent: Intent) {

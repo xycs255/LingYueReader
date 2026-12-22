@@ -173,7 +173,7 @@ class WritingEditorKeyboardUiTest {
         val tip = compose.onNodeWithText("菜单挪到底部了", substring = true).getUnclippedBoundsInRoot()
         val body = compose.onNodeWithContentDescription("正文").getUnclippedBoundsInRoot()
         assertTrue("提示（${tip.top}）盖在正文框（到 ${body.bottom}）上", tip.top >= body.bottom)
-        waitFor { !vm.editorTabsTipPending() }
+        waitFor { !vm.editorTips.tabsPending() }
         compose.onNodeWithContentDescription("正文").performTextInputSelection(TextRange(text.length))
         compose.onNodeWithContentDescription("正文").performTextInput("她")
         waitFor { !has("菜单挪到底部了") }
