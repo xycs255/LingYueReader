@@ -82,7 +82,7 @@ object AiWire {
     const val ANTHROPIC_VERSION = "2026-10-21"
 
     /** 回答的长度上限：读书助手的回答都短；Claude 的思考也算在里面，留足。 */
-    const val MAX_TOKENS = 8000
+    const val MAX_TOKENS = AiModels.MAX_OUTPUT
 
     fun endpoint(c: AiConfig): String {
         val base = c.baseUrl.trim().trimEnd('/')
@@ -114,23 +114,20 @@ object AiWire {
 
     /** 官方接口上的新一代 Claude：安全分类器拒答时让服务端自动换模型重答（第三方转发的接口不认这个参数，不加）。 */
     private fun refusalFallback(c: AiConfig): Boolean =
-        isOfficialAnthropic(c) && c.model.trim() in setOf("claude-opus-5-5", "claude-opus-5", "claude-fable-5-1", "claude-sonnet-5-5")
+        isOfficialAnthropic(c) && AiModels.claude(c.model)?.refusalFallback == true
 
     private fun isOfficialAnthropic(c: AiConfig): Boolean =
         runCatching { java.net.URI(c.baseUrl.trim()).host }.getOrNull() == "api.anthropic.com"
 
-    /** Claude 5 一代支持调思考力度：读书助手的问题不难，用 low，回得快、花得少。 */
-    private fun supportsEffort(model: String): Boolean = Regex("^claude-(opus|sonnet|haiku|fable|mythos)-5").containsMatchIn(model.trim())
-
     /**
      * 流式请求要服务商在最后一块里带上用量（`stream_options: {include_usage: true}`）。不是每家都认这个参数（不认的可能回 400），
-     * 只给核对过支持的几家加：OpenAI、DeepSeek、通义千问（百炼的兼容接口）。别家照样解析流里自带的 usage（智谱、Kimi 在最后一块里就有），
+     * 只给核对过支持的几家加（[ProviderFacts.streamUsage]）。别家照样解析流里自带的 usage（智谱、Kimi 在最后一块里就有），
      * 都没有就按字数估。
      */
     fun streamUsage(c: AiConfig): Boolean {
         if (c.protocol != AiProtocol.OPENAI) return false
         val host = runCatching { java.net.URI(c.baseUrl.trim()).host }.getOrNull().orEmpty()
-        return host in setOf("api.openai.com", "api.deepseek.com", "dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com")
+        return AiModels.streamUsage(host)
     }
 
     /** 官方 DeepSeek 的 SSE 必须以非空 finish_reason 和 data: [DONE] 结束。 */
@@ -142,8 +139,7 @@ object AiWire {
      * 官方 DeepSeek 上能用 `thinking` 参数开关思考的 V4 模型：V4 Pro、Flash，和还暂时转到 Flash 的旧名 deepseek-v4-flash。
      * 别的服务商、别的模型（包括自建地址上同名的模型）不认这个参数，一律不写。
      */
-    fun switchableThinking(c: AiConfig): Boolean = officialDeepSeek(c) &&
-        c.model.trim().lowercase() in setOf(AiPresets.DEEPSEEK_V4_PRO, AiPresets.DEEPSEEK_FLASH, "deepseek-v4-flash")
+    fun switchableThinking(c: AiConfig): Boolean = officialDeepSeek(c) && AiModels.deepSeek(c.model)?.switchableThinking == true
 
     /**
      * [prose] 是采样（空是照服务商默认，什么都不写），温度和思考开关怎么写见 [prose] 函数。
@@ -167,7 +163,8 @@ object AiWire {
                 o.put("max_tokens", maxTokens ?: MAX_TOKENS)
                 if (system.isNotEmpty()) o.put("system", system)
                 messages.forEach { list.put(JSONObject().put("role", it.role).put("content", it.content)) }
-                if (supportsEffort(c.model)) o.put("output_config", JSONObject().put("effort", "low"))
+                // Claude 5 一代支持调思考力度：读书助手的问题不难，用 low，回得快、花得少。
+                if (AiModels.supportsEffort(c.model)) o.put("output_config", JSONObject().put("effort", "low"))
                 if (refusalFallback(c)) o.put("fallbacks", "default")
             }
             AiProtocol.DEVICE -> {}

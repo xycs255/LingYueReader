@@ -170,54 +170,17 @@ data class ReferencePrice(val price: AiPrice, val source: String, val date: Stri
  */
 object AiPricing {
     /**
-     * 内置参考价。**参考价，以服务商为准**；服务商随时调价，查不到出处的不收，留给作者填。
-     * - DeepSeek：api-docs.deepseek.com 价格页（2026-10-25 查），人民币/百万 token；分高峰、闲时两档（闲时减半），这里按高峰价估。
-     *   页上只列了 deepseek-flash（旧名 deepseek-v4-flash 也按它计）和 deepseek-v4-pro；没写 deepseek-chat，所以 deepseek-chat 不估。
-     * - Claude：Anthropic 官方价格（2026-10-06 的价格表），美元/百万 token；缓存命中按价格表写的（Opus 5.5、Sonnet 5.5 为 $0.20，Fable 5.1 为 $0.25，
-     *   其余按输入价的一成），写入缓存（5 分钟）按输入价的 1.25 倍。
-     * - 通义千问、Kimi、智谱：没有核对过当前价格（Kimi 还按上下文分档），不内置，作者自己填。
+     * 内置参考价（数和出处在 [AiModels]）。**参考价，以服务商为准**；服务商随时调价，查不到出处的不收，留给作者填：
+     * 通义千问、Kimi、智谱没有核对过当前价格（Kimi 还按上下文分档），不内置。
      */
     fun reference(c: AiConfig): ReferencePrice? {
-        val model = c.model.trim().lowercase()
         val host = runCatching { java.net.URI(c.baseUrl.trim()).host }.getOrNull().orEmpty()
         return when {
             c.onDevice -> null
-            host == "api.deepseek.com" || c.preset == "deepseek" -> deepseek(model)
-            c.protocol == AiProtocol.ANTHROPIC && (host == "api.anthropic.com" || c.preset == "claude") -> claude(model)
+            host == "api.deepseek.com" || c.preset == "deepseek" -> AiModels.price(AiModels.DEEPSEEK, c.model)
+            c.protocol == AiProtocol.ANTHROPIC && (host == "api.anthropic.com" || c.preset == "claude") -> AiModels.price(AiModels.CLAUDE, c.model)
             else -> null
         }
-    }
-
-    private const val DEEPSEEK_SOURCE = "DeepSeek 官网价格页"
-    private const val DEEPSEEK_DATE = "2026-10-25"
-    private const val DEEPSEEK_NOTE = "按高峰时段价估，闲时减半"
-
-    private fun deepseek(model: String): ReferencePrice? = when {
-        model == "deepseek-flash" || model.startsWith("deepseek-v4-flash") ->
-            ReferencePrice(AiPrice(input = 2.0, cached = 0.04, output = 8.0), DEEPSEEK_SOURCE, DEEPSEEK_DATE, DEEPSEEK_NOTE)
-        model == "deepseek-v4-pro" ->
-            ReferencePrice(AiPrice(input = 9.0, cached = 0.30, output = 27.0), DEEPSEEK_SOURCE, DEEPSEEK_DATE, DEEPSEEK_NOTE)
-        else -> null
-    }
-
-    private const val CLAUDE_SOURCE = "Anthropic 官方价格"
-    private const val CLAUDE_DATE = "2026-10-06"
-
-    private fun claude(model: String): ReferencePrice? {
-        // 输入、命中、输出（美元/百万 token）。
-        val (input, cached, output) = when (model) {
-            "claude-fable-5-1" -> Triple(10.0, 0.25, 50.0)
-            "claude-fable-5" -> Triple(10.0, 1.0, 50.0)
-            "claude-opus-5-5" -> Triple(4.0, 0.20, 20.0)
-            "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6" -> Triple(5.0, 0.50, 25.0)
-            "claude-sonnet-5-5" -> Triple(2.0, 0.20, 10.0)
-            "claude-sonnet-5" -> Triple(2.0, 0.20, 10.0)
-            "claude-sonnet-4-6" -> Triple(3.0, 0.30, 15.0)
-            "claude-haiku-5-5" -> Triple(0.10, 0.01, 0.50)
-            "claude-haiku-4-5" -> Triple(1.0, 0.10, 5.0)
-            else -> return null
-        }
-        return ReferencePrice(AiPrice(input, cached, output, usd = true, cacheWrite = input * 1.25), CLAUDE_SOURCE, CLAUDE_DATE)
     }
 
     /**
