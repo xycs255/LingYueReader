@@ -972,6 +972,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             beginBusy()
             // 不管成败（包括正则太慢被放弃），“忙”都要结束，不然导入、下载都会一直提示“正在处理其他任务”。
             val result = try {
+                // 正听着这本：先停下、把听到的位置存好再换。不然停下时按旧段号存的那一次会落在换好的进度后面，把它盖回去。
+                if (ReadAloud.state.value?.bookId == entry.id) {
+                    ReadAloud.stop()
+                    ReadAloud.flushSaves()
+                }
                 withContext(dispatchers.io) { runCatching { library.saveRules(entry, rules) } }.also {
                     loadShelf()
                     if (it.isSuccess) bookContentChanged(entry.id)

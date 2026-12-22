@@ -678,4 +678,35 @@ class AppViewModelTest {
         assertFalse(names.contains("data/stats.json"))
         assertEquals("""{"days":[]}""", File(app.filesDir, "stats.json").readText())
     }
+
+    /** 正听着这本书时开“接回折断的行”：先停下、存好听到的位置再换，不会让停下时存的旧段号盖回换好的进度。 */
+    @Test
+    fun joiningLinesWhileListeningKeepsThePlace() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        File(app.filesDir, "books").deleteRecursively()
+        com.xycs.lingyuereader.tts.ReadAloud.resetForTest()
+        try {
+            val library = SharedLibrary.get(app)
+            val same = HardWrapsTest.wrap("　　" + HardWrapsTest.paragraph(1, 90), 70)
+            val source = File(app.cacheDir, "旧书.txt").apply { writeText("第一章 渡口\n" + List(20) { same }.flatten().joinToString("\n")) }
+            val entry = library.add(library.describe(listOf(Uri.fromFile(source))), null)
+            library.saveRules(entry, TextRules())
+            val vm = AppViewModel(app)
+            waitUntilReady { vm.shelf.value.any { it.id == entry.id } }
+            vm.ensureLoaded(entry.id)
+            waitUntilReady { vm.openBook.value?.entry?.id == entry.id }
+            vm.startReadAloud(0, 10 * same.size, 0, startPaused = true)
+            waitUntilReady { com.xycs.lingyuereader.tts.ReadAloud.state.value?.current != null }
+
+            vm.saveRules(entry, TextRules(joinLines = true))
+            waitUntilReady { vm.openBook.value?.content?.chapters?.single()?.blocks?.size == 20 && !vm.busy.value }
+            runBlocking { com.xycs.lingyuereader.tts.ReadAloud.flushSaves() }
+            waitUntilReady { true }
+            assertEquals(11, library.list().single().progress!!.itemIndex)
+            assertEquals(11, vm.openBook.value!!.entry.progress!!.itemIndex)
+        } finally {
+            com.xycs.lingyuereader.tts.ReadAloud.stop()
+            com.xycs.lingyuereader.tts.ReadAloud.resetForTest()
+        }
+    }
 }
