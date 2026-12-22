@@ -54,6 +54,19 @@ internal class JoinedText private constructor(private val old: Index, private va
         return found.takeIf { before.take(common) == after.take(common) }
     }
 
+    /**
+     * 停在章名上的（书签、刚翻开这一章的进度）：章名在原处就不动；没有章名的书按字数分节，接行以后各节的起点会挪，
+     * 这时停到原来那一节的头一个字上。
+     */
+    private fun moveHead(chapter: Int): ReadingPositions.Found? {
+        val block = old.content.chapters.getOrNull(chapter)?.blocks?.indexOfFirst { b -> b.displayText.orEmpty().any { !it.isWhitespace() } } ?: return null
+        if (block < 0) return null
+        val to = move(chapter, block, 0) ?: return null
+        val first = new.content.chapters[to.chapter].blocks.indexOfFirst { b -> b.displayText.orEmpty().any { !it.isWhitespace() } }
+        val atHead = to.block == first && new.text(to.chapter, to.block).take(to.char).isBlank()
+        return if (atHead) ReadingPositions.Found(to.chapter, -1, 0) else to
+    }
+
     /** 拆回去以后跨了两行的划线没有一处放得下：原样留着，按原文找不到就标为失联，重新接上又能找回。 */
     fun marks(marks: Marks): Marks {
         val current = marks.resolve(old.content)
@@ -68,8 +81,8 @@ internal class JoinedText private constructor(private val old: Index, private va
                 start = from.char, end = last.char + 1, quote = quote)
         }
         val bookmarks = marks.bookmarks.zip(current.bookmarks) { stored, b ->
-            if (b.lost || b.itemIndex < 1) return@zip stored
-            val to = move(b.chapterIndex, b.itemIndex - 1, b.charOffset) ?: return@zip stored
+            if (b.lost) return@zip stored
+            val to = (if (b.itemIndex < 1) moveHead(b.chapterIndex) else move(b.chapterIndex, b.itemIndex - 1, b.charOffset)) ?: return@zip stored
             val chapter = new.content.chapters[to.chapter]
             b.copy(chapterIndex = to.chapter, chapterTitle = chapter.title, itemIndex = to.block + 1, charOffset = to.char,
                 anchor = if (b.anchor.text.isEmpty()) b.anchor else TextAnchors.capture(chapter, to.block, to.char))
@@ -80,8 +93,7 @@ internal class JoinedText private constructor(private val old: Index, private va
     /** 换不了时为空。 */
     fun progress(progress: ReadingProgress): ReadingProgress? {
         val found = ReadingPositions.locate(old.content, progress) ?: return null
-        if (found.block < 0) return null
-        val to = move(found.chapter, found.block, found.char) ?: return null
+        val to = (if (found.block < 0) moveHead(found.chapter) else move(found.chapter, found.block, found.char)) ?: return null
         val chapter = new.content.chapters[to.chapter]
         return ReadingProgress(to.chapter, chapter.title, to.block + 1, 0, to.char, TextAnchors.capture(chapter, to.block, to.char))
     }

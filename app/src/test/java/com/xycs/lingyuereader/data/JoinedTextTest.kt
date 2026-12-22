@@ -148,4 +148,26 @@ class JoinedTextTest {
         val content = library.content(entry())
         assertEquals(listOf(12, 12, 12, 1), content.chapters.map { it.blocks.size })
     }
+
+    /** 认不出章名的书按字数分节，接行以后各节的起点都挪了：停在某一节开头的进度、书签要停在原来那个字上，不能只认“第几节”。 */
+    @Test
+    fun placesAtTheHeadOfASectionStayOnTheirWords() {
+        val body = (0 until 900).joinToString("\n") { HardWrapsTest.wrap("　　第${it}夜" + HardWrapsTest.paragraph(it, 90 + it % 40), 70).joinToString("\n") }
+        val book = import(content = body).also { library.saveRules(it, TextRules()) }
+        val before = library.content(entry())
+        assertTrue(before.chapters.size > 12)
+        fun ordinal(content: BookContent, chapter: Int, item: Int, char: Int) =
+            content.chapters.take(chapter).sumOf { c -> c.blocks.sumOf { it.plainText.length } } +
+                content.chapters[chapter].blocks.take((item - 1).coerceAtLeast(0)).sumOf { it.plainText.length } + char
+        val title = before.chapters[12].title
+        library.saveMarks(book.id, Marks(listOf(Bookmark("b", 12, title, 0, 0, title, 1L))))
+        library.saveProgress(book.id, ReadingProgress(12, title, 0, 0, 0))
+        val at = ordinal(before, 12, 0, 0)
+        for (join in listOf(true, false)) {
+            library.saveRules(entry(), TextRules(joinLines = join))
+            val now = library.content(entry())
+            entry().progress!!.let { assertEquals("进度，接行 $join", at, ordinal(now, it.chapterIndex, it.itemIndex, it.charOffset)) }
+            library.marks(book.id).resolve(now).bookmarks.single().let { assertEquals("书签，接行 $join", at, ordinal(now, it.chapterIndex, it.itemIndex, it.charOffset)) }
+        }
+    }
 }
