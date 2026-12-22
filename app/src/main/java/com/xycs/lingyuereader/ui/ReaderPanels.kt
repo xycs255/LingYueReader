@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.Lookup
+import com.xycs.lingyuereader.ReadingPlace
 import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.ai.AiSession
 import com.xycs.lingyuereader.ai.AiTask

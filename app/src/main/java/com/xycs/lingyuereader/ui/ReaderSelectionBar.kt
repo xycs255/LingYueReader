@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.AppViewModel
+import com.xycs.lingyuereader.ReadingPlace
 import com.xycs.lingyuereader.data.BookEntry
 import com.xycs.lingyuereader.data.MarkColor
 import kotlin.math.roundToInt

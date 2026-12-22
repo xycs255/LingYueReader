@@ -140,12 +140,12 @@ private fun Reader(
     // 人物表在本机：打开书时读进来，查词时认人名。
     LaunchedEffect(entry.id) { vm.loadCharacters() }
     val overlays = remember { ReaderOverlays() }
-    val place = rememberReadingPlace(vm, screen, entry, content, sourceContent, beforeLeaving = overlays::closeMenu)
-    SaveReading(vm, place, entry.id, screen.seq)
+    val session = remember(screen) { vm.readingSession(entry.id) }
+    val place = rememberReadingPlace(session, screen, entry, content, sourceContent, beforeLeaving = overlays::closeMenu)
 
     val aloud by ReadAloud.state.collectAsStateWithLifecycle()
     val listening = aloud?.takeIf { it.bookId == entry.id }
-    FollowListening(vm, place, listening)
+    RunSession(session, place, listening) { chapter, block -> place.follow(chapter, block) }
     SystemBars(darkBackground = palette.isDark, hidden = settings.fullscreen && !overlays.state.menu)
 
     val turner = remember { Turner() }

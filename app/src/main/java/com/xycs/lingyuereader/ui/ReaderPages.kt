@@ -26,6 +26,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.AppContainer
 import com.xycs.lingyuereader.AppViewModel
+import com.xycs.lingyuereader.Position
+import com.xycs.lingyuereader.ReadingPlace
 import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.data.PageMode
 import com.xycs.lingyuereader.data.ReaderSettings
@@ -214,7 +216,7 @@ private fun ScrollPages(
             onFootnote = { overlays.change { copy(footnote = it) } },
             selected = selected,
             onPosition = { item, _, char, fraction ->
-                place.pos = Position(chapterIndex, item, 0, char, fraction, "${(fraction * 100).toInt()}%")
+                place.moveTo(Position(chapterIndex, item, 0, char, fraction, "${(fraction * 100).toInt()}%"))
             },
             onNext = { place.goTo(chapterIndex + 1) },
             registerTurner = { turner.turn = it },
@@ -267,7 +269,7 @@ private fun VerticalPages(
             onTap = onTap,
             onLongPress = { block, char -> vm.lookupAt(chapterIndex, block, char) },
             onPosition = { block, char, fraction, label ->
-                place.pos = Position(chapterIndex, block + HEADER_ITEMS, 0, char, fraction, label)
+                place.moveTo(Position(chapterIndex, block + HEADER_ITEMS, 0, char, fraction, label))
             },
             onChapterChange = place::turnInto,
             registerTurner = { turner.turn = it },
@@ -319,7 +321,7 @@ private fun TurnedPages(
             onFootnote = { overlays.change { copy(footnote = it) } },
             selected = selected,
             onPosition = { block, char, fraction, label ->
-                place.pos = Position(chapterIndex, block + HEADER_ITEMS, 0, char, fraction, label)
+                place.moveTo(Position(chapterIndex, block + HEADER_ITEMS, 0, char, fraction, label))
             },
             onChapterChange = place::turnInto,
             registerTurner = { turner.turn = it },

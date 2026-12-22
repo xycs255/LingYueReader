@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.AppViewModel
+import com.xycs.lingyuereader.ReadingPlace
 import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.data.BookEntry
 import com.xycs.lingyuereader.data.BookFormat

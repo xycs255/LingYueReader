@@ -1,5 +1,7 @@
 package com.xycs.lingyuereader.ui
 
+import com.xycs.lingyuereader.BookWeights
+import com.xycs.lingyuereader.Position
 import com.xycs.lingyuereader.data.Block
 import com.xycs.lingyuereader.data.BookContent
 import com.xycs.lingyuereader.data.Chapter

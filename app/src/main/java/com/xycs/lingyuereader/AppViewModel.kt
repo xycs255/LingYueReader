@@ -136,15 +136,6 @@ private const val SAVED_STACK = "stack"
 /** 预览书目录里记着进度、书签按哪份章序记的（换算没做完时才有），见 [AppViewModel.previewWork]。 */
 private const val PREVIEW_ORDER = "preview-order.json"
 
-/** 跳转前读到的地方：从目录、书签、搜索、进度条跳走后，可以一键回来。[block] 为负表示章名处。 */
-data class ReturnPoint(
-    val bookId: String,
-    val chapterIndex: Int,
-    val block: Int,
-    val offset: Int,
-    val char: Int,
-    val chapterTitle: String,
-)
 
 /** 阅读页里正在查的词：在哪一块的哪一段（[range] 为空表示从相关词语、链接跳来的，不在正文里）。 */
 data class Lookup(
@@ -718,19 +709,8 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         }
     }
 
-    private var pendingChars = 0L
-
-    /** 顺着往下读过的字数（阅读页按位置变化估算）。先攒着，离开阅读页或攒够了再写文件。 */
-    fun addReadChars(chars: Long) {
-        if (chars <= 0) return
-        pendingChars += chars
-        if (pendingChars >= 5_000) flushReadChars()
-    }
-
-    private fun flushReadChars() {
-        val chars = pendingChars
-        pendingChars = 0
-        if (chars <= 0) return
+    /** 顺着往下读过的字数记进统计（攒批、口径见 [ReadingSessions]）。 */
+    private fun addReadChars(chars: Long) {
         viewModelScope.launch(dispatchers.io) {
             try {
                 stats.addChars(chars)
@@ -743,9 +723,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         }
     }
 
-    fun addReadingTime(bookId: String, millis: Long) {
-        flushReadChars()
-        if (millis < 1_000) return
+    private fun addReadingTime(bookId: String, millis: Long) {
         _shelf.update { list -> list.map { if (it.id == bookId) it.copy(readMillis = it.readMillis + millis) else it } }
         viewModelScope.launch(dispatchers.io) {
             // 书架索引写不进去时，阅读统计照样记。
@@ -1025,7 +1003,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
                     val marks = if (direct.bookmarks.any { it.lost } || direct.notes.any { it.lost })
                         stored.resolve(source, alternates) else direct
                     // 原文都找不到（章被删了、整段被净化掉）：退到原章原段或原章序那一章的开头（见 ReadingPositions.fallback）。
-                    // 在这里一次定好，阅读页起点（ReadingPlace 的 startOf）就不必在界面线程上再读正文找一遍。
+                    // 在这里一次定好，阅读页起点（ReadingSession.kt 的 startOf）就不必在界面线程上再读正文找一遍。
                     val progress = directProgress ?: entry.progress?.let { TextAnchors.rebaseProgress(source, it, alternates) }
                         ?: entry.progress?.let { ReadingPositions.fallback(source, it) }
                     val chinese = com.xycs.lingyuereader.ui.looksChinese(content.chapters.firstOrNull()?.blocks.orEmpty())
@@ -1056,65 +1034,60 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         }
     }
 
-    private val _returnPoint = MutableStateFlow<ReturnPoint?>(null)
-    val returnPoint: StateFlow<ReturnPoint?> = _returnPoint.asStateFlow()
-    /** 上次跳转后位置又变了几次（停下来存进度算一次）。 */
-    private var movesSinceJump = 0
+    // ---------- 阅读会话 ----------
 
-    /** 要跳走了，记下 [from]。刚跳过去还没读几页又跳（比如在目录里来回找），仍回到最早读的那里。 */
-    fun markJump(from: ReturnPoint) {
-        val current = _returnPoint.value
-        if (current == null || current.bookId != from.bookId || movesSinceJump > 2) _returnPoint.value = from
-        movesSinceJump = 0
+    /** 读到哪、存进度、时长字数、“回到刚才”都在会话里定（[ReadingSession]），这里只接上书架、统计和换页。 */
+    private val readingHost = object : ReadingHost {
+        override fun openBook(bookId: String) = _openBook.value?.takeIf { it.entry.id == bookId }
+        override fun page(bookId: String) = _stack.value.filterIsInstance<Screen.Reader>().lastOrNull { it.bookId == bookId }
+        override fun show(page: Screen.Reader) = replaceTop(page)
+
+        override fun progressChanged(bookId: String, progress: ReadingProgress) {
+            _openBook.update { b -> if (b?.entry?.id == bookId) b.copy(entry = b.entry.copy(progress = progress)) else b }
+            _shelf.update { list -> list.map { if (it.id == bookId) it.copy(progress = progress, openedAt = clock.stamp()) else it } }
+        }
+
+        override fun queueProgress(bookId: String, progress: ReadingProgress) = library.queueProgress(bookId, progress)
+
+        /**
+         * 写在应用级协程（[AppContainer.appScope]）里：页面关了、ViewModel 清掉也会写完；
+         * 磁盘被恢复事务占用时等它放开再写。
+         */
+        override fun flushProgress(bookId: String): Job = container.appScope.launch {
+            val result = runCatching { library.flushProgress(bookId) }
+            reportProgressWrite(result.exceptionOrNull())
+        }
+
+        override fun addReadChars(chars: Long) = this@AppViewModel.addReadChars(chars)
+        override fun addReadingTime(bookId: String, millis: Long) = this@AppViewModel.addReadingTime(bookId, millis)
     }
+    private val readingSessions = ReadingSessions(readingHost)
+    private val _returnPoint get() = readingSessions.returnPoint
+    val returnPoint: StateFlow<ReturnPoint?> = readingSessions.returnPoint.asStateFlow()
+
+    /** 这本书的阅读会话：从打开到离开一直是同一份。 */
+    internal fun readingSession(bookId: String): ReadingSession = readingSessions.of(bookId)
+
+    fun markJump(from: ReturnPoint) = readingSessions.markJump(from)
 
     fun clearReturnPoint() {
         _returnPoint.value = null
     }
 
-    /** 回到跳转前的位置。 */
-    fun jumpBack() {
-        val p = _returnPoint.value ?: return
-        _returnPoint.value = null
-        replaceTop(Screen.Reader(p.bookId, p.chapterIndex, p.block, offset = p.offset, char = p.char, highlight = true))
-    }
+    fun jumpBack() = readingSessions.jumpBack()
 
-    /**
-     * 已经到达、存过进度的阅读页（记 seq：同样的跳转再来一次是新的一页）。不只记最近一页：从书架搜索的结果打开别的书、
-     * 再一路返回原来那本时，下面那一页也还算到达过，从进度读起，不会又跳回它当初的跳转目标。
-     */
-    private val landed = HashSet<Long>()
-    private val lastSavedReaderSeq = HashMap<String, Long>()
-
-    fun landedOn(screen: Screen.Reader): Boolean = screen.seq in landed
+    fun landedOn(screen: Screen.Reader): Boolean = readingSessions.landedOn(screen)
 
     fun saveProgress(chapterIndex: Int, itemIndex: Int, itemOffset: Int, charOffset: Int = 0) {
         val bookId = _openBook.value?.entry?.id ?: return
         saveProgressFor(bookId, chapterIndex, itemIndex, itemOffset, charOffset)
     }
 
-    /**
-     * 翻页、滚动停下时存进度：只记进内存（书架、打开的书）并交给书架的写盘队列，不碰磁盘；
-     * 队列合并着写（[Library.queueProgress]），翻得再快也只隔一小会儿写一次。旧页面不能覆盖随后打开的另一本书。
-     */
-    fun saveProgressFor(bookId: String, chapterIndex: Int, itemIndex: Int, itemOffset: Int, charOffset: Int, screenSeq: Long? = null) {
-        val progress = recordProgressFor(bookId, chapterIndex, itemIndex, itemOffset, charOffset, screenSeq, force = false) ?: return
-        library.queueProgress(bookId, progress)
-    }
+    fun saveProgressFor(bookId: String, chapterIndex: Int, itemIndex: Int, itemOffset: Int, charOffset: Int, screenSeq: Long? = null) =
+        readingSession(bookId).save(chapterIndex, itemIndex, itemOffset, charOffset, screenSeq)
 
-    /**
-     * 生命周期退出时马上开始写盘，不让主线程等：写在应用级协程（[AppContainer.appScope]）里，页面关了、ViewModel 清掉也会写完；
-     * 磁盘被恢复事务占用时等它放开再写。写不进去时进度留在书架的队列里稍后重试。返回的 Job 只给测试等写完用。
-     */
-    fun flushProgressFor(bookId: String, chapterIndex: Int, itemIndex: Int, itemOffset: Int, charOffset: Int, screenSeq: Long): Job? {
-        val progress = recordProgressFor(bookId, chapterIndex, itemIndex, itemOffset, charOffset, screenSeq, force = true) ?: return null
-        // 先在主线程排进队列：和之前排的、之后排的进度保持先后。
-        library.queueProgress(bookId, progress)
-        return container.appScope.launch {
-            val result = runCatching { library.flushProgress(bookId) }
-            reportProgressWrite(result.exceptionOrNull())
-        }
-    }
+    fun flushProgressFor(bookId: String, chapterIndex: Int, itemIndex: Int, itemOffset: Int, charOffset: Int, screenSeq: Long): Job? =
+        readingSession(bookId).flush(chapterIndex, itemIndex, itemOffset, charOffset, screenSeq)
 
     /** 存进度成功了（[error] 为空）就清掉提示过的记号；失败只在头一次提示。 */
     private fun reportProgressWrite(error: Throwable?) {
@@ -1124,31 +1097,6 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         }
         val report = synchronized(reportedWriteFailures) { reportedWriteFailures.add("保存阅读进度") }
         if (report) showMessage("保存阅读进度失败：${error.message ?: "写入出错"}")
-    }
-
-    private fun recordProgressFor(bookId: String, chapterIndex: Int, itemIndex: Int, itemOffset: Int, charOffset: Int, screenSeq: Long?, force: Boolean): ReadingProgress? {
-        val book = _openBook.value ?: return null
-        if (book.entry.id != bookId) return null
-        if (screenSeq != null) {
-            val currentReader = navigator.stack.value.filterIsInstance<Screen.Reader>().lastOrNull { it.bookId == bookId }
-            if (currentReader != null && currentReader.seq != screenSeq) return null
-            if (currentReader == null && screenSeq < (lastSavedReaderSeq[bookId] ?: Long.MIN_VALUE)) return null
-            lastSavedReaderSeq[bookId] = screenSeq
-        }
-        val chapter = book.sourceContent.chapters.getOrNull(chapterIndex) ?: return null
-        // 还带着像素偏移的是没换算过的极旧进度（滚动模式排好版、报过位置后就是字位置了）：不取锚点，
-        // 原样留在旧字段，免得按段首取的锚点把它挪到段首（见 ProgressFile.storable）。
-        val anchor = if (itemOffset > 0) com.xycs.lingyuereader.data.TextAnchor() else TextAnchors.capture(chapter, itemIndex - 1, charOffset)
-        val progress = ReadingProgress(chapterIndex, chapter.title, itemIndex, itemOffset, charOffset, anchor)
-        // 跳转的目标已经到了、存过进度：之后重建阅读页就从进度读起（见 ReadingPlace 的 startOf）。
-        (navigator.top.screen as? Screen.Reader)?.takeIf { it.bookId == book.entry.id && it.chapterIndex == chapterIndex }?.let { landed += it.seq }
-        if (book.entry.progress == progress && !force) return null
-        if (book.entry.progress != progress) {
-            movesSinceJump++
-            _openBook.value = book.copy(entry = book.entry.copy(progress = progress))
-            _shelf.update { list -> list.map { if (it.id == book.entry.id) it.copy(progress = progress, openedAt = clock.stamp()) else it } }
-        }
-        return progress
     }
 
     private fun updateMarks(transform: (Marks) -> Marks): Boolean {
