@@ -736,4 +736,20 @@ class AppViewModelTest {
         waitUntilReady { !search.state.value.shown.running }
         assertEquals(20, at())
     }
+
+    /** 词典清单写不进去：说一声，不能让异常把应用带崩。 */
+    @Test
+    fun dictionarySettingsThatCannotBeSavedAreReported() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = AppViewModel(app)
+        val file = File(app.filesDir, "dicts/dicts.json")
+        file.deleteRecursively()
+        File(file, "占着").mkdirs()
+        try {
+            vm.setBuiltinDictEnabled(false)
+            waitUntilReady { vm.messages.last.value.orEmpty().contains("词典没有改成") }
+        } finally {
+            file.deleteRecursively()
+        }
+    }
 }

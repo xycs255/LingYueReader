@@ -2588,20 +2588,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 改词典的开关、次序、删词典：写不进去（磁盘满、上次恢复还没撤销完）时说一声，不让它把应用带崩。 */
+    private fun changeDicts(change: () -> Unit) {
+        viewModelScope.launch(dispatchers.io) {
+            runCatching(change).onFailure { showMessage("词典没有改成：${it.message ?: "写入出错"}") }
+            reloadDicts()
+        }
+    }
+
     fun setBuiltinDictEnabled(enabled: Boolean) {
-        viewModelScope.launch(dispatchers.io) { dictionaries.setBuiltinEnabled(enabled); reloadDicts() }
+        changeDicts { dictionaries.setBuiltinEnabled(enabled) }
     }
 
     fun setDictEnabled(id: String, enabled: Boolean) {
-        viewModelScope.launch(dispatchers.io) { dictionaries.setEnabled(id, enabled); reloadDicts() }
+        changeDicts { dictionaries.setEnabled(id, enabled) }
     }
 
     fun moveDict(id: String, up: Boolean) {
-        viewModelScope.launch(dispatchers.io) { dictionaries.move(id, up); reloadDicts() }
+        changeDicts { dictionaries.move(id, up) }
     }
 
     fun removeDict(id: String) {
-        viewModelScope.launch(dispatchers.io) { dictionaries.remove(id); reloadDicts() }
+        changeDicts { dictionaries.remove(id) }
     }
 
     fun backup(uri: Uri) {
