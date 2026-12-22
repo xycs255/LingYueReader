@@ -170,4 +170,22 @@ class JoinedTextTest {
             library.marks(book.id).resolve(now).bookmarks.single().let { assertEquals("书签，接行 $join", at, ordinal(now, it.chapterIndex, it.itemIndex, it.charOffset)) }
         }
     }
+
+    /** 书换好了、进度还没换时被杀：进度和正文是一起换上去的，重开还停在原来的字上。 */
+    @Test
+    fun progressMovesTogetherWithTheText() {
+        val same = HardWrapsTest.wrap("　　" + HardWrapsTest.paragraph(1, 90), 70)
+        val book = import(content = "第一章 渡口\n" + List(20) { same }.flatten().joinToString("\n")).also { library.saveRules(it, TextRules()) }
+        val chapter = library.content(entry()).chapters[0]
+        library.saveProgress(book.id, ReadingProgress(0, chapter.title, 10 * same.size + 1, 0, 5, TextAnchors.capture(chapter, 10 * same.size, 5)))
+        val root = File(context.filesDir, "books")
+        val dead = File(context.cacheDir, "dead").apply { deleteRecursively() }
+        library.swaps.onStep = { if (it == "retired") root.copyRecursively(dead) }
+        library.saveRules(entry(), TextRules(joinLines = true))
+        root.deleteRecursively()
+        dead.copyRecursively(root)
+        library = Library(context)
+        assertEquals(20, library.content(entry()).chapters[0].blocks.size)
+        assertEquals(11 to 5, entry().progress!!.let { it.itemIndex to it.charOffset })
+    }
 }

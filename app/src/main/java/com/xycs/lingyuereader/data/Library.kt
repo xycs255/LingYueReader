@@ -343,7 +343,7 @@ class Library(private val context: Context) {
     fun saveRules(entry: BookEntry, rules: TextRules): BookContent {
         var moved: Pair<ReadingProgress, ReadingProgress>? = null
         val content = saveRules(entry, rules) { from, to -> moved = from to to }
-        // 进度另走它的队列（写锁在书架的锁外面拿）；这期间又翻了页的不动。没换成也不要紧，打开时按原文找。
+        // 盘上的进度已经跟着书换好了；还排在队列里没写的那一份在这里换（写锁在书架的锁外面拿），这期间又翻了页的不动。
         moved?.let { (from, to) -> runCatching { progress.update(entry.id) { if (it == from) to else null } } }
         return content
     }
@@ -366,7 +366,14 @@ class Library(private val context: Context) {
                     // 批注文件坏了读不出时不碰它，照旧由打开书的地方提示。
                     val marks = runCatching { MarksFile.read(next) }.getOrNull()
                     if (marks != null && marks != Marks()) MarksFile.write(next, moved.marks(marks))
-                    progress.current(entry.id)?.progress?.let { from -> moved.progress(from)?.let { progressMoved(from, it) } }
+                    progress.current(entry.id)?.let { saved ->
+                        val to = moved.progress(saved.progress) ?: return@let
+                        // 进度也放进副本、跟着正文一起换上去：换好书以后才写的话，中间被杀就留下新正文配旧段号。
+                        if (ProgressFile.storable(to)) {
+                            check(DurableFiles.write(File(next, ProgressFile.NAME), ProgressFile.encode(SavedProgress(to, saved.at)))) { "无法保存阅读进度" }
+                        }
+                        progressMoved(saved.progress, to)
+                    }
                 }
             }) { old, content -> old.copy(chapterCount = content.chapters.size, charCount = content.charCount) }
         } finally {
