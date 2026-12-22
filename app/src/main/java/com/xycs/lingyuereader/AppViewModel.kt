@@ -23,6 +23,13 @@ import com.xycs.lingyuereader.dict.LookupResult
 import com.xycs.lingyuereader.dict.WordFinder
 import com.xycs.lingyuereader.data.Library
 import com.xycs.lingyuereader.data.AutoBackup
+import com.xycs.lingyuereader.data.BackupService
+import com.xycs.lingyuereader.data.FontBackup
+import com.xycs.lingyuereader.data.statsPart
+import com.xycs.lingyuereader.data.vocabularyPart
+import com.xycs.lingyuereader.data.voicePart
+import com.xycs.lingyuereader.data.writingPart
+import com.xycs.lingyuereader.dict.DictionaryBackup
 import com.xycs.lingyuereader.data.SafFolder
 import com.xycs.lingyuereader.data.FontStore
 import com.xycs.lingyuereader.data.TextRules
@@ -315,11 +322,6 @@ data class OpenBook(
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
-
-    companion object {
-        /** 备份时写作里跳过的一项（整句说明），和“生词本”“阅读统计”这类短名分开说。 */
-        private const val WRITING_LEFT = "\u0000写作:"
-    }
 
     /** 时钟、后台线程、AI 通道、应用级协程（见 [AppContainer]）。 */
     private val container = AppContainer.of(app)
@@ -2558,21 +2560,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             beginBusy()
             var copyingToDestination = false
-            val left = mutableListOf<String>()
             val result = withContext(dispatchers.io) {
                 runCatching {
                     val app = getApplication<Application>()
                     val staged = File.createTempFile("manual-backup-", ".zip", app.cacheDir)
                     try {
                         // 先完成 ZIP；来源文件读到一半失败时，不会碰已选的目标文件。
-                        val count = staged.outputStream().use { library.backup(it, prefs.exportJson(), backupData(left)) }
+                        val report = staged.outputStream().use { backups.backup(it, large = true, freeSpace = app.cacheDir.usableSpace) }
                         val output = app.contentResolver.openOutputStream(uri)
                             ?: throw IllegalArgumentException("无法写入备份文件")
                         output.use { dest ->
                             copyingToDestination = true
                             staged.inputStream().use { it.copyTo(dest) }
                         }
-                        count
+                        report
                     } finally {
                         staged.delete()
                     }
@@ -2580,7 +2581,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             endBusy()
             showMessage(result.fold(
-                { "已备份 $it 本书" + leftOutNote(left) },
+                { "已备份 ${it.books} 本书" + it.note() },
                 { "备份失败：${it.message}${if (copyingToDestination) "；目标文件可能不完整，请删除后重试" else ""}" },
             ))
         }
@@ -2619,48 +2620,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun runAutoBackup(announce: Boolean) {
         if (autoBackupJob?.isActive == true) return
         autoBackupJob = viewModelScope.launch {
-            val left = mutableListOf<String>()
+            var note = ""
             val result = withContext(dispatchers.io) {
-                autoBackups.run { out -> library.backup(out, prefs.exportJson(), backupData(left)) }
+                // 每天一份、留好几份：导入的字体和词典不带，免得同步文件夹里堆出好几 GB；手动备份才带。
+                autoBackups.run { out -> note = backups.backup(out, large = false).note() }
             }
             _autoBackup.value = autoBackups.state()
             // 悄悄做的自动备份少了某项数据时也要说：不然坏文件一直没人发现，好的旧备份被轮换删掉。
-            if (announce || (result.isSuccess && left.isNotEmpty())) {
-                showMessage(result.fold({ "已备份到「${_autoBackup.value.label}」：$it" + leftOutNote(left) }, { "备份失败：${it.message}" }))
+            if (announce || (result.isSuccess && note.isNotEmpty())) {
+                showMessage(result.fold({ "已备份到「${_autoBackup.value.label}」：$it$note" }, { "备份失败：${it.message}" }))
             }
         }
     }
 
-    /**
-     * 备份里除了书以外的数据。生词本、阅读统计读不出或解析不过时不打进包（恢复时会被拒），名字记进 [left]，
-     * 书和其余数据照常备份。
-     */
-    private fun backupData(left: MutableList<String>): Map<String, ByteArray> = buildMap {
-        fun add(name: String, label: String, raw: () -> ByteArray?, validate: (String) -> Unit) {
-            try {
-                val bytes = raw() ?: return
-                validate(bytes.toString(Charsets.UTF_8))
-                put(name, bytes)
-            } catch (error: Exception) {
-                left += label
-            }
-        }
-        add("vocabulary.json", "生词本", vocabulary::raw, vocabulary::validateBackup)
-        add("stats.json", "阅读统计", stats::raw, stats::validateBackup)
-        // 写作里读不出的文件单独跳过，不拖垮整份备份；跳过的每一项都说清是哪部作品的哪个文件。
-        writing.backupReport()?.let { report ->
-            put("writing.json", report.bytes)
-            left += report.skipped.map { WRITING_LEFT + it.label }
-        }
-    }
-
-    private fun leftOutNote(left: List<String>): String {
-        val (works, items) = left.partition { it.startsWith(WRITING_LEFT) }
-        return buildString {
-            if (items.isNotEmpty()) append("；${items.joinToString("、")}读不出，没有放进备份（原文件已保留）")
-            works.take(5).forEach { append("；").append(it.removePrefix(WRITING_LEFT)) }
-            if (works.size > 5) append("；写作另有 ${works.size - 5} 处没有放进备份")
-        }
+    /** 备份的各个部件：要多备份一样，在这里登记一个（见 [BackupPart]）。 */
+    private val backups by lazy {
+        BackupService(
+            library.backupRoom, library.archive,
+            listOf(
+                vocabularyPart(vocabulary),
+                statsPart(stats),
+                writingPart(writing::backupReport, workStore::validateBackup) { json ->
+                    // Stop old candidate writers before replacing the bytes they were working from.
+                    writingAi.forget()
+                    writing.restoreBackupReport(json).also { writingAi.forget() }
+                },
+                voicePart({ _offlineVoice.value.config }, ::saveOfflineConfig, offlineFiles::installedIds, { aiConfig.value }, ::saveAiConfig),
+                DictionaryBackup(dictionaries),
+                FontBackup(fontStore),
+            ),
+            settings = prefs::exportJson, applySettings = prefs::importJson, now = clock::now,
+        )
     }
 
     fun restore(uri: Uri) {
@@ -2669,62 +2659,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             cancelBookLoad()
             var restoredBooks: Int? = null
             try {
-                val result = withContext(dispatchers.io) {
+                val report = withContext(dispatchers.io) {
                     val input = getApplication<Application>().contentResolver.openInputStream(uri)
                         ?: throw IllegalArgumentException("无法读取备份文件")
-                    // 附加数据有问题不影响恢复书：各项在书恢复之后各自合并，失败的最后一起说。
-                    input.use { stream -> library.restore(stream) }
-                }
-                restoredBooks = result.books
-                val failed = mutableListOf<String>()
-                val labels = mapOf("vocabulary.json" to "生词本", "stats.json" to "阅读统计", "writing.json" to "写作")
-                result.skippedData.forEach { failed += "${labels[it] ?: it}（超过大小上限）" }
-                withContext(dispatchers.io) {
-                    fun merge(name: String, apply: (String) -> Unit) {
-                        val json = result.data[name] ?: return
-                        try {
-                            apply(json)
-                        } catch (error: Exception) {
-                            failed += "${labels[name] ?: name}（${error.message ?: "读取失败"}）"
-                        }
-                    }
-                    merge("vocabulary.json", vocabulary::merge)
-                    merge("stats.json", stats::merge)
-                    merge("writing.json") {
-                        // Stop old candidate writers before replacing the bytes they were working from.
-                        writingAi.forget()
-                        val report = writing.restoreBackupReport(it)
-                        writingAi.forget()
-                        // 本机较新或读不出的作品整部没有恢复：说出来，不然作者以为写作也恢复了。
-                        report.skipped.take(5).forEach { skip -> failed += "写作 ${skip.label}" }
-                        if (report.skipped.size > 5) failed += "写作另有 ${report.skipped.size - 5} 部没有恢复"
-                    }
+                    // 附加数据有问题不影响恢复书：各部件自己成败，没成的最后一起说。
+                    input.use { stream -> backups.restore(stream) { restoredBooks = it.books } }
                 }
                 reloadVocabulary()
                 reloadStats()
-                result.settings?.let { settings ->
-                    try {
-                        prefs.importJson(settings)
-                        _settings.value = prefs.settings()
-                        _appearance.value = prefs.appearance()
-                        _shelfPrefs.value = prefs.shelf()
-                        // 设置里可能换了阅读目标或提醒开关：按恢复后的设置重新排闹钟。
-                        com.xycs.lingyuereader.reminder.GoalReminder.schedule(getApplication())
-                    } catch (error: Exception) {
-                        failed += "设置（${error.message ?: "读取失败"}）"
-                    }
-                }
-                showMessage(buildString {
-                    append("已恢复 ${result.books} 本书")
-                    if (result.skippedBooks > 0) {
-                        append("；备份中另有 ${result.skippedBooks} 本无法读取或过大，已跳过")
-                        if (result.skippedTitles.isNotEmpty()) {
-                            append("：").append(result.skippedTitles.take(5).joinToString("、") { "《$it》" })
-                            if (result.skippedTitles.size > 5) append("等")
-                        }
-                    }
-                    if (failed.isNotEmpty()) append("，但附加数据恢复失败：").append(failed.joinToString("；"))
-                })
+                reloadDicts()
+                // 恢复可能换掉了同名的字体。
+                synchronized(fontFamilies) { fontFamilies.clear() }
+                _fonts.value = withContext(dispatchers.io) { fontStore.list() }
+                _settings.value = prefs.settings()
+                _appearance.value = prefs.appearance()
+                _shelfPrefs.value = prefs.shelf()
+                // 设置里可能换了阅读目标或提醒开关：按恢复后的设置重新排闹钟。
+                com.xycs.lingyuereader.reminder.GoalReminder.schedule(getApplication())
+                showMessage(report.message())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

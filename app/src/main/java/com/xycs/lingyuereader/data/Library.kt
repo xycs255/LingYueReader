@@ -10,7 +10,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
-import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -79,7 +78,9 @@ class Library(private val context: Context) {
         schedule = { delayMillis, task -> scheduleProgress(delayMillis, task) },
         report = { _progressWrites.tryEmit(it) },
     )
-    private val archive = LibraryBackup(root, index, swaps, contents, progress, lock = this, now = clock::now)
+
+    /** 备份里的书架（见 [BackupService]）。 */
+    internal val archive = LibraryBackup(root, index, swaps, contents, progress, lock = this)
 
     internal var retireSwapRename: (File, File) -> Boolean by swaps::retireRename
 
@@ -102,6 +103,26 @@ class Library(private val context: Context) {
 
     /** 正在导入的书的 ID：导入不加锁，清理无主目录（[cleanUpLeftovers]）时要跳过它们。 */
     private val importing = ConcurrentHashMap.newKeySet<String>()
+
+    /** 正在解包的备份：清理临时目录时要跳过。 */
+    private val unpacking = ConcurrentHashMap.newKeySet<String>()
+
+    /** 恢复时解包的地方。解包不占书架的锁：一份大备份要解几分钟，期间照样能存进度。 */
+    internal val backupRoom = object : BackupRoom {
+        override fun <T> unpack(block: (File) -> T): T {
+            val dir = File(root, "$UNPACK${UUID.randomUUID()}")
+            unpacking += dir.name
+            try {
+                check(dir.mkdirs()) { "无法准备解包目录" }
+                return block(dir)
+            } finally {
+                dir.deleteRecursively()
+                unpacking -= dir.name
+            }
+        }
+
+        override fun freeSpace(): Long = archive.freeSpace()
+    }
 
     init {
         BookParser.pdfAspects = PdfPages::aspects
@@ -330,25 +351,6 @@ class Library(private val context: Context) {
         MarksFile.write(dir, marks)
     }
 
-    // ---------- 备份与恢复 ----------
-
-    data class RestoreResult(
-        val books: Int,
-        val settings: JSONObject?,
-        val data: Map<String, String> = emptyMap(),
-        val skippedBooks: Int = 0,
-        /** 跳过的书（读不出、文件超过上限或不全）的书名。 */
-        val skippedTitles: List<String> = emptyList(),
-        /** 超过上限、没有读出的附加数据（data/ 下的文件名）。 */
-        val skippedData: List<String> = emptyList(),
-    )
-
-    /** 备份书架和传入的设置、附加数据，返回打包了几本书。见 [LibraryBackup.backup]。 */
-    fun backup(out: java.io.OutputStream, settings: JSONObject, data: Map<String, ByteArray> = emptyMap()): Int = archive.backup(out, settings, data)
-
-    /** 从备份恢复，见 [LibraryBackup.restore]。 */
-    fun restore(input: java.io.InputStream, validateData: (Map<String, String>) -> Unit = {}): RestoreResult = archive.restore(input, validateData)
-
     // ---------- 书架条目 ----------
 
     fun addReadingTime(id: String, millis: Long) = update { list ->
@@ -412,7 +414,7 @@ class Library(private val context: Context) {
      */
     fun cleanUpLeftovers() {
         val doomed = synchronized(this) {
-            val unpacked = root.listFiles().orEmpty().filter { it.isDirectory && it.name.startsWith(LibraryBackup.UNPACK) }
+            val unpacked = root.listFiles().orEmpty().filter { it.isDirectory && it.name.startsWith(UNPACK) && it.name !in unpacking }
             val orphans = runCatching {
                 val (entries, damaged) = index.read()
                 if (damaged > 0 || swaps.hasStages()) return@runCatching emptyList<File>()
@@ -424,5 +426,10 @@ class Library(private val context: Context) {
             swaps.retired() + unpacked + orphans.mapNotNull(swaps::retireLoose)
         }
         doomed.forEach { it.deleteRecursively() }
+    }
+
+    private companion object {
+        /** 解包备份的临时目录：和书在同一分区，解出的书改名就能就位，不必再复制一份。 */
+        const val UNPACK = ".unpack-"
     }
 }

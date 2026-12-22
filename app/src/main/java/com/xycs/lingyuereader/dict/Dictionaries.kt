@@ -1,7 +1,10 @@
 package com.xycs.lingyuereader.dict
 
 import android.content.Context
+import com.xycs.lingyuereader.data.DurableFiles
 import com.xycs.lingyuereader.data.Library
+import com.xycs.lingyuereader.data.StagedSwaps
+import com.xycs.lingyuereader.data.SwapCatalog
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -42,6 +45,26 @@ class Dictionaries(private val context: Context) {
     private val root = File(context.filesDir, "dicts").apply { mkdirs() }
     private val settingsFile = File(root, "dicts.json")
     private val opened = HashMap<String, MdictDictionary>()
+
+    /** dicts.json 就是这组目录的索引。没有时当空的。 */
+    internal val swaps = StagedSwaps(root, object : SwapCatalog {
+        override fun snapshot(): ByteArray = if (settingsFile.isFile) settingsFile.readBytes() else encode(DictSettings())
+
+        override fun ids(snapshot: ByteArray): Set<String> =
+            runCatching { decode(snapshot.toString(Charsets.UTF_8)).dicts.map { it.id }.toSet() }.getOrDefault(emptySet())
+
+        override fun isCurrent(snapshot: ByteArray): Boolean = snapshot().contentEquals(snapshot)
+
+        override fun restore(snapshot: ByteArray) = write(snapshot)
+    }, DictionaryBackup.ID, "词典")
+
+    /** 恢复备份里的词典到一半被杀：打开时整组提交或退回。 */
+    init {
+        synchronized(LOCK) {
+            swaps.recover()
+            swaps.retired().forEach { it.deleteRecursively() }
+        }
+    }
 
     // ---------- 内置 ----------
 
@@ -90,63 +113,91 @@ class Dictionaries(private val context: Context) {
 
     private fun readSettings(): DictSettings {
         if (!settingsFile.isFile) return DictSettings()
-        return runCatching {
-            val o = JSONObject(settingsFile.readText())
-            val arr = o.optJSONArray("dicts") ?: JSONArray()
-            DictSettings(
-                builtinEnabled = o.optBoolean("builtin", true),
-                dicts = (0 until arr.length()).map { i ->
-                    val d = arr.getJSONObject(i)
-                    DictInfo(
-                        id = d.getString("id"),
-                        title = d.getString("title"),
-                        mdx = d.getString("mdx"),
-                        mdds = d.optJSONArray("mdds").strings(),
-                        loose = d.optJSONArray("loose").strings(),
-                        entries = d.optLong("entries"),
-                        enabled = d.optBoolean("enabled", true),
-                    )
-                },
-            )
-        }.getOrDefault(DictSettings())
+        return runCatching { decode(settingsFile.readText()) }.getOrElse {
+            // 读坏了先另存一份，免得接下来的保存把词典清单冲掉。
+            DurableFiles.keepDamaged(settingsFile)
+            DictSettings()
+        }
     }
 
-    @Synchronized
-    private fun save(s: DictSettings) {
-        val o = JSONObject().put("builtin", s.builtinEnabled).put("dicts", JSONArray().apply {
-            s.dicts.forEach { d ->
-                put(JSONObject().put("id", d.id).put("title", d.title).put("mdx", d.mdx)
-                    .put("mdds", JSONArray(d.mdds)).put("loose", JSONArray(d.loose))
-                    .put("entries", d.entries).put("enabled", d.enabled))
-            }
-        })
-        val tmp = File(root, "dicts.json.tmp")
-        tmp.writeText(o.toString())
-        tmp.renameTo(settingsFile)
-        cached = (settingsFile.lastModified() to settingsFile.length()) to s
+    private fun write(bytes: ByteArray) {
+        check(DurableFiles.write(settingsFile, bytes)) { "无法保存词典清单" }
+        cached = null
     }
 
-    fun setBuiltinEnabled(enabled: Boolean) = save(settings().copy(builtinEnabled = enabled))
+    /** 改清单都走这里：先把上次没收完的恢复了结，再在最新的清单上改。 */
+    private fun edit(transform: (DictSettings) -> DictSettings) = synchronized(LOCK) {
+        synchronized(this) {
+            swaps.requireNoneUnfinished()
+            swaps.clearCommitted()
+            write(encode(transform(settings())))
+        }
+    }
+
+    fun setBuiltinEnabled(enabled: Boolean) = edit { it.copy(builtinEnabled = enabled) }
 
     fun setEnabled(id: String, enabled: Boolean) =
-        save(settings().let { s -> s.copy(dicts = s.dicts.map { if (it.id == id) it.copy(enabled = enabled) else it }) })
+        edit { s -> s.copy(dicts = s.dicts.map { if (it.id == id) it.copy(enabled = enabled) else it }) }
 
     /** 调整查词结果里的先后。 */
-    fun move(id: String, up: Boolean) {
-        val s = settings()
+    fun move(id: String, up: Boolean) = edit { s ->
         val list = s.dicts.toMutableList()
         val i = list.indexOfFirst { it.id == id }
         val j = if (up) i - 1 else i + 1
-        if (i < 0 || j !in list.indices) return
-        list[i] = list[j].also { list[j] = list[i] }
-        save(s.copy(dicts = list))
+        if (i >= 0 && j in list.indices) list[i] = list[j].also { list[j] = list[i] }
+        s.copy(dicts = list)
     }
 
-    @Synchronized
+    /** 先从清单上去掉再删文件：删到一半被杀，不会留下一本列着却读不出的词典。 */
     fun remove(id: String) {
-        opened.remove(id)
+        edit { s -> s.copy(dicts = s.dicts.filterNot { it.id == id }) }
+        synchronized(this) { opened.remove(id) }
         File(root, id).deleteRecursively()
-        save(settings().let { s -> s.copy(dicts = s.dicts.filterNot { it.id == id }) })
+    }
+
+    // ---------- 备份与恢复（见 [DictionaryBackup]） ----------
+
+    internal fun file(d: DictInfo, name: String): File = File(File(root, d.id), name)
+
+    /** 本机已有的同一本：同一次导入的，或另外导入过、书名和正文文件都对得上的；各文件大小也都一样。 */
+    internal fun sameAs(d: DictInfo, dir: File): DictInfo? = settings().dicts.firstOrNull { local ->
+        (local.id == d.id || local.title == d.title) && local.mdx == d.mdx && local.mdds == d.mdds && local.loose == d.loose &&
+            (listOf(d.mdx) + d.mdds + d.loose).all { name -> file(local, name).isFile && file(local, name).length() == File(dir, name).length() }
+    }
+
+    /**
+     * 装上备份里的词典：[packed] 是清单，[dirOf] 是备好（索引也建好了）的目录，会被挪走。整组成败。
+     * 先后、开关照备份的；本机有、备份里没有的留着，排在后面。
+     */
+    internal fun install(packed: DictSettings, dirOf: (DictInfo) -> File) = synchronized(LOCK) {
+        synchronized(this) {
+            val here = packed.dicts.associateWith { sameAs(it, dirOf(it)) }
+            val restored = here.map { (d, local) -> local?.copy(enabled = d.enabled) ?: d }
+            val fresh = here.filterValues { it == null }.keys
+            fun merged(): ByteArray {
+                val ids = restored.map { it.id }.toSet()
+                return encode(DictSettings(packed.builtinEnabled, restored.distinctBy { it.id } + settings().dicts.filter { it.id !in ids }))
+            }
+            if (fresh.isEmpty()) {
+                swaps.requireNoneUnfinished()
+                swaps.clearCommitted()
+                write(merged())
+                return@synchronized
+            }
+            val staging = swaps.newStage()
+            try {
+                val next = File(staging, "next").apply { mkdirs() }
+                swaps.swap(staging, fresh.associate { d ->
+                    val target = File(next, d.id)
+                    check(dirOf(d).renameTo(target) || dirOf(d).copyRecursively(target)) { "无法复制词典：${d.title}" }
+                    d.id to target
+                }) { write(merged()) }
+            } finally {
+                cached = null
+                opened.clear()
+                swaps.discardUnstarted(staging)
+            }
+        }
     }
 
     data class ImportResult(val added: List<String>, val failed: List<String>)
@@ -173,16 +224,13 @@ class Dictionaries(private val context: Context) {
                     return File(dir, safe).also { out -> read(p).use { input -> out.outputStream().use { input.copyTo(it) } } }
                 }
                 val mdxFile = copy(mdx)
-                val file = MdictFile(mdxFile)
-                MdictDictionary.buildIndex(file, File(dir, mdxFile.name + ".idx"), isResource = false)
+                val file = index(dir, mdxFile.name, emptyList())
                 val mdds = companions.filter { it.name.endsWith(".mdd", true) }.map { p ->
-                    val f = copy(p)
-                    MdictDictionary.buildIndex(MdictFile(f, isMdd = true), File(dir, f.name + ".idx"), isResource = true)
-                    f.name
+                    copy(p).name.also { indexResources(dir, it) }
                 }
                 val loose = companions.filterNot { it.name.endsWith(".mdd", true) }.map { copy(it).name }
                 val info = DictInfo(id, file.title, mdxFile.name, mdds, loose, file.entryCount, true)
-                save(settings().let { it.copy(dicts = it.dicts + info) })
+                edit { it.copy(dicts = it.dicts + info) }
                 added += file.title
             } catch (e: Throwable) {
                 dir.deleteRecursively()
@@ -239,5 +287,49 @@ class Dictionaries(private val context: Context) {
 
     private fun File.readTextOrNull(): String? = if (isFile) readText() else null
 
-    private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { getString(it) }
+    companion object {
+        /** 界面重建时会有第二个实例，恢复备份可能还在前一个上进行。次序：先它，再本实例的锁。 */
+        private val LOCK = Any()
+
+        private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { getString(it) }
+
+        internal fun decode(json: String): DictSettings {
+            val o = JSONObject(json)
+            val arr = o.optJSONArray("dicts") ?: JSONArray()
+            return DictSettings(
+                builtinEnabled = o.optBoolean("builtin", true),
+                dicts = (0 until arr.length()).map { i ->
+                    val d = arr.getJSONObject(i)
+                    DictInfo(
+                        id = d.getString("id"),
+                        title = d.getString("title"),
+                        mdx = d.getString("mdx"),
+                        mdds = d.optJSONArray("mdds").strings(),
+                        loose = d.optJSONArray("loose").strings(),
+                        entries = d.optLong("entries"),
+                        enabled = d.optBoolean("enabled", true),
+                    )
+                },
+            )
+        }
+
+        internal fun encode(s: DictSettings): ByteArray = JSONObject().put("builtin", s.builtinEnabled).put("dicts", JSONArray().apply {
+            s.dicts.forEach { d ->
+                put(JSONObject().put("id", d.id).put("title", d.title).put("mdx", d.mdx)
+                    .put("mdds", JSONArray(d.mdds)).put("loose", JSONArray(d.loose))
+                    .put("entries", d.entries).put("enabled", d.enabled))
+            }
+        }).toString().toByteArray()
+
+        /** 给目录里的词典建好我们自己的索引；读不出时抛出。 */
+        internal fun index(dir: File, mdx: String, mdds: List<String>): MdictFile {
+            val file = MdictFile(File(dir, mdx))
+            MdictDictionary.buildIndex(file, File(dir, "$mdx.idx"), isResource = false)
+            mdds.forEach { indexResources(dir, it) }
+            return file
+        }
+
+        private fun indexResources(dir: File, mdd: String) =
+            MdictDictionary.buildIndex(MdictFile(File(dir, mdd), isMdd = true), File(dir, "$mdd.idx"), isResource = true)
+    }
 }

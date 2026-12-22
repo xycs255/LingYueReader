@@ -201,10 +201,10 @@ fun MeScreen(vm: AppViewModel) {
                                         append(java.text.SimpleDateFormat("M月d日 HH:mm", java.util.Locale.CHINA).format(java.util.Date(auto.lastAt)))
                                     }
                                     if (auto.lastError.isNotEmpty()) append("；上次失败：${auto.lastError}")
-                                    append("。")
+                                    append("。自动备份不带导入的字体和词典，手动备份才带。")
                                 }
                             } else {
-                                "备份包含书、阅读进度、书签批注、生词本、阅读统计和设置。自动备份可以选云盘或 Syncthing 等同步文件夹，换手机时从里面恢复。"
+                                "备份包含书、进度、批注、写作、生词本、统计、设置和导入的字体、词典；密钥和下载的语音模型不在里面。自动备份可以选云盘或 Syncthing 等同步文件夹，换手机时从里面恢复。"
                             },
                         ) {
                             row {
@@ -252,7 +252,7 @@ fun MeScreen(vm: AppViewModel) {
                 GlassDialog(
                     show = true,
                     title = "从备份恢复",
-                    summary = "备份里的书会加回书架；同一本书会用备份里的版本（含进度、书签批注）覆盖。阅读设置、生词本和阅读统计也会恢复。",
+                    summary = "备份里的书会加回书架；同一本书会用备份里的版本（含进度、书签批注）覆盖。写作、设置、生词本、阅读统计、字体和词典也会恢复；备份里没有的不动。",
                     onDismissRequest = { confirmRestore = null },
                 ) {
                     DialogButtons(
