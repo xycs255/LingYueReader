@@ -976,6 +976,10 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
             characterJob?.cancel()
         }
         lastBookId = bookId
+        // 选区、正在查的词按章号、段号记：换了书或换了正文，不能落到新的同一段上。
+        pressJob?.cancel()
+        clearSelection()
+        closeLookup()
         _openBook.value = null
         loadingBookId = bookId
         bookLoadJob = viewModelScope.launch {

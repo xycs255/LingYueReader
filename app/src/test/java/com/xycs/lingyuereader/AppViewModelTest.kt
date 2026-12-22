@@ -392,6 +392,30 @@ class AppViewModelTest {
         assertEquals(reading.id to 2, vm.returnPoint.value?.let { it.bookId to it.chapterIndex })
     }
 
+    /** 选着字离开这本书：选区是按章号、段号记的，不能落到下一本书的同一段上。 */
+    @Test
+    fun selectionDoesNotFollowIntoAnotherBook() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        File(app.filesDir, "books").deleteRecursively()
+        val library = Library(app)
+        fun add(name: String, text: String) =
+            library.add(library.describe(listOf(Uri.fromFile(File(app.cacheDir, "$name.txt").apply { writeText(text) }))), null)
+        val first = add("渡灯", "第一章 柳岸\n　　沈默撑着船，船头挂着一盏灯。\n第二章 渡口\n　　林月提着灯。\n")
+        val second = add("夜渡", "第一章 起\n　　老周点灯，杜娘煮了一壶茶。\n第二章 承\n　　顾长风上了船。\n")
+        val vm = AppViewModel(app)
+        waitUntilReady { vm.shelf.value.size == 2 }
+        vm.ensureLoaded(first.id)
+        waitUntilReady { vm.openBook.value?.entry?.id == first.id }
+        vm.pressText(0, 0, 0)
+        vm.dragText(0, 6)
+        vm.releaseText()
+        waitUntilReady { vm.selection.value?.dragging == false }
+        vm.ensureLoaded(second.id)
+        waitUntilReady { vm.openBook.value?.entry?.id == second.id }
+        assertNull(vm.selection.value)
+        assertNull(vm.lookup.value)
+    }
+
     /** 从书架搜索的结果打开读到一半的别的书：命中处会存成新进度，原来读到的地方记进“回到刚才”；返回后不带到别的书里。 */
     @Test
     fun shelfHitInAHalfReadBookCanGoBackToWhereItWasRead() {
