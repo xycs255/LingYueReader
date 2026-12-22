@@ -56,7 +56,6 @@ import com.xycs.lingyuereader.tts.OfflineModel
 import com.xycs.lingyuereader.tts.OfflineModelFiles
 import com.xycs.lingyuereader.tts.OfflineModels
 import com.xycs.lingyuereader.data.ModelPhase
-import com.xycs.lingyuereader.data.ModelTaskSlot
 import com.xycs.lingyuereader.tts.OfflineVoiceConfig
 import com.xycs.lingyuereader.tts.OfflineVoiceException
 import com.xycs.lingyuereader.tts.OfflineVoiceStore
@@ -413,7 +412,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val autoBackups = AutoBackup(app)
     private val _autoBackup = MutableStateFlow(autoBackups.state())
     val autoBackup: StateFlow<AutoBackup.State> = _autoBackup.asStateFlow()
-    private var autoBackupJob: Job? = null
 
 
     private val _shelf = MutableStateFlow<List<BookEntry>>(emptyList())
@@ -461,26 +459,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _marks = MutableStateFlow(Marks())
     val marks: StateFlow<Marks> = _marks.asStateFlow()
 
-    private val _busy = MutableStateFlow(false)
-    val busy: StateFlow<Boolean> = _busy.asStateFlow()
-    /**
-     * 正在进行的耗时操作（导入、刷新、备份、恢复、导入词典……）有几个：一个做完不能把“忙”清掉，
-     * 不然别的还在导入时进度条就没了、“+”又能点了。只在主线程上改。
-     */
-    private var busyCount = 0
+    /** 后台在忙的事都登记在这里：在忙什么、能不能再开一件、取消，见 [TaskRegistry]。 */
+    private val registry = TaskRegistry()
+    val tasks: StateFlow<List<Task>> = registry.tasks
+    /** 有耗时的事在做（导入、刷新、备份、恢复、导入词典……，见 [TaskKind.busy]）。 */
+    val busy: StateFlow<Boolean> = registry.busy
+    /** 正在导入书（能取消）。 */
+    val importing: StateFlow<Boolean> = registry.view { list -> list.any { it.kind == TaskKind.IMPORT } }
 
-    private fun beginBusy() {
-        busyCount++
-        _busy.value = true
-    }
-
-    private fun endBusy() {
-        busyCount = (busyCount - 1).coerceAtLeast(0)
-        _busy.value = busyCount > 0
-    }
-    private val _importing = MutableStateFlow(false)
-    val importing: StateFlow<Boolean> = _importing.asStateFlow()
-    private var importJob: Job? = null
+    private fun task(kind: TaskKind, name: String = "", key: String = "", work: suspend TaskRegistry.Handle.() -> Unit): Job? =
+        registry.launch(viewModelScope, kind, name, key, work)
 
     /** 一次选了多个文件时，先问是分别导入还是合成一本。 */
     private val _pendingImport = MutableStateFlow<List<Library.Picked>?>(null)
@@ -836,20 +824,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 取消正在进行的导入（导入进度上的“取消导入”）。 */
     fun cancelImport() {
         _pendingImport.value = null
-        importJob?.cancel()
+        registry.cancel(TaskKind.IMPORT)
     }
 
-    fun importBooks(files: List<Library.Picked>, merge: Boolean, title: String?, precedingMessage: String? = null) {
+    /** 导入选好的文件，返回这件任务；别的事正忙时不开（提示一声），返回空。 */
+    fun importBooks(files: List<Library.Picked>, merge: Boolean, title: String?, precedingMessage: String? = null): Job? {
         _pendingImport.value = null
-        if (files.isEmpty()) return
-        if (_busy.value) {
+        if (files.isEmpty()) return null
+        registry.blocker(TaskKind.IMPORT)?.let { other ->
             // 备份、恢复、导入词典等正在进行：不能悄悄丢掉选好的文件。
-            showMessage("正在处理其他任务，完成后请再导入：${files.joinToString("、") { it.name }}")
-            return
+            showMessage("正在${other.kind.label}，完成后请再导入：${files.joinToString("、") { it.name }}")
+            return null
         }
-        importJob = viewModelScope.launch {
-            beginBusy()
-            _importing.value = true
+        return task(TaskKind.IMPORT, title ?: files.first().name) {
             val groups = if (merge) listOf(files) else files.map { listOf(it) }
             val failed = mutableListOf<String>()
             var added = 0
@@ -858,8 +845,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 withContext(dispatchers.io) {
                     val context = currentCoroutineContext()
-                    groups.forEach { group ->
+                    groups.forEachIndexed { i, group ->
                         context.ensureActive()
+                        progress(i.toFloat() / groups.size)
                         try {
                             val entry = library.add(group, if (merge) title else null) { context.ensureActive() }
                             added++
@@ -896,22 +884,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     showMessage(message.takeIf { it.isNotEmpty() })
                 } catch (error: Exception) {
                     showMessage("刷新书架失败：${error.message ?: "读取失败"}")
-                } finally {
-                    endBusy()
-                    _importing.value = false
-                    importJob = null
                 }
             }
         }
     }
 
     fun refresh(entry: BookEntry) {
-        viewModelScope.launch {
-            beginBusy()
+        task(TaskKind.REFRESH, entry.title) {
             val result = withContext(dispatchers.io) { runCatching { library.refresh(entry) } }
             loadShelf()
             if (result.getOrNull()?.changed?.let { it > 0 } == true) bookContentChanged(entry.id)
-            endBusy()
             showMessage(result.fold(
                 onSuccess = {
                     when {
@@ -935,19 +917,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 保存对所有书生效的规则；各书下次打开时才重新整理，正打开着、正在听的那几本现在就重新加载。 */
     fun saveGlobalRules(rules: List<ReplaceRule>, onSaved: () -> Unit) {
-        viewModelScope.launch {
-            beginBusy()
+        task(TaskKind.GLOBAL_RULES) {
             val live = setOfNotNull(
                 _openBook.value?.entry?.id, loadingBookId, ReadAloud.state.value?.bookId,
                 _summaries.value.bookId, _translate.value.bookId, _companion.value.bookId, _talk.value.bookId,
             )
             val shelf = _shelf.value
-            val result = try {
-                withContext(dispatchers.io) {
-                    runCatching { if (library.saveGlobalRules(rules)) shelf.filter { it.id in live && library.usesGlobalRules(it) } else emptyList() }
-                }
-            } finally {
-                endBusy()
+            val result = withContext(dispatchers.io) {
+                runCatching { if (library.saveGlobalRules(rules)) shelf.filter { it.id in live && library.usesGlobalRules(it) } else emptyList() }
             }
             result.onSuccess { changed ->
                 changed.forEach { bookContentChanged(it.id) }
@@ -968,22 +945,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         kotlinx.coroutines.runInterruptible(dispatchers.default) { library.previewWith(entry, rules).chapters.map { it.title } }
 
     fun saveRules(entry: BookEntry, rules: TextRules) {
-        viewModelScope.launch {
-            beginBusy()
-            // 不管成败（包括正则太慢被放弃），“忙”都要结束，不然导入、下载都会一直提示“正在处理其他任务”。
-            val result = try {
-                // 正听着这本：先停下、把听到的位置存好再换。不然停下时按旧段号存的那一次会落在换好的进度后面，把它盖回去。
-                if (ReadAloud.state.value?.bookId == entry.id) {
-                    ReadAloud.stop()
-                    ReadAloud.flushSaves()
-                }
-                withContext(dispatchers.io) { runCatching { library.saveRules(entry, rules) } }.also {
-                    loadShelf()
-                    if (it.isSuccess) bookContentChanged(entry.id)
-                }
-            } finally {
-                endBusy()
+        task(TaskKind.BOOK_RULES, entry.title) {
+            // 正听着这本：先停下、把听到的位置存好再换。不然停下时按旧段号存的那一次会落在换好的进度后面，把它盖回去。
+            if (ReadAloud.state.value?.bookId == entry.id) {
+                ReadAloud.stop()
+                ReadAloud.flushSaves()
             }
+            val result = withContext(dispatchers.io) { runCatching { library.saveRules(entry, rules) } }
+            loadShelf()
+            if (result.isSuccess) bookContentChanged(entry.id)
             showMessage(result.fold({ "已按新规则重新整理：${it.chapters.size} 章" }, { "保存失败：${it.message}" }))
             // 整理期间读者可能已经离开规则页（比如打开了这本书）：只在规则页还在最上面时才返回。
             if (result.isSuccess && (_stack.value.lastOrNull() as? Screen.BookRules)?.bookId == entry.id) back()
@@ -1290,8 +1260,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val covers = android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(80)
 
     /** 正在从书源下载的文件地址。 */
-    private val _downloading = MutableStateFlow<String?>(null)
-    val downloading: StateFlow<String?> = _downloading.asStateFlow()
+    val downloading: StateFlow<String?> = registry.view { list -> list.firstOrNull { it.kind == TaskKind.DOWNLOAD }?.key }
 
     fun saveCatalog(c: Catalog) {
         val list = _catalogs.value
@@ -1360,18 +1329,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 下载书源里的一本书，走和本地导入一样的流程加入书架。 */
     fun downloadRemote(file: RemoteFile, title: String?) {
-        if (_downloading.value != null || _busy.value) {
-            showMessage("正在处理其他任务，稍后再下载")
+        registry.blocker(TaskKind.DOWNLOAD)?.let { other ->
+            showMessage("正在${other.kind.label}，稍后再下载")
             return
         }
-        _downloading.value = file.url
-        importBooks(listOf(Library.Picked(Uri.parse(file.url), file.name)), merge = false, title = title)
-        val job = importJob
-        viewModelScope.launch {
-            job?.join()
-            _downloading.value = null
+        task(TaskKind.DOWNLOAD, title ?: file.name, key = file.url) {
+            importBooks(listOf(Library.Picked(Uri.parse(file.url), file.name)), merge = false, title = title)?.join()
         }
-        if (job == null) _downloading.value = null
     }
 
     // ---------- 离线语音 ----------
@@ -1395,7 +1359,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val offlineFiles = OfflineModelFiles(java.io.File(app.filesDir, "tts-models"))
     private val _offlineVoice = MutableStateFlow(OfflineVoiceState(config = offlineStore.load()))
     val offlineVoiceState: StateFlow<OfflineVoiceState> = _offlineVoice.asStateFlow()
-    private val offlineTasks = ModelTaskSlot(viewModelScope)
 
     init {
         viewModelScope.launch { refreshOfflineModels() }
@@ -1444,7 +1407,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 下载模型（读者点了才联网）；装好后选用它。 */
     fun downloadOfflineModel(m: OfflineModel) = runOfflineTask(m.id) {
-        offlineFiles.download(m) { phase, done, total -> _offlineVoice.update { s -> s.copy(task = OfflineTask(m.id, phase, done, total)) } }
+        offlineFiles.download(m) { phase, done, total ->
+            val now = OfflineTask(m.id, phase, done, total)
+            _offlineVoice.update { s -> s.copy(task = now) }
+            progress(now.fraction)
+        }
         m
     }
 
@@ -1453,17 +1420,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val resolver = getApplication<Application>().contentResolver
         val size = runCatching { resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull() ?: -1L
         offlineFiles.import({ resolver.openInputStream(uri) ?: throw OfflineVoiceException("打不开这个文件") }, size) { phase, done, total ->
-            _offlineVoice.update { s -> s.copy(task = OfflineTask(null, phase, done, total)) }
+            val now = OfflineTask(null, phase, done, total)
+            _offlineVoice.update { s -> s.copy(task = now) }
+            progress(now.fraction)
         }
     }
 
-    private fun runOfflineTask(model: String?, work: suspend () -> OfflineModel) {
-        if (offlineTasks.busy) return
+    private fun runOfflineTask(model: String?, work: suspend TaskRegistry.Handle.() -> OfflineModel) {
+        if (registry.blocker(TaskKind.VOICE_MODEL) != null) return
         _offlineVoice.update { it.copy(task = OfflineTask(model, ModelPhase.DOWNLOAD), error = null) }
-        // 刚取消的任务可能还没停下（正在写文件）：新任务先等它停（见 ModelTaskSlot）；旧任务停下时不能把新任务的进度条清掉。
-        offlineTasks.launch { current ->
+        // 刚取消的任务可能还没停下（正在写文件）：新任务先等它停（见 [TaskKind.queuesAfterCancel]）；旧任务停下时不能把新任务的进度条清掉。
+        task(TaskKind.VOICE_MODEL, OfflineModels.ALL.firstOrNull { it.id == model }?.label.orEmpty()) {
             fun mine(change: (OfflineVoiceState) -> OfflineVoiceState) {
-                if (current()) _offlineVoice.update(change)
+                if (current) _offlineVoice.update(change)
             }
             try {
                 val m = work()
@@ -1483,7 +1452,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 取消下载（下了的部分留着，下次接着下）或导入。 */
     fun cancelOfflineTask() {
-        offlineTasks.cancel()
+        registry.cancel(TaskKind.VOICE_MODEL)
         _offlineVoice.update { it.copy(task = null) }
     }
 
@@ -1601,7 +1570,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _deviceModels = MutableStateFlow(DeviceModelState())
     /** 本机模型：装好了哪些、正在下载或导入哪个。 */
     val deviceModels: StateFlow<DeviceModelState> = _deviceModels.asStateFlow()
-    private val deviceTasks = ModelTaskSlot(viewModelScope)
 
     fun refreshDeviceModels() {
         viewModelScope.launch {
@@ -1612,7 +1580,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 下载本机模型（读者点了才联网）；下好后选用它。 */
     fun downloadDeviceModel(m: com.xycs.lingyuereader.ai.DeviceModel) = runDeviceTask(m.id) {
-        deviceFiles.download(m) { phase, done, total -> _deviceModels.update { s -> s.copy(task = DeviceTask(m.id, phase, done, total)) } }
+        deviceFiles.download(m) { phase, done, total ->
+            val now = DeviceTask(m.id, phase, done, total)
+            _deviceModels.update { s -> s.copy(task = now) }
+            progress(now.fraction)
+        }
         m.id
     }
 
@@ -1624,20 +1596,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
         }.getOrNull() ?: uri.lastPathSegment.orEmpty()
         deviceFiles.import(name, { resolver.openInputStream(uri) ?: throw com.xycs.lingyuereader.ai.DeviceModelException("打不开这个文件") }, size) { phase, done, total ->
-            _deviceModels.update { s -> s.copy(task = DeviceTask(null, phase, done, total)) }
+            val now = DeviceTask(null, phase, done, total)
+            _deviceModels.update { s -> s.copy(task = now) }
+            progress(now.fraction)
         }
     }
 
     /**
-     * 和离线语音模型同一套（[ModelTaskSlot]）：以前这里取消后马上再点下载，新旧两个任务会一起写同一个 .part，
+     * 和离线语音模型同一套（[TaskKind.queuesAfterCancel]）：以前这里取消后马上再点下载，新旧两个任务会一起写同一个 .part，
      * 旧任务停下时还会把新任务的进度条清掉。
      */
-    private fun runDeviceTask(model: String?, work: suspend () -> String) {
-        if (deviceTasks.busy) return
+    private fun runDeviceTask(model: String?, work: suspend TaskRegistry.Handle.() -> String) {
+        if (registry.blocker(TaskKind.DEVICE_MODEL) != null) return
         _deviceModels.update { it.copy(task = DeviceTask(model, ModelPhase.DOWNLOAD), error = null) }
-        deviceTasks.launch { current ->
+        task(TaskKind.DEVICE_MODEL, model?.let(com.xycs.lingyuereader.ai.DeviceModels::label).orEmpty()) {
             fun mine(change: (DeviceModelState) -> DeviceModelState) {
-                if (current()) _deviceModels.update(change)
+                if (current) _deviceModels.update(change)
             }
             try {
                 val id = work()
@@ -1657,7 +1631,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 取消下载（下了的部分留着，下次接着下）或导入。 */
     fun cancelDeviceTask() {
-        deviceTasks.cancel()
+        registry.cancel(TaskKind.DEVICE_MODEL)
         _deviceModels.update { it.copy(task = null) }
     }
 
@@ -2563,15 +2537,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun importDictionaries(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        viewModelScope.launch {
-            beginBusy()
+        task(TaskKind.DICTIONARIES) {
             val result = withContext(dispatchers.io) {
                 runCatching {
                     val resolver = getApplication<Application>().contentResolver
                     dictionaries.import(library.describe(uris)) { p -> resolver.openInputStream(p.uri)!! }
                 }
             }
-            endBusy()
             reloadDicts()
             showMessage(result.fold(
                 { r ->
@@ -2613,8 +2585,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun backup(uri: Uri) {
-        viewModelScope.launch {
-            beginBusy()
+        task(TaskKind.BACKUP) {
             var copyingToDestination = false
             val result = withContext(dispatchers.io) {
                 runCatching {
@@ -2635,7 +2606,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
-            endBusy()
             showMessage(result.fold(
                 { "已备份 ${it.books} 本书" + it.note() },
                 { "备份失败：${it.message}${if (copyingToDestination) "；目标文件可能不完整，请删除后重试" else ""}" },
@@ -2674,8 +2644,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun runAutoBackup(announce: Boolean) {
-        if (autoBackupJob?.isActive == true) return
-        autoBackupJob = viewModelScope.launch {
+        // 正在自动备份就不再开一次。
+        task(TaskKind.AUTO_BACKUP) {
             var note = ""
             val result = withContext(dispatchers.io) {
                 // 每天一份、留好几份：导入的字体和词典不带，免得同步文件夹里堆出好几 GB；手动备份才带。
@@ -2711,8 +2681,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun restore(uri: Uri) {
-        viewModelScope.launch {
-            beginBusy()
+        task(TaskKind.RESTORE) {
             cancelBookLoad()
             var restoredBooks: Int? = null
             try {
@@ -2755,8 +2724,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     throw cancelled
                 } catch (error: Exception) {
                     showMessage("刷新书架失败：${error.message ?: "读取失败"}")
-                } finally {
-                    endBusy()
                 }
                 open?.let { id -> if (_shelf.value.any { it.id == id }) ensureLoaded(id) }
             }
@@ -2811,23 +2778,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _pendingImport.value = picked
                 return@launch
             }
-            beginBusy()
-            // 先找内容相同的；再找同一来源的（原文件之后改过，比如作者追更）：打开书架上那本，提示可刷新，
-            // 而不是再导入一份（导入会因为“已在书架上”被拒绝，书就打不开了）。
-            var changedSource = false
-            val entry = withContext(dispatchers.io) {
-                runCatching {
-                    library.findSame(picked.single())
-                        ?: library.findBySource(picked.single())?.also { changedSource = true }
-                        ?: library.add(picked, null)
+            task(TaskKind.OPEN_FILE, picked.single().name) {
+                // 先找内容相同的；再找同一来源的（原文件之后改过，比如作者追更）：打开书架上那本，提示可刷新，
+                // 而不是再导入一份（导入会因为“已在书架上”被拒绝，书就打不开了）。
+                var changedSource = false
+                val entry = withContext(dispatchers.io) {
+                    runCatching {
+                        library.findSame(picked.single())
+                            ?: library.findBySource(picked.single())?.also { changedSource = true }
+                            ?: library.add(picked, null)
+                    }
                 }
+                loadShelf()
+                entry.onSuccess {
+                    _stack.value = listOf(Screen.Shelf, Screen.Reader(it.id))
+                    if (changedSource) showMessage("原文件有改动，打开的是书架上的版本；要更新可在书架长按这本书选“刷新”")
+                }.onFailure { showMessage("打不开 ${picked.single().name}：${it.message ?: "读取失败"}") }
             }
-            loadShelf()
-            endBusy()
-            entry.onSuccess {
-                _stack.value = listOf(Screen.Shelf, Screen.Reader(it.id))
-                if (changedSource) showMessage("原文件有改动，打开的是书架上的版本；要更新可在书架长按这本书选“刷新”")
-            }.onFailure { showMessage("打不开 ${picked.single().name}：${it.message ?: "读取失败"}") }
         }
     }
 
@@ -2922,8 +2889,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 把作品导出到读者选的文件。 */
     fun exportWork(workId: String, format: ExportFormat, uri: Uri) {
-        viewModelScope.launch {
-            beginBusy()
+        task(TaskKind.EXPORT_WORK) {
             try {
                 withContext(dispatchers.io) {
                     val app = getApplication<Application>()
@@ -2936,8 +2902,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 throw cancelled
             } catch (error: Exception) {
                 showMessage("导出失败：${error.message ?: "写入出错"}")
-            } finally {
-                endBusy()
             }
         }
     }
@@ -2961,8 +2925,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun exportPack(workId: String, uri: Uri) {
-        viewModelScope.launch {
-            beginBusy()
+        task(TaskKind.EXPORT_PACK) {
             try {
                 withContext(dispatchers.io) {
                     val app = getApplication<Application>()
@@ -2975,8 +2938,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 throw cancelled
             } catch (error: Exception) {
                 showMessage("导出失败：${error.message ?: "写入出错"}")
-            } finally {
-                endBusy()
             }
         }
     }
@@ -2989,10 +2950,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun previewWork(workId: String, chapterId: String?, listen: Boolean = false) {
         // 同一部作品的预览一次只跑一个：连点两下时两次会读到同一份旧顺序、各换算一遍，进度、书签被挪两次。
-        // 写作页忙的时候没有遮罩，按钮也照样能点，在这里挡掉第二下。
-        if (!previewing.add(workId)) return
-        viewModelScope.launch {
-            beginBusy()
+        // 写作页忙的时候没有遮罩，按钮也照样能点，由登记表挡掉第二下（[TaskKind.PREVIEW]）。
+        task(TaskKind.PREVIEW, key = workId) {
             try {
                 writing.flush()
                 val (work, file) = writing.writePreview(workId)
@@ -3037,15 +2996,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 throw cancelled
             } catch (error: Exception) {
                 showMessage("预览失败：${error.message ?: "生成出错"}")
-            } finally {
-                previewing.remove(workId)
-                endBusy()
             }
         }
     }
-
-    /** 正在生成预览的作品（见 [previewWork]），只在主线程上改。 */
-    private val previewing = mutableSetOf<String>()
 
     /** 进度、书签各是按哪份章序记的。 */
     private data class PreviewOrders(val progress: List<String>, val marks: List<String>)
@@ -3191,4 +3144,6 @@ data class DeviceModelState(
 )
 
 /** 正在下载（[model] 是哪个）或导入（[model] 为空）。 */
-data class DeviceTask(val model: String?, val phase: ModelPhase, val done: Long = 0, val total: Long = 0)
+data class DeviceTask(val model: String?, val phase: ModelPhase, val done: Long = 0, val total: Long = 0) {
+    val fraction: Float get() = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
+}

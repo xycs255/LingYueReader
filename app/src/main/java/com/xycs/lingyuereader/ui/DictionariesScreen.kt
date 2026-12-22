@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.AppViewModel
+import com.xycs.lingyuereader.TaskKind
 import com.xycs.lingyuereader.dict.DictInfo
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -52,6 +53,7 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 fun DictionariesScreen(vm: AppViewModel) {
     val settings by vm.dictSettings.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
+    val tasks by vm.tasks.collectAsStateWithLifecycle()
     val snackbar = rememberAppMessages(vm)
     var removing by remember { mutableStateOf<DictInfo?>(null) }
     var editing by remember { mutableStateOf(false) }
@@ -98,7 +100,7 @@ fun DictionariesScreen(vm: AppViewModel) {
                         "查词结果按这里的顺序排列，点“编辑”可以调整顺序或删除。在线查询会打开浏览器。"
                     },
                 ) {
-                    if (busy) row { LoadingRow("正在导入并建立索引……") }
+                    if (tasks.any { it.kind == TaskKind.DICTIONARIES }) row { LoadingRow("正在导入并建立索引……") }
                     settings.dicts.forEachIndexed { i, d ->
                         row {
                             val detail = buildString {

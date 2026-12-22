@@ -277,6 +277,7 @@
 
 | 路径 | 作用 |
 | --- | --- |
+| `TaskRegistry.kt` | 后台任务登记表：在忙什么、谁和谁不能同时做、取消、进度（导入、刷新、备份、恢复、导出、下载……） |
 | `data/TextDecoder.kt`、`TxtParser.kt`、`ChapterTitles.kt` | TXT 识别编码、边读边解码，分章与中文数字 |
 | `data/HardWraps.kt`、`JoinedText.kt` | 认出定宽折断的行并接回一段；开关后批注和进度换到新位置 |
 | `data/TextRules.kt`、`GlobalRules.kt` | 每本书的净化与分章规则；对所有书生效的净化规则 |
@@ -295,7 +296,7 @@
 | `data/BookCache.kt` | 解析结果缓存、章节按需加载 |
 | `tts/` | 听书：按句朗读与前台服务；AI 语音的播放与缓存（`AiSpeaker`） |
 | `tts/SpeechEngine.kt`、`ReadAloudVoices.kt` | 播放引擎接口（系统、离线、AI 三种实现，听书和 AI 讲书共用）；用哪种声音、选项和说明 |
-| `data/ModelDownloader.kt`、`ModelTaskSlot.kt` | 模型下载（断点续传、空间检查、SHA-256 校验、取消、失败清理），离线语音模型和本机 AI 模型共用；一次一件的下载任务 |
+| `data/ModelDownloader.kt` | 模型下载（断点续传、空间检查、SHA-256 校验、取消、失败清理），离线语音模型和本机 AI 模型共用 |
 | `tts/OfflineVoice.kt`、`OfflineEngine.kt`、`OfflineModelFiles.kt` | 离线语音：模型清单与设置、sherpa-onnx 合成、模型下载（断点续传、校验）与解压 |
 | `ui/ReadAloudVoiceScreen.kt` | 听书声音页（我的 → 听书声音） |
 | `reminder/` | 每日目标的晚间提醒 |
