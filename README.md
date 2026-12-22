@@ -277,6 +277,7 @@
 
 | 路径 | 作用 |
 | --- | --- |
+| `Screen.kt`、`Navigator.kt` | 都有哪些页；返回栈（每页一个 id）和栈上的操作 |
 | `TaskRegistry.kt` | 后台任务登记表：在忙什么、谁和谁不能同时做、取消、进度（导入、刷新、备份、恢复、导出、下载……） |
 | `data/TextDecoder.kt`、`TxtParser.kt`、`ChapterTitles.kt` | TXT 识别编码、边读边解码，分章与中文数字 |
 | `data/HardWraps.kt`、`JoinedText.kt` | 认出定宽折断的行并接回一段；开关后批注和进度换到新位置 |

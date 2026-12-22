@@ -131,114 +131,6 @@ const val WORKS_GROUP = "我的作品"
 /** 预览书目录里记着进度、书签按哪份章序记的（换算没做完时才有），见 [AppViewModel.previewWork]。 */
 private const val PREVIEW_ORDER = "preview-order.json"
 
-/** 首页底部导航的五个标签。 */
-enum class HomeTab(val label: String) { Shelf("书架"), Write("写作"), Vocabulary("生词本"), Stats("统计"), Me("我的") }
-
-private val readerSeq = java.util.concurrent.atomic.AtomicLong()
-
-sealed interface Screen {
-    /** 首页：书架、生词本、统计、我的，由底部导航切换。 */
-    data object Shelf : Screen
-    /** [chapterIndex] 为空时从上次读到的位置开始。 */
-    data class Reader(
-        val bookId: String,
-        val chapterIndex: Int? = null,
-        val blockIndex: Int? = null,
-        /** 翻页模式下从上一章翻回来时，停在该章最后一页。 */
-        val fromEnd: Boolean = false,
-        /** 回到跳转前的位置时用：滚动模式的像素偏移、翻页模式的块内字。 */
-        val offset: Int = 0,
-        val char: Int = 0,
-        /** 跳到的那一段亮一下，告诉读者落在哪（书签、批注、搜索结果、回到刚才）。 */
-        val highlight: Boolean = false,
-        /** 每次跳转都不同：再跳一次同样的目标（比如在目录里点本章，回到章首）也算新的一页，会真的跳过去。 */
-        val seq: Long = readerSeq.incrementAndGet(),
-    ) : Screen
-    /** 搜索正文：从阅读页进来带着正在读的书（[bookId]），能在“本书 / 书架”间切换；从书架进来为空，只搜书架。 */
-    data class Search(
-        val bookId: String? = null,
-        /** 每次进来都是新的一页：从结果打开别的书、在那本书里又进搜索，两页各有各的词和结果。 */
-        val seq: Long = readerSeq.incrementAndGet(),
-    ) : Screen
-    data class Detail(val bookId: String) : Screen
-    data object Dictionaries : Screen
-    /** AI 服务（全局）：服务商、模型、密钥。这部书怎么写在 [WorkAi]。 */
-    data object Ai : Screen
-    /** 听书声音：用哪种声音（系统、离线、AI）、语速、各自的声音，离线模型、AI 朗读服务商都在这一页设。 */
-    data object ReadAloudVoice : Screen
-    /** 书源列表：OPDS 书目、WebDAV 文件夹。 */
-    data object Catalogs : Screen
-    /** 浏览一个书源的某一页（[url] 为空时是书源的首页）。 */
-    /** 添加（[catalogId] 为空）或编辑书源。 */
-    data class CatalogEdit(val catalogId: String?) : Screen
-    data class CatalogBrowse(val catalogId: String, val url: String = "", val title: String = "") : Screen
-    /** 主题设置（界面的深浅色、配色、玻璃效果等）。 */
-    data object Theme : Screen
-    data class BookRules(val bookId: String) : Screen
-    /** 一部作品：卷章目录、作品信息、导出与预览。 */
-    data class Work(val workId: String) : Screen
-    /** 写一章。 */
-    /** [check] 为真时打开就展开规则检查（从全书检查点进来）。 */
-    data class Editor(val workId: String, val chapterId: String, val check: Boolean = false) : Screen
-    /** 一章的历史版本。 */
-    /** 一章（或设定包里一份文档，[docId] 不为空时）的历史版本。 */
-    data class WorkHistory(val workId: String, val chapterId: String, val docId: String? = null) : Screen
-    /** 一部作品的“写作 AI”设置：服务商、先思考、温度、每次写多少、资料上限、学我的改法，和写法、AI 记录、AI 用量的入口。 */
-    data class WorkAi(val workId: String) : Screen
-    /** 一部作品的“写法”：口味、作者样章、黑名单、查 AI 腔、学到的、自动挑的文风范例。 */
-    data class WorkCraft(val workId: String) : Screen
-    /** 一部作品的设定包：总纲、细纲、人物档案、规范等分类文档。 */
-    data class WorkPack(val workId: String) : Screen
-    /**
-     * 一部作品的故事账本；从编辑器进来时带着 [chapterId]，直接翻到这一章。[promises] 为真时打开“伏笔”标签
-     * （原来单独的“伏笔”页并进了这里：该回收了、还没回收、已回收、来源文档）。
-     * [tab] 是指定打开哪个标签（LedgerVisualTab 的名字），[person] 是“只看谁”：离开账本去别的页时把当时的标签和筛选写回来
-     * （[keepState]），返回时照着恢复，不回到入口的默认。
-     */
-    data class WorkLedger(
-        val workId: String,
-        val chapterId: String? = null,
-        val promises: Boolean = false,
-        val tab: String? = null,
-        val person: String? = null,
-    ) : Screen
-    /**
-     * 设定包里的一份文档。[draft] 不为空时打开就让 AI 按这句要求起草（新建对话框里勾了“让 AI 起草”）；
-     * [condense] 为真时打开就弹“精简”（设定包首页放不下的文档旁边的“精简”）。
-     */
-    data class PackDoc(val workId: String, val docId: String, val draft: String? = null, val condense: Boolean = false) : Screen
-    /** 一部作品的变更登记。 */
-    data class WorkChanges(val workId: String) : Screen
-
-    data class WorkRules(val workId: String) : Screen
-
-    data class WorkAiLog(val workId: String) : Screen
-
-    /** AI 用量：今天、本月、按功能、按作品；[workId] 不为空时先只看这部作品。 */
-    data class AiUsage(val workId: String?) : Screen
-
-    /** 作品的文风范例：看看挑了哪几段，换一段、不用这段。 */
-    data class WorkStyleSamples(val workId: String) : Screen
-
-    /** 一部作品的排版设置：各条规则、引号风格、输入时自动排版。 */
-    data class WorkFormatSettings(val workId: String) : Screen
-
-    /** 一部作品的“我的黑名单”：不想再看到的说法，能看、能删、能手动加。 */
-    data class WorkBanned(val workId: String) : Screen
-
-    /** 一部作品“从改稿学到的”写法规则：能看、能删、能手动加。 */
-    data class WorkLearned(val workId: String) : Screen
-
-    /** 全书排版：先看各章要改几处，再按章排。 */
-    data class WorkFormat(val workId: String) : Screen
-
-    /** 开书向导（写作模式 v2）：书名和卖点 → 设定 → 第一卷章纲，一屏一步，状态在 [AppViewModel.newBook]。 */
-    data object NewBook : Screen
-
-    /** 闪退记录：最近几次闪退、接住的意外，能看能复制。 */
-    data object CrashLog : Screen
-}
-
 /** 跳转前读到的地方：从目录、书签、搜索、进度条跳走后，可以一键回来。[block] 为负表示章名处。 */
 data class ReturnPoint(
     val bookId: String,
@@ -487,8 +379,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.saveAppearance(next)
     }
 
-    private val _stack = MutableStateFlow<List<Screen>>(listOf(Screen.Shelf))
-    val stack: StateFlow<List<Screen>> = _stack.asStateFlow()
+    private val navigator = Navigator()
+    /** 返回栈：每页带着自己的 id，见 [Navigator]。 */
+    val pages: StateFlow<List<NavPage>> = navigator.pages
+    val stack: StateFlow<List<Screen>> = navigator.stack
 
     private val _homeTab = MutableStateFlow(HomeTab.Shelf)
     val homeTab: StateFlow<HomeTab> = _homeTab.asStateFlow()
@@ -548,7 +442,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             library.progressWrites.collect { error -> reportProgressWrite(error) }
         }
-        viewModelScope.launch { _stack.collect { followSearches(it) } }
+        viewModelScope.launch { navigator.stack.collect { followSearches(it) } }
         // 听书存下的进度（由 ReadAloud 写盘，界面关了也照存）：这里只更新内存里的书架，打开书时从那里读起。
         viewModelScope.launch {
             ReadAloud.saved.collect { saved ->
@@ -956,7 +850,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (result.isSuccess) bookContentChanged(entry.id)
             showMessage(result.fold({ "已按新规则重新整理：${it.chapters.size} 章" }, { "保存失败：${it.message}" }))
             // 整理期间读者可能已经离开规则页（比如打开了这本书）：只在规则页还在最上面时才返回。
-            if (result.isSuccess && (_stack.value.lastOrNull() as? Screen.BookRules)?.bookId == entry.id) back()
+            if (result.isSuccess && (navigator.top.screen as? Screen.BookRules)?.bookId == entry.id) back()
         }
     }
 
@@ -978,17 +872,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (ReadAloud.state.value?.bookId == entry.id) ReadAloud.stop()
                 if (_openBook.value?.entry?.id == entry.id) _openBook.value = null
                 // 这本书的阅读页、详情、搜索、规则页都从返回栈里拿掉，不再返回到已删的书（一直转圈）。
-                _stack.update { stack ->
-                    stack.filterNot { s ->
-                        when (s) {
-                            is Screen.Reader -> s.bookId == entry.id
-                            is Screen.Detail -> s.bookId == entry.id
-                            is Screen.Search -> s.bookId == entry.id
-                            is Screen.BookRules -> s.bookId == entry.id
-                            else -> false
-                        }
-                    }.ifEmpty { listOf(Screen.Shelf) }
-                }
+                navigator.removeIf { it.ofBook == entry.id }
             }
             loadShelf()
         }
@@ -1093,7 +977,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (error: Exception) {
                 if (generation == bookLoadGeneration) {
                     showMessage("打不开《${entry.title}》：${error.message ?: "读取失败"}")
-                    if ((_stack.value.lastOrNull() as? Screen.Reader)?.bookId == bookId) back()
+                    if ((navigator.top.screen as? Screen.Reader)?.bookId == bookId) back()
                 }
             } finally {
                 if (generation == bookLoadGeneration) {
@@ -1178,7 +1062,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val book = _openBook.value ?: return null
         if (book.entry.id != bookId) return null
         if (screenSeq != null) {
-            val currentReader = _stack.value.filterIsInstance<Screen.Reader>().lastOrNull { it.bookId == bookId }
+            val currentReader = navigator.stack.value.filterIsInstance<Screen.Reader>().lastOrNull { it.bookId == bookId }
             if (currentReader != null && currentReader.seq != screenSeq) return null
             if (currentReader == null && screenSeq < (lastSavedReaderSeq[bookId] ?: Long.MIN_VALUE)) return null
             lastSavedReaderSeq[bookId] = screenSeq
@@ -1189,7 +1073,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val anchor = if (itemOffset > 0) com.xycs.lingyuereader.data.TextAnchor() else TextAnchors.capture(chapter, itemIndex - 1, charOffset)
         val progress = ReadingProgress(chapterIndex, chapter.title, itemIndex, itemOffset, charOffset, anchor)
         // 跳转的目标已经到了、存过进度：之后重建阅读页就从进度读起（见 ReadingPlace 的 startOf）。
-        (_stack.value.lastOrNull() as? Screen.Reader)?.takeIf { it.bookId == book.entry.id && it.chapterIndex == chapterIndex }?.let { landed += it.seq }
+        (navigator.top.screen as? Screen.Reader)?.takeIf { it.bookId == book.entry.id && it.chapterIndex == chapterIndex }?.let { landed += it.seq }
         if (book.entry.progress == progress && !force) return null
         if (book.entry.progress != progress) {
             movesSinceJump++
@@ -2773,7 +2657,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (picked.size > 1) {
                 // 问“合成一本还是分开导入”的对话框在书架页上：在写作、统计等页时先切过去。
-                _stack.value = listOf(Screen.Shelf)
+                navigator.restart()
                 selectTab(HomeTab.Shelf)
                 _pendingImport.value = picked
                 return@launch
@@ -2791,7 +2675,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 loadShelf()
                 entry.onSuccess {
-                    _stack.value = listOf(Screen.Shelf, Screen.Reader(it.id))
+                    navigator.restart(Screen.Reader(it.id))
                     if (changedSource) showMessage("原文件有改动，打开的是书架上的版本；要更新可在书架长按这本书选“刷新”")
                 }.onFailure { showMessage("打不开 ${picked.single().name}：${it.message ?: "读取失败"}") }
             }
@@ -3072,12 +2956,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun open(screen: Screen) {
         if (screen is Screen.Reader && screen.bookId != _returnPoint.value?.bookId) _returnPoint.value = null
-        _stack.update { it + screen }
+        navigator.open(screen)
     }
 
-    /** 在阅读页内换章，不叠加返回栈。 */
+    /**
+     * 换掉最上面一页，不叠加返回栈（阅读页内换章、编辑器换章）。换阅读页的只认阅读页还在最上面：
+     * 正在退场的阅读页跟着听书换章这类，不能把刚打开的那一页换掉。
+     */
     fun replaceTop(screen: Screen) {
-        _stack.update { it.dropLast(1) + screen }
+        if (screen is Screen.Reader && navigator.top.screen !is Screen.Reader) return
+        navigator.replaceTop(screen)
     }
 
     /**
@@ -3110,9 +2998,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun jumpFromSearch(bookId: String, chapterIndex: Int, blockIndex: Int, charOffset: Int = 0) {
         // 搜索前读到的地方就是存下的进度。
         readingPoint(bookId)?.let(::markJump)
-        _stack.update { stack ->
-            stack.dropLastWhile { it !is Screen.Reader }.dropLast(1) + Screen.Reader(bookId, chapterIndex, blockIndex, char = charOffset, highlight = true)
-        }
+        navigator.landInReader(Screen.Reader(bookId, chapterIndex, blockIndex, char = charOffset, highlight = true))
     }
 
     /**
@@ -3120,18 +3006,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 只换不在栈顶的那一项：已经返回（弹出栈）的不再写回；还在栈顶（比如转屏）时界面自己存着，不用换。
      */
     fun keepState(old: Screen, now: Screen) {
-        if (old == now) return
-        _stack.update { stack ->
-            val i = stack.lastIndexOf(old)
-            if (i in 0 until stack.lastIndex) stack.toMutableList().also { it[i] = now } else stack
-        }
+        if (old != now) navigator.amendBelow(old, now)
     }
 
     fun back(): Boolean {
-        if (_stack.value.size <= 1) return false
-        if (_stack.value.last() is Screen.Reader) _returnPoint.value = null
-        _stack.update { it.dropLast(1) }
-        return true
+        val reading = navigator.top.screen is Screen.Reader
+        return navigator.back().also { if (it && reading) _returnPoint.value = null }
     }
 }
 
