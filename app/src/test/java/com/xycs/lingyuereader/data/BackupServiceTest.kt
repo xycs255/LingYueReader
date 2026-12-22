@@ -480,4 +480,34 @@ class BackupServiceTest {
         assertTrue("顾长风" in packed.getValue("books/${book.id}/s0.txt").decodeToString())
         assertTrue("books/${book.id}/marks.json" in packed)
     }
+
+    /** 打包途中把后面那本整本删了：只少那一本，说明白；这份备份照样恢复得了。来源文件自己丢了的仍算失败。 */
+    @Test
+    fun aBookRemovedWhilePackingIsLeftOutAndNamed() {
+        val kept = phone.book("甲.txt", "第一章 渡口\n　　林月点了灯。\n")
+        val removed = phone.book("乙.txt", "第一章 渡口\n　　沈默来了。\n")
+        val out = object : ByteArrayOutputStream() {
+            var hit = false
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                super.write(b, off, len)
+                if (!hit) { hit = true; phone.library.remove(removed.id) }
+            }
+        }
+        val report = phone.service.backup(out, large = false)
+        assertEquals(1, report.books)
+        assertEquals("；《乙》在备份途中被删掉，没有放进备份", report.note())
+        val restored = phone.service.restore(out.toByteArray().inputStream())
+        assertEquals(1, restored.books)
+        assertEquals(listOf("乙"), restored.skippedTitles)
+        assertEquals(listOf(kept.id), phone.library.list().map { it.id })
+
+        val source = phone.library.bookFile(kept.id, "s0.txt")
+        val broken = object : ByteArrayOutputStream() {
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                super.write(b, off, len)
+                source.delete()
+            }
+        }
+        assertTrue(runCatching { phone.service.backup(broken, large = false) }.isFailure)
+    }
 }

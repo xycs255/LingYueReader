@@ -8,8 +8,13 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
-/** 备份包里的一个条目；[open] 在写到它时才打开，大文件不进内存。[gone]：可有可无的文件列出以后被删掉了，就当本来没有。 */
-internal class PackedFile(val name: String, val size: Long, val gone: () -> Boolean = { false }, val open: () -> InputStream) {
+/**
+ * 备份包里的一个条目；[open] 在写到它时才打开，大文件不进内存。[gone]：可有可无的文件、或整本书，列出以后被删掉了，跳过它；
+ * 少了它整本就不全的，[book] 是那本书的书名，在结果里说明。
+ */
+internal class PackedFile(
+    val name: String, val size: Long, val gone: () -> Boolean = { false }, val book: String? = null, val open: () -> InputStream,
+) {
     constructor(name: String, bytes: ByteArray) : this(name, bytes.size.toLong(), open = { bytes.inputStream() })
 }
 
@@ -149,6 +154,8 @@ internal class BackupService(
                 PackedPart()
             }
         }
+        // 打包途中被整本删掉的书：目录 → 书名。索引已经写出去了，恢复时因为文件不全会跳过它们。
+        val removed = LinkedHashMap<String, String>()
         var entries = 1
         var room = freeSpace - MIN_FREE_BYTES - packed.sumOf { p -> p.head.sumOf { it.size } }
         ZipOutputStream(out).use { zip ->
@@ -185,11 +192,16 @@ internal class BackupService(
                 room -= size
                 entries += p.body.size
                 p.body.forEach { file ->
-                    if (!put(file, optional = !part.essential) && !file.gone()) leftOut += "${part.label} ${file.name.substringAfterLast('/')} 读不出，没有放进备份"
+                    if (put(file, optional = !part.essential)) return@forEach
+                    if (!file.gone()) leftOut += "${part.label} ${file.name.substringAfterLast('/')} 读不出，没有放进备份"
+                    else if (file.book != null) removed[file.name.substringBeforeLast('/')] = file.book
                 }
             }
         }
-        return BackupReport(packed.sumOf { it.books }, leftOut)
+        val books = packed.sumOf { it.books }
+        check(removed.isEmpty() || removed.size < books) { "书在备份途中都被删掉了" }
+        removed.values.forEach { leftOut += "《$it》在备份途中被删掉，没有放进备份" }
+        return BackupReport(books - removed.size, leftOut)
     }
 
     /**

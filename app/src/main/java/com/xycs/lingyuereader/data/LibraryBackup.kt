@@ -85,7 +85,13 @@ internal class LibraryBackup(
                 val limit = backupFileLimit(name)
                 check(file.length() <= limit) { "《${e.title}》的 $name 超过 ${BackupService.megabytes(limit)}，备份后无法恢复" }
                 // 打开也要等换书换完；批注、规则、AI 数据可有可无，清点以后被删掉的就不带了。
-                PackedFile("books/${e.id}/$name", file.length(), gone = { name !in sources && !file.exists() }) { synchronized(lock) { file.inputStream() } }
+                // 来源文件不能少，除非这本书已经从书架上删了。
+                val source = name in sources
+                PackedFile(
+                    "books/${e.id}/$name", file.length(),
+                    gone = { if (source) synchronized(lock) { index.read().first.none { it.id == e.id } } else !file.exists() },
+                    book = e.title.takeIf { source },
+                ) { synchronized(lock) { file.inputStream() } }
             }
         }
         return PackedPart(head = listOf(PackedFile(INDEX, packedIndex)), body = files, books = entries.size)
