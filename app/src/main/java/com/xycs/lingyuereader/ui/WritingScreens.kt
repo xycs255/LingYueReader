@@ -142,7 +142,6 @@ import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.SnackbarResult
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -605,7 +604,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
             Box(Modifier.padding(end = 12.dp)) {
                 IconButton(onClick = { menu = true }, enabled = !busy) { Icon(LingYueIcons.More, contentDescription = "更多") }
                 // 菜单画在最外层的弹层宿主里，读不到这里的配色：先读好再传进去。
-                val destructive = LocalGroupedColors.current.destructive
+                val destructive = LocalGroupedColors.current.danger
                 val divider = LocalGroupedColors.current.separator
                 OverlayListPopup(show = menu, alignment = PopupPositionProvider.Align.End, onDismissRequest = { menu = false }) {
                     PaperMenu {
@@ -744,7 +743,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
                 enter = Effects.enter(fadeIn(Motion.standard(Motion.SHORT))),
                 exit = Effects.exit(fadeOut(Motion.exit())),
             ) {
-                top.yukonga.miuix.kmp.basic.LinearProgressIndicator(Modifier.padding(horizontal = 32.dp, vertical = 4.dp))
+                BusyLine(Modifier.padding(horizontal = Spacing.Page, vertical = 4.dp))
             }
         }
         if (editingInfo) {
@@ -762,7 +761,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
                         launchers.getValue(f).launch("${work.title}.${f.ext}")
                     },
                 )
-                TextButton(text = "取消", onClick = { exporting = false }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                OutlineButton("取消", onClick = { exporting = false }, modifier = Modifier.padding(top = 12.dp))
             }
         }
         if (addingVolume) {
@@ -848,7 +847,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
                         }
                     },
                 )
-                TextButton(text = "取消", onClick = { movingChapter = null }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                OutlineButton("取消", onClick = { movingChapter = null }, modifier = Modifier.padding(top = 12.dp))
             }
         }
         NextSheet(
@@ -1550,90 +1549,104 @@ fun EditorScreen(vm: AppViewModel, workId: String, chapterId: String, check: Boo
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().onGloballyPositioned { viewportCoordinates = it }) {
                     if (current != null) {
                         LaunchedEffect(current) { if (current.text.isEmpty()) runCatching { focus.requestFocus() } }
-                        BasicTextField(
-                            state = current,
-                            inputTransformation = typing,
-                            outputTransformation = output,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .focusRequester(focus)
-                                // 选中文字后，系统的剪切、复制、粘贴后面加上写作台的“选中改”。定稿的时候正文只读，不加。
-                                .appendTextContextMenuComponents {
-                                    val sel = latest?.selection
-                                    if (sel != null && !sel.collapsed) {
-                                        separator()
-                                        // 写作台的选中改：结果在正文里原地显示差异，逐处收。
-                                        item(key = DESK_REVISE, label = DESK_REVISE) {
-                                            close()
-                                            latest?.selection?.takeIf { !it.collapsed }?.let { picked ->
-                                                vm.desk.closeRevision()
-                                                reviseRange = picked
-                                            }
-                                        }
-                                    }
-                                }
-                                .semantics {
-                                    contentDescription = "正文"
-                                    this[CheckMarks] = if (checkOpen) checkSpans.map { it.first } else emptyList()
-                                }
-                                // 矮屏（键盘弹出）时底下少留一点，多露半行正文。
-                                .padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = if (compact) 4.dp else 12.dp),
-                            // 每段首行空两格（只是显示，存的正文不带缩进），段和折行一眼分得清。
-                            // 编辑器正文的字号、行距单独定（像书页，不跟界面字号档走）。
-                            textStyle = TextStyle(color = scheme.onSurface, fontSize = 18.sp, lineHeight = 32.sp, textIndent = TextIndent(firstLine = 2.em)),
-                            cursorBrush = SolidColor(scheme.primary),
-                            lineLimits = TextFieldLineLimits.MultiLine(),
-                            scrollState = textScroll,
-                            onTextLayout = { result -> textLayout = result() },
-                            decorator = { inner ->
-                                Box(
-                                    Modifier
-                                        .onGloballyPositioned { textCoordinates = it }
-                                        // 点进待收块 AI 写的字里：要改字就算收下。等编辑框自己放好光标、拿到焦点，再把块收进正文、光标放到点的地方。
-                                        .pointerInput(current) {
-                                            awaitEachGesture {
-                                                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                                val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                                                    var last: PointerInputChange? = null
-                                                    while (true) {
-                                                        val e = awaitPointerEvent(PointerEventPass.Initial)
-                                                        val ch = e.changes.firstOrNull { it.id == down.id } ?: break
-                                                        if ((ch.position - down.position).getDistance() > viewConfiguration.touchSlop) break
-                                                        if (!ch.pressed) { last = ch; break }
+                        PaperTextMenu(Modifier.fillMaxSize()) {
+                            BasicTextField(
+                                state = current,
+                                inputTransformation = typing,
+                                outputTransformation = output,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .focusRequester(focus)
+                                    // 选中文字后，系统的剪切、复制、粘贴后面加上写作台的“选中改”。定稿的时候正文只读，不加。
+                                    .appendTextContextMenuComponents {
+                                        val sel = latest?.selection
+                                        if (sel != null && !sel.collapsed) {
+                                            separator()
+                                            // 写作台的选中改：点了就改，结果在正文里原地显示差异，逐处收。
+                                            QUICK_EDITS.forEach { mode ->
+                                                item(key = DeskMenuKey(mode.label, quick = true), label = mode.label) {
+                                                    close()
+                                                    latest?.let { now ->
+                                                        val r = now.selection
+                                                        if (r.collapsed) return@let
+                                                        reviseRange = null
+                                                        vm.desk.closeRevision()
+                                                        vm.desk.revise(workId, chapterId, now.text.toString(), r.min, r.max, mode, "")
                                                     }
-                                                    last
-                                                } ?: return@awaitEachGesture
-                                                val plan = deskCache.shown ?: return@awaitEachGesture
-                                                val layout = textLayout ?: return@awaitEachGesture
-                                                if (plan.empty || layout.layoutInput.text.length != plan.displayLength) return@awaitEachGesture
-                                                val d = layout.getOffsetForPosition(up.position + Offset(0f, textScroll.value.toFloat()))
-                                                val hit = plan.blockAt(d) ?: return@awaitEachGesture
-                                                val block = hit.block
-                                                val caretIn = (d - hit.start).coerceIn(0, block.text.length)
-                                                effects.launch {
-                                                    withFrameNanos { }
-                                                    deskAccept(block, caretIn)
-                                                    runCatching { focus.requestFocus() }
+                                                }
+                                            }
+                                            item(key = DeskMenuKey(DESK_REVISE, quick = false), label = DESK_REVISE) {
+                                                close()
+                                                latest?.selection?.takeIf { !it.collapsed }?.let { picked ->
+                                                    vm.desk.closeRevision()
+                                                    reviseRange = picked
                                                 }
                                             }
                                         }
-                                        // 体检、规则的划线（按类分线形）：照排版结果画在正文底下，滚动在绘制时再算，不重组、不重排。
-                                        .drawBehind {
-                                            val scroll = textScroll.value.toFloat()
-                                            val desk = deskCache.shown
-                                            desk?.let { drawDeskBlocks(it, textLayout, scroll, c.accentSoft, c.tint) }
-                                            drawFixLanding(fixLanding, textLayout, scroll, scheme.primary, desk)
-                                            drawMarkLines(markFades, textLayout, scroll, desk)
-                                            drawReviewInEditor(textLayout, reviewSpots, reviewSeal, c.secondary, scroll, desk)
-                                        },
-                                ) {
-                                    if (current.text.isEmpty()) {
-                                        Text("从这里开始写……\n换行就是另起一段。", color = c.tertiary, fontSize = 18.sp, lineHeight = 32.sp) // 和编辑器正文一样大
                                     }
-                                    inner()
-                                }
-                            },
-                        )
+                                    .semantics {
+                                        contentDescription = "正文"
+                                        this[CheckMarks] = if (checkOpen) checkSpans.map { it.first } else emptyList()
+                                    }
+                                    // 矮屏（键盘弹出）时底下少留一点，多露半行正文。
+                                    .padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = if (compact) 4.dp else 12.dp),
+                                // 每段首行空两格（只是显示，存的正文不带缩进），段和折行一眼分得清。
+                                // 编辑器正文的字号、行距单独定（像书页，不跟界面字号档走）。
+                                textStyle = TextStyle(color = scheme.onSurface, fontSize = 18.sp, lineHeight = 32.sp, textIndent = TextIndent(firstLine = 2.em)),
+                                cursorBrush = SolidColor(scheme.primary),
+                                lineLimits = TextFieldLineLimits.MultiLine(),
+                                scrollState = textScroll,
+                                onTextLayout = { result -> textLayout = result() },
+                                decorator = { inner ->
+                                    Box(
+                                        Modifier
+                                            .onGloballyPositioned { textCoordinates = it }
+                                            // 点进待收块 AI 写的字里：要改字就算收下。等编辑框自己放好光标、拿到焦点，再把块收进正文、光标放到点的地方。
+                                            .pointerInput(current) {
+                                                awaitEachGesture {
+                                                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                                    val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                                                        var last: PointerInputChange? = null
+                                                        while (true) {
+                                                            val e = awaitPointerEvent(PointerEventPass.Initial)
+                                                            val ch = e.changes.firstOrNull { it.id == down.id } ?: break
+                                                            if ((ch.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+                                                            if (!ch.pressed) { last = ch; break }
+                                                        }
+                                                        last
+                                                    } ?: return@awaitEachGesture
+                                                    val plan = deskCache.shown ?: return@awaitEachGesture
+                                                    val layout = textLayout ?: return@awaitEachGesture
+                                                    if (plan.empty || layout.layoutInput.text.length != plan.displayLength) return@awaitEachGesture
+                                                    val d = layout.getOffsetForPosition(up.position + Offset(0f, textScroll.value.toFloat()))
+                                                    val hit = plan.blockAt(d) ?: return@awaitEachGesture
+                                                    val block = hit.block
+                                                    val caretIn = (d - hit.start).coerceIn(0, block.text.length)
+                                                    effects.launch {
+                                                        withFrameNanos { }
+                                                        deskAccept(block, caretIn)
+                                                        runCatching { focus.requestFocus() }
+                                                    }
+                                                }
+                                            }
+                                            // 体检、规则的划线（按类分线形）：照排版结果画在正文底下，滚动在绘制时再算，不重组、不重排。
+                                            .drawBehind {
+                                                val scroll = textScroll.value.toFloat()
+                                                val desk = deskCache.shown
+                                                desk?.let { drawDeskBlocks(it, textLayout, scroll, c.accentSoft, c.tint) }
+                                                drawFixLanding(fixLanding, textLayout, scroll, scheme.primary, desk)
+                                                drawMarkLines(markFades, textLayout, scroll, desk)
+                                                drawReviewInEditor(textLayout, reviewSpots, reviewSeal, c.secondary, scroll, desk)
+                                            },
+                                    ) {
+                                        if (current.text.isEmpty()) {
+                                            Text("从这里开始写……\n换行就是另起一段。", color = c.tertiary, fontSize = 18.sp, lineHeight = 32.sp) // 和编辑器正文一样大
+                                        }
+                                        inner()
+                                    }
+                                },
+                            )
+                        }
                     }
                     // 每个待收块下面一行：收下 / 重写 / 不要 / AI 收到了什么。
                     if (current != null && deskPlan.blocks.isNotEmpty()) {
@@ -1962,8 +1975,11 @@ private sealed interface EditorPanel {
     data object None : EditorPanel
 }
 
-/** 选中文字后菜单里写作台的那一项。 */
+/** 选中文字后菜单“⋯”里的一项：打开选中改的面板，挑改法或写一句要怎么改。 */
 private const val DESK_REVISE = "选中改"
+
+/** 选字菜单横条上直接点的几种改法。 */
+private val QUICK_EDITS = listOf(com.xycs.lingyuereader.ai.WritingTask.EditMode.POLISH, com.xycs.lingyuereader.ai.WritingTask.EditMode.EXPAND, com.xycs.lingyuereader.ai.WritingTask.EditMode.CONDENSE)
 
 /** 光标指着的那条规则：按规则认（停笔重新检查后，命中的位置和对象都是新的）。 */
 private data class RuleAt(val key: String)

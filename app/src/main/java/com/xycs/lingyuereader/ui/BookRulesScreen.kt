@@ -142,7 +142,7 @@ fun BookRulesScreen(vm: AppViewModel, bookId: String) {
                     }
                 }
                 if (tocError != null) {
-                    Text("正则有误：$tocError", color = c.destructive, fontSize = TypeScale.Caption, modifier = Modifier.padding(start = 32.dp, end = 32.dp, bottom = 20.dp))
+                    Text("正则有误：$tocError", color = c.danger, fontSize = TypeScale.Caption, modifier = Modifier.padding(start = 32.dp, end = 32.dp, bottom = 20.dp))
                 }
                 val list = chapters
                 // 组名就叫“预览”；试分的结果写在卡片第一行，不拿状态当组名。
@@ -151,7 +151,7 @@ fun BookRulesScreen(vm: AppViewModel, bookId: String) {
                         if (tocHeld) {
                             Text(
                                 "分章正则$tocRisk。先没试分章，请改写；确定没问题可以仍然试一下。",
-                                color = c.destructive,
+                                color = c.danger,
                                 fontSize = TypeScale.Body,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                             )
@@ -164,7 +164,7 @@ fun BookRulesScreen(vm: AppViewModel, bookId: String) {
                                     count <= 1 -> "按这个规则只分出 $count 章，可能没匹配到章名。"
                                     else -> "将分为 $count 章"
                                 },
-                                color = if (tooSlow != null || count <= 1) c.destructive else c.secondary,
+                                color = if (tooSlow != null || count <= 1) c.danger else c.secondary,
                                 fontSize = TypeScale.Caption,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                             )

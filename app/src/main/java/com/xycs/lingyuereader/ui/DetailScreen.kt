@@ -1,5 +1,8 @@
 package com.xycs.lingyuereader.ui
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -20,7 +23,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.AppViewModel
@@ -72,13 +74,8 @@ fun DetailScreen(vm: AppViewModel, bookId: String) {
                 }
             }
             item {
-                GroupedSection(header = "信息") {
-                    row { ValueRow("累计阅读", durationLabel(entry.readMillis)) }
-                    row { ValueRow("添加于", dateLabel(entry.addedAt)) }
-                    if (entry.openedAt > 0) row { ValueRow("最近阅读", dateLabel(entry.openedAt)) }
-                    row { ValueRow("来源文件", entry.sources.joinToString("\n") { it.name }) }
-                }
-                // 跳页的用带“›”的行（净化与分章），就地做事、弹对话框的用动作行（刷新、分组、重命名）。
+                GroupedSection { row { InfoGrid(entry) } }
+                // 改设置的是带“›”的行（净化与分章、分组、重命名），马上动手做事的用动作行（下载、刷新）。
                 GroupedSection {
                     if (entry.format in setOf(BookFormat.TXT, BookFormat.MARKDOWN, BookFormat.MIXED)) {
                         row { NavRow("净化与分章") { vm.open(Screen.BookRules(entry.id)) } }
@@ -93,11 +90,11 @@ fun DetailScreen(vm: AppViewModel, bookId: String) {
                         row { ActionRow(if (web != null) "更新目录" else "从原文件刷新") { vm.shelf.refresh(entry, updated = "目录更新了".takeIf { web != null }) } }
                     }
                     if (entry.fromWebSource) row { NavRow("换源", value = sourceName, subtitle = "这家断更、缺章或打不开时，换一家接着读") { switching = true } }
-                    row { ActionRow("分组…") { dialogs.grouping = true } }
-                    row { ActionRow("重命名") { dialogs.renaming = true } }
+                    row { NavRow("分组", value = entry.groups.joinToString("、").ifEmpty { "没有分组" }) { dialogs.grouping = true } }
+                    row { NavRow("重命名") { dialogs.renaming = true } }
                 }
                 GroupedSection(footer = "删除本机副本与阅读进度、书签批注；原文件不受影响。") {
-                    row { ActionRow("移除", destructive = true) { dialogs.removing = true } }
+                    row { ActionRow("移除", destructive = true, icon = LingYueIcons.Delete) { dialogs.removing = true } }
                 }
             }
         }
@@ -106,18 +103,49 @@ fun DetailScreen(vm: AppViewModel, bookId: String) {
     }
 }
 
+/** 累计阅读、来源文件、最近阅读、添加于：两列，小标签在上、内容在下。来源文件不止一个、名字太长时单独占一整行。 */
+@Composable
+private fun InfoGrid(entry: BookEntry) {
+    val files = entry.sources.joinToString("\n") { it.name }
+    val wide = entry.sources.size > 1 || files.length > 14
+    val cells = listOfNotNull(
+        "累计阅读" to durationLabel(entry.readMillis),
+        ("来源文件" to files).takeIf { !wide },
+        ("最近阅读" to dateLabel(entry.openedAt)).takeIf { entry.openedAt > 0 },
+        "添加于" to dateLabel(entry.addedAt),
+    )
+    Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.Card, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        cells.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                pair.forEach { (label, value) -> InfoCell(label, value, Modifier.weight(1f)) }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+        if (wide) InfoCell("来源文件", files, Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun InfoCell(label: String, value: String, modifier: Modifier) {
+    val c = LocalGroupedColors.current
+    Column(modifier.semantics(mergeDescendants = true) {}) {
+        Text(label, color = c.secondary, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine)
+        Text(value, color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine)
+    }
+}
+
 @Composable
 private fun Header(entry: BookEntry, vm: AppViewModel, fetched: Pair<Int, Int>?) {
     val c = LocalGroupedColors.current
-    Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 20.dp)) {
+    Column(Modifier.fillMaxWidth().padding(start = Spacing.Page, end = Spacing.Page, top = 8.dp, bottom = 20.dp)) {
         // 封面在左、书名作者进度在右：一眼看全，不用把一张大封面摆在正中占掉半屏。
-        // 封面左缘和下面的主按钮、卡片对齐（都离屏幕边 12dp），不再多缩进 4dp。
+        // 封面左缘和下面的主按钮、卡片对齐（都离屏幕边 20dp）。
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(96.dp)) {
                 BookCover(entry.title, entry.author.orEmpty(), cover = entry.cover?.let { vm.shelf.bookFile(entry.id, it) })
             }
             Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                Text(entry.title, color = c.label, fontSize = TypeScale.Title, lineHeight = TypeScale.TitleLine, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(entry.title, color = c.label, style = TypeScale.title, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 entry.author?.let { Text(it, color = c.secondary, fontSize = TypeScale.Body, modifier = Modifier.padding(top = 4.dp)) }
                 Text(
                     // 边看边取的书架上只有目录，字数说不准。
@@ -137,7 +165,7 @@ private fun Header(entry: BookEntry, vm: AppViewModel, fetched: Pair<Int, Int>?)
                 )
             }
         }
-        // 主按钮和下面的卡片左右对齐（都缩进 12dp）。
+        // 主按钮和下面的卡片左右对齐（都离屏幕边 20dp）。
         PrimaryButton(
             if (entry.progress == null) "开始阅读" else "继续阅读",
             onClick = { vm.open(Screen.Reader(entry.id)) },
@@ -160,4 +188,9 @@ internal fun durationLabel(millis: Long): String {
     }
 }
 
-private fun dateLabel(millis: Long): String = SimpleDateFormat("yyyy年M月d日 HH:mm", Locale.CHINA).format(Date(millis))
+/** 今年的不写年份，一格放得下。 */
+internal fun dateLabel(millis: Long, now: Long = System.currentTimeMillis()): String {
+    val year = SimpleDateFormat("yyyy年", Locale.CHINA)
+    val thisYear = year.format(Date(millis)) == year.format(Date(now))
+    return SimpleDateFormat(if (thisYear) "M月d日 HH:mm" else "yyyy年M月d日 HH:mm", Locale.CHINA).format(Date(millis))
+}

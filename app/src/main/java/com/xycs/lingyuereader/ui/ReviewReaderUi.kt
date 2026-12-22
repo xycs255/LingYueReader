@@ -417,7 +417,7 @@ internal fun ReviewListenPanel(state: ReadAloudState, palette: ReaderPalette, on
                 val last = state.lastNoted
                 Text(
                     state.error ?: last?.let { "刚记：${it.trim()}" } ?: "听着不对的那句，按一下就记住",
-                    color = if (state.error != null) c.destructive else c.secondary,
+                    color = if (state.error != null) c.danger else c.secondary,
                     fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
                 )

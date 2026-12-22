@@ -139,7 +139,7 @@ class ReaderEntriesUiTest {
         compose.waitUntil(10_000) { vm.stack.value.last() == Screen.BookRules("b1") }
     }
 
-    /** 书的菜单只留“详情 / 分组… / 移除”；重命名、刷新在详情页（动作行），详情页补了“分组…”。 */
+    /** 书的菜单只留“详情 / 分组… / 移除”；重命名、刷新在详情页（动作行），详情页补了“分组”。 */
     @Test
     fun bookMenuIsShortAndTheDetailPageHasTheRest() {
         waitForText("测试书")
@@ -152,7 +152,8 @@ class ReaderEntriesUiTest {
         waitForText("书籍详情")
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("重命名"))
         assertTrue(has("净化与分章"))
-        compose.onNodeWithText("分组…").performClick()
+        assertTrue(has("没有分组"))
+        compose.onNodeWithText("分组").performClick()
         waitForText("《测试书》的分组")
         compose.onNodeWithText("取消").performClick()
         waitForGone("《测试书》的分组")

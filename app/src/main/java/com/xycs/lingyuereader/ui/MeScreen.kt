@@ -47,7 +47,6 @@ import com.xycs.lingyuereader.tts.ReadAloudVoices
 import com.xycs.lingyuereader.Screen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /**
@@ -245,7 +244,7 @@ fun MeScreen(vm: AppViewModel) {
                     exit = Effects.exit(fadeOut(Motion.exit())),
                     modifier = Modifier.padding(top = padding.calculateTopPadding() + 2.dp),
                 ) {
-                    LinearProgressIndicator(Modifier.padding(horizontal = 32.dp))
+                    BusyLine(Modifier.padding(horizontal = Spacing.Page))
                 }
             }
             confirmRestore?.let { uri ->

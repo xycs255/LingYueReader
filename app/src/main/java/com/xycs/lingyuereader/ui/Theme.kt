@@ -5,6 +5,8 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import com.xycs.lingyuereader.R
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalDensity
@@ -147,9 +149,18 @@ fun LingYueTheme(appearance: Appearance = Appearance(), content: @Composable () 
     val density = LocalDensity.current
     val scaled = remember(density, appearance.scale) { Density(density.density * appearance.scale, density.fontScale) }
     CompositionLocalProvider(LocalDensity provides scaled) {
-        MiuixTheme(controller = controller, content = content)
+        MiuixTheme(controller = controller) {
+            // 选中的字垫一层淡朱、两头的把手是朱色；库里默认是蓝的。
+            val scheme = MiuixTheme.colorScheme
+            val selection = remember(scheme.primary, scheme.surface) { selectionColors(scheme.primary, scheme.surface) }
+            CompositionLocalProvider(LocalTextSelectionColors provides selection, content = content)
+        }
     }
 }
+
+/** 选中文字的颜色：把手是强调色，底是它的淡色（浅纸上约 #EBC9BD），盖在字上还读得清。 */
+internal fun selectionColors(tint: Color, paper: Color) =
+    TextSelectionColors(handleColor = tint, backgroundColor = tint.copy(alpha = if (paper.luminance() < 0.5f) 0.32f else 0.24f))
 
 /**
  * 全应用默认的纸本配色，按 [PaperTokens] 填进 miuix 的配色方案。

@@ -1,5 +1,6 @@
 package com.xycs.lingyuereader.ui
 
+import androidx.compose.ui.semantics.heading
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -29,7 +30,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.shape.CircleShape
@@ -76,8 +76,8 @@ import java.io.ByteArrayInputStream
 import java.net.URLEncoder
 
 /**
- * 查词面板，照苹果的“查询”：标题栏右边“管理词典”；词头大字，两边微调选区；
- * 下面一排操作（生词本、复制、划线）；字典、词典、导入的词典各一组；最后是在线查询。
+ * 查词面板：先是小卡片，展开是完整释义——词头大字和读音，右边“管理词典”；一排操作（生词本、复制、划线）；
+ * 一行微调选区；词典、字典、导入的词典各一组；最后一行在线查询。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -116,34 +116,17 @@ internal fun LookupSheet(
         if (!expanded) {
             CompactLookup(lookup, vocab.any { it.word == lookup.word }, vm, ai, person, onAnnotate) { full = true }
         } else Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            SheetNavBar("查词", back = null, action = "管理词典" to onManage) {}
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (lookup.range != null) {
-                    AdjustButton(LingYueIcons.ChevronBackward, "选区向前多一个字") { vm.words.adjustSelection(-1, 0) }
-                    AdjustButton(LingYueIcons.ChevronForward, "选区开头少一个字") { vm.words.adjustSelection(1, 0) }
-                }
-                Text(
-                    lookup.word,
-                    color = c.label,
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = TypeScale.Display,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                )
-                if (lookup.range != null) {
-                    AdjustButton(LingYueIcons.ChevronBackward, "选区结尾少一个字") { vm.words.adjustSelection(0, -1) }
-                    AdjustButton(LingYueIcons.ChevronForward, "选区向后多一个字") { vm.words.adjustSelection(0, 1) }
-                }
-            }
-            Row(Modifier.padding(horizontal = 16.dp).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            LookupHead(lookup, onManage)
+            Row(Modifier.padding(horizontal = Spacing.Page).padding(top = 12.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val inVocab = vocab.any { it.word == lookup.word }
-                ActionTile(if (inVocab) "已在生词本" else "收入生词本", if (inVocab) LingYueIcons.StarFill else LingYueIcons.Star, Modifier.weight(1f)) {
+                WordAction(if (inVocab) "已在生词本" else "收入生词本", Modifier.weight(1f), strong = true) {
                     if (inVocab) vm.vocabulary.remove(lookup.word) else vm.words.addToVocabulary()
                 }
-                ActionTile("复制", LingYueIcons.Copy, Modifier.weight(1f)) { copyText(context, lookup.word) }
-                if (lookup.range != null) ActionTile("划线·批注", LingYueIcons.Highlight, Modifier.weight(1f), onAnnotate)
+                WordAction("复制", Modifier.weight(1f)) { copyText(context, lookup.word) }
+                if (lookup.range != null) WordAction("划线·批注", Modifier.weight(1f), onClick = onAnnotate)
             }
+            if (lookup.range != null) SelectionAdjust(vm.words::adjustSelection)
+            Spacer(Modifier.height(20.dp))
 
             if (person != null) {
                 GroupedSection(header = "人物") { row { CharacterCard(person) } }
@@ -166,12 +149,14 @@ internal fun LookupSheet(
                 // 查单字时先看字典（读音、部首），查词时先看词典。
                 val chars: @Composable () -> Unit = {
                     if (result.chars.isNotEmpty()) {
-                        GroupedSection(header = "字典", footer = "Unihan") { result.chars.forEach { row { CharCell(it) } } }
+                        LookupHeading("字典", "Unihan")
+                        GroupedSection { result.chars.forEach { row { CharCell(it) } } }
                     }
                 }
                 val words: @Composable () -> Unit = {
                     if (result.words.isNotEmpty()) {
-                        GroupedSection(header = "词典", footer = "CC-CEDICT（英文释义）") { result.words.forEach { row { WordCell(it) } } }
+                        LookupHeading("词典", "CC-CEDICT（英文释义）")
+                        GroupedSection { result.words.forEach { row { WordCell(it) } } }
                     }
                 }
                 if (lookup.word.codePointCount(0, lookup.word.length) == 1) {
@@ -212,11 +197,13 @@ internal fun LookupSheet(
                     }
                 }
             }
-            GroupedSection(header = "在线查询") {
-                row { NavRow("汉典") { openUrl(context, "https://www.zdic.net/hans/" + encode(lookup.word)) } }
-                row { NavRow("百度汉语") { openUrl(context, "https://hanyu.baidu.com/s?wd=" + encode(lookup.word) + "&ptype=zici") } }
-                row { NavRow("其他词典 App") { sendToApps(context, lookup.word) } }
-            }
+            OnlineRow(
+                listOf(
+                    "汉典" to { openUrl(context, "https://www.zdic.net/hans/" + encode(lookup.word)) },
+                    "百度汉语" to { openUrl(context, "https://hanyu.baidu.com/s?wd=" + encode(lookup.word) + "&ptype=zici") },
+                    "其他 App" to { sendToApps(context, lookup.word) },
+                ),
+            )
         }
         }
     }
@@ -342,32 +329,82 @@ private fun RoundIcon(icon: ImageVector, description: String, active: Boolean, o
     }
 }
 
-/** 词头两边微调选区的小圆钮：看上去 34dp，能按到的 48dp。 */
+/** 完整释义的词头：左边大字和读音，右边“管理词典”。 */
+@Composable
+private fun LookupHead(lookup: Lookup, onManage: () -> Unit) {
+    val c = LocalGroupedColors.current
+    val result = lookup.result
+    val reading = result?.words?.firstOrNull()?.pinyin ?: result?.chars?.firstOrNull()?.readings?.joinToString("  ")
+    Row(Modifier.fillMaxWidth().padding(start = Spacing.Page, end = 6.dp, top = 4.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(lookup.word, color = c.label, style = TypeScale.display)
+            if (reading != null) Text(reading, color = c.tint, fontSize = TypeScale.Headline, lineHeight = TypeScale.HeadlineLine)
+        }
+        TextAction("管理词典", onManage)
+    }
+}
+
+/** 词头下面一排里的一个：44dp 高的胶囊，等宽；[strong] 时是朱浅底的（收入生词本）。 */
+@Composable
+private fun WordAction(label: String, modifier: Modifier, strong: Boolean = false, onClick: () -> Unit) {
+    PillButton(label, onClick, modifier, style = if (strong) PillStyle.Tinted else PillStyle.Plain, fill = true)
+}
+
+/** 微调选区：两道细线之间一行，“选区开头 ‹ ›　选区结尾 ‹ ›”；箭头各能点 48dp。字号调大放不下时分两行。 */
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+private fun SelectionAdjust(onAdjust: (Int, Int) -> Unit) {
+    val c = LocalGroupedColors.current
+    Column(Modifier.padding(horizontal = Spacing.Page)) {
+        Hairline()
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            @Composable
+            fun end(label: String, back: String, forward: String, move: (Int) -> Unit) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, modifier = Modifier.padding(end = 4.dp))
+                    AdjustButton(LingYueIcons.ChevronBackward, back) { move(-1) }
+                    AdjustButton(LingYueIcons.ChevronForward, forward) { move(1) }
+                }
+            }
+            end("选区开头", "选区向前多一个字", "选区开头少一个字") { onAdjust(it, 0) }
+            end("选区结尾", "选区结尾少一个字", "选区向后多一个字") { onAdjust(0, it) }
+        }
+        Hairline()
+    }
+}
+
+/** 微调选区的一个箭头：没有底，能按到的 48dp。 */
 @Composable
 private fun AdjustButton(icon: ImageVector, description: String, onClick: () -> Unit) {
     val c = LocalGroupedColors.current
     Box(
-        Modifier.size(40.dp, 48.dp).clickable(onClickLabel = description, role = Role.Button, onClick = onClick).semantics { contentDescription = description },
+        Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = description, role = Role.Button, onClick = onClick).semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = c.label, modifier = Modifier.size(34.dp).clip(CircleShape).background(c.cell).padding(8.dp))
+        Icon(icon, contentDescription = null, tint = c.label, modifier = Modifier.size(18.dp))
     }
 }
 
-/** 一排操作里的一格：圆角卡片，上面图标、下面字，像“照片”里的分享操作。 */
+/** 一本词典的标题：左边宋体名字，右边小字写出处。 */
 @Composable
-private fun ActionTile(label: String, icon: ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun LookupHeading(title: String, source: String) {
     val c = LocalGroupedColors.current
-    Column(
-        modifier
-            .clip(RoundedCornerShape(Radius.Medium))
-            .background(c.cell)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(icon, contentDescription = null, tint = c.tint, modifier = Modifier.size(22.dp))
-        Text(label, color = c.tint, fontSize = TypeScale.Caption, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+    Row(Modifier.fillMaxWidth().padding(start = Spacing.Page, end = Spacing.Page, bottom = 8.dp).semantics(mergeDescendants = true) { heading() }) {
+        Text(title, color = c.label, style = TypeScale.title, modifier = Modifier.weight(1f).alignByBaseline())
+        Text(source, color = c.secondary, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, modifier = Modifier.alignByBaseline())
+    }
+}
+
+/** 在线查询：一行小字标签加几个胶囊；窄屏、字号大时胶囊换行。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OnlineRow(targets: List<Pair<String, () -> Unit>>) {
+    val c = LocalGroupedColors.current
+    Row(Modifier.fillMaxWidth().padding(horizontal = Spacing.Page), verticalAlignment = Alignment.CenterVertically) {
+        Text("在线查询", color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, modifier = Modifier.padding(end = 8.dp))
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+            targets.forEach { (label, go) -> PillButton(label, go) }
+        }
     }
 }
 

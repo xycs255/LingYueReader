@@ -157,7 +157,8 @@ class OverlayUiTest {
         waitForText("共 1 处")
         ComposeUi(compose, Timeouts.SHORT).click("书架")
         waitForText("在 1 本书里找到 1 处")
-        waitForText("《测试书》")
+        // 命中按书归在一起，书名是标题，右边是几处。
+        compose.onNode(hasText("测试书") and hasText("1 处")).assertExists()
     }
 
     @Test

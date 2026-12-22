@@ -1,5 +1,12 @@
 package com.xycs.lingyuereader.ui
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.geometry.Size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.BoxWithConstraints
 import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -15,7 +22,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -42,7 +48,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -51,8 +56,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -61,11 +64,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Text
 import java.util.Calendar
-import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.exp
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /*
  * 护眼的几件事，依据见 README“护眼”一节：
@@ -351,95 +352,100 @@ private fun RestScene(night: Boolean, restMs: Long, onDone: () -> Unit, onSnooze
         }
         done()
     }
-    val ink = if (night) Color(0xFFE6DCC4) else Color(0xFF2A2F33)
-    Box(
-        Modifier
-            .fillMaxSize()
-            // 吃掉所有触摸，休息时不误翻页。
-            .pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } },
-    ) {
-        Landscape(night, Modifier.fillMaxSize())
-        Column(
-            Modifier.fillMaxWidth().padding(top = 96.dp, start = 32.dp, end = 32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+    val c = remember(night, Effects.reduced) {
+        if (Effects.reduced) eInkGroupedColors(night) else groupedColors(night, PaperTokens.of(night).accent)
+    }
+    ProvideGroupedColorsValue(c) {
+        BoxWithConstraints(
+            Modifier
+                .fillMaxSize()
+                // 吃掉所有触摸，休息时不误翻页。
+                .pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } },
         ) {
-            Text("看看远处", color = ink, fontSize = TypeScale.Display, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
-            Text(
-                "把目光投向 6 米外的窗外或远处，眨眨眼，放松 20 秒。",
-                color = ink.copy(alpha = 0.8f),
-                fontSize = TypeScale.Body,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 12.dp),
-            )
-            val left = if (noMotion) remainingSeconds else ceil((1f - progress.value) * restMs / 1000f).toInt()
-            Box(Modifier.padding(top = 28.dp).size(84.dp).semantics { contentDescription = "还剩 $left 秒" }, contentAlignment = Alignment.Center) {
-                Canvas(Modifier.fillMaxSize()) {
-                    val stroke = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
-                    drawArc(ink.copy(alpha = 0.15f), 0f, 360f, false, style = stroke)
-                    if (!noMotion) drawArc(ink.copy(alpha = 0.7f), -90f, 360f * (1f - progress.value), false, style = stroke)
+            val top = maxHeight * 0.123f
+            Landscape(c, Modifier.fillMaxSize())
+            Column(
+                Modifier.fillMaxWidth().padding(top = top, start = 32.dp, end = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("看看远处", color = c.label, style = TypeScale.pageTitle)
+                Text(
+                    "把目光投向 6 米外的窗外或远处，眨眨眼，放松 20 秒。",
+                    color = c.secondary,
+                    style = TextStyle(fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine, lineBreak = LineBreak.Heading),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 12.dp).widthIn(max = 280.dp),
+                )
+                val left = if (noMotion) remainingSeconds else ceil((1f - progress.value) * restMs / 1000f).toInt()
+                Box(Modifier.padding(top = 28.dp).size(88.dp).semantics { contentDescription = "还剩 $left 秒" }, contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        val w = 3.dp.toPx()
+                        val stroke = Stroke(width = w, cap = StrokeCap.Round)
+                        val topLeft = Offset(w / 2, w / 2)
+                        val arc = Size(size.width - w, size.height - w)
+                        drawArc(c.track, 0f, 360f, false, topLeft, arc, style = stroke)
+                        // 不做动画时圆环一秒走一格。
+                        val rest = if (noMotion) remainingSeconds * 1000f / restMs else 1f - progress.value
+                        if (rest > 0f) drawArc(c.tint, -90f, 360f * rest.coerceAtMost(1f), false, topLeft, arc, style = stroke)
+                    }
+                    Text("$left", color = c.label, style = TypeScale.title.copy(fontSize = 28.sp, lineHeight = 36.sp)) // 圆环里的数字，比区块标题大一档
                 }
-                Text("$left", color = ink, fontSize = TypeScale.Title)
             }
-        }
-        Row(
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            SceneButton("5 分钟后", onSnooze)
-            SceneButton("跳过", onDone)
+            Row(
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 40.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                val paper = Modifier.clip(Radius.Full).background(c.background)
+                OutlineButton("5 分钟后", onSnooze, paper, fill = false)
+                OutlineButton("跳过", onDone, paper, fill = false)
+            }
         }
     }
 }
 
+/**
+ * 一幅静止的远景：纸色的天、一颗朱色的太阳、由远及近三层山。远处的山更淡（空气透视），引导目光看远。
+ * 墨水屏上山和太阳都是白的，只勾一道黑线。
+ */
 @Composable
-private fun SceneButton(label: String, onClick: () -> Unit) {
-    Text(
-        label,
-        color = Color.White,
-        fontSize = TypeScale.Body,
-        modifier = Modifier
-            .clip(Radius.Full)
-            .background(Color.Black.copy(alpha = 0.28f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 22.dp, vertical = 10.dp),
-    )
-}
-
-/** 一幅静止的远景：天空渐变、太阳或月亮、由远及近三层山。远处的山更淡（空气透视），引导目光看远。 */
-@Composable
-private fun Landscape(night: Boolean, modifier: Modifier) {
-    val sky = if (night) listOf(Color(0xFF141B26), Color(0xFF2B2C36)) else listOf(Color(0xFFBCD4E0), Color(0xFFF0EADB))
-    val orb = if (night) Color(0xFFE8E2CC) else Color(0xFFF7E6B8)
-    val hills = if (night) {
-        listOf(Color(0xFF2E3542), Color(0xFF242A34), Color(0xFF1B2028))
-    } else {
-        listOf(Color(0xFFA7BCC2), Color(0xFF86A096), Color(0xFF6A8573))
+private fun Landscape(c: GroupedColors, modifier: Modifier) {
+    val outlined = c.cardEdge != Color.Transparent
+    val hills = when {
+        outlined -> List(3) { c.background }
+        c.dark -> listOf(PaperTokens.Dark.card, PaperTokens.Dark.raised, PaperTokens.Dark.line)
+        else -> listOf(Color(0xFFEAE2D4), Color(0xFFD3C9B8), Color(0xFFABA08E))
     }
     Canvas(modifier) {
-        val w = size.width
-        val h = size.height
-        drawRect(Brush.verticalGradient(sky))
-        drawCircle(orb.copy(alpha = if (night) 0.75f else 0.9f), radius = w * 0.07f, center = Offset(w * 0.72f, h * 0.46f))
-        val layers = listOf(
-            Triple(0.58f, 0.07f, 1.2f),
-            Triple(0.69f, 0.05f, 1.7f),
-            Triple(0.81f, 0.035f, 2.2f),
-        )
-        layers.forEachIndexed { i, (base, amp, freq) ->
-            val path = Path().apply {
-                moveTo(0f, h)
-                val steps = 160
-                for (s in 0..steps) {
-                    val x = w * s / steps
-                    val t = x / w
-                    val y = h * (base - amp * (0.6f * sin(2 * PI * (t * freq + i * 0.37)).toFloat() +
-                        0.4f * sin(2 * PI * (t * freq * 2.3 + i * 0.71)).toFloat()))
-                    lineTo(x, y)
-                }
-                lineTo(w, h)
+        drawRect(c.background)
+        val line = Stroke(1.dp.toPx())
+        // 山形按 390×844 的样稿画，横竖各自拉到屏幕那么大；太阳不拉，保持圆的。
+        val sx = size.width / 390f
+        val sy = size.height / 844f
+        val sun = Offset(284f * sx, 424f * sy)
+        drawCircle(if (outlined) c.background else c.tint, 26.dp.toPx(), sun)
+        if (outlined) drawCircle(c.ink, 26.dp.toPx(), sun, style = line)
+        HILLS.forEachIndexed { i, (start, curve) ->
+            val top = Path().apply {
+                moveTo(0f, start * sy)
+                curve.toList().chunked(6).forEach { (a, b, p, q, x, y) -> cubicTo(a * sx, b * sy, p * sx, q * sy, x * sx, y * sy) }
+            }
+            val hill = Path().apply {
+                addPath(top)
+                lineTo(size.width, size.height)
+                lineTo(0f, size.height)
                 close()
             }
-            drawPath(path, hills[i])
+            drawPath(hill, hills[i])
+            if (outlined) drawPath(top, c.ink, style = line)
         }
     }
 }
+
+private operator fun <T> List<T>.component6(): T = this[5]
+
+/** 三层山的上沿，由远及近：起点的高度，后面每六个数是一段曲线（两个控制点和终点）。 */
+private val HILLS = listOf(
+    540f to floatArrayOf(40f, 500f, 70f, 470f, 104f, 486f, 140f, 502f, 160f, 540f, 204f, 548f, 250f, 556f, 282f, 512f, 322f, 506f, 350f, 502f, 374f, 516f, 390f, 526f),
+    622f to floatArrayOf(46f, 596f, 88f, 604f, 128f, 624f, 176f, 648f, 212f, 640f, 258f, 612f, 304f, 586f, 350f, 590f, 390f, 612f),
+    716f to floatArrayOf(60f, 690f, 118f, 702f, 172f, 716f, 240f, 734f, 312f, 722f, 390f, 694f),
+)

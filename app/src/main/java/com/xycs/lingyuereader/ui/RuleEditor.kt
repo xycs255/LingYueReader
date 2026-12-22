@@ -180,7 +180,7 @@ private fun RuleRow(rule: ReplaceRule, matches: String, samples: List<String>, o
             samples.forEach { Text(it, color = c.secondary, fontSize = TypeScale.Footnote, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         IconButton(onClick = onDelete) {
-            Icon(LingYueIcons.Delete, contentDescription = "删除这条", tint = c.destructive)
+            Icon(LingYueIcons.Delete, contentDescription = "删除这条", tint = c.danger)
         }
         Box(Modifier.toggleable(value = rule.enabled, role = Role.Switch, onValueChange = onToggle).padding(4.dp)) {
             LingYueSwitch(rule.enabled)

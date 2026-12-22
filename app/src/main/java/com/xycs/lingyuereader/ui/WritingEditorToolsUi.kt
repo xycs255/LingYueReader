@@ -51,7 +51,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 
 /**
  * 编辑器底栏的四个标签。[description] 是读屏念的（“标点”念“快捷标点”，“更多”和右上角“⋯”分开叫“更多工具”），
@@ -488,6 +487,6 @@ internal fun EditorTip(text: String, onDismiss: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, color = c.label, fontSize = TypeScale.Body, modifier = Modifier.weight(1f).padding(vertical = 10.dp))
-        TextButton(text = "知道了", onClick = onDismiss)
+        TextAction("知道了", onDismiss)
     }
 }

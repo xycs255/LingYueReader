@@ -87,7 +87,6 @@ import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.basic.SnackbarResult
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -336,7 +335,7 @@ fun WorkPackScreen(vm: AppViewModel, workId: String, initialPreview: List<PackIm
                         if (folder) pickFolder.launch(null) else pickFiles.launch(arrayOf("*/*"))
                     },
                 )
-                TextButton(text = "取消", onClick = { importing = false }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                OutlineButton("取消", onClick = { importing = false }, modifier = Modifier.padding(top = 12.dp))
             }
         }
         if (creating || newKind != null) {
@@ -832,22 +831,24 @@ fun PackDocScreen(vm: AppViewModel, workId: String, docId: String, draft: String
                             PillButton("让 AI 起草", { asking = DocAiAsk(DocAiKind.DRAFT) }, style = PillStyle.Tinted)
                         }
                     }
-                    BasicTextField(
-                        state = current,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .semantics { contentDescription = "文档内容" }
-                            .padding(start = 20.dp, end = 20.dp, top = if (blank) 12.dp else padding.calculateTopPadding() + 12.dp, bottom = 12.dp),
-                        textStyle = TextStyle(color = scheme.onSurface, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine),
-                        cursorBrush = SolidColor(scheme.primary),
-                        lineLimits = TextFieldLineLimits.MultiLine(),
-                        decorator = { inner ->
-                            Box {
-                                if (current.text.isEmpty()) Text(doc?.kind?.hint.orEmpty(), color = c.tertiary, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine)
-                                inner()
-                            }
-                        },
-                    )
+                    PaperTextMenu(Modifier.fillMaxSize()) {
+                        BasicTextField(
+                            state = current,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .semantics { contentDescription = "文档内容" }
+                                .padding(start = 20.dp, end = 20.dp, top = if (blank) 12.dp else padding.calculateTopPadding() + 12.dp, bottom = 12.dp),
+                            textStyle = TextStyle(color = scheme.onSurface, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine),
+                            cursorBrush = SolidColor(scheme.primary),
+                            lineLimits = TextFieldLineLimits.MultiLine(),
+                            decorator = { inner ->
+                                Box {
+                                    if (current.text.isEmpty()) Text(doc?.kind?.hint.orEmpty(), color = c.tertiary, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine)
+                                    inner()
+                                }
+                            },
+                        )
+                    }
                 }
             }
             asking?.let { a ->

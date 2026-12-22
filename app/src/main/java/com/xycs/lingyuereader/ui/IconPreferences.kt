@@ -36,7 +36,7 @@ internal fun LingYueMenuItem(label: String, selected: Boolean, color: Color = Co
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = tint, style = MiuixTheme.textStyles.body2, modifier = Modifier.weight(1f))
+        Text(label, color = tint, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine, modifier = Modifier.weight(1f))
         if (selected) Icon(LingYueIcons.Check, contentDescription = "已选中", tint = tint, modifier = Modifier.size(18.dp))
     }
 }

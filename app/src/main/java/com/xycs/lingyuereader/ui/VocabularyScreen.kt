@@ -1,5 +1,11 @@
 package com.xycs.lingyuereader.ui
 
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,22 +60,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.data.VocabWord
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -110,6 +112,9 @@ fun VocabularyScreen(vm: AppViewModel) {
     val shown = remember(words, mastered) { words.filter { it.mastered == mastered } }
     val anyBlank = remember(words) { words.any { DictGloss.clean(it.gloss).isBlank() } }
 
+    // 点“开始”那一刻到期的词是这一轮；答的时候外面的到期词会变，这一轮不变。
+    val round = remember(reviewing) { ReviewRound(if (reviewing) due else emptyList()) }
+
     // 和书架、统计、我的一样用宋体大标题；复习时换成带返回的二级页顶栏。
     PaperScaffold(
         topBar = {
@@ -130,7 +135,14 @@ fun VocabularyScreen(vm: AppViewModel) {
                     }
             }
             if (reviewing) {
-                ProvideGroupedColors { SubPageTopBar("复习生词", onBack = { reviewing = false }, actions = barActions) }
+                ReviewColors {
+                    SubPageTopBar("复习生词", onBack = { reviewing = false }, actions = {
+                        if (!round.done) {
+                            Text("${round.index + 1} / ${round.deck.size}", color = LocalGroupedColors.current.secondary, fontSize = TypeScale.Caption, modifier = Modifier.padding(end = 14.dp))
+                        }
+                        barActions()
+                    })
+                }
             } else {
                 PageTopBar("生词本", actions = barActions)
             }
@@ -138,7 +150,14 @@ fun VocabularyScreen(vm: AppViewModel) {
         snackbar = snackbar,
     ) { padding ->
         if (reviewing) {
-            Review(due, Modifier.padding(padding).padding(bottom = LocalTabBarInset.current), onAnswer = { w, known -> vm.vocabulary.review(w.word, known) }, onDone = { reviewing = false })
+            ReviewColors {
+                Review(
+                    round,
+                    Modifier.background(LocalGroupedColors.current.background).padding(padding).padding(bottom = LocalTabBarInset.current),
+                    onAnswer = { w, known -> vm.vocabulary.review(w.word, known) },
+                    onDone = { reviewing = false },
+                )
+            }
             return@PaperScaffold
         }
         LazyColumn(
@@ -286,7 +305,7 @@ private fun WordCard(
                 ) {
                     Text("AI 例句", color = scheme.primary, fontSize = TypeScale.Footnote, fontWeight = FontWeight.Medium)
                     when {
-                        ai?.error != null -> Text(ai.error, color = scheme.error, fontSize = TypeScale.Caption)
+                        ai?.error != null -> Text(ai.error, color = LocalGroupedColors.current.danger, fontSize = TypeScale.Caption)
                         // AI 写的字一律楷体。
                         example != null -> Text(example.trim(), style = TypeScale.note, modifier = Modifier.padding(top = 2.dp))
                         else -> Text("正在生成……", color = scheme.onSurfaceVariantSummary, fontSize = TypeScale.Caption)
@@ -324,7 +343,7 @@ private fun CardAction(icon: androidx.compose.ui.graphics.vector.ImageVector, la
     }
 }
 
-/** 书名太长时（“《覆汉》（校对版全本）作者：…”）只留书名号里的那段。 */
+/** 书名太长时（“《渡灯》（校对版全本）作者：…”）只留书名号里的那段。 */
 private fun shortTitle(title: String): String =
     Regex("《([^》]+)》").find(title)?.groupValues?.get(1)?.trim() ?: title.trim()
 
@@ -350,123 +369,148 @@ internal fun dueLabel(due: Long, now: Long): String {
 
 private typealias VocabularyDays = com.xycs.lingyuereader.data.Vocabulary.Companion
 
+/** 复习的配色：墨水屏上只用黑白，卡片靠一道黑线分出来；平时照旧。 */
+@Composable
+private fun ReviewColors(content: @Composable () -> Unit) {
+    if (!Effects.reduced) return ProvideGroupedColors(content = content)
+    val dark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
+    ProvideGroupedColorsValue(remember(dark) { eInkGroupedColors(dark) }, content)
+}
+
+/** 一轮复习：定下的顺序、翻到第几张、答过的结果。 */
+private class ReviewRound(words: List<VocabWord>) {
+    // 复习开始时定下这一轮的顺序（最早到期的在前）。
+    val deck = words.toMutableStateList()
+    // 复习中每答一个，外面到期的词就会变；这一轮有几个词以开始时为准。
+    val total = words.size
+    private val requeued = mutableSetOf<String>()
+    // 最后一次还答“不熟”的词。
+    private val forgotten = mutableSetOf<String>()
+    var index by mutableIntStateOf(0)
+        private set
+    var revealed by mutableStateOf(false)
+    val done: Boolean get() = index >= deck.size
+    val missed: Int get() = forgotten.size
+
+    /** 还不熟的这一轮最后再出现一次。 */
+    fun answer(w: VocabWord, known: Boolean) {
+        if (known) forgotten -= w.word else {
+            forgotten += w.word
+            if (requeued.add(w.word)) deck.add(w)
+        }
+        revealed = false
+        index++
+    }
+}
+
 /**
- * 翻卡片复习到期的词：先看词和原句，想一想，点开看释义，再答“记得”或“还不熟”。
- * 记得的按遗忘曲线排到以后；还不熟的这一轮最后再出现一次。
+ * 翻卡片复习到期的词：先看词和原句，想一想，点一下整张卡看释义，再答“记得”或“还不熟”。
+ * 记得的按遗忘曲线排到以后；还不熟的这一轮最后再出现一次。最上面一条细线是这一轮的进度，第几张写在标题栏右边。
  */
 @Composable
-private fun Review(words: List<VocabWord>, modifier: Modifier, onAnswer: (VocabWord, Boolean) -> Unit, onDone: () -> Unit) {
-    // 复习开始时定下这一轮的顺序（最早到期的在前）。
-    val deck = remember { words.toMutableStateList() }
-    // 复习中每答一个，外面到期的词就会变；这一轮有几个词以开始时为准。
-    val total = remember { words.size }
-    val requeued = remember { mutableSetOf<String>() }
-    // 最后一次还答“不熟”的词。
-    val forgotten = remember { mutableSetOf<String>() }
-    var index by remember { mutableIntStateOf(0) }
-    var revealed by remember { mutableStateOf(false) }
-    Column(modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (index >= deck.size) {
-            Spacer(Modifier.height(80.dp))
-            Text("复习完了", fontSize = TypeScale.Title, fontWeight = FontWeight.Bold)
-            Text("记得 ${total - forgotten.size} 个，还不熟 ${forgotten.size} 个。", modifier = Modifier.padding(top = 12.dp))
-            Text(
-                "记得的会隔几天再出现，越熟隔得越久。",
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-            TextButton("返回生词本", onClick = onDone, colors = ButtonDefaults.textButtonColorsPrimary(), modifier = Modifier.padding(top = 24.dp))
-            return@Column
-        }
-        val w = deck[index]
+private fun Review(round: ReviewRound, modifier: Modifier, onAnswer: (VocabWord, Boolean) -> Unit, onDone: () -> Unit) {
+    val c = LocalGroupedColors.current
+    if (round.done) {
+        ReviewDone(round, modifier, onDone)
+        return
+    }
+    Column(modifier.fillMaxSize().padding(start = Spacing.Page, end = Spacing.Page, top = 8.dp, bottom = Spacing.Page), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        val w = round.deck[round.index]
         val haptic = LocalHapticFeedback.current
-        Text("${index + 1} / ${deck.size}", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        FillBar((round.index + 1f) / round.deck.size, Modifier.fillMaxWidth(), height = 3.dp)
         // 换下一个词：旧卡往左滑走，新卡从右边进来。
         AnimatedContent(
-            targetState = index,
+            targetState = round.index,
             transitionSpec = {
                 (slideInHorizontally(Motion.emphasized()) { it / 2 } + fadeIn(Motion.standard())) togetherWith
                     (slideOutHorizontally(Motion.exit(Motion.MEDIUM)) { -it / 2 } + fadeOut(Motion.exit()))
             },
-            modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 20.dp),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
             label = "card",
         ) { i ->
-            val card = deck.getOrNull(i) ?: return@AnimatedContent
-            FlipCard(card, revealed && i == index) { revealed = !revealed }
+            val card = round.deck.getOrNull(i) ?: return@AnimatedContent
+            FlipCard(card, round.revealed && i == round.index, c) { round.revealed = !round.revealed }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextButton(
-                "还不熟",
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.Reject)
-                    onAnswer(w, false)
-                    forgotten += w.word
-                    if (requeued.add(w.word)) deck.add(w)
-                    revealed = false
-                    index++
-                },
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(
-                "记得",
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                    onAnswer(w, true)
-                    forgotten -= w.word
-                    revealed = false
-                    index++
-                },
-                colors = ButtonDefaults.textButtonColorsPrimary(),
-                modifier = Modifier.weight(1f),
-            )
+            fun answer(known: Boolean) {
+                haptic.performHapticFeedback(if (known) HapticFeedbackType.Confirm else HapticFeedbackType.Reject)
+                onAnswer(w, known)
+                round.answer(w, known)
+            }
+            OutlineButton("还不熟", { answer(false) }, Modifier.weight(1f))
+            PrimaryButton("记得", { answer(true) }, Modifier.weight(1f))
         }
     }
 }
 
-/** 复习卡：正面是词和原句，点一下翻到背面看读音和释义。 */
+/** 复习完了：这一轮几个词的大数字、记得几个、还不熟几个，一个墨色按钮回生词本。 */
 @Composable
-private fun FlipCard(w: VocabWord, revealed: Boolean, onFlip: () -> Unit) {
+private fun ReviewDone(round: ReviewRound, modifier: Modifier, onDone: () -> Unit) {
+    val c = LocalGroupedColors.current
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 32.dp, end = 32.dp, top = 24.dp, bottom = 40.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+    ) {
+        Text("${round.total}", color = c.label, style = TypeScale.display)
+        Text("复习完了", color = c.label, style = TypeScale.title)
+        Text("记得 ${round.total - round.missed} 个，还不熟 ${round.missed} 个。", color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine)
+        Text("记得的会隔几天再出现，越熟隔得越久。", color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, textAlign = TextAlign.Center)
+        PrimaryButton("返回生词本", onDone, Modifier.padding(top = 16.dp), fill = false)
+    }
+}
+
+/** 复习卡：正面是词、原句和出自哪本书，点一下整张翻到背面看读音和释义，再点翻回来。 */
+@Composable
+private fun FlipCard(w: VocabWord, revealed: Boolean, c: GroupedColors, onFlip: () -> Unit) {
     val angle by animateFloatAsState(if (revealed) 180f else 0f, Motion.emphasized(), label = "flip")
-    val c = MiuixTheme.colorScheme
-    Box(
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .graphicsLayer {
                 rotationY = angle
                 cameraDistance = 14f * density
             }
-            .clip(RoundedCornerShape(Radius.XLarge))
-            .background(c.surfaceContainer)
-            .clickable(onClick = onFlip)
-            .semantics { contentDescription = if (revealed) "复习卡背面" else "复习卡正面" }
-            .padding(24.dp),
-        contentAlignment = Alignment.Center,
+            .cardSurface(c)
+            .clickable(onClickLabel = if (revealed) "翻回正面" else "看释义", onClick = onFlip)
+            .semantics { contentDescription = if (revealed) "复习卡背面" else "复习卡正面" },
     ) {
         // 转过一半换成背面，背面再转回来免得字是反的。
         val back = angle > 90f
+        val tall = maxHeight
+        // 字号调大、释义很长时卡片里自己滚，不切字。
         Column(
-            Modifier.graphicsLayer { if (back) rotationY = 180f },
+            Modifier
+                .fillMaxWidth()
+                .graphicsLayer { if (back) rotationY = 180f }
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = tall)
+                .padding(horizontal = 24.dp, vertical = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically),
         ) {
-            Text(w.word, fontSize = TypeScale.Display, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+            Text(w.word, color = c.label, style = TypeScale.display, textAlign = TextAlign.Center)
             if (back) {
-                if (w.reading.isNotBlank()) Text(w.reading, color = c.primary, fontSize = TypeScale.Headline, modifier = Modifier.padding(top = 8.dp))
-                Text(w.gloss.ifBlank { "（没有记下释义）" }, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp))
-                if (w.example.isNotBlank()) {
-                    Text(w.example.trim(), color = c.onSurfaceVariantSummary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, textAlign = TextAlign.Center, maxLines = 6, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 14.dp))
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (w.reading.isNotBlank()) Text(w.reading, color = c.tint, fontSize = TypeScale.Headline, lineHeight = TypeScale.HeadlineLine, textAlign = TextAlign.Center)
+                    Text(w.gloss.ifBlank { "（没有记下释义）" }, color = c.label, fontSize = TypeScale.Headline, lineHeight = TypeScale.HeadlineLine, textAlign = TextAlign.Center)
                 }
-            } else if (w.context.isNotBlank()) {
-                Text(
-                    highlighted(w.context, w.word),
-                    fontFamily = FontFamily.Serif,
-                    fontSize = TypeScale.Body,
-                    textAlign = TextAlign.Center,
-                    color = c.onSurfaceVariantSummary,
-                    modifier = Modifier.padding(top = 20.dp),
-                )
             }
-            if (!back) Text("看释义", color = c.primary, fontSize = TypeScale.Body, modifier = Modifier.padding(top = 28.dp))
+            // 背面有 AI 例句就看例句，没有就还是原句。
+            val sentence = if (back && w.example.isNotBlank()) w.example.trim() else w.context.trim()
+            if (sentence.isNotEmpty()) {
+                Box(Modifier.size(28.dp, 1.dp).background(c.outline))
+                Text(
+                    highlighted(sentence, w.word),
+                    color = c.secondary,
+                    style = TypeScale.prose.copy(lineBreak = LineBreak.Heading),
+                    textAlign = TextAlign.Center,
+                )
+                if (w.bookTitle.isNotBlank() && sentence == w.context.trim()) {
+                    Text("《${shortTitle(w.bookTitle)}》", color = c.secondary, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (!back) Text("点一下看释义", color = c.tint, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, modifier = Modifier.padding(top = 24.dp))
         }
     }
 }

@@ -247,7 +247,7 @@ class ShelfUiTest {
         compose.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("乙书正文")
         ui.click("在书架上各本书的正文里找", substring = true)
         ui.waitForText("在 1 本书里找到 1 处")
-        ui.waitForText("《乙书》")
+        ui.waitFor(hasText("乙书") and hasText("1 处"))
         ui.click("乙书正文。…", index = 0)
         // 打开那本书的那一处；返回回到搜索结果。
         ui.waitForText("第一章 起")

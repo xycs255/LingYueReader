@@ -311,7 +311,7 @@ private fun MarkRow(
             if (note != null) Text(note, color = c.secondary, fontSize = TypeScale.Caption, modifier = Modifier.padding(top = 4.dp))
         }
         IconButton(onClick = onDelete) {
-            Icon(LingYueIcons.Delete, contentDescription = "删除", tint = c.destructive)
+            Icon(LingYueIcons.Delete, contentDescription = "删除", tint = c.danger)
         }
     }
 }
@@ -435,7 +435,7 @@ private fun NoteRow(quote: String, note: String?, color: Color, onDelete: () -> 
             if (note != null) Text(note, color = c.secondary, fontSize = TypeScale.Caption, modifier = Modifier.padding(top = 2.dp))
         }
         IconButton(onClick = onDelete) {
-            Icon(LingYueIcons.Delete, contentDescription = "删除", tint = c.destructive)
+            Icon(LingYueIcons.Delete, contentDescription = "删除", tint = c.danger)
         }
     }
 }

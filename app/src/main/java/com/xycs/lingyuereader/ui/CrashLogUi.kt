@@ -1,5 +1,10 @@
 package com.xycs.lingyuereader.ui
 
+import top.yukonga.miuix.kmp.basic.Icon
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -96,17 +101,20 @@ fun CrashLogScreen(vm: AppViewModel) {
                     ) {
                         all.forEach { e ->
                             row {
-                                NavRow(
-                                    (if (e.fatal) "闪退" else "接住的意外") + " · " + CrashLog.time(e.at),
-                                    subtitle = headline(e) + (if (e.count > 1) " · ${e.count} 次" else ""),
-                                    subtitleMaxLines = 2,
-                                ) { open = e }
+                                CrashRow(e) { open = e }
                             }
                         }
                     }
-                    GroupedSection {
-                        row { ActionRow("全部复制") { clipboard.setText(AnnotatedString(all.joinToString("\n\n----\n\n") { CrashLog.report(it) })); vm.showMessage("复制好了") } }
-                        row { ActionRow("清空记录", destructive = true) { clearing = true } }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = Spacing.Page), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlineButton("清空记录", { clearing = true }, Modifier.weight(1f), destructive = true)
+                        PrimaryButton(
+                            "全部复制",
+                            {
+                                clipboard.setText(AnnotatedString(all.joinToString("\n\n----\n\n") { CrashLog.report(it) }))
+                                vm.showMessage("复制好了")
+                            },
+                            Modifier.weight(1f),
+                        )
                     }
                 }
             }
@@ -155,6 +163,25 @@ private fun CrashLogDialogs(vm: AppViewModel, open: CrashLog.Entry?, onClose: ()
                 destructive = true,
             )
         }
+    }
+}
+
+/** 一条记录：左边是哪种、右边时间，下面出错的第一行（最多两行）。 */
+@Composable
+private fun CrashRow(e: CrashLog.Entry, onClick: () -> Unit) {
+    val c = LocalGroupedColors.current
+    GroupedRow(onClick = onClick) {
+        Column(Modifier.weight(1f).padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row {
+                Text(if (e.fatal) "闪退" else "接住的意外", color = c.label, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f).alignByBaseline())
+                Text(CrashLog.time(e.at), color = c.secondary, fontSize = TypeScale.Footnote, modifier = Modifier.alignByBaseline())
+            }
+            Text(
+                headline(e) + (if (e.count > 1) " · ${e.count} 次" else ""),
+                color = c.secondary, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(LingYueIcons.ChevronForward, contentDescription = null, tint = c.tertiary, modifier = Modifier.padding(start = 12.dp).size(16.dp))
     }
 }
 

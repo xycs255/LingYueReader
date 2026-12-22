@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -179,13 +180,13 @@ class ReaderPanelsMotionUiTest {
         state = state.copy(books = listOf(book("a", "甲书", "灯塔", "灯火")), done = 1)
         compose.waitForIdle()
         compose.onNodeWithText("正在搜索 1/3 本…").assertExists()
-        compose.onNodeWithText("《甲书》 · 2 处").assertExists()
+        compose.onNode(hasText("甲书") and hasText("2 处")).assertExists()
 
         // 第二本接在后面，第一本的命中不变。
         state = state.copy(books = state.books + book("b", "乙书", "灯笼"), done = 2)
         compose.waitForIdle()
-        compose.onNodeWithText("《甲书》 · 2 处").assertExists()
-        compose.onNodeWithText("《乙书》 · 1 处").assertExists()
+        compose.onNode(hasText("甲书") and hasText("2 处")).assertExists()
+        compose.onNode(hasText("乙书") and hasText("1 处")).assertExists()
         assertEquals(1, compose.onAllNodesWithText("前文灯塔后文…").fetchSemanticsNodes().size)
         assertEquals(1, compose.onAllNodesWithText("前文灯火后文…").fetchSemanticsNodes().size)
         assertEquals(1, compose.onAllNodesWithText("前文灯笼后文…").fetchSemanticsNodes().size)
