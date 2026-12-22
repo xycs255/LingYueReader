@@ -109,7 +109,7 @@ class OverlayUiTest {
     @Test
     fun backStillClosesThePanelFirstAfterComingBackFromTheBackground() {
         openReaderMenu()
-        compose.onNodeWithText("目录").performClick()
+        ComposeUi(compose).click("目录")
         waitForText("目录 2")
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
