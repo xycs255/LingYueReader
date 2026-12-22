@@ -40,6 +40,9 @@ sealed interface RemoteItem {
         val files: List<RemoteFile>,
         val size: Long? = null,
         val modified: Long? = null,
+        /** 网页书源：分类和字数这类小字；最新一章的名字。 */
+        val kind: String? = null,
+        val latest: String? = null,
     ) : RemoteItem
 }
 

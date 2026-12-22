@@ -100,13 +100,19 @@ internal fun <P : ReadingPage> rememberPagedChapter(
 
     LaunchedEffect(chapterIndex, content, paging.key) {
         if ((!window.hasNext || next != null) && (!window.hasPrev || prev != null)) return@LaunchedEffect
-        // 先让这一章画出来（打开书的放大动画就在这几帧），再趁书页停着时排；往后翻的多，先排下一章。
-        repeat(2) { withFrameNanos { } }
-        snapshotFlow { pager.isScrollInProgress }.first { !it }
-        if (next == null) next = readAgain { withContext(Dispatchers.Default) { pagesOf(chapterIndex + 1) { ensureActive() } } }
+        suspend fun near(index: Int): List<P>? {
+            content.chapters.getOrNull(index)?.arrive()
+            withFrameNanos { }
+            snapshotFlow { pager.isScrollInProgress }.first { !it }
+            return readAgain { withContext(Dispatchers.Default) { pagesOf(index) { ensureActive() } } }
+        }
+        fun late(index: Int) = content.chapters.getOrNull(index)?.pending == true
+        // 先让这一章画出来（打开书的放大动画就在这几帧），再趁书页停着时排；往后翻的多，先排下一章。还没从网上取来的等它来，先排另一边。
         withFrameNanos { }
-        snapshotFlow { pager.isScrollInProgress }.first { !it }
-        if (prev == null) prev = readAgain { withContext(Dispatchers.Default) { pagesOf(chapterIndex - 1) { ensureActive() } } }
+        if (next == null && !late(chapterIndex + 1)) next = near(chapterIndex + 1)
+        if (prev == null && !late(chapterIndex - 1)) prev = near(chapterIndex - 1)
+        if (next == null) next = near(chapterIndex + 1)
+        if (prev == null) prev = near(chapterIndex - 1)
     }
 
     val prevSpread = remember(prev, per) { lastSpread(prev, per) }

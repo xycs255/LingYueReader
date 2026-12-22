@@ -29,7 +29,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** 给读者看的出错说明（中文、不含密码）。 */
-class RemoteException(message: String) : IOException(message)
+open class RemoteException(message: String) : IOException(message)
 
 /** OPDS 的封面可能指向任意第三方；只自动加载读者已配置书源的同源图片。 */
 fun sameCatalogOrigin(catalogUrl: String, imageUrl: String): Boolean {
@@ -72,6 +72,7 @@ class RemoteClient(private val catalogs: () -> List<Catalog>) {
             val name = java.net.URLDecoder.decode(folder.trimEnd('/').substringAfterLast('/'), "UTF-8")
             RemotePage(if (folder.trimEnd('/') == catalog.url.trim().trimEnd('/')) catalog.name else name, items)
         }
+        CatalogKind.WEB -> error("网页书源由 WebClient 读")
     }
 
     /** OPDS 搜索：书目给的是描述文件时先取它，找出模板。 */

@@ -52,7 +52,7 @@ class TaskRegistryTest {
             val expected = when (next) {
                 TaskKind.IMPORT -> running !in busy
                 TaskKind.DOWNLOAD -> running !in busy && running != TaskKind.DOWNLOAD
-                TaskKind.AUTO_BACKUP, TaskKind.VOICE_MODEL, TaskKind.DEVICE_MODEL -> running != next
+                TaskKind.AUTO_BACKUP, TaskKind.OPEN_WEB, TaskKind.VOICE_MODEL, TaskKind.DEVICE_MODEL -> running != next
                 // 不同作品的预览可以同时。
                 else -> true
             }

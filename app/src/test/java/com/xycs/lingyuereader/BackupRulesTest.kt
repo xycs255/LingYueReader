@@ -18,6 +18,17 @@ class BackupRulesTest {
             .filter { it.getAttribute("domain") == "file" }.map { it.getAttribute("path") }.toSet()
     }
 
+    /** 读者在网站上登录的状态、密钥和密码都不离开这台手机。 */
+    @Test
+    fun secretsStayOnThisPhone() {
+        listOf("backup_rules.xml" to "full-backup-content", "data_extraction_rules.xml" to "cloud-backup", "data_extraction_rules.xml" to "device-transfer").forEach { (xml, section) ->
+            val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/res/xml/$xml"))
+            val excludes = (doc.getElementsByTagName(section).item(0) as Element).getElementsByTagName("exclude")
+            val paths = (0 until excludes.length).map { (excludes.item(it) as Element).getAttribute("path") }
+            listOf("ai.xml", "catalogs.xml", "app_webview/").forEach { assertTrue("$section 漏了 $it", it in paths) }
+        }
+    }
+
     @Test
     fun largeFoldersStayOutOfCloudBackup() {
         val old = excludedFiles("backup_rules.xml", "full-backup-content")

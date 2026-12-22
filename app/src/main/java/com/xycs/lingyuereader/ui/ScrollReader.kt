@@ -256,7 +256,7 @@ internal fun ScrollReader(
                 val item = index + hidden
                 when (item) {
                     0 -> ChapterOpener(feed.content.chapters[section.chapter].title, styles)
-                    section.endItem -> ChapterEnd(palette, bookEnd = section.chapter == feed.content.chapters.lastIndex, onCompanion?.let { { it(section.chapter) } })
+                    section.endItem -> ChapterEnd(palette, stub = section.stub, bookEnd = section.chapter == feed.content.chapters.lastIndex, onCompanion?.let { { it(section.chapter) } })
                     else -> OnlyIn(section.chapter == landingChapter) {
                         val blockIndex = item - HEADER_ITEMS
                         BlockView(
@@ -284,15 +284,15 @@ private fun OnlyIn(landing: Boolean, block: @Composable () -> Unit) {
     if (landing) block() else CompositionLocalProvider(LocalLanding provides null, content = block)
 }
 
-/** 章末：“本章完”、AI 伴读；再往下就是下一章，全书最后写“全书完”。 */
+/** 章末：“本章完”、AI 伴读（还没取来的一章（[stub]）都没有）；再往下就是下一章，全书最后写“全书完”。 */
 @Composable
-private fun ChapterEnd(palette: ReaderPalette, bookEnd: Boolean, onCompanion: (() -> Unit)?) {
+private fun ChapterEnd(palette: ReaderPalette, stub: Boolean, bookEnd: Boolean, onCompanion: (() -> Unit)?) {
     Column(
         Modifier.fillMaxWidth().padding(vertical = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("· 本章完 ·", color = palette.secondary, fontSize = TypeScale.Caption, letterSpacing = 0.3.em)
-        if (onCompanion != null) {
+        if (!stub) Text("· 本章完 ·", color = palette.secondary, fontSize = TypeScale.Caption, letterSpacing = 0.3.em)
+        if (!stub && onCompanion != null) {
             Text(
                 "AI 伴读：本章要点与思考题",
                 color = palette.accent,

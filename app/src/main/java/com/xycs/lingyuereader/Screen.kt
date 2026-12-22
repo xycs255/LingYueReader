@@ -40,10 +40,20 @@ sealed interface Screen {
     data object Ai : Screen
     /** 听书声音：用哪种声音（系统、离线、AI）、语速、各自的声音，离线模型、AI 朗读服务商都在这一页设。 */
     data object ReadAloudVoice : Screen
-    /** 书源列表：OPDS 书目、WebDAV 文件夹。 */
+    /** 书源：导入的网页书源，OPDS 书目、WebDAV 文件夹。 */
     data object Catalogs : Screen
-    /** 添加（[catalogId] 为空）或编辑书源。 */
+    /** 添加 OPDS、WebDAV（[catalogId] 为空），或编辑一个书源。 */
     data class CatalogEdit(val catalogId: String?) : Screen
+    /** 首页的搜索：书架上的书，和自己导入的网页书源里的。 */
+    data object SourceSearch : Screen
+    /** 书城：网页书源自己列出的分类和书。 */
+    data object Bookstore : Screen
+    /** 导入网页书源。 */
+    data object SourceImport : Screen
+    /** 网页书源体检。 */
+    data object SourceCheck : Screen
+    /** 在网站自己的网页上登录（网页书源）。 */
+    data class CatalogLogin(val catalogId: String) : Screen
     /** 浏览一个书源的某一页（[url] 为空时是书源的首页）。 */
     data class CatalogBrowse(val catalogId: String, val url: String = "", val title: String = "") : Screen
     /** 主题设置（界面的深浅色、配色、玻璃效果等）。 */

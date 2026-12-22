@@ -82,6 +82,8 @@ class MainActivity : ComponentActivity() {
 
     /** “用灵阅打开”或从别的应用分享过来的文件。 */
     private fun handleIncoming(intent: Intent?) {
+        val link = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data
+        if (link != null && (link.scheme.equals("legado", true) || link.scheme.equals("yuedu", true))) return vm.offerSource(link.toString())
         val uris = when (intent?.action) {
             Intent.ACTION_VIEW -> listOfNotNull(intent.data)
             Intent.ACTION_SEND -> listOfNotNull(intent.streamExtra()).ifEmpty {

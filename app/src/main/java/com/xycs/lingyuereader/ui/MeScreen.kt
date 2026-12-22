@@ -161,7 +161,7 @@ fun MeScreen(vm: AppViewModel) {
                             iconRow {
                                 NavRow(
                                     "书源",
-                                    value = if (catalogs.isEmpty()) "OPDS、WebDAV" else "${catalogs.size} 个",
+                                    value = if (catalogs.isEmpty()) "没有添加" else "${catalogs.size} 个",
                                     icon = LingYueIcons.Folder,
                                     iconBackground = RowIconColors.Folder,
                                 ) { vm.open(Screen.Catalogs) }

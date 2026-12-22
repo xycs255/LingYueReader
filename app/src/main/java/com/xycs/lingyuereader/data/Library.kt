@@ -3,6 +3,9 @@ package com.xycs.lingyuereader.data
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.xycs.lingyuereader.remote.web.OnlineBook
+import com.xycs.lingyuereader.remote.web.WebClient
+import com.xycs.lingyuereader.remote.web.WebOutline
 import androidx.core.net.toUri
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
@@ -290,7 +293,13 @@ class Library(private val context: Context) {
         changed.forEach { (s, fresh) -> require(fresh.length() > 0L) { "来源文件为空：${s.name}" } }
         val failed = entry.sources.count { read[it.file] == null }
         if (changed.isEmpty()) return RefreshResult(0, failed)
-        replaceBook(entry, staging, { next -> changed.forEach { (s, fresh) -> fresh.copyTo(File(next, s.file), overwrite = true) } }) { old, content ->
+        replaceBook(entry, staging, { next ->
+            changed.forEach { (s, fresh) -> fresh.copyTo(File(next, s.file), overwrite = true) }
+            // 复制以后时间都变成现在了，改回去：登录以前取的章节要认得出来。
+            File(dir, WEB).listFiles()?.forEach { File(File(next, WEB), it.name).setLastModified(it.lastModified()) }
+            // 边看边取的换成了整本：正文都在里面了，一章章存着的不再要。
+            if (onlineIn(next, entry.sources) == null) File(next, WEB).deleteRecursively()
+        }) { old, content ->
             old.copy(chapterCount = content.chapters.size, charCount = content.charCount, cover = content.cover, description = content.description)
         }
         return RefreshResult(changed.size, failed)
@@ -317,6 +326,64 @@ class Library(private val context: Context) {
             contents.content(entry)
         }
     }
+
+    /**
+     * 换源：这本书以后从 [picked]（另一个网页书源里的同一本）取。分组、阅读时长都不动；进度和批注按 [match] 换到新目录的章节上。
+     * [ready] 里是已经从新书源取好的几章；正在读的那章以前、原来取过的章节留着旧的正文，划过的线才还在原处，也不用再取。
+     */
+    fun switchSource(entry: BookEntry, picked: Picked, ready: File, match: (List<String>, List<String>) -> ChapterMatch): BookEntry {
+        require(File(root, entry.id).isDirectory) { "书籍文件不存在" }
+        val staging = swaps.newStage(entry.id)
+        val downloaded = File(staging, "downloaded")
+        var moved: Pair<ReadingProgress, ReadingProgress>? = null
+        try {
+            val fresh = sources.copy(picked.uri, picked.name, File(downloaded, "book.epub"))
+            val outline = requireNotNull(WebOutline.of(fresh)) { "没有取到目录" }
+            synchronized(this) {
+                swaps.requireNoneUnfinished()
+                val old = content(entry)
+                val to = match(old.chapters.map { it.title }, outline.chapters.map { it.name })
+                val at = progress.current(entry.id)?.progress?.chapterIndex ?: 0
+                val source = SourceRef(picked.name, picked.uri.toString(), entry.sources.firstOrNull()?.file?.takeIf { it.endsWith(".epub") } ?: "source.epub")
+                val next = entry.copy(sources = listOf(source), format = BookFormat.EPUB)
+                replaceBook(next, staging, change = { dir ->
+                    entry.sources.forEach { File(dir, it.file).delete() }
+                    fresh.copyTo(File(dir, source.file), overwrite = true)
+                    val web = File(dir, WEB)
+                    web.deleteRecursively()
+                    check(web.mkdirs()) { "无法准备章节目录" }
+                    old.chapters.forEachIndexed { i, chapter ->
+                        val j = to.exact(i)
+                        if (i >= at || j == null || chapter.pending) return@forEachIndexed
+                        val lines = chapter.blocks.mapNotNull { it.displayText?.takeIf(String::isNotBlank) }
+                        if (lines.isNotEmpty()) File(web, WebClient.chapterFile(outline.chapters[j].url)).writeText(lines.joinToString("\n"))
+                    }
+                    ready.listFiles().orEmpty().forEach { it.copyTo(File(web, it.name), overwrite = true) }
+                }, moveMarks = { dir, content ->
+                    fun title(i: Int) = content.chapters[i].title
+                    val marks = runCatching { MarksFile.read(dir) }.getOrNull()
+                    if (marks != null && marks != Marks()) MarksFile.write(dir, Marks(
+                        marks.bookmarks.map { b -> to.near(b.chapterIndex).let { b.copy(chapterIndex = it, chapterTitle = title(it)) } },
+                        marks.notes.map { n -> to.near(n.chapterIndex).let { n.copy(chapterIndex = it, chapterTitle = title(it)) } },
+                    ))
+                    progress.current(entry.id)?.let { saved ->
+                        val j = to.near(saved.progress.chapterIndex)
+                        val now = saved.progress.copy(chapterIndex = j, chapterTitle = title(j))
+                        if (ProgressFile.storable(now)) check(DurableFiles.write(File(dir, ProgressFile.NAME), ProgressFile.encode(SavedProgress(now, saved.at)))) { "无法保存阅读进度" }
+                        moved = saved.progress to now
+                    }
+                }) { was, content -> was.copy(sources = next.sources, format = next.format, chapterCount = content.chapters.size, charCount = content.charCount) }
+            }
+        } finally {
+            downloaded.deleteRecursively()
+            swaps.discardUnstarted(staging)
+        }
+        moved?.let { (from, to) -> runCatching { progress.update(entry.id) { if (it == from) to else null } } }
+        return list().first { it.id == entry.id }
+    }
+
+    /** 读到第几章；还没读过时为 0。 */
+    fun chapterAt(entry: BookEntry): Int = progress.current(entry.id)?.progress?.chapterIndex ?: 0
 
     fun rules(id: String): TextRules = contents.rules(id)
 
@@ -384,7 +451,38 @@ class Library(private val context: Context) {
     // ---------- 正文、书签 ----------
 
     /** 读出一本书。优先用缓存（只读目录，章节按需加载）；缓存不在或过期时重新解析并写缓存。 */
-    fun content(entry: BookEntry): BookContent = contents.content(entry, rebuilt = { recount(entry.id) })
+    fun content(entry: BookEntry): BookContent = contents.content(entry, rebuilt = { recount(entry.id) }).let { online(entry)?.over(it) ?: it }
+
+    /** 这本书是边看边取的（书架上只有目录，正文读到哪取到哪）时，它的目录和取过的章节；别的书为空。 */
+    fun online(entry: BookEntry): OnlineBook? = onlineIn(File(root, entry.id), entry.sources)
+
+    /** 书架上来源是 [uri] 的那本；[uri] 是网页书源里一本书的地址。 */
+    fun fromWeb(uri: String): BookEntry? = list().firstOrNull { it.sources.singleOrNull()?.uri == uri }
+
+    /** 从备份恢复的书没有来源地址：是 [uri] 这本、又是边看边取的，就把来源接回去，不另放一本。没有这样的书时为空。 */
+    fun reconnect(uri: String): BookEntry? {
+        val address = WebClient.addressOf(uri) ?: return null
+        val lost = list().firstOrNull { e -> e.sources.singleOrNull()?.takeIf { it.uri.isNullOrEmpty() }?.let { outlines.of(File(File(root, e.id), it.file)) }?.url == address } ?: return null
+        val found = lost.copy(sources = lost.sources.map { it.copy(uri = uri) })
+        update { all -> all.map { if (it.id == found.id) it.copy(sources = found.sources) else it } }
+        return found
+    }
+
+    private fun onlineIn(dir: File, sources: List<SourceRef>): OnlineBook? =
+        sources.singleOrNull()?.takeIf { it.uri?.startsWith("${WebClient.SCHEME}://") == true }?.let { outlines.of(File(dir, it.file)) }?.let { OnlineBook(it, File(dir, WEB)) }
+
+    /** 看过的几本的目录：翻一章就要看一次，长书的目录有几百 KB。 */
+    private val outlines = object {
+        private val seen = object : LinkedHashMap<String, WebOutline?>(8, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, WebOutline?>?) = size > 8
+        }
+
+        fun of(epub: File): WebOutline? {
+            val key = "${epub.path}|${epub.length()}|${epub.lastModified()}"
+            synchronized(seen) { if (key in seen) return seen[key] }
+            return WebOutline.of(epub).also { synchronized(seen) { seen[key] = it } }
+        }
+    }
 
     /** 重新整理过的书（多半是改了全局规则），书架上的章数、字数跟着改。写不进去不要紧，不影响看书。 */
     private fun recount(id: String) {
@@ -495,5 +593,8 @@ class Library(private val context: Context) {
     private companion object {
         /** 解包备份的临时目录：和书在同一分区，解出的书改名就能就位，不必再复制一份。 */
         const val UNPACK = ".unpack-"
+
+        /** 边看边取的书：书目录里放取过的章节的地方。 */
+        const val WEB = "web"
     }
 }

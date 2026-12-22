@@ -61,6 +61,14 @@
                 <data android:mimeType="application/vnd.comicbook+zip" />
                 <data android:mimeType="application/x-cbz" />
             </intent-filter>
+            <!-- 网页上给书源的“一键导入”：只把链接带进导入页，读者点了才去取。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="legado" />
+                <data android:scheme="yuedu" />
+            </intent-filter>
             <!-- 从别的应用分享文件到灵阅。 -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

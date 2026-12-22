@@ -220,7 +220,12 @@ fun App(vm: AppViewModel = viewModel()) {
             Screen.Ai -> AiScreen(vm)
             Screen.ReadAloudVoice -> ReadAloudVoiceScreen(vm)
             Screen.Catalogs -> CatalogsScreen(vm)
+            Screen.SourceSearch -> BookSearchScreen(vm)
+            Screen.Bookstore -> BookstoreScreen(vm)
+            Screen.SourceImport -> SourceImportScreen(vm)
+            Screen.SourceCheck -> SourceCheckScreen(vm)
             is Screen.CatalogEdit -> CatalogEditScreen(vm, screen.catalogId)
+            is Screen.CatalogLogin -> WebLoginScreen(vm, screen.catalogId)
             is Screen.CatalogBrowse -> CatalogBrowseScreen(vm, screen)
             Screen.Theme -> ThemeScreen(vm)
             is Screen.BookRules -> BookRulesScreen(vm, screen.bookId)
@@ -246,6 +251,7 @@ fun App(vm: AppViewModel = viewModel()) {
             Screen.CrashLog -> CrashLogScreen(vm)
         } }
     } } }
+    WebAsks(vm)
     // 闪退记录：记下现在在哪个界面（只记名字，不带书名、章名）。
     SideEffect { com.xycs.lingyuereader.CrashLog.screen = top.screen.toString().substringBefore('(') }
 }
@@ -256,14 +262,12 @@ internal fun ShelfScreen(vm: AppViewModel) {
     val shelf by vm.shelf.visible.collectAsStateWithLifecycle()
     val shelfPrefs by vm.shelf.prefs.collectAsStateWithLifecycle()
     val groups by vm.shelf.groups.collectAsStateWithLifecycle()
-    val query by vm.shelf.query.collectAsStateWithLifecycle()
     val loaded by vm.shelf.loaded.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val importing by vm.imports.running.collectAsStateWithLifecycle()
     val pending by vm.imports.pending.collectAsStateWithLifecycle()
     val continueReading = shelf.filter { it.progress != null }.maxByOrNull { it.openedAt }
     val snackbar = rememberAppMessages(vm)
-    var searching by rememberSaveable { mutableStateOf(query.isNotEmpty()) }
     var moreMenu by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.imports.pick(it) }
@@ -277,10 +281,12 @@ internal fun ShelfScreen(vm: AppViewModel) {
                 // 标题下一行小字：书架上几本、在读几本。
                 summary = if (all.isEmpty()) null else "${all.size} 本　在读 ${all.count { it.progress != null }}",
                 actions = {
-                    BarIconButton(LingYueIcons.Search, "搜索书架", {
-                        searching = !searching
-                        if (!searching) vm.shelf.setQuery("")
+                    // 书架上的、书源里的一起搜。
+                    BarIconButton(LingYueIcons.Search, "搜索", {
+                        vm.catalogs.searching.clear()
+                        vm.open(Screen.SourceSearch)
                     })
+                    BarIconButton(LingYueIcons.Store, "书城", { vm.open(Screen.Bookstore) })
                     // “+”：从手机里选文件导入，或到书源（OPDS、WebDAV）里下载。
                     Box {
                         var addMenu by remember { mutableStateOf(false) }
@@ -292,7 +298,7 @@ internal fun ShelfScreen(vm: AppViewModel) {
                                         addMenu = false
                                         pickFiles()
                                     }
-                                    LingYueMenuItem("从书源下载", selected = false) {
+                                    LingYueMenuItem("书源", selected = false) {
                                         addMenu = false
                                         vm.open(Screen.Catalogs)
                                     }
@@ -334,41 +340,6 @@ internal fun ShelfScreen(vm: AppViewModel) {
                                 }
                             }
                         }
-                        if (searching) {
-                            GroupedTextField(
-                                value = query,
-                                onValueChange = vm.shelf::setQuery,
-                                label = "搜索书名或作者",
-                                useLabelAsPlaceholder = true,
-                                singleLine = true,
-                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { if (query.isNotBlank()) vm.openShelfSearch(query) }),
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-                            )
-                            if (query.isNotBlank()) {
-                                // 书名、作者之外，还可以在所有书的正文里找。
-                                Row(
-                                    modifier = Modifier
-                                        .padding(horizontal = 20.dp)
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(Radius.Medium))
-                                        .clickable { vm.openShelfSearch(query) }
-                                        .padding(horizontal = 8.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Text(
-                                        "在所有书的正文里搜索“${query.trim()}”",
-                                        color = MiuixTheme.colorScheme.primary,
-                                        style = MiuixTheme.textStyles.body2,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                    )
-                                    Icon(LingYueIcons.ChevronForward, contentDescription = null, tint = MiuixTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                                }
-                            }
-                        }
                         if (busy) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
@@ -401,7 +372,7 @@ internal fun ShelfScreen(vm: AppViewModel) {
         val view = when {
             !loaded -> ShelfView.LOADING
             all.isEmpty() -> ShelfView.EMPTY
-            shelf.isEmpty() -> if (query.isNotBlank()) ShelfView.NO_MATCH else ShelfView.EMPTY_GROUP
+            shelf.isEmpty() -> ShelfView.EMPTY_GROUP
             shelfPrefs.list -> ShelfView.LIST
             else -> ShelfView.GRID
         }
@@ -415,13 +386,6 @@ internal fun ShelfScreen(vm: AppViewModel) {
             when (shown) {
                 ShelfView.LOADING -> Unit
                 ShelfView.EMPTY -> EmptyShelf(Modifier.padding(padding), pickFiles)
-                ShelfView.NO_MATCH -> EmptyState(
-                    LingYueIcons.Search,
-                    "书名和作者里没有“${query.trim()}”",
-                    "可以到所有书的正文里找找。",
-                    Modifier.padding(padding),
-                    action = "在正文里搜索" to { vm.openShelfSearch(query) },
-                )
                 ShelfView.EMPTY_GROUP -> EmptyState(LingYueIcons.Book, "这个分组里还没有书", "长按书，选“分组…”把它加进来。", Modifier.padding(padding))
                 ShelfView.LIST -> LazyColumn(
                     state = rememberShelfListState(shelf, headers),
@@ -481,7 +445,7 @@ private fun rememberShelfGridState(shelf: List<BookEntry>, headers: Int): LazyGr
 }
 
 /** 书架这一页正显示哪种样子：换样子时原地淡出淡入。 */
-private enum class ShelfView { LOADING, EMPTY, NO_MATCH, EMPTY_GROUP, LIST, GRID }
+private enum class ShelfView { LOADING, EMPTY, EMPTY_GROUP, LIST, GRID }
 
 /**
  * 书架顶部的分组筛选条：全部、各分组、未分组。长按分组可改名或删除。没有分组时不显示。
@@ -500,39 +464,7 @@ private fun GroupChips(vm: AppViewModel, groups: List<String>, selected: String?
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             @Composable
-            fun Chip(label: String, value: String?, onLongClick: (() -> Unit)? = null) {
-                val on = selected == value
-                val source = remember { MutableInteractionSource() }
-                // 纸本：选中的墨色实心，其余透明底描一道细边。
-                val fill by animateColorAsState(if (on) c.ink else c.ink.copy(alpha = 0f), Motion.color(), label = "groupChipFill")
-                val text by animateColorAsState(if (on) c.onInk else c.label, Motion.color(), label = "groupChipText")
-                Box(
-                    Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .combinedClickable(
-                            interactionSource = source,
-                            indication = null,
-                            role = Role.Button,
-                            onClick = { vm.shelf.selectGroup(value) },
-                            onLongClick = onLongClick,
-                        )
-                        .semantics { this.selected = on },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        Modifier
-                            .pressScale(source, 0.95f)
-                            .heightIn(min = 34.dp)
-                            .clip(CircleShape)
-                            .background(fill)
-                            .then(if (on) Modifier else Modifier.border(Spacing.Hairline, c.outline, CircleShape))
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(label, color = text, fontSize = TypeScale.Caption, fontWeight = FontWeight.Medium, maxLines = 1)
-                    }
-                }
-            }
+            fun Chip(label: String, value: String?, onLongClick: (() -> Unit)? = null) = PaperChip(label, selected == value, onLongClick = onLongClick) { vm.shelf.selectGroup(value) }
             Chip("全部", null)
             groups.forEach { g -> Chip(g, g) { editing = g } }
             if (hasUngrouped) Chip("未分组", ShelfPrefs.UNGROUPED)

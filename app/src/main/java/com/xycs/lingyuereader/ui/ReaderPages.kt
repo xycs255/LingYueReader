@@ -228,7 +228,7 @@ private fun ScrollPages(
         sections?.let { first ->
             val feed = remember {
                 ScrollFeed(place.content, start, first) { index ->
-                    withContext(io) { chapters[index].blocks.also { measureImages(it, images) } }
+                    withContext(io) { chapters[index].also { it.arrive(limitMs = 3_000) }.blocks.also { measureImages(it, images) } }
                 }
             }
             // 开头那几章等不及量，先排出来再从开始的地方往上量：往回滚到时已经知道多高。

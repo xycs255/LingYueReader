@@ -730,6 +730,20 @@ internal fun ToggleRow(
     }
 }
 
+/** 点进去的一行，右边另有一个开关：开关单独点（书源的启停）。可以长按。 */
+@Composable
+internal fun SwitchNavRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+    val c = LocalGroupedColors.current
+    GroupedRow(onClick = onClick, onLongClick = onLongClick) {
+        RowTitle(title, c.label, true, subtitle, 1)
+        Box(
+            Modifier.sizeIn(minWidth = 56.dp, minHeight = 48.dp).semantics { contentDescription = "启用$title" }
+                .toggleable(value = checked, interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Switch, onValueChange = onChange),
+            contentAlignment = Alignment.CenterEnd,
+        ) { LingYueSwitch(checked) }
+    }
+}
+
 /**
  * 一个动作：强调色文字（删除类用红色）。
  * 不能点时仍是强调色（或红色），淡到 40%——以前变成第三级灰，看着像普通文字，不知道它是个按钮；
@@ -1678,6 +1692,35 @@ internal fun HeaderButton(
                 Spacer(Modifier.width(4.dp))
             }
             Text(label, color = ink, fontSize = TypeScale.Footnote, fontWeight = FontWeight.Medium, maxLines = 1)
+        }
+    }
+}
+
+/** 筛选胶囊（分组、分类）：一排里选中的墨色实心，其余透明底描一道细边。看着 34dp 高，能点 48dp。 */
+@Composable
+internal fun PaperChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+    val c = LocalGroupedColors.current
+    val source = remember { MutableInteractionSource() }
+    val fill by animateColorAsState(if (selected) c.ink else c.ink.copy(alpha = 0f), Motion.color(), label = "chipFill")
+    val text by animateColorAsState(if (selected) c.onInk else c.label, Motion.color(), label = "chipText")
+    Box(
+        modifier
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .combinedClickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick, onLongClick = onLongClick)
+            .semantics { this.selected = selected },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .pressScale(source, 0.95f)
+                .heightIn(min = 34.dp)
+                .clip(CircleShape)
+                .background(fill)
+                .then(if (selected) Modifier else Modifier.border(Spacing.Hairline, c.outline, CircleShape))
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(label, color = text, fontSize = TypeScale.Caption, fontWeight = FontWeight.Medium, maxLines = 1)
         }
     }
 }

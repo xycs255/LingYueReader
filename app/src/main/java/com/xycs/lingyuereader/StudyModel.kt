@@ -261,6 +261,7 @@ class StudyModel(
                 val data = cached ?: run {
                     val previous = _summaries.value.takeIf { it.bookId == book.entry.id }?.summaries?.get(chapterIndex - 1)
                     val text = withContext(io) { chapterExcerpt(chapter, AiCompanion.LIMIT) }
+                    if (chapter.pending) throw AiException("这一章还没取来，等正文出来再试")
                     val answer = assistant.complete(aiBook, AiCompanion.prompt(chapter.title, text, previous), AnswerLength.MEDIUM)
                     val parsed = AiCompanion.parse(answer) ?: throw AiException("AI 没有按格式回答，请重试")
                     // 存不下也先显示（已经花了钱），只说一声下次要重新生成。

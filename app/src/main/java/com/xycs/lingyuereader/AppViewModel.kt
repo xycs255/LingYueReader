@@ -31,6 +31,9 @@ import com.xycs.lingyuereader.dict.Dictionaries
 import com.xycs.lingyuereader.dict.DictionaryBackup
 import com.xycs.lingyuereader.reminder.GoalReminder
 import com.xycs.lingyuereader.remote.CatalogStore
+import com.xycs.lingyuereader.remote.web.WebClient
+import com.xycs.lingyuereader.remote.web.WebViewCookies
+import com.xycs.lingyuereader.remote.web.WebViews
 import com.xycs.lingyuereader.tts.OfflineModelFiles
 import com.xycs.lingyuereader.tts.OfflineVoiceStore
 import com.xycs.lingyuereader.tts.ReadAloud
@@ -40,7 +43,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** 返回栈在 SavedStateHandle 里的键。 */
@@ -157,10 +162,27 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     /** 导入书、从别的应用打开。 */
     val imports = ImportModel(app, viewModelScope, dispatchers.io, clock, library, registry, shelf, jumps, ::showMessage)
 
-    /** 书源（OPDS、WebDAV）。 */
-    val catalogs = CatalogModel(
-        viewModelScope, dispatchers.default, CatalogStore(app), registry,
-        importBooks = { files, title -> imports.importBooks(files, merge = false, title = title) }, ::showMessage,
+    private val logins = WebViewCookies()
+    /** 书源要用的网页视图，和要读者亲自办的事（验证码、验证）。 */
+    val browser = WebViews(app, dispatchers.main)
+    private val web = WebClient(
+        File(app.cacheDir, "webbook"), most = { catalogs.threads.value }, cookies = logins, browser = browser,
+        loggedIn = { catalogs.list.value.mapNotNullTo(HashSet()) { c -> c.loginSite.takeIf { it.isNotEmpty() } } }, remember = { id, account -> catalogs.remember(id, account) },
+        rulesOf = { catalogs.rulesOf(it) },
+    )
+
+    /** 网页书源的书边看边取。 */
+    val online: OnlineModel = OnlineModel(viewModelScope, dispatchers.io, web, library, registry, shelf, reading, { catalogs }, jumps, ::showMessage)
+    /** 换源。 */
+    val switching = SwitchSourceModel(
+        viewModelScope, dispatchers.io, web, library, app.cacheDir, sources = { catalogs.list.value }, search = web::search,
+        moved = { entry -> online.switched(entry.id); shelf.load(); bookContentChanged(entry.id) }, message = ::showMessage,
+    )
+
+    /** 书源（OPDS、WebDAV、网页书源）。 */
+    val catalogs: CatalogModel = CatalogModel(
+        viewModelScope, dispatchers.default, CatalogStore(app), web, registry,
+        importBooks = { files, title -> imports.importBooks(files, merge = false, title = title) }, online, logins, clock::now, ::showMessage,
     ).also { library.remote = it::open }
 
     /** 净化与分章规则。 */
@@ -326,6 +348,10 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
                 reading.heard(id, progress)
             }
         }
+        // 边看边取的书听到哪章，也取到哪章：听书时不一定开着阅读页。
+        viewModelScope.launch {
+            ReadAloud.state.map { s -> s?.let { it.bookId to it.chapterIndex } }.distinctUntilChanged().collect { at -> at?.let { (id, chapter) -> online.at(id, chapter) } }
+        }
         if (restored.pages.isNotEmpty()) viewModelScope.launch {
             shelf.loaded.first { it }
             dropDeadPages()
@@ -402,6 +428,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         navigator.removeIf { s ->
             when (s) {
                 is Screen.CatalogBrowse -> s.catalogId !in sources
+                is Screen.CatalogLogin -> s.catalogId !in sources
                 is Screen.CatalogEdit -> s.catalogId != null && s.catalogId !in sources
                 else -> s.ofBook?.let { it !in books } ?: false
             }
@@ -501,6 +528,12 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     }
 
     /** 从书架进搜索，直接搜 [query]。 */
+    /** 别处点了书源的“一键导入”：打开导入页，链接填好，等读者点取。 */
+    fun offerSource(link: String) {
+        catalogs.importing.offer(link)
+        if (navigator.top.screen != Screen.SourceImport) open(Screen.SourceImport)
+    }
+
     fun openShelfSearch(query: String) {
         open(Screen.Search(query = query))
     }

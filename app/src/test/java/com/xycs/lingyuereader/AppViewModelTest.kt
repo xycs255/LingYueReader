@@ -742,10 +742,23 @@ class AppViewModelTest {
 
     /** 正听着这本书时开“接回折断的行”：先停下、存好听到的位置再换，不会让停下时存的旧段号盖回换好的进度。 */
     @Test
-    fun joiningLinesWhileListeningKeepsThePlace() {
+    fun joiningLinesWhileListeningKeepsThePlace() = joinLinesWhileListening()
+
+    /** 每次写盘都当场做完，中间一步不停：停下时存的旧位置也要先送到界面，不能等换好以后才到。 */
+    @Test
+    fun joiningLinesKeepsThePlaceEvenWhenEverySaveFinishesAtOnce() = joinLinesWhileListening {
+        val now = object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) = block.run()
+        }
+        (ApplicationProvider.getApplicationContext<Application>() as LingYueApp).container = AppContainer(dispatchers = AppDispatchers(io = now))
+        com.xycs.lingyuereader.tts.ReadAloud.saver = kotlinx.coroutines.CoroutineScope(now)
+    }
+
+    private fun joinLinesWhileListening(prepare: () -> Unit = {}) {
         val app = ApplicationProvider.getApplicationContext<Application>()
         File(app.filesDir, "books").deleteRecursively()
         com.xycs.lingyuereader.tts.ReadAloud.resetForTest()
+        prepare()
         try {
             val library = SharedLibrary.get(app)
             val same = HardWrapsTest.wrap("　　" + HardWrapsTest.paragraph(1, 90), 70)
@@ -765,6 +778,7 @@ class AppViewModelTest {
             waitUntilReady { true }
             assertEquals(11, library.list().single().progress!!.itemIndex)
             assertEquals(11, vm.reading.book.value!!.entry.progress!!.itemIndex)
+            assertEquals("书架上的也是新位置", 11, vm.shelf.books.value.single().progress!!.itemIndex)
         } finally {
             com.xycs.lingyuereader.tts.ReadAloud.stop()
             com.xycs.lingyuereader.tts.ReadAloud.resetForTest()

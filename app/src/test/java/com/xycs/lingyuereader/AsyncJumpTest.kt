@@ -10,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xycs.lingyuereader.data.BookEntry
 import com.xycs.lingyuereader.data.Library
 import com.xycs.lingyuereader.data.WorkStore
+import com.xycs.lingyuereader.testing.HeldIo
 import com.xycs.lingyuereader.testing.waitUntil
 import kotlinx.coroutines.cancel
 import org.junit.After
@@ -32,6 +33,9 @@ class AsyncJumpTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private val models = mutableListOf<AppViewModel>()
     private lateinit var library: Library
+
+    /** 后台扣住再走开：不扣的话机器一忙，后台可能抢在读者走开之前就做完了，照直打开（那也是对的，但测的不是它）。 */
+    private val io = HeldIo()
     private lateinit var book: BookEntry
     private lateinit var workId: String
 
@@ -40,6 +44,7 @@ class AsyncJumpTest {
         File(app.filesDir, "books").deleteRecursively()
         File(app.filesDir, "writing").deleteRecursively()
         app.getSharedPreferences("reader", Context.MODE_PRIVATE).edit().clear().commit()
+        (app as LingYueApp).container = AppContainer(dispatchers = AppDispatchers(io = io))
         library = Library(app)
         book = add("渡灯", "第一章 起\n　　林月推开门。\n第二章 承\n　　沈默在渡口等了一夜。\n")
         val store = WorkStore(File(app.filesDir, "writing"))
@@ -68,9 +73,11 @@ class AsyncJumpTest {
     @Test
     fun aFileOpenedFromOutsideDoesNotPullTheReaderAwayFromAnotherPage() {
         val vm = start()
+        io.hold()
         vm.imports.openExternal(listOf(file("新书", "第一章 起\n　　顾长风连夜出城。\n")))
         // 还在导入，读者已经点进了别的页。
         vm.open(Screen.Theme)
+        io.letGo()
         until("导入完说一声") { vm.messages.last.value.orEmpty().contains("《新书》已在书架上") }
         assertEquals(listOf(Screen.Shelf, Screen.Theme), vm.stack.value)
         assertEquals(2, vm.shelf.books.value.size)
@@ -86,8 +93,10 @@ class AsyncJumpTest {
     fun aFinishedPreviewDoesNotOpenOverAnotherPage() {
         val vm = start()
         vm.open(Screen.Work(workId))
+        io.hold()
         vm.writingFiles.preview(workId, null, listen = true)
         vm.back()
+        io.letGo()
         until("做好了说一声") { vm.messages.last.value.orEmpty().contains("《夜航》做好了") && !vm.busy.value }
         assertEquals(listOf(Screen.Shelf), vm.stack.value)
         assertNull("走开了就不出声", com.xycs.lingyuereader.tts.ReadAloud.state.value)
@@ -98,10 +107,12 @@ class AsyncJumpTest {
         val vm = start()
         vm.open(Screen.BookRules(book.id))
         val rules = library.rules(book.id)
+        io.hold()
         vm.rules.save(vm.shelf.books.value.single(), rules)
         // 退出去又进来：是新的一页，不能被上一次保存关掉。
         vm.back()
         vm.open(Screen.BookRules(book.id))
+        io.letGo()
         until("存好") { vm.messages.last.value.orEmpty().contains("重新整理") && !vm.busy.value }
         assertEquals(listOf(Screen.Shelf, Screen.BookRules(book.id)), vm.stack.value)
         vm.rules.save(vm.shelf.books.value.single(), rules)

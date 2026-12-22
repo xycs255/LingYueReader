@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <!-- 只共享生成的书摘卡片和导出的生词本。 -->
+    <!-- 只共享生成的书摘卡片、导出的生词本，和请相机把二维码照片放进来的地方。 -->
     <cache-path name="cards" path="cards/" />
+    <cache-path name="scan" path="scan/" />
     <cache-path name="exports" path="exports/" />
 </paths>

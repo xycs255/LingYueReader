@@ -124,6 +124,8 @@ data class TextLocation(val block: Int, val char: Int)
 /** 原文字符坐标，不含段首排版缩进。重排、刷新和重复文本都按这个坐标恢复。 */
 object TextAnchors {
     fun capture(chapter: Chapter, block: Int, char: Int): TextAnchor {
+        // 还没取来的一章只有一句说明，记下来以后在正文里找不到。
+        if (chapter.pending) return TextAnchor()
         val text = chapter.blocks.getOrNull(block)?.displayText.orEmpty()
         if (text.isEmpty()) return TextAnchor()
         val at = char.coerceIn(0, text.length)

@@ -527,6 +527,18 @@ object LingYueIcons {
         }
     }
 
+    /** 书铺的门脸：上面一道檐，下面两根柱子一扇门。 */
+    val Store by lazy {
+        glyph("Store") {
+            trace {
+                moveTo(5.2f, 4.8f); lineTo(18.8f, 4.8f); lineTo(20.5f, 9.6f); lineTo(3.5f, 9.6f)
+                close()
+            }
+            trace { moveTo(5f, 9.8f); lineTo(5f, 19.4f); lineTo(19f, 19.4f); lineTo(19f, 9.8f) }
+            trace { moveTo(9.6f, 19.2f); lineTo(9.6f, 13.6f); lineTo(14.4f, 13.6f); lineTo(14.4f, 19.2f) }
+        }
+    }
+
     /** 往上的箭头进托盘：备份出去。 */
     val Upload by lazy {
         glyph("Upload") {

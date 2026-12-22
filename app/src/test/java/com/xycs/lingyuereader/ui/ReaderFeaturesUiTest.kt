@@ -224,7 +224,7 @@ class ShelfUiTest {
     fun searchFiltersByTitleOrAuthor() {
         ui.waitForText("测试书")
         ui.waitForText("接着读")
-        ui.clickDescription("搜索书架")
+        ui.clickDescription("搜索")
         compose.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("某人")
         ui.waitFor(Timeouts.BRIEF) { compose.onAllNodesWithText("测试书").fetchSemanticsNodes().isEmpty() }
         ui.waitFor(Timeouts.BRIEF) { compose.onAllNodesWithText("接着读").fetchSemanticsNodes().isEmpty() }
@@ -243,10 +243,9 @@ class ShelfUiTest {
     @Test
     fun searchingTheTextOfEveryBookOpensTheHit() {
         ui.waitForText("测试书")
-        ui.clickDescription("搜索书架")
+        ui.clickDescription("搜索")
         compose.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("乙书正文")
-        ui.waitForText("书名和作者里没有")
-        ui.click("在所有书的正文里搜索", substring = true)
+        ui.click("在书架上各本书的正文里找", substring = true)
         ui.waitForText("在 1 本书里找到 1 处")
         ui.waitForText("《乙书》")
         ui.click("乙书正文。…", index = 0)

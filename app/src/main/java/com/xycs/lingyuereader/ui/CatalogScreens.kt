@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.Screen
+import com.xycs.lingyuereader.SourceScope
 import com.xycs.lingyuereader.remote.Catalog
 import com.xycs.lingyuereader.remote.CatalogKind
 import com.xycs.lingyuereader.remote.CatalogPresets
@@ -75,6 +76,7 @@ import com.xycs.lingyuereader.remote.RemoteFile
 import com.xycs.lingyuereader.remote.RemoteItem
 import com.xycs.lingyuereader.remote.RemotePage
 import com.xycs.lingyuereader.remote.sameCatalogOrigin
+import com.xycs.lingyuereader.remote.web.WebClient
 import com.xycs.lingyuereader.ui.glass.GlassDialog
 import com.xycs.lingyuereader.ui.glass.PaperScaffold
 import com.xycs.lingyuereader.ui.glass.GlassSheet
@@ -87,76 +89,29 @@ import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
-private fun CatalogKind.icon() = if (this == CatalogKind.OPDS) LingYueIcons.Book else LingYueIcons.Folder
+private fun CatalogKind.icon() = when (this) {
+    CatalogKind.OPDS -> LingYueIcons.Book
+    CatalogKind.WEBDAV -> LingYueIcons.Folder
+    CatalogKind.WEB -> LingYueIcons.Store
+}
 
-/** 行首图标色：书目蓝、文件夹绿，都从分类色来（以前 OPDS 写死 iOS 橙）。 */
+/** 行首图标色：书目蓝、文件夹绿、网页书源灰，都从分类色来（以前 OPDS 写死 iOS 橙）。 */
 @Composable
-private fun CatalogKind.color() = if (this == CatalogKind.OPDS) RowIconColors.Catalog else RowIconColors.Folder
-
-/**
- * 书源列表：每个书源一行，点进去浏览；右上角“+”添加。只连读者自己添加的地址。
- */
-@Composable
-fun CatalogsScreen(vm: AppViewModel) {
-    val catalogs by vm.catalogs.list.collectAsStateWithLifecycle()
-    SubPageScaffold(
-        title = "书源",
-        onBack = { vm.back() },
-        actions = {
-            IconButton(onClick = { vm.open(Screen.CatalogEdit(null)) }, modifier = Modifier.padding(end = 12.dp)) {
-                Icon(LingYueIcons.Add, contentDescription = "添加书源")
-            }
-        },
-    ) { padding ->
-        val c = LocalGroupedColors.current
-        LazyColumn(
-            Modifier.fillMaxSize().overScrollVertical(),
-            contentPadding = PaddingValues(top = padding.calculateTopPadding() + 12.dp, bottom = padding.calculateBottomPadding() + 32.dp),
-            overscrollEffect = null,
-        ) {
-            item {
-                if (catalogs.isEmpty()) {
-                    EmptyState(
-                        LingYueIcons.Folder,
-                        "还没有书源",
-                        "添加 OPDS 书目（Calibre-web、Komga、Kavita 等书库）或 WebDAV 文件夹（NAS、Nextcloud、坚果云等），在灵阅里浏览、下载书。",
-                        action = "添加书源" to { vm.open(Screen.CatalogEdit(null)) },
-                    )
-                } else {
-                    GroupedSection(
-                        footer = "点书源浏览，点“编辑”改地址和账号。来自书源的书，在书架上长按选“刷新”可以检查更新。",
-                    ) {
-                        catalogs.forEach { cat ->
-                            iconRow {
-                                CatalogRow(cat, onEdit = { vm.open(Screen.CatalogEdit(cat.id)) }) { vm.open(Screen.CatalogBrowse(cat.id)) }
-                            }
-                        }
-                    }
-                }
-                if (catalogs.none { it.url.trim() == CatalogPresets.GUTENBERG.url }) {
-                    GroupedSection(header = "公版书", footer = "古登堡计划：七万多本版权已过期的书，以英文为主，可以直接下载 EPUB。") {
-                        iconRow {
-                            NavRow("添加古登堡计划", icon = LingYueIcons.Add, iconBackground = RowIconColors.Add) {
-                                vm.catalogs.save(CatalogPresets.GUTENBERG.copy(id = java.util.UUID.randomUUID().toString()))
-                            }
-                        }
-                    }
-                }
-                GroupedSection(footer = "灵阅只连你添加的地址；账号密码只存在这台手机上，不进备份。不提供、也不推荐任何书的来源。") {}
-            }
-        }
-    }
+private fun CatalogKind.color() = when (this) {
+    CatalogKind.OPDS -> RowIconColors.Catalog
+    CatalogKind.WEBDAV -> RowIconColors.Folder
+    CatalogKind.WEB -> RowIconColors.Link
 }
 
 /** 一个书源：图标、名字、地址（照 [NavRow]）；箭头前一个“编辑”。 */
 @Composable
-private fun CatalogRow(cat: Catalog, onEdit: () -> Unit, onOpen: () -> Unit) {
+internal fun CatalogRow(cat: Catalog, onEdit: () -> Unit, onOpen: () -> Unit) {
     val c = LocalGroupedColors.current
     NavRow(
         cat.name,
         icon = cat.kind.icon(),
         iconBackground = cat.kind.color(),
-        subtitle = "${if (cat.kind == CatalogKind.OPDS) "OPDS" else "WebDAV"} · ${cat.url.trim().removePrefix("https://").removePrefix("http://")}",
+        subtitle = cat.kind.short + " · ${cat.url.trim().removePrefix("https://").removePrefix("http://")}",
         subtitleMaxLines = 1,
         trailing = {
             Text(
@@ -175,6 +130,7 @@ private fun CatalogRow(cat: Catalog, onEdit: () -> Unit, onOpen: () -> Unit) {
 fun CatalogEditScreen(vm: AppViewModel, catalogId: String?) {
     val catalogs by vm.catalogs.list.collectAsStateWithLifecycle()
     val existing = remember(catalogId) { catalogs.firstOrNull { it.id == catalogId } }
+    val saved = catalogs.firstOrNull { it.id == catalogId }
     // 没保存的输入旋转屏幕后还在。
     var kind by rememberSaveable { mutableStateOf(existing?.kind ?: CatalogKind.OPDS) }
     var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
@@ -186,14 +142,16 @@ fun CatalogEditScreen(vm: AppViewModel, catalogId: String?) {
     var result by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val draft = Catalog(
-        id = existing?.id ?: rememberSaveable { java.util.UUID.randomUUID().toString() },
+    val newId = rememberSaveable { java.util.UUID.randomUUID().toString() }
+    // 登录状态、体检结果这些照存着的来：登录页回来以后已经变了，不能用一进来时的。
+    val draft = (saved ?: existing ?: Catalog(id = newId, kind = kind, name = "", url = "")).copy(
         kind = kind,
         name = name.trim().ifEmpty { url.trim().removePrefix("https://").removePrefix("http://").substringBefore('/') },
         url = url.trim(),
         username = username.trim(),
         password = password,
     )
+    val snackbar = rememberAppMessages(vm)
     val valid = Regex("^https?://[^/\\s]+.*", RegexOption.IGNORE_CASE).matches(draft.url)
 
     SubPageScaffold(
@@ -205,16 +163,39 @@ fun CatalogEditScreen(vm: AppViewModel, catalogId: String?) {
                 vm.back()
             }, enabled = valid)
         },
+        snackbar = snackbar,
     ) { padding ->
         val c = LocalGroupedColors.current
+        val kindRow = @Composable { SegmentedRow(CatalogKind.entries.filter { it != CatalogKind.WEB }.map { it to it.short }, kind) { kind = it; result = null } }
         val mono = androidx.compose.ui.text.TextStyle(color = c.label, fontSize = TypeScale.Body, fontFamily = FontFamily.Monospace)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = padding.calculateTopPadding() + 12.dp, bottom = padding.calculateBottomPadding() + 32.dp),
         ) {
-            GroupedSection(header = "类型") {
-                row { SegmentedRow(CatalogKind.entries.map { it to it.label }, kind) { kind = it; result = null } }
-            }
-            GroupedSection(
+            if (kind == CatalogKind.WEB) {
+                // 已经添加的网页书源：只改名字；规则要换就再导入一次，同一个网站的会换成新的。
+                if (saved != null) GroupedSection {
+                    if (saved.canExplore) row { NavRow("在书城里看") { vm.catalogs.bookstore.open(saved.id); vm.open(Screen.Bookstore) } }
+                    if (saved.canSearch) row { NavRow("只搜这个书源") { vm.catalogs.searching.run { clear(); within(SourceScope.One(saved.id)) }; vm.open(Screen.SourceSearch) } }
+                    row { ToggleRow("启用", !saved.skipped, subtitle = "停用后，搜索和书城都不用它；书架上靠它取的书照样能读") { vm.catalogs.skip(setOf(saved.id), !it) } }
+                }
+                GroupedSection(header = "书源", footer = "要换规则，重新导入同一个书源就行。") {
+                    row { GroupedTextField(value = name, onValueChange = { name = it }, label = "名称", singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) }
+                    row { InfoRow("网站", subtitle = draft.url) }
+                }
+                if (saved != null) GroupedSection(
+                    header = "账号",
+                    footer = "只给信得过的书源登录：规则是别人写的，会用你的账号去读这个网站，看得到登录后的网页。有的网站不许用程序读，账号可能被限制。\n" +
+                        "登录状态留在这台手机上，不进备份，只发给这家网站。在网站的网页上登录时，灵阅不经手密码，书源也看不到；书源自己写了登录页的，点进去会说明。",
+                ) {
+                    if (saved.loginSite.isEmpty()) row { ActionRow("登录网站") { vm.open(Screen.CatalogLogin(saved.id)) } }
+                    else {
+                        row { InfoRow("已登录", subtitle = saved.loginSite) }
+                        row { ActionRow("重新登录") { vm.open(Screen.CatalogLogin(saved.id)) } }
+                        row { ActionRow("退出登录", destructive = true) { vm.catalogs.logout(saved.id) } }
+                    }
+                }
+            } else GroupedSection(header = "类型") { row { kindRow() } }
+            if (kind != CatalogKind.WEB) GroupedSection(
                 header = "地址",
                 footer = if (draft.insecure) "这是 http:// 地址，用户名和密码会明文传输，只建议在自己家的局域网里用。" else CatalogPresets.hint(kind),
             ) {
@@ -233,7 +214,7 @@ fun CatalogEditScreen(vm: AppViewModel, catalogId: String?) {
                     )
                 }
             }
-            GroupedSection(header = "账号", footer = "不需要登录的书目留空。密码只存在这台手机上，不进备份。") {
+            if (kind != CatalogKind.WEB) GroupedSection(header = "账号", footer = "不需要登录的书目留空。密码只存在这台手机上，不进备份。") {
                 row {
                     GroupedTextField(value = username, onValueChange = { username = it; result = null }, label = "用户名", singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp))
                 }
@@ -259,7 +240,8 @@ fun CatalogEditScreen(vm: AppViewModel, catalogId: String?) {
                     )
                 }
             }
-            GroupedSection(footer = result) {
+            if (kind == CatalogKind.WEB && saved != null) SourceCheckSection(vm, saved)
+            else GroupedSection(footer = result) {
                 row {
                     // 地址还不对时照样是强调色的按钮（淡一些），下面说为什么点不了；保存键同理，见下面的说明。
                     ActionRow(
@@ -312,7 +294,7 @@ fun CatalogEditScreen(vm: AppViewModel, catalogId: String?) {
 @Composable
 fun CatalogBrowseScreen(vm: AppViewModel, screen: Screen.CatalogBrowse) {
     val catalogs by vm.catalogs.list.collectAsStateWithLifecycle()
-    val catalog = catalogs.firstOrNull { it.id == screen.catalogId }
+    val catalog = catalogs.firstOrNull { it.id == screen.catalogId && it.kind != CatalogKind.WEB }
     val shelf by vm.shelf.books.collectAsStateWithLifecycle()
     val downloading by vm.catalogs.downloading.collectAsStateWithLifecycle()
     val snackbar = rememberAppMessages(vm)
@@ -364,7 +346,7 @@ fun CatalogBrowseScreen(vm: AppViewModel, screen: Screen.CatalogBrowse) {
             catalog == null -> EmptyState(LingYueIcons.Folder, "书源已删除", null, Modifier.padding(padding))
             current == null && error != null -> EmptyState(
                 LingYueIcons.Info,
-                "打不开这个${if (catalog.kind == CatalogKind.OPDS) "书目" else "文件夹"}",
+                "打不开这个${when (catalog.kind) { CatalogKind.OPDS -> "书目"; CatalogKind.WEBDAV -> "文件夹"; CatalogKind.WEB -> "" }}",
                 error,
                 Modifier.padding(top = padding.calculateTopPadding()),
                 action = "重试" to { reload++ },
@@ -459,6 +441,8 @@ fun CatalogBrowseScreen(vm: AppViewModel, screen: Screen.CatalogBrowse) {
                                     downloading = item.files.any { it.url == downloading },
                                     onOpen = { detail = item },
                                     onDownload = { vm.catalogs.download(file, item.title.takeIf { !dav }) },
+                                    onRead = null,
+                                    opening = false,
                                     modifier = motion,
                                 )
                             }
@@ -498,7 +482,9 @@ fun CatalogBrowseScreen(vm: AppViewModel, screen: Screen.CatalogBrowse) {
                     catalog?.url.orEmpty(),
                     shelfUrls = shelf.flatMap { e -> e.sources.mapNotNull { it.uri } }.toSet(),
                     downloading = downloading,
-                    onDownload = { f -> vm.catalogs.download(f, book.title.takeIf { catalog?.kind == CatalogKind.OPDS }) },
+                    chapters = null,
+                    web = null,
+                    onDownload = { f -> vm.catalogs.download(f, book.title.takeIf { catalog?.kind != CatalogKind.WEBDAV }) },
                 )
             }
         }
@@ -506,26 +492,20 @@ fun CatalogBrowseScreen(vm: AppViewModel, screen: Screen.CatalogBrowse) {
 }
 
 @Composable
-private fun SearchField(query: String, hint: String, busy: Boolean, onChange: (String) -> Unit, onSubmit: () -> Unit) {
+internal fun SearchField(query: String, hint: String, busy: Boolean, onChange: (String) -> Unit, onSubmit: () -> Unit) {
     val c = LocalGroupedColors.current
-    Row(
-        Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(Radius.Medium)).background(c.cell).padding(start = 12.dp, end = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(LingYueIcons.Search, contentDescription = null, tint = c.secondary, modifier = Modifier.size(18.dp))
-        GroupedTextField(
-            value = query,
-            onValueChange = onChange,
-            label = hint,
-            useLabelAsPlaceholder = true,
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
-            modifier = Modifier.weight(1f),
-        )
-        if (busy) Spinner()
-    }
-    Spacer(Modifier.height(8.dp))
+    GroupedTextField(
+        value = query,
+        onValueChange = onChange,
+        label = hint,
+        useLabelAsPlaceholder = true,
+        singleLine = true,
+        leadingIcon = { Icon(LingYueIcons.Search, contentDescription = null, tint = c.secondary, modifier = Modifier.padding(start = 12.dp, end = 4.dp).size(18.dp)) },
+        trailingIcon = { if (busy) Spinner(Modifier.padding(end = 12.dp)) },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
+        modifier = Modifier.padding(horizontal = 12.dp).padding(top = 4.dp, bottom = 12.dp).fillMaxWidth(),
+    )
 }
 
 @Composable
@@ -553,7 +533,7 @@ private fun FolderRow(item: RemoteItem.Folder, dav: Boolean, modifier: Modifier 
 
 /** 一本书：封面、书名、作者、简介或大小；右边下载钮。 */
 @Composable
-private fun BookRow(
+internal fun BookRow(
     item: RemoteItem.Book,
     vm: AppViewModel,
     catalogUrl: String,
@@ -561,7 +541,13 @@ private fun BookRow(
     downloading: Boolean,
     onOpen: () -> Unit,
     onDownload: () -> Unit,
+    /** 网页书源的书：直接读。别的书源的书为空，只能下载。 */
+    onRead: (() -> Unit)?,
+    /** 正在取它的目录。 */
+    opening: Boolean,
     modifier: Modifier = Modifier,
+    /** 第三行小字。 */
+    meta: String = details(item),
 ) {
     val c = LocalGroupedColors.current
     Row(
@@ -578,15 +564,20 @@ private fun BookRow(
         Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(item.title, color = c.label, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             item.author?.let { Text(it, color = c.secondary, fontSize = TypeScale.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            val meta = details(item)
             if (meta.isNotEmpty()) Text(meta, color = c.tertiary, fontSize = TypeScale.Footnote, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        DownloadPill(inShelf, downloading, onClick = onDownload)
+        when {
+            onRead == null -> DownloadPill(inShelf, downloading, onClick = onDownload)
+            opening -> Box(Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp), contentAlignment = Alignment.Center) { Spinner(size = 18.dp) }
+            else -> PillButton(if (inShelf) "接着读" else "开始读", onClick = onRead, style = PillStyle.Tinted)
+        }
     }
 }
 
-/** 格式、大小、修改时间。 */
-private fun details(item: RemoteItem.Book): String = listOfNotNull(
+private val RemoteItem.Book.fromWeb: Boolean get() = files.firstOrNull()?.url?.startsWith("${WebClient.SCHEME}://") == true
+
+/** 格式、大小、修改时间；网页书源的是分类、字数。 */
+private fun details(item: RemoteItem.Book): String = if (item.fromWeb) item.kind.orEmpty() else listOfNotNull(
     item.files.joinToString(" / ") { it.label },
     item.size?.let(::sizeLabel),
     item.modified?.let { java.text.SimpleDateFormat("yyyy-M-d", java.util.Locale.CHINA).format(java.util.Date(it)) },
@@ -677,7 +668,8 @@ internal fun DownloadPill(inShelf: Boolean, downloading: Boolean, label: String 
 @Composable
 private fun Cover(item: RemoteItem.Book, vm: AppViewModel, catalogUrl: String, modifier: Modifier) {
     val image by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, item.cover, catalogUrl) {
-        value = item.cover?.takeIf { sameCatalogOrigin(catalogUrl, it) }?.let { vm.catalogs.cover(it) }
+        // 网页书源的封面常在专门存图的网站上：书是读者自己从那个网站找的，封面跟着取。别的书源只取同一家的。
+        value = item.cover?.let { if (item.fromWeb) vm.catalogs.cover(it, catalogUrl) else if (sameCatalogOrigin(catalogUrl, it)) vm.catalogs.cover(it) else null }
     }
     Box(modifier) {
         val bitmap = image
@@ -695,10 +687,49 @@ private fun Cover(item: RemoteItem.Book, vm: AppViewModel, catalogUrl: String, m
     }
 }
 
+/** 网页书源的一本书能做什么：[online] 在书架上边看边取；[opening] 正在取目录。 */
+internal class WebActions(val online: Boolean, val opening: Boolean, val onRead: () -> Unit, val onStop: () -> Unit)
+
+/** 网页书源的书：主要的是直接读，整本下载是另一件事，两样可以一起。 */
+@Composable
+private fun WebBookActions(web: WebActions, inShelf: Boolean, downloading: Boolean, chapters: Pair<Int, Int>?, onDownload: () -> Unit) {
+    val c = LocalGroupedColors.current
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(contentAlignment = Alignment.CenterStart) {
+            PrimaryButton(if (web.opening) "正在取目录" else if (inShelf) "接着读" else "开始读", onClick = web.onRead, enabled = !web.opening)
+            if (web.opening) Spinner(Modifier.padding(start = 16.dp))
+        }
+        when {
+            downloading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                PillButton("停止下载", onClick = web.onStop, style = PillStyle.Tinted)
+                Spinner()
+                Text(chapters?.let { (done, all) -> "已取 $done / $all 章" } ?: "正在取目录", color = c.secondary, fontSize = TypeScale.Caption)
+            }
+            !inShelf || web.online -> PillButton("下载整本", onClick = onDownload, style = PillStyle.Tinted)
+        }
+        Text(
+            if (inShelf && !web.online) "整本已在书架，没有网也能读。"
+            else "开始读：读到哪章取哪章，后面几章先备好，读过的没有网也能再读。\n下载整本：几章一起取，取的时候请留在灵阅里；停下后再点会接着取。",
+            color = c.secondary, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine,
+        )
+    }
+}
+
 /** 书的详情面板：封面、书名、作者、简介，每个格式一个下载按钮。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BookDetail(book: RemoteItem.Book, vm: AppViewModel, catalogUrl: String, shelfUrls: Set<String>, downloading: String?, onDownload: (RemoteFile) -> Unit) {
+internal fun BookDetail(
+    book: RemoteItem.Book,
+    vm: AppViewModel,
+    catalogUrl: String,
+    shelfUrls: Set<String>,
+    downloading: String?,
+    chapters: Pair<Int, Int>?,
+    web: WebActions?,
+    /** 几个书源都有这本时，挑用哪个；放在按钮上面。 */
+    sources: (@Composable () -> Unit)? = null,
+    onDownload: (RemoteFile) -> Unit,
+) {
     val c = LocalGroupedColors.current
     Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.Top) {
@@ -708,9 +739,10 @@ private fun BookDetail(book: RemoteItem.Book, vm: AppViewModel, catalogUrl: Stri
                 book.author?.let { Text(it, color = c.secondary, fontSize = TypeScale.Caption) }
                 val meta = details(book)
                 if (meta.isNotEmpty()) Text(meta, color = c.tertiary, fontSize = TypeScale.Footnote)
+                book.latest?.let { Text("最新：$it", color = c.tertiary, fontSize = TypeScale.Footnote, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             }
         }
-        if (book.cover != null && !sameCatalogOrigin(catalogUrl, book.cover)) {
+        if (book.cover != null && !book.fromWeb && !sameCatalogOrigin(catalogUrl, book.cover)) {
             Text("这本书的封面来自其他网站，已默认隐藏。", color = c.secondary, fontSize = TypeScale.Footnote)
         }
         book.summary?.let { Text(it, color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine) }
@@ -723,6 +755,11 @@ private fun BookDetail(book: RemoteItem.Book, vm: AppViewModel, catalogUrl: Stri
             }
         }
         val first = book.files.first()
+        sources?.invoke()
+        if (web != null) {
+            WebBookActions(web, inShelf = first.url in shelfUrls, downloading = first.url == downloading, chapters) { onDownload(first) }
+            return@Column
+        }
         Box(contentAlignment = Alignment.CenterStart) {
             PrimaryButton(label(first), onClick = { onDownload(first) }, enabled = first.url !in shelfUrls && first.url != downloading)
             if (first.url == downloading) Spinner(Modifier.padding(start = 16.dp))

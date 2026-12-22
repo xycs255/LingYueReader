@@ -20,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 
 /** 定时关闭：到点停，或读完本章停。 */
 sealed interface SleepTimer {
@@ -201,6 +203,7 @@ object ReadAloud {
     private var index = 0
     /** 本章正在后台分句：分好之前不读、不跳句；分好了在读就接着读。 */
     private var loading = false
+    @Volatile
     private var loadGeneration = 0L
     private val loader = CoroutineScope(SupervisorJob())
     private var pendingStart: (() -> Unit)? = null
@@ -215,7 +218,9 @@ object ReadAloud {
      * 是因为界面关了（从最近任务划掉、去看别的书）听书还在继续。每 5 秒最多存一次，暂停、停止时马上存。
      */
     private var persist: ((chapterIndex: Int, block: Int, char: Int) -> ReadingProgress?)? = null
-    private val saver = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val diskSaver = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    /** 测试换成当场做完的（[resetForTest] 换回来）。 */
+    internal var saver = diskSaver
     private var lastSavedAt = 0L
     private val _saved = MutableSharedFlow<Pair<String, ReadingProgress>>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     /**
@@ -390,9 +395,13 @@ object ReadAloud {
         }
     }
 
-    /** 等已经排上的存进度都写完（[stop]、暂停时存的那一次也在内）：调用方接着要读、要改这本书的进度。 */
+    /**
+     * 等已经排上的存进度都写完（[stop]、暂停时存的那一次也在内）：调用方接着要读、要改这本书的进度。
+     * 在主线程上调用时，也等界面收到这几次（[saved]）：写得太快、这里一步没停的话，旧的位置会在换好以后才送到，把新的盖回去。
+     */
     suspend fun flushSaves() {
         saver.launch { }.join()
+        yield()
     }
 
     fun resume() {
@@ -489,6 +498,9 @@ object ReadAloud {
 
     /** 句子开头这么久以内按“记一处”，算上一句的。 */
     internal const val NOTE_GRACE_MS = 1_200L
+
+    /** 等一章从网上取来时，隔多久看一眼。 */
+    private const val PENDING_CHECK_MS = 300L
 
     /**
      * 审稿改了一句：正在听的这本换成 [next]（只有第 [chapterIndex] 章变了）。正读着这一章就重新分句，从眼下这一句接着读。
@@ -588,6 +600,8 @@ object ReadAloud {
         val split = splitter
         val on = splitOn ?: appContext?.let { AppContainer.of(it).dispatchers.io } ?: Dispatchers.Default
         loader.launch(on) {
+            // 边看边取的书听到了还没取来的一章：等它来，不念那句说明，也不跳过去。
+            while (chapter.pending && generation == loadGeneration) delay(PENDING_CHECK_MS)
             val sentences = runCatching { if (whole) split(chapter.blocks, 0, 0) else split(chapter.blocks, block, char) }.getOrDefault(emptyList())
             val at = if (!whole) 0 else sentences.indexOfFirst { it.block > block || it.block == block && it.end > char }.let { if (it < 0) sentences.lastIndex.coerceAtLeast(0) else it }
             onMain { if (generation == loadGeneration) loaded(sentences, at) }
@@ -685,6 +699,7 @@ object ReadAloud {
         index = 0
         engines = SpeechEngines.Default
         focus = SystemAudioFocus
+        saver = diskSaver
         pausedByFocus = false
         clock = SystemClock::elapsedRealtime
         splitOn = null

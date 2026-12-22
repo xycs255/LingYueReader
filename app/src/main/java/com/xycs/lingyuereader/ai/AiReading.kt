@@ -10,8 +10,9 @@ import java.io.File
 /** 速读的范围：读过的章节、从当前起接下来 10 章、全书。 */
 enum class SummaryRange(val label: String) { READ("读过的"), NEXT("接下来 10 章"), ALL("全书") }
 
-/** 一章的正文（不含 AI 译文）；太长时取开头和结尾各一半，中间用省略号接上。 */
+/** 一章的正文（不含 AI 译文）；太长时取开头和结尾各一半，中间用省略号接上。边看边取的书里还没取来的一章是空的。 */
 fun chapterExcerpt(chapter: Chapter, limit: Int): String {
+    if (chapter.pending) return ""
     val text = chapter.blocks.mapNotNull { b -> b.spokenText?.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
     if (text.length <= limit) return text
     return text.take(limit / 2) + "\n……（中间略）……\n" + text.takeLast(limit / 2)
