@@ -3,6 +3,7 @@ package com.xycs.lingyuereader
 import com.xycs.lingyuereader.ai.AiAssistant
 import com.xycs.lingyuereader.ai.AiPrompts
 import com.xycs.lingyuereader.ai.NoteRange
+import com.xycs.lingyuereader.data.BookContent
 import com.xycs.lingyuereader.data.MarkColor
 import com.xycs.lingyuereader.data.Vocabulary
 import com.xycs.lingyuereader.data.displayText
@@ -332,11 +333,38 @@ class WordsModel(
         assistant.gloss(book.value?.forAi(), l.word, l.context)
     }
 
-    /** 选区、正在查的词按章号、段号记：换了书或换了正文就放掉，不能落到新的同一段上。 */
+    /** 选区、正在查的词按章号、段号记：换了书或原文变了就放掉，不能落到新的同一段上。 */
     fun letGo() {
         pressJob?.cancel()
         clearSelection()
         closeLookup()
+    }
+
+    /**
+     * 正文只是换了个样子显示（切繁简、译文增删，见 [ReadingModel.refreshView]）：原文字位不变，选区、正在查的词留着，
+     * 正写着的批注、正看着的释义不丢。落在译文里的，译文没变也留着；变了就收回到这一段原文的末尾，整个都在译文里的放掉。
+     */
+    fun textRedrawn(before: OpenBook, now: OpenBook) {
+        fun text(content: BookContent, chapter: Int, block: Int) =
+            content.chapters.getOrNull(chapter)?.blocks?.getOrNull(block)?.displayText.orEmpty()
+
+        fun settled(chapter: Int, p: TextPos): TextPos {
+            val length = text(before.sourceContent, chapter, p.block).length
+            if (p.char < length) return p
+            val sameTranslation = text(before.content, chapter, p.block).drop(length) == text(now.content, chapter, p.block).drop(length)
+            return if (sameTranslation) p else TextPos(p.block, (length - 1).coerceAtLeast(0))
+        }
+        _selection.update { sel ->
+            sel ?: return@update null
+            fun at(p: TextPos) = settled(sel.chapterIndex, p)
+            if (sel.singleBlock && at(sel.start) != sel.start) return@update null
+            // 正拖着的：手指底下的字重新排过，跟踪断了，算松了手，选到哪留到哪。
+            sel.copy(start = at(sel.start), end = at(sel.end), anchorStart = at(sel.anchorStart), anchorEnd = at(sel.anchorEnd), dragging = false)
+        }
+        _lookup.update { l ->
+            val last = l?.range?.last ?: return@update l
+            if (settled(l.chapterIndex, TextPos(l.block, last)).char == last) l else l.copy(range = null)
+        }
     }
 
     fun closeLookup() {

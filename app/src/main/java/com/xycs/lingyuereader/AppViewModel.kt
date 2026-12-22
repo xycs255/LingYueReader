@@ -143,6 +143,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
             translation.cancel()
         },
         textReplaced = { words.letGo() },
+        textRedrawn = { before, now -> words.textRedrawn(before, now) },
         ::showMessage,
     )
 

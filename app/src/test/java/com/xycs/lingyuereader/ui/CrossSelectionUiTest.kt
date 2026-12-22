@@ -5,12 +5,15 @@ import android.graphics.Bitmap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -18,7 +21,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.lifecycle.ViewModelProvider
 import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.MainActivity
+import com.xycs.lingyuereader.ai.AiTranslate
+import com.xycs.lingyuereader.ai.Translations
 import com.xycs.lingyuereader.data.MarkColor
+import com.xycs.lingyuereader.testing.ComposeUi
+import com.xycs.lingyuereader.testing.Timeouts
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -138,6 +145,54 @@ class CrossSelectionUiTest {
         }.onFailure { throw AssertionError("两段各一条批注没等到，存下的：${saved()}", it) }
         val notes = JSONObject(marks.readText()).getJSONArray("notes")
         assertEquals(saved(), setOf(0, 1), (0 until notes.length()).map { notes.getJSONObject(it).getInt("block") }.toSet())
+    }
+
+    private val ui = ComposeUi(compose, Timeouts.SHORT)
+
+    /** 打开“批注”、写上几个字，这时第 2 段的译文到了；写着的字还在。 */
+    private fun writeNoteWhileTranslationArrives(note: String) {
+        ui.click("批注")
+        ui.waitForText("写点批注")
+        compose.onNode(hasText("写点批注", substring = true) and hasSetTextAction()).performTextInput(note)
+        ui.waitForText(note)
+        AiTranslate.write(File(context.filesDir, "books/b1/${AiTranslate.FILE}"), Translations(chapters = mapOf(0 to ("第一章 开端" to mapOf(1 to "A long queue.")))))
+        compose.runOnUiThread { ViewModelProvider(compose.activity)[AppViewModel::class.java].translation.setShown(true) }
+        ui.waitForText("A long queue.")
+        compose.waitForIdle()
+        ui.waitForText(note)
+    }
+
+    private fun savedNotes(count: Int): List<JSONObject> {
+        val marks = File(context.filesDir, "books/b1/marks.json")
+        fun notes() = if (marks.isFile) JSONObject(marks.readText()).getJSONArray("notes").let { a -> (0 until a.length()).map(a::getJSONObject) } else emptyList()
+        ui.waitFor(what = "存下 $count 条批注") { notes().size == count }
+        return notes().sortedBy { it.getInt("block") }
+    }
+
+    /** 跨段写批注，写到一半译文换上来：面板不关，字不丢，存到原来选的地方。 */
+    @Test
+    fun aNoteAcrossParagraphsIsNotLostWhenATranslationArrives() {
+        openBook()
+        val second = compose.onAllNodesWithText("第2段", substring = true)[0].fetchSemanticsNode().boundsInRoot
+        dragFrom(1) { _, _ -> Offset(second.right - 4f, second.center.y) }
+        writeNoteWhileTranslationArrives("写了一半")
+        ui.click("完成")
+        val notes = savedNotes(2)
+        assertEquals(listOf(0 to "", 1 to "写了一半"), notes.map { it.getInt("block") to it.getString("text") })
+        assertTrue(notes[1].toString(), notes[1].getString("quote").endsWith("排着长队。"))
+    }
+
+    /** 单段写批注（“段落”面板）也一样：正在写的那一段换了样子，选好的范围、写着的字都在。 */
+    @Test
+    fun aNoteOnOneParagraphIsNotLostWhenItsTranslationArrives() {
+        openBook()
+        val second = compose.onAllNodesWithText("第2段", substring = true)[0].fetchSemanticsNode().boundsInRoot
+        dragFrom(2) { _, _ -> Offset(second.left + 120 * context.resources.displayMetrics.density, second.center.y) }
+        val picked = ViewModelProvider(compose.activity)[AppViewModel::class.java].words.selectionText()!!
+        writeNoteWhileTranslationArrives("写了一半")
+        ui.click("划线")
+        val note = savedNotes(1).single()
+        assertEquals(Triple(1, picked, "写了一半"), Triple(note.getInt("block"), note.getString("quote"), note.getString("text")))
     }
 
     @Test

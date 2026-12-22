@@ -153,7 +153,8 @@ internal fun ReaderPanels(
         background = readerGroupedColors(palette, appTint).background,
         onDismissRequest = { dismiss(ReaderLayer.SHEET) },
     ) {
-        if (paragraph != null && paragraphText != null) {
+        // 换一段从头写；同一段的文字换了样子（切繁简、译文到了），写着的批注、选好的范围留着。
+        if (paragraph != null && paragraphText != null) key(paragraph) {
             ParagraphSheet(
                 text = paragraphText,
                 notes = marks.notesIn(paragraph.chapter, paragraph.block),

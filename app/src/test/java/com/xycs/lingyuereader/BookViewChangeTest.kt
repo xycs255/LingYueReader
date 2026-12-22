@@ -22,6 +22,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -116,8 +117,11 @@ class BookViewChangeTest {
         assertTrue("锚点取自原文", progress.anchor.text.contains("头发"))
         assertEquals("头发", vm.marks.all.value.notes.single().quote)
         assertEquals(at, vm.marks.all.value.bookmarks.single().charOffset)
-        // 选区照旧不带到换好的正文上。
-        assertNull(vm.words.selection.value)
+        // 原文字位没变，选区还指着同样的字；手指底下的排版换了，这一次拖动到此为止。
+        val selection = vm.words.selection.value!!
+        assertEquals(TextPos(block, at), selection.start)
+        assertFalse(selection.dragging)
+        assertTrue(vm.words.selectionText()!!.startsWith("頭"))
         val library = SharedLibrary.get(app)
         wait("都写进了书里") { library.marks(entry.id).let { it.notes.size == 1 && it.bookmarks.size == 1 } && library.list().single().progress?.chapterIndex == 1 }
     }
@@ -198,5 +202,103 @@ class BookViewChangeTest {
         wait("译文收起") { !inline().contains("Shen Mo") }
         assertEquals(plain, text(0, block))
         assertTrue("没有空白过", null !in shown)
+    }
+
+    /** 译文写好了，存盘再显示：一次翻译里会来好几回。 */
+    private fun translate(entry: BookEntry, blocks: Map<Int, String>) {
+        val library = SharedLibrary.get(app)
+        val title = vm.reading.book.value!!.sourceContent.chapters[0].title
+        AiTranslate.write(library.bookFile(entry.id, AiTranslate.FILE), Translations(chapters = mapOf(0 to (title to blocks))))
+        vm.translation.setShown(true)
+        wait("译文换上：$blocks") { blocks.all { (block, tr) -> shownText(block).endsWith(tr) } }
+    }
+
+    private fun shownText(block: Int) = text(0, block)
+
+    /** 第一章里从 [from] 选到 [to]（含），松手。 */
+    private fun select(from: TextPos, to: TextPos) {
+        vm.words.pressText(0, from.block, from.char)
+        wait("找到按住的词") { AppContainer.of(app).dispatchers.idle }
+        vm.words.dragText(to.block, to.char)
+        vm.words.releaseText()
+        wait("选好了") { vm.words.selection.value?.dragging == false }
+        // 词会补齐，这里要的是准确的两头。
+        vm.words.moveSelectionHandle(start = false, block = to.block, cursor = to.char + 1)
+        assertEquals(from to to, vm.words.selection.value!!.let { it.start to it.end })
+    }
+
+    /** 跨段选好字、写着批注，翻译在后台一批批换上来：选区一直在、不错位，写好的批注落在原来的字上。 */
+    @Test
+    fun theSelectionBeingAnnotatedSurvivesEveryBatchOfTranslation() {
+        val entry = lamp()
+        open(entry)
+        val first = (0..9).first { "沈默" in shownText(it) }
+        val last = (0..9).first { "老周" in shownText(it) }
+        val end = shownText(last).lastIndex
+        select(TextPos(first, shownText(first).indexOf("头发")), TextPos(last, end))
+        val picked = vm.words.selection.value
+
+        translate(entry, mapOf(first to "Shen Mo poled the boat."))
+        assertEquals("第一批换上来，选区没动", picked, vm.words.selection.value)
+        translate(entry, mapOf(first to "Shen Mo poled the boat.", last to "Old Zhou came later."))
+        assertEquals("第二批也一样", picked, vm.words.selection.value)
+        convert(ChineseConvert.TO_TRADITIONAL)
+        wait("换成繁体") { "頭髮" in shownText(first) }
+        assertEquals("切繁简也一样", picked, vm.words.selection.value)
+
+        vm.words.annotateSelection(MarkColor.YELLOW, "写了一半的字")
+        val notes = vm.marks.all.value.notes.sortedBy { it.blockIndex }
+        assertEquals(listOf("头发湿了。" to "", "老周后来才到。" to "写了一半的字"), notes.map { it.quote.trim() to it.text })
+
+        // 原文真的变了（刷新、改规则）：照旧放掉。
+        select(TextPos(first, 1), TextPos(last, 1))
+        vm.reading.contentChanged(entry.id)
+        assertNull(vm.words.selection.value)
+    }
+
+    /** 查着词时换上新译文：查词面板不关，还能接着调范围、写批注。 */
+    @Test
+    fun theLookupStaysOpenWhenATranslationArrives() {
+        val entry = lamp()
+        open(entry)
+        val block = (0..9).first { "沈默" in shownText(it) }
+        val at = shownText(block).indexOf("头发")
+        select(TextPos(block, at), TextPos(block, at + 3))
+        vm.words.lookupSelection()
+        wait("查好了") { vm.words.lookup.value?.result != null }
+        val lookup = vm.words.lookup.value
+        translate(entry, mapOf(block to "Shen Mo poled the boat."))
+        assertEquals(lookup, vm.words.lookup.value)
+        vm.words.adjustSelection(0, -2)
+        assertEquals("头发", vm.words.lookup.value!!.word)
+    }
+
+    /** 选到了译文里的字：译文收起来，这头收回到原文的末尾；整个都在译文里的没有对着的字了，放掉。 */
+    @Test
+    fun aSelectionInsideATranslationThatGoesAwayFallsBackToTheOriginal() {
+        val entry = lamp()
+        open(entry)
+        val first = (0..9).first { "沈默" in shownText(it) }
+        val last = (0..9).first { "老周" in shownText(it) }
+        val end = shownText(last).lastIndex
+        translate(entry, mapOf(last to "Old Zhou came later."))
+        fun hide() {
+            vm.translation.setShown(false)
+            wait("译文收起") { "Zhou" !in shownText(last) }
+        }
+        select(TextPos(first, 1), TextPos(last, shownText(last).indexOf("Zhou") + 1))
+        val picked = vm.words.selection.value
+        convert(ChineseConvert.TO_TRADITIONAL)
+        wait("换成繁体") { "後來" in shownText(last) }
+        assertEquals("译文还是那一份：不动", picked, vm.words.selection.value)
+        hide()
+        assertEquals(TextPos(first, 1) to TextPos(last, end), vm.words.selection.value!!.let { it.start to it.end })
+
+        vm.words.clearSelection()
+        translate(entry, mapOf(last to "Old Zhou came later."))
+        val zhou = shownText(last).indexOf("Zhou")
+        select(TextPos(last, zhou), TextPos(last, zhou + 8))
+        hide()
+        assertNull(vm.words.selection.value)
     }
 }

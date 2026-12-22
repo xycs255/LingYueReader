@@ -54,8 +54,10 @@ class ReadingModel(
     private val back: () -> Unit,
     /** 换了一本书：上一本还在跑的 AI 任务停下（见 [ensureLoaded]）。 */
     private val bookSwitched: () -> Unit,
-    /** 手上的正文要换掉了（换了书，或同一本重新加载、换个样子显示）：按章号、段号记着的选区放掉。 */
+    /** 手上的正文要换掉了（换了书，或同一本重新加载）：按章号、段号记着的选区放掉。 */
     private val textReplaced: () -> Unit,
+    /** 原文没变，只是换了个样子显示（见 [refreshView]）：选区、正在查的词留着。 */
+    private val textRedrawn: (before: OpenBook, now: OpenBook) -> Unit,
     private val message: (String?) -> Unit,
 ) {
     private val _book = MutableStateFlow<OpenBook?>(null)
@@ -98,7 +100,7 @@ class ReadingModel(
     /**
      * 打开着的书原文没变，只是换个样子显示（切繁简、译文增删或开关）：好了才换上，途中旧正文照样显示、照样能读能记，
      * 阅读页（连同开着的设置面板）不拆。又换了一次的以最后一次为准；换了书、原文作废重新加载时不再换。
-     * 原文是同一份，进度、批注的章、段、字都接着用；读到哪接着读见 [ReadingSession.place]。
+     * 原文是同一份，进度、批注、选区的章、段、字都接着用；读到哪接着读见 [ReadingSession.place]。
      */
     fun refreshView() {
         val open = _book.value
@@ -115,9 +117,10 @@ class ReadingModel(
                     // 正在读的那章先读好，换上时不用再等。
                     shownAs(open.entry.id, open.sourceContent, mode).also { (c, _) -> c.chapters.getOrNull(open.entry.progress?.chapterIndex ?: 0)?.blocks }
                 }
-                if (_book.value?.sourceContent !== open.sourceContent) return@launch
-                textReplaced()
-                _book.update { it?.copy(content = content, chinese = chinese) }
+                val before = _book.value?.takeIf { it.sourceContent === open.sourceContent } ?: return@launch
+                val now = before.copy(content = content, chinese = chinese)
+                _book.value = now
+                textRedrawn(before, now)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

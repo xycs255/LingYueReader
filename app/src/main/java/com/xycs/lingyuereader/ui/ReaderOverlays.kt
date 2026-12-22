@@ -83,7 +83,7 @@ internal data class ReaderOverlayState(
     /** 听书停了（包括定时到点）：听书面板没有内容可显示，跟着关掉，不留一个看不见的“开着”。 */
     fun listeningEnded() = if (sheet == ReaderSheet.ReadAloud) copy(sheet = null) else this
 
-    /** 划选没了（取消了，或者正文换了）：给它写批注的面板没有对着的字，跟着关掉。 */
+    /** 划选没了：给它写批注的面板没有对着的字，跟着关掉。 */
     fun selectionEnded() = if (sheet == ReaderSheet.MultiNote) copy(sheet = null) else this
 
     /** 关掉一层；查词、AI 对话归应用管，不在这里关。 */
