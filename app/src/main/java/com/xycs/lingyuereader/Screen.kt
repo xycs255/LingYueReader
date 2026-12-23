@@ -38,6 +38,8 @@ sealed interface Screen {
     data object Dictionaries : Screen
     /** 一家在线词典的密钥（[source] 是 [com.xycs.lingyuereader.dict.FollowSource.id]）。 */
     data class DictSource(val source: String) : Screen
+    /** 汉典的一个词条；[word] 为空时是查词的入口，[part] 是词条下面的子页（韵书、方言、全部组词）。 */
+    data class Zdic(val word: String, val part: String = "") : Screen
     /** AI 服务（全局）：服务商、模型、密钥。这部书怎么写在 [WorkAi]。 */
     data object Ai : Screen
     /** 听书声音：用哪种声音（系统、离线、AI）、语速、各自的声音，离线模型、AI 朗读服务商都在这一页设。 */
@@ -125,13 +127,14 @@ sealed interface Screen {
 
 /**
  * 认作同一页的标准：同一种页面按类型认作同一页，参数变了（阅读页跳章）不重放换页动画、页面里记着的东西也留着。
- * 编辑器的每一章、书源的每个文件夹是各自的一页：书源文件夹认作同一页时，上一个文件夹里的搜索词、搜索结果、
+ * 编辑器的每一章、书源的每个文件夹、汉典的每个词是各自的一页：书源文件夹认作同一页时，上一个文件夹里的搜索词、搜索结果、
  * 滚动位置会带进下一个文件夹。
  */
 val Screen.pageKey: Any
     get() = when (this) {
         is Screen.Editor -> this::class to chapterId
         is Screen.CatalogBrowse -> this::class to (catalogId to url)
+        is Screen.Zdic -> this::class to (word to part)
         else -> this::class
     }
 

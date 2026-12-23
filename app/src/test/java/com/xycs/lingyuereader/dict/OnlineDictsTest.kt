@@ -24,7 +24,8 @@ class OnlineDictsTest {
     private lateinit var server: HttpServer
     private var reply: Pair<Int, String> = 200 to "{}"
     private val sent = Collections.synchronizedList(mutableListOf<String>())
-    private val dicts by lazy { OnlineDicts(base = { "http://127.0.0.1:${server.address.port}/${it.id}" }) }
+    /** 每次新的：看过的页它记着。 */
+    private val dicts get() = OnlineDicts(base = { "http://127.0.0.1:${server.address.port}/${it.id}" })
 
     @Before
     fun start() {

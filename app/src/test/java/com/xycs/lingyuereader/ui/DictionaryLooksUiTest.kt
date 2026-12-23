@@ -5,11 +5,21 @@ import android.graphics.Bitmap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
@@ -46,14 +56,15 @@ class DictionaryLooksUiTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private val ai = FakeAiServer { AiReply.Chat("修仙小说里的境界，在金丹之后。") }
 
-    /** 假的汉典：只有“踌躇”。 */
+    /** 假的汉典。 */
     private val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+    @Volatile private var broken = false
     private val zdicSite = OnlineDicts.zdic
     private val zdic = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/") { ex ->
             asked += ex.requestURI.path
-            val body = if (ex.requestURI.path == "/踌躇") ZdicFixture.WORD.toByteArray() else ByteArray(0)
-            ex.sendResponseHeaders(if (body.isEmpty()) 404 else 200, if (body.isEmpty()) -1 else body.size.toLong())
+            val body = if (broken) ByteArray(0) else ZdicFixture.at(ex.requestURI.path).toByteArray()
+            ex.sendResponseHeaders(if (broken) 503 else if (body.isEmpty()) 404 else 200, if (body.isEmpty()) -1 else body.size.toLong())
             ex.responseBody.use { it.write(body) }
         }
         start()
@@ -95,6 +106,12 @@ class DictionaryLooksUiTest {
         file.outputStream().use { compose.onAllNodes(isRoot()).onLast().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    /** 汉典整页是个长列表：滚到有 [text] 的那一项。 */
+    private fun scrollTo(text: String) {
+        compose.onAllNodes(hasScrollToNodeAction()).onLast().performScrollToNode(hasText(text, substring = true))
+        ui.waitForText(text)
+    }
+
     @Test
     fun fromNoDictionaryToTheFullPage() {
         ui.click("渡灯", index = 0)
@@ -113,10 +130,22 @@ class DictionaryLooksUiTest {
         shot("10-zdic")
         ui.click("完整释义")
         ui.waitForText("灯下踌躇", substring = true)
-        ui.waitForText("汉典网页")
+        ui.waitForText("汉典全部栏目")
         shot("11-zdic-full")
+
+        // 整页：小卡片问过的不再取一次；收进生词本；返回还在展开的查词面板上。
+        ui.click("汉典全部栏目")
+        ui.waitForText("词语解释")
+        assertEquals(listOf("/踌躇"), asked.toList())
+        ui.waitForText("躊躇", substring = false)
+        ui.click("收入生词本")
+        ui.waitForText("已在生词本")
+        assertEquals("拿不定主意，来回地想；得意的样子" to "踌躇了半晌，林月才推开门，灯花落在桌上。", vm.vocabulary.words.value.single().let { it.gloss to it.context })
+        compose.runOnIdle { vm.back() }
+        ui.waitForText("再查别处")
+        ui.waitForText("灯下踌躇", substring = true)
         compose.runOnIdle { vm.words.closeLookup() }
-        ui.waitForGone("汉典网页")
+        ui.waitForGone("汉典全部栏目")
         compose.onAllNodesWithText("踌躇了半晌", substring = true)[0].performTouchInput { longClick(Offset(8.dp.toPx(), 12.dp.toPx())) }
         ui.waitForText("装一本中文词典")
 
@@ -165,6 +194,51 @@ class DictionaryLooksUiTest {
         ui.waitFor { asked.last() == "/元婴丹" }
         ui.waitForText("汉典也没有")
         ui.waitForText("在金丹之后")
+    }
+
+    /** 从“词典”里进汉典：一个词看到底，子页、相关的词点得进去，一层层退得回来。 */
+    @Test
+    fun zdicFromTheDictionariesPage() {
+        ui.waitForText("渡灯")
+        compose.runOnIdle { vm.open(Screen.Dictionaries) }
+        ui.click("查汉典")
+        ui.waitForText("只发送你查的词", substring = true)
+        compose.onNode(hasSetTextAction()).performTextInput(" 渡 ")
+        shot("12-zdic-search")
+        ui.click("查", substring = false)
+        ui.waitForText("由此岸到彼岸。")
+        ui.waitForText("点点横折点", substring = true)
+        shot("13-zdic-page")
+        // 最后一栏不够一屏，点了也亮。
+        val last = hasText("新栏目") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+        ui.waitForText("基本解释")
+        compose.onNode(last).performScrollTo()
+        ui.click(last)
+        ui.waitFor(last and isSelected())
+        scrollTo("过河")
+        ui.waitForText("夜半渡江")
+        ui.click("收起书证", index = 0)
+        ui.waitForGone("夜半渡江")
+        ui.waitForText("渡夫", substring = true)
+        ui.click("显示书证", index = 0)
+
+        scrollTo("粤语")
+        shot("14-zdic-phonetics")
+        ui.click("粤语")
+        ui.waitForText("河口")
+        compose.runOnIdle { vm.back() }
+        ui.waitForText("粤语")
+
+        // 没有的词说没有；连不上的能重试。
+        compose.runOnIdle { vm.open(Screen.Zdic("元婴")) }
+        ui.waitForText("汉典没有收“元婴”")
+        assertEquals(listOf("/渡", "/渡/yueyu", "/元婴"), asked.toList())
+        broken = true
+        compose.runOnIdle { vm.open(Screen.Zdic("踌躇")) }
+        ui.waitForText("没取到")
+        broken = false
+        ui.click("重试")
+        ui.waitForText("词语解释")
     }
 
     @Test

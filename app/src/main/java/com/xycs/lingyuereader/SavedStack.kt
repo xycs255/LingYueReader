@@ -64,6 +64,7 @@ object SavedStack {
             is Screen.Detail -> Fields("detail", "book" to s.bookId)
             Screen.Dictionaries -> Fields("dictionaries")
             is Screen.DictSource -> Fields("dictSource", "source" to s.source)
+            is Screen.Zdic -> Fields("zdic", "word" to s.word, "part" to s.part.ifEmpty { null })
             Screen.Ai -> Fields("ai")
             Screen.ReadAloudVoice -> Fields("voice")
             Screen.Catalogs -> Fields("catalogs")
@@ -111,6 +112,7 @@ object SavedStack {
             "detail" -> Screen.Detail(book())
             "dictionaries" -> Screen.Dictionaries
             "dictSource" -> Screen.DictSource(o.getString("source"))
+            "zdic" -> Screen.Zdic(o.getString("word"), text("part").orEmpty())
             "ai" -> Screen.Ai
             "voice" -> Screen.ReadAloudVoice
             "catalogs" -> Screen.Catalogs

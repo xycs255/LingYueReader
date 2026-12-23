@@ -2,7 +2,9 @@ package com.xycs.lingyuereader.dict
 
 import android.content.Context
 import androidx.core.content.edit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.FormBody
@@ -34,7 +36,7 @@ enum class FollowSource(val id: String, val label: String, val keyed: Boolean = 
 
         fun isEnglish(word: String): Boolean = english.matches(word)
 
-        private fun isChinese(word: String): Boolean = word.isNotEmpty() && word.codePoints().allMatch(Character::isIdeographic)
+        fun isChinese(word: String): Boolean = word.isNotEmpty() && word.codePoints().allMatch(Character::isIdeographic)
 
         /** 查 [word] 能问的几家：Free Dictionary 只有英文词，汉典和两家中文接口只收汉字；没开、没填密钥的不算。 */
         fun usable(word: String, off: Set<String>, aiReady: Boolean, keys: Map<FollowSource, DictKey>): List<FollowSource> = entries.filter { s ->
@@ -100,26 +102,51 @@ class OnlineDicts(
             .followSslRedirects(false).build()
     }
 
+    /** 最近看过的几页，只在内存里：小卡片问过的，点开整页不用再取一次；从子页退回来也是。 */
+    private val pages = object : LinkedHashMap<String, ZdicPage>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<String, ZdicPage>) = size > MAX_PAGES
+    }
+
+    fun cachedZdic(word: String, part: String = ""): ZdicPage? = synchronized(pages) { pages["$word/$part"] }
+
+    /** 忘掉看过的页（测试用）。 */
+    internal fun forget() = synchronized(pages) { pages.clear() }
+
+    /** 汉典的词条页；[part] 不为空时是它下面的一张子页。没有这个词返回空。 */
+    suspend fun zdic(word: String, part: String = ""): ZdicPage? {
+        cachedZdic(word, part)?.let { return it }
+        val url = base(FollowSource.ZDIC).toHttpUrl().newBuilder().addPathSegment(word).apply { if (part.isNotEmpty()) addPathSegment(part) }.build()
+        val body = body(FollowSource.ZDIC, Request.Builder().url(url).build()) ?: return null
+        val page = withContext(Dispatchers.Default) { if (part.isEmpty()) ZdicReader.page(word, body) else ZdicReader.part(word, body) }
+        synchronized(pages) { pages["$word/$part"] = page }
+        return page
+    }
+
     suspend fun ask(source: FollowSource, word: String, key: DictKey = DictKey()): OnlineEntry? {
+        if (source == FollowSource.ZDIC) return zdic(word)?.entry
         val url = base(source).toHttpUrl()
         val request = when (source) {
-            FollowSource.ZDIC -> Request.Builder().url(url.newBuilder().addPathSegment(word).build()).build()
             FollowSource.FREE -> Request.Builder().url(url.newBuilder().addPathSegment(word.trim().lowercase()).build()).build()
             FollowSource.APIHZ -> Request.Builder().url(url).post(FormBody.Builder().add("id", key.id).add("key", key.key).add("words", word).build()).build()
             FollowSource.TIANAPI -> Request.Builder().url(url).post(FormBody.Builder().add("key", key.key).add("word", word).build()).build()
-            FollowSource.AI -> error("AI 释义不走这里")
+            FollowSource.ZDIC, FollowSource.AI -> error("${source.label}不走这里")
         }
-        val (code, body) = fetch(source, request)
-        if ((source == FollowSource.FREE || source == FollowSource.ZDIC) && code == 404) return null
-        if (code == 429) throw OnlineDictException("${source.label}问得太勤了，过一会儿再试")
-        if (code !in 200..299) throw OnlineDictException("${source.label}这会儿用不了（$code）")
-        if (source == FollowSource.ZDIC) return Zdic.parse(body)
+        val body = body(source, request) ?: return null
         val json = runCatching { JSONObject(body) }.getOrNull() ?: throw OnlineDictException("${source.label}回的内容看不懂")
         return when (source) {
             FollowSource.FREE -> free(json)
             FollowSource.APIHZ -> apihz(json)
             else -> tianapi(json)
         }
+    }
+
+    /** 回的正文；没有这个词（404）是空。 */
+    private suspend fun body(source: FollowSource, request: Request): String? {
+        val (code, body) = fetch(source, request)
+        if ((source == FollowSource.FREE || source == FollowSource.ZDIC) && code == 404) return null
+        if (code == 429) throw OnlineDictException("${source.label}问得太勤了，过一会儿再试")
+        if (code !in 200..299) throw OnlineDictException("${source.label}这会儿用不了（$code）")
+        return body
     }
 
     private suspend fun fetch(source: FollowSource, request: Request): Pair<Int, String> {
@@ -193,6 +220,7 @@ class OnlineDicts(
         /** 界面测试时换成本机的假服务器。 */
         internal var zdic = "https://zdic.net/hans"
 
+        private const val MAX_PAGES = 12
         private const val MAX_BODY = 512L * 1024
 
         private fun address(source: FollowSource): String = when (source) {

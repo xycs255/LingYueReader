@@ -269,6 +269,7 @@ private fun AiTools(vm: AppViewModel, overlays: ReaderOverlays, place: ReadingPl
 @Composable
 private fun LookupOverlay(vm: AppViewModel, palette: ReaderPalette, tint: Color, onDismiss: () -> Unit, onAnnotate: (Lookup) -> Unit) {
     val lookup by vm.words.lookup.collectAsStateWithLifecycle()
+    val full by vm.words.lookupFull.collectAsStateWithLifecycle()
     // 面板收起的动画期间还要显示内容，记住最后一次查的词。
     var last by remember { mutableStateOf<Lookup?>(null) }
     lookup?.let { last = it }
@@ -283,6 +284,8 @@ private fun LookupOverlay(vm: AppViewModel, palette: ReaderPalette, tint: Color,
                 lookup = l,
                 palette = palette,
                 vm = vm,
+                full = full,
+                onFull = vm.words::expandLookup,
                 onAnnotate = { onAnnotate(l) },
                 onManage = {
                     vm.words.closeLookup()

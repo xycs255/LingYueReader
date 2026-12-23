@@ -66,6 +66,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.Lookup
+import com.xycs.lingyuereader.Screen
+import com.xycs.lingyuereader.dict.ZDIC_WORD
 import com.xycs.lingyuereader.dict.CharEntry
 import com.xycs.lingyuereader.dict.DictInfo
 import com.xycs.lingyuereader.dict.MdictEntry
@@ -94,6 +96,8 @@ internal fun LookupSheet(
     lookup: Lookup,
     palette: ReaderPalette,
     vm: AppViewModel,
+    full: Boolean,
+    onFull: () -> Unit,
     onAnnotate: () -> Unit,
     onManage: () -> Unit,
     tint: Color = palette.accent,
@@ -111,8 +115,6 @@ internal fun LookupSheet(
     ProvideReaderColors(palette, tint) {
         val c = LocalGroupedColors.current
         // 先是一张小卡片：词、读音、头几条释义、原句；“完整释义”再展开成整页（各本词典、微调选区、相关词语）。
-        // 微调选区时词会变，展开了就一直展开；换一段再查才回到小卡片。
-        var full by remember(lookup.chapterIndex, lookup.block) { mutableStateOf(false) }
         // 展开时面板高度顺着长上去，新内容淡入，不一下子跳高。
         AnimatedContent(
             targetState = full,
@@ -123,7 +125,7 @@ internal fun LookupSheet(
             label = "lookupExpand",
         ) { expanded ->
         if (!expanded) {
-            CompactLookup(lookup, vocab.any { it.word == lookup.word }, vm, ai, person, onAnnotate) { full = true }
+            CompactLookup(lookup, vocab.any { it.word == lookup.word }, vm, ai, person, onAnnotate, onFull)
         } else Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             LookupHead(lookup, vm, onManage)
             Row(Modifier.padding(horizontal = Spacing.Page).padding(top = 12.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -155,7 +157,7 @@ internal fun LookupSheet(
                     val unknown = remember(result) { result != null && result.brief() == null }
                     val offered = unknown && followsAi(follow?.takeIf { it.word == lookup.word }, FollowSource.usable(lookup.word, settings.follow.off, ai.enabled, keys))
                     if (ai.enabled && ai.turn == null && !offered) PillButton("AI 释义", ai.request, style = PillStyle.Tinted)
-                    PillButton("汉典网页", { openUrl(context, "https://zdic.net/hans/" + encode(lookup.word)) })
+                    if (ZDIC_WORD.matches(lookup.word)) PillButton("汉典", { vm.open(Screen.Zdic(lookup.word)) })
                     PillButton("百度汉语", { openUrl(context, "https://hanyu.baidu.com/s?wd=" + encode(lookup.word) + "&ptype=zici") })
                     PillButton("其他 App", { sendToApps(context, lookup.word) })
                 }
@@ -209,7 +211,10 @@ private fun FullResult(lookup: Lookup, result: LookupResult, ai: AiGlossState, v
                     )
                     TextAction("授权说明在“管理词典”里", onManage, Modifier.offset(x = (-14).dp))
                 }
-                if (online != null) OnlineAnswer(online, full = true, missing = false) { vm.words.ask(online.source) }
+                if (online != null) Column {
+                    OnlineAnswer(online, full = true, missing = false) { vm.words.ask(online.source) }
+                    if (online.zdic) TextAction("汉典全部栏目", { vm.open(Screen.Zdic(lookup.word)) }, Modifier.offset(x = (-14).dp))
+                }
                 if (zdic) AskRow(FollowSource.ZDIC, ai = false) { vm.words.ask(FollowSource.ZDIC) }
             }
         }
@@ -241,6 +246,9 @@ private fun FullResult(lookup: Lookup, result: LookupResult, ai: AiGlossState, v
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { result.related.forEach { w -> PillButton(w, { vm.words.lookupWord(w) }) } }
     }
 }
+
+/** 汉典答了，有整页可看。 */
+private val Follow.zdic: Boolean get() = source == FollowSource.ZDIC && entry != null
 
 /** 这一问（没接着问就是自己点的）答话的是 AI。 */
 private val Follow?.byAi: Boolean get() = this == null || source == FollowSource.AI
@@ -329,6 +337,7 @@ private fun CompactLookup(lookup: Lookup, inVocab: Boolean, vm: AppViewModel, ai
                 if (brief != null && follow == null && FollowSource.ZDIC in sources) {
                     PillButton("汉典", { vm.words.ask(FollowSource.ZDIC) }, style = if (brief.english) PillStyle.Tinted else PillStyle.Plain)
                 }
+                if (follow?.zdic == true) PillButton("汉典全部栏目", { vm.open(Screen.Zdic(lookup.word)) })
                 if (ai.enabled && ai.turn == null && (result != null || person != null) && !(asking && followsAi(follow, sources))) PillButton("AI 释义", ai.request, style = PillStyle.Tinted)
                 if (result != null && brief == null) PillButton("百度汉语", { openUrl(context, "https://hanyu.baidu.com/s?wd=" + encode(lookup.word) + "&ptype=zici") })
             }
@@ -679,7 +688,7 @@ private fun mimeOf(path: String): String = when (path.substringAfterLast('.').lo
 
 private fun Color.hex(): String = "#%06X".format(toArgb() and 0xFFFFFF)
 
-private fun encode(s: String): String = URLEncoder.encode(s, "UTF-8")
+internal fun encode(s: String): String = URLEncoder.encode(s, "UTF-8")
 
 internal fun openUrl(context: Context, url: String) {
     try {

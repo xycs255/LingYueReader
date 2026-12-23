@@ -15,6 +15,7 @@ import com.xycs.lingyuereader.dict.LookupResult
 import com.xycs.lingyuereader.dict.OnlineDictException
 import com.xycs.lingyuereader.dict.OnlineDicts
 import com.xycs.lingyuereader.dict.OnlineEntry
+import com.xycs.lingyuereader.dict.ZdicPage
 import com.xycs.lingyuereader.dict.WordFinder
 import com.xycs.lingyuereader.dict.brief
 import kotlinx.coroutines.CoroutineDispatcher
@@ -118,6 +119,9 @@ class WordsModel(
     /** 读者填的在线词典密钥。 */
     private val keys: () -> Map<FollowSource, DictKey> = { emptyMap() },
 ) {
+    /** 汉典的整页从这里取；小卡片问过的不用再取一次。 */
+    val zdic: OnlineDicts get() = online
+
     private val _follow = MutableStateFlow<Follow?>(null)
     val follow: StateFlow<Follow?> = _follow.asStateFlow()
     private var followJob: Job? = null
@@ -127,6 +131,15 @@ class WordsModel(
 
     private val _lookup = MutableStateFlow<Lookup?>(null)
     val lookup: StateFlow<Lookup?> = _lookup.asStateFlow()
+
+    private val _lookupFull = MutableStateFlow(false)
+
+    /** 查词面板展开成完整释义了没有。记在这里：去看汉典的整页再回来，还是原来的样子。 */
+    val lookupFull: StateFlow<Boolean> = _lookupFull.asStateFlow()
+
+    fun expandLookup() {
+        _lookupFull.value = true
+    }
     private val _selection = MutableStateFlow<TextSelection?>(null)
     val selection: StateFlow<TextSelection?> = _selection.asStateFlow()
     private var pressJob: Job? = null
@@ -370,6 +383,9 @@ class WordsModel(
     private fun showLookup(l: Lookup) {
         assistant.clearGloss(keep = l.word)
         if (_follow.value?.word != l.word) stopFollow()
+        // 微调选区时词会变，展开了就一直展开；重新打开、换一段再查才回到小卡片。
+        val before = _lookup.value
+        if (before == null || before.chapterIndex != l.chapterIndex || before.block != l.block) _lookupFull.value = false
         _lookup.value = l
         search(l)
     }
@@ -485,9 +501,19 @@ class WordsModel(
         }
     }
 
+    /** 在汉典的整页上收进生词本：释义用它的；正查着这个词的带上原句。 */
+    fun addZdic(page: ZdicPage) {
+        val here = _lookup.value?.takeIf { it.word == page.word }
+        val l = here ?: Lookup(0, 0, null, page.word)
+        // 汉典没写释义的（只有康熙、音韵这些），用手机里查到的；都没有也能收，以后再补。
+        vocabulary.add(if (page.entry != null) l.copy(result = null) else l, here?.let { book.value?.entry }, page.entry?.asked())
+    }
+
+    private fun OnlineEntry.asked() = AskedGloss(brief().joinToString("；") { it.text.trimEnd('。') }, reading, source.label)
+
     /** 接着问来的、AI 答完的释义；[ai] 为假时不要 AI 的。 */
     private fun asked(word: String, ai: Boolean): AskedGloss? {
-        _follow.value?.takeIf { it.word == word }?.entry?.let { e -> return AskedGloss(e.brief().joinToString("；") { it.text.trimEnd('。') }, e.reading, e.source.label) }
+        _follow.value?.takeIf { it.word == word }?.entry?.let { e -> return e.asked() }
         val turn = assistant.gloss.value?.takeIf { ai && it.word == word }?.turn?.takeIf { !it.loading && it.error == null } ?: return null
         return turn.answer.trim().takeIf { it.isNotEmpty() }?.let { AskedGloss(it, "", "AI") }
     }

@@ -128,6 +128,7 @@ fun DictionariesScreen(vm: AppViewModel) {
                     }
                     row { NavRow("导入词典", subtitle = "MDict（.mdx），带的 .mdd 和 .css 一起选上", enabled = !busy) { picker.launch(arrayOf("*/*")) } }
                 }
+                PlainSection(rule = true) { row { NavRow("查汉典", subtitle = "输入一个字、词或成语，看它的全部栏目") { vm.open(Screen.Zdic("")) } } }
                 Note(if (rows.size > 1) "小卡片显示最上面那本有的。点“编辑”换先后、删除。" else "长按正文里的词就能查。小卡片显示最上面那本有的。")
 
                 PlainSection(title = "自带的", rule = true) {
@@ -222,7 +223,7 @@ private fun DictCredits(vm: AppViewModel) {
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         (notes + listOf(
-            "汉典" to "zdic.net。查一个词取一个词条页，只挑读音和释义显示；除了你收进生词本的，不保存。它声明自有内容按 CC0 1.0 放弃著作权，其中取自第三方的归各自的权利人。",
+            "汉典" to "zdic.net。查一个词取一个词条页，整理成灵阅的样子显示；除了你收进生词本的，不保存。它声明自有内容按 CC0 1.0 放弃著作权，其中取自第三方的归各自的权利人。",
             "英文释义" to "CC-CEDICT，CC BY-SA 4.0，随安装包带着。",
             "字典" to "Unihan 数据库，Unicode 许可，随安装包带着。",
         )).forEach { (title, body) ->

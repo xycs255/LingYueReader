@@ -13,6 +13,7 @@ import com.xycs.lingyuereader.dict.Dictionaries
 import com.xycs.lingyuereader.dict.FollowSettings
 import com.xycs.lingyuereader.dict.FollowSource
 import com.xycs.lingyuereader.dict.OnlineDicts
+import com.xycs.lingyuereader.dict.ZdicPage
 import com.xycs.lingyuereader.testing.ZdicFixture
 import com.xycs.lingyuereader.testing.PackFixture
 import com.xycs.lingyuereader.dict.brief
@@ -286,6 +287,7 @@ class WordsModelTest {
             // 还在问就收了：先是英文的，答了换成中文的。
             vocabulary.remove("研究")
             go = java.util.concurrent.CountDownLatch(1)
+            words.zdic.forget()
             words.lookupWord("研究")
             words.ask(FollowSource.ZDIC)
             words.addToVocabulary()
@@ -293,6 +295,14 @@ class WordsModelTest {
             go.countDown()
             waitUntil("换成中文的") { vocabulary.words.value.single().source == "汉典" }
             assertEquals("pīn yīn", vocabulary.words.value.single().reading)
+
+            // 汉典的整页没写释义（只有康熙、音韵）：用手机里查到的；都没有的也收得进。
+            vocabulary.remove("研究")
+            words.addZdic(ZdicPage("研究"))
+            words.addZdic(ZdicPage("渡"))
+            assertEquals(mapOf("研究" to "CC-CEDICT", "渡" to ""), vocabulary.words.value.associate { it.word to it.source })
+            vocabulary.remove("研究")
+            vocabulary.remove("渡")
             asked.removeAt(0)
 
             dictionaries.setFollow(FollowSettings(auto = true))

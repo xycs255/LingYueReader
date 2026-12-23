@@ -8,7 +8,7 @@ import org.jsoup.nodes.Element
  * 汉典（zdic.net）的词条页：读者查哪个词就取哪一页，挑出读音、义项、书证显示；不批量取，也不存（读者自己收进生词本的那几句除外）。
  *
  * 2026-12 看过它的条款和 robots.txt：自有内容按 CC0 放弃了著作权，第三方的除外；词条页（/hans/）没有禁止抓取，/api/ 等目录禁止，不碰。
- * 单字取“基本解释”，词语取“词语解释”，再没有才看“成语”“国语辞典”。康熙字典、字源这些去它的网页上看。
+ * 这里只挑小卡片上用的：单字取“基本解释”，词语取“词语解释”，再没有才看“成语”“国语辞典”。整页在 [ZdicReader]。
  */
 internal object Zdic {
     /** 页面里没有释义是空；不是词条页（改版了、要验证）抛 [OnlineDictException]。 */
@@ -61,11 +61,14 @@ internal object Zdic {
         return listOf(ZhSense(text, quote = lines["出处"].orEmpty()))
     }
 
-    private val comma = Regex("""(?<=[\p{IsHan}”》）])\s*([,;:?!])\s*(?=[\p{IsHan}“《（]|$)""")
-    private val gap = Regex("""(?<=[，。；：、？！“”《》（）—])\s+|(?<=\p{IsHan})\s+(?=\p{IsHan})|\s+(?=[，。；：、？！”》）—])""")
-
-    /** 网页里汉字之间夹着半角标点和空格，换成中文排版。 */
-    private fun Element.neat(): String = text().trim()
-        .replace(comma) { m -> "，；：？！"[",;:?!".indexOf(m.groupValues[1])].toString() }
-        .replace(gap, "")
 }
+
+private val comma = Regex("""(?<=[\p{IsHan}”》）])\s*([,;:?!])\s*(?=[\p{IsHan}“《（]|$)""")
+private val gap = Regex("""(?<=\()\s+|(?<=[，。；：、？！“”「」『』《》（）【】—])\s+|(?<=\p{IsHan})\s+(?=\p{IsHan})|\s+(?=[，。；：、？！”」』》）】—])""")
+
+/** 网页里汉字之间夹着半角标点和空格，换成中文排版。 */
+internal fun Element.neat(): String = text().neat()
+
+internal fun String.neat(): String = replace("\u200B", "").trim()
+    .replace(comma) { m -> "，；：？！"[",;:?!".indexOf(m.groupValues[1])].toString() }
+    .replace(gap, "")
