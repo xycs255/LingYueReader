@@ -329,6 +329,23 @@ class ShelfProgressLabelTest {
         assertEquals("读到第 10/10 章", progressLabel(entry(10, Int.MAX_VALUE)))
         assertEquals("继续阅读", progressLabel(entry(0, 0)))
     }
+
+    @Test
+    fun chapterFractionCountsTheChapterBeingReadAndIsMissingWithoutChapters() {
+        assertEquals(0.1f, chapterFraction(entry(10, 0))!!, 0.001f)
+        assertEquals(1f, chapterFraction(entry(10, 99))!!, 0.001f)
+        assertEquals(null, chapterFraction(entry(10, null)))
+        assertEquals("不知道有几章的不画进度条", null, chapterFraction(entry(0, 0)))
+    }
+
+    @Test
+    fun theFeaturedBookIsTheOneReadLastNotTheOneOpenedLast() {
+        val read = entry(10, 3).copy(id = "渡灯", openedAt = 5)
+        val earlier = entry(10, 3).copy(id = "夜航", openedAt = 2)
+        val unread = entry(10, null).copy(id = "旧巷", openedAt = 9)
+        assertEquals("渡灯", featuredBook(listOf(earlier, unread, read))?.id)
+        assertEquals(null, featuredBook(listOf(unread)))
+    }
 }
 
 @RunWith(AndroidJUnit4::class)

@@ -98,6 +98,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -173,6 +174,9 @@ internal object TypeScale {
     /** 页面标题（书架、写作……）：宋体 30/38 半粗。 */
     val PageTitle = 30.sp
     val PageTitleLine = 38.sp
+    /** 大封面旁边的书名：宋体 26/34 半粗，比页面标题小一号。 */
+    val BookTitle = 26.sp
+    val BookTitleLine = 34.sp
     /** 区块标题、二级页标题、书名、卡片里的大字：宋体 20/28 半粗。 */
     val Title = 20.sp
     val TitleLine = 28.sp
@@ -203,6 +207,7 @@ internal object TypeScale {
     val HeaderTracking = 0.08.em
 
     val pageTitle = TextStyle(fontFamily = Fonts.Song, fontSize = PageTitle, lineHeight = PageTitleLine, fontWeight = FontWeight.SemiBold, letterSpacing = 0.04.em)
+    val bookTitle = TextStyle(fontFamily = Fonts.Song, fontSize = BookTitle, lineHeight = BookTitleLine, fontWeight = FontWeight.SemiBold)
     val title = TextStyle(fontFamily = Fonts.Song, fontSize = Title, lineHeight = TitleLine, fontWeight = FontWeight.SemiBold)
     val display = TextStyle(fontFamily = Fonts.Song, fontSize = Display, lineHeight = DisplayLine, fontWeight = FontWeight.SemiBold)
     val prose = TextStyle(fontFamily = Fonts.Song, fontSize = Prose, lineHeight = ProseLine)
@@ -2485,7 +2490,8 @@ internal fun SubPageTopBar(
 
 /**
  * 首页五页的顶栏：宋体 30 的大标题靠左，右边最多两个图标（[BarIconButton]）；[summary] 是标题下面一行 13 的次墨小字
- * （“7 本　在读 3”），[bottom] 跟在下面（书架的分组、搜索框）。纸色不透明底，自己让出状态栏。
+ * （“7 本　在读 3”），[bottom] 跟在下面（导入的进度、搜索框）。不透明底，自己让出状态栏。
+ * [ground] 是底色，不给是纸色：书架顶上和“接着读”连成一块时用；底色换了，小字也换个更清楚的颜色（[summaryColor]）。
  */
 @Composable
 internal fun PageTopBar(
@@ -2494,6 +2500,8 @@ internal fun PageTopBar(
     summary: String? = null,
     actions: @Composable RowScope.() -> Unit = {},
     bottom: (@Composable () -> Unit)? = null,
+    ground: Color = Color.Unspecified,
+    summaryColor: Color = Color.Unspecified,
 ) {
     // 首页各页不一定包了设置页配色：没有就按主题补一套，顶栏里的按钮、筛选条都用它。
     val c = currentGroupedColorsOrTheme()
@@ -2501,7 +2509,7 @@ internal fun PageTopBar(
     Column(
         modifier
             .fillMaxWidth()
-            .background(c.background)
+            .background(ground.takeOrElse { c.background })
             .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
     ) {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = Spacing.Page, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2509,7 +2517,7 @@ internal fun PageTopBar(
             Row(verticalAlignment = Alignment.CenterVertically, content = actions)
         }
         if (summary != null) {
-            Text(summary, color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            Text(summary, color = summaryColor.takeOrElse { c.secondary }, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = Spacing.Page).padding(bottom = 8.dp))
         }
         bottom?.invoke()
@@ -2642,6 +2650,7 @@ internal fun ProgressRing(
 
 /**
  * 细进度条：[fraction] 那一截用 [color]（默认强调色），底是 [GroupedColors.fill]，两头圆。
+ * 底不是纸色的地方（“接着读”）另给 [track]。
  * [animate] 为真时第一次出现填一次（[animatedFraction]）；一屏有很多条的（规划树每章的字数小条）传假，直接画。
  */
 @Composable
@@ -2651,12 +2660,12 @@ internal fun FillBar(
     color: Color = LocalGroupedColors.current.tint,
     height: Dp = 4.dp,
     animate: Boolean = true,
+    track: Color = LocalGroupedColors.current.track,
 ) {
-    val c = LocalGroupedColors.current
     val shown = if (animate) animatedFraction(fraction) else fraction.coerceIn(0f, 1f)
     Canvas(modifier.height(height)) {
         val r = CornerRadius(this.size.height / 2)
-        drawRoundRect(c.track, cornerRadius = r)
+        drawRoundRect(track, cornerRadius = r)
         if (shown > 0f) drawRoundRect(color, size = Size(maxOf(this.size.height, this.size.width * shown), this.size.height), cornerRadius = r)
     }
 }

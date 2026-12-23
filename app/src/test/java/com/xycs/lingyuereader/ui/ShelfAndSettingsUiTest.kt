@@ -28,6 +28,7 @@ import com.xycs.lingyuereader.ai.AiPresets
 import com.xycs.lingyuereader.ai.DeviceModels
 import com.xycs.lingyuereader.data.Appearance
 import com.xycs.lingyuereader.data.ThemeMode
+import com.xycs.lingyuereader.testing.ComposeUi
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -134,6 +135,17 @@ class ShelfAndSettingsUiTest {
         assertTarget("列表")
         compose.onNodeWithContentDescription("操作").performClick()
         waitForText("详情")
+    }
+
+    /** 书架上才一两本：书的下面写着还能从哪里添书。 */
+    @Test
+    fun aNearlyEmptyShelfOffersWaysToAddBooks() {
+        val ui = ComposeUi(compose)
+        ui.waitForText("再添几本")
+        assertTrue(ui.exists(hasText("导入手机里的文件")))
+        assertTrue(ui.exists(hasText("搜一本书")))
+        ui.click(hasText("去书城看看"), scroll = true)
+        ui.waitForText("书城里还没有书")
     }
 
     @Test
