@@ -37,6 +37,9 @@ class ReadingStatsTest {
         // 今天还没读：从昨天算起。
         assertEquals(2, ReadingStats.streak(days, today.plusDays(1)))
         assertEquals(0, ReadingStats.streak(days, today.plusDays(3)))
+        // 近几天每天几分钟：没读的那天是 0，最后一个是今天。
+        assertEquals(listOf(0, 0, 5, 30), ReadingStats.recentMinutes(days, today, 4))
+        assertEquals(listOf(30, 0), ReadingStats.recentMinutes(days, today.plusDays(1), 2))
     }
 
     @Test

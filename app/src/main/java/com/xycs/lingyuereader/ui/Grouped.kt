@@ -2086,7 +2086,7 @@ internal fun MenuDivider(color: Color) {
 @Composable
 internal fun EmptyRow(text: String, modifier: Modifier = Modifier) {
     val c = LocalGroupedColors.current
-    Box(modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 14.dp), contentAlignment = Alignment.CenterStart) {
+    Box(modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = LocalRowInset.current, vertical = 14.dp), contentAlignment = Alignment.CenterStart) {
         Text(text, color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
     }
 }

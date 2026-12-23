@@ -1,6 +1,7 @@
 package com.xycs.lingyuereader.ui
 
 import android.content.Context
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -9,6 +10,8 @@ import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xycs.lingyuereader.MainActivity
+import com.xycs.lingyuereader.testing.ComposeUi
+import com.xycs.lingyuereader.testing.Timeouts
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -61,10 +64,12 @@ class StatsUiTest {
         waitForText("测试书")
         compose.onNodeWithText("统计").performClick()
         waitForText("25 分")
-        waitForText("连续阅读 2 天")
+        waitForText("已连续读 2 天")
         waitForText("每分钟 200 字")
         waitForText("45 分钟")
         compose.onNodeWithContentDescription("近 20 周有 2 天在读书").assertExists()
+        // 柱状图最右边是今天，前一天 15 分钟，再往前都没读。
+        compose.onNode(hasContentDescription("15，今天 25", substring = true)).assertExists()
     }
 
     @Test
@@ -78,14 +83,15 @@ class StatsUiTest {
         // 今天读了 25 分钟。
         waitForText("/ 30 分钟")
         waitForText("还差 5 分钟")
-        waitForText("晚上 21 点提醒")
+        waitForText("晚上 9 点提醒")
         assertEquals(30, context.getSharedPreferences("reader", Context.MODE_PRIVATE).getInt("dailyGoal", 0))
     }
 
     @Test
     fun statusLineEstimatesTimeLeftInTheChapter() {
         waitForText("测试书")
-        compose.onAllNodesWithText("测试书")[0].performClick()
+        // 书架上能点的是封面，读屏念《书名》。
+        ComposeUi(compose, Timeouts.SHORT).clickDescription("《测试书》")
         // 约 1300 字、每分钟 200 字：开头处约剩 7 分钟。
         waitForText("本章余 7 分钟")
     }

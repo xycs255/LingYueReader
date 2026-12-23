@@ -22,6 +22,11 @@ class StatsModel(
     private val _days = MutableStateFlow<Map<LocalDate, DayStats>>(emptyMap())
     val days: StateFlow<Map<LocalDate, DayStats>> = _days.asStateFlow()
 
+    private val _loaded = MutableStateFlow(false)
+
+    /** 读过一次盘了（读失败也算）：在这之前 [days] 是空的，不等于一天都没读过。 */
+    val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
+
     fun reload() {
         scope.launch {
             try {
@@ -31,6 +36,7 @@ class StatsModel(
             } catch (error: Exception) {
                 message("阅读统计读取失败，原文件已保留：${error.message ?: "请从备份恢复"}")
             }
+            _loaded.value = true
         }
     }
 
