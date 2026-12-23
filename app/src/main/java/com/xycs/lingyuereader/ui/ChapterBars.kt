@@ -10,7 +10,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
@@ -24,10 +23,10 @@ import com.xycs.lingyuereader.data.WorkChapter
  * 章节竖条：一章一条，高低是字数，颜色和形状是写到哪一步。作品页的全书图（[ChapterMap]）和写作首页每部作品下面那一排共用。
  */
 
-/** 竖条满高是多少字：全书有字的章里从小到大排第九成的那章；个别特别长的一章不把别的都压矮。没写过字时为 0。 */
+/** 竖条满高是多少字：全书有字的章里从小到大排第九成的那章；个别特别长的一章不把别的都压矮；十章以内就是最长的那章。没写过字时为 0。 */
 internal fun barScale(chapters: List<WorkChapter>): Int {
     val words = chapters.map { it.words }.filter { it > 0 }.sorted()
-    return if (words.isEmpty()) 0 else words[((words.size - 1) * 0.9f).toInt()]
+    return if (words.isEmpty()) 0 else words[((words.size - 1) * 9 + 9) / 10]
 }
 
 /** 一章的竖条占满高的几成：没字的、字很少的也留 [least]，看得出有这一章；超过满高的封顶。 */

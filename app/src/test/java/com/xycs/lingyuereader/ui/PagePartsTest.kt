@@ -15,6 +15,10 @@ class PagePartsTest {
         assertEquals("旧巷", coverText("旧巷：杜娘的信（上）"))
         assertEquals("夜航", coverText("夜航 (精校版)"))
         assertEquals("：：", coverText("：："))
+        assertEquals("渡灯", coverText("《渡灯》（精校版）"))
+        assertEquals("渡灯", coverText("【完结】渡灯"))
+        // 译名中间的间隔号不是副题。
+        assertEquals("马丁·伊登", coverText("马丁·伊登"))
     }
 
     @Test
@@ -23,6 +27,9 @@ class PagePartsTest {
         assertTrue(coverLayout("渡口夜话与旧巷里的一盏灯和信") in wide)
         assertTrue(coverLayout("The Old Lane") in wide)
         assertTrue(coverLayout("夜航2") in wide)
+        // 竖着写放不下十一个字；生僻字占两个字符，竖排会拆成两半。
+        assertTrue(coverLayout("林月在雪夜里推开了渡口") in wide)
+        assertTrue(coverLayout("\uD842\uDFB7野家的灯") in wide)
         // 五种版式都轮得到；同一个书名每次一样。
         val titles = "渡灯夜航旧巷河信雪长舟月山".flatMap { a -> "渡灯夜航旧巷河信雪长舟月山".map { "$a$it" } }
         assertEquals(CoverLayout.entries.toSet(), titles.map(::coverLayout).toSet())
@@ -36,6 +43,7 @@ class PagePartsTest {
         assertEquals(listOf("渡口夜", "话与…"), verticalColumns("渡口夜话与旧巷", 3, 2))
         assertEquals("渡口", coverShortText("渡口夜话"))
         assertEquals("Th", coverShortText("The Old Lane"))
+        assertEquals("灯\uD83C\uDFEE", coverShortText("灯\uD83C\uDFEE渡口"))
     }
 
     @Test
@@ -57,6 +65,8 @@ class PagePartsTest {
         assertEquals(0.3f, barFraction(0, scale, 0.3f))
         assertEquals(0.3f, barFraction(200, scale, 0.3f))
         assertEquals(0, barScale(listOf(chapter(0))))
+        // 章数少的时候最长那章是满高。
+        assertEquals(5_000, barScale(listOf(chapter(300), chapter(5_000))))
     }
 
     @Test

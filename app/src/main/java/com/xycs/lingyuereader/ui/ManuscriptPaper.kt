@@ -52,7 +52,7 @@ internal data class PaperText(val lines: List<List<String>>, val caretRow: Int, 
 }
 
 /** 按看到的一个个字拆开（表情、生僻字占好几个字符，算一个）。 */
-private fun letters(text: String): List<String> {
+internal fun letters(text: String): List<String> {
     val breaks = BreakIterator.getCharacterInstance().apply { setText(text) }
     val out = ArrayList<String>()
     var from = breaks.first()

@@ -642,7 +642,6 @@ internal fun PlainSection(
     rule: Boolean = false,
     content: GroupedSectionScope.() -> Unit,
 ) {
-    val c = LocalGroupedColors.current
     val scope = GroupedSectionScope().apply(content)
     Column(modifier.fillMaxWidth()) {
         if (title != null) PageHeading(title, trailing = trailing)
@@ -663,8 +662,9 @@ internal fun PlainSection(
 internal fun PageHeading(title: String, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null) {
     val c = LocalGroupedColors.current
     Row(modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = Spacing.Page), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, color = c.label, style = TypeScale.title, modifier = Modifier.weight(1f).semantics { heading() })
-        trailing?.invoke()
+        Text(title, color = c.label, style = TypeScale.title, modifier = Modifier.semantics { heading() })
+        // 标题都短，占自己的宽；字号调大时右边那句话换行，不把标题挤没。
+        if (trailing != null) Box(Modifier.weight(1f).padding(start = 12.dp), contentAlignment = Alignment.CenterEnd) { trailing() }
     }
 }
 

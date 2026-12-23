@@ -178,10 +178,9 @@ import kotlinx.coroutines.launch
 /** 每天码字目标的选项。 */
 private val GOALS = listOf(0, 1000, 2000, 3000, 4000, 6000, 8000, 10000)
 
-private fun words(n: Int): String = if (n >= 10_000) "%.1f 万字".format(n / 10_000f) else exactWords(n)
 
 /** 目标、今天写了多少这些要对得上的数：不缩成“万”。 */
-private fun exactWords(n: Int): String = "%,d 字".format(n)
+internal fun exactWords(n: Int): String = "%,d 字".format(n)
 
 /** “刚刚”“5 分钟前”“昨天 21:30”“10月3日”。 */
 internal fun whenLabel(at: Long, now: Long = System.currentTimeMillis()): String {
@@ -249,11 +248,17 @@ fun WritingHomeScreen(vm: AppViewModel) {
     // 接着写：最近改过的那部作品里最近改过的一章，一键回到编辑器，或者去作品页。
     val recent = works.maxByOrNull { it.updatedAt }
     val recentChapter = recent?.chapters?.maxByOrNull { it.updatedAt }
-    // 那一章最后写的几个字：正文在另外的文件里，章节改过（时间变了）才重新读，读好之前留着原来的。
+    // 那一章最后写的几个字：正文在另外的文件里，章节改过（时间变了）才重新读，读好之前留着原来的；换了一章，读好之前先空着。
     // 记在页面上：卡片滚出屏幕再回来、换标签再回来，格子里的字都还在。
     var tail by rememberSaveable { mutableStateOf<String?>(null) }
+    var tailOf by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(recent?.id, recentChapter?.id, recentChapter?.updatedAt) {
-        if (recent != null && recentChapter != null) vm.writing.tail(recent.id, recentChapter.id, PAPER_TAIL)?.let { tail = it }
+        if (recent != null && recentChapter != null) {
+            vm.writing.tail(recent.id, recentChapter.id, PAPER_TAIL)?.let {
+                tail = it
+                tailOf = recentChapter.id
+            }
+        }
     }
 
     ProvideGroupedColors {
@@ -293,7 +298,7 @@ fun WritingHomeScreen(vm: AppViewModel) {
                 if (recent != null && recentChapter != null) {
                     item(key = "resume") {
                         ResumeWritingCard(
-                            recent, recentChapter, tail,
+                            recent, recentChapter, tail.takeIf { tailOf == recentChapter.id },
                             onOpen = { vm.open(Screen.Editor(recent.id, recentChapter.id)) },
                             onWork = { vm.open(Screen.Work(recent.id)) },
                             modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()),
@@ -413,7 +418,7 @@ private fun ResumeWritingCard(work: Work, chapter: WorkChapter, tail: String?, o
         Row(Modifier.fillMaxWidth()) {
             Text("接着写 · 《${work.title}》", color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).alignByBaseline())
-            Text("${chapter.status.label}　${words(chapter.words)}", color = c.secondary, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, maxLines = 1,
+            Text("${chapter.status.label}　${wordsText(chapter.words)}", color = c.secondary, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, maxLines = 1,
                 modifier = Modifier.padding(start = 12.dp).alignByBaseline())
         }
         Text(chapter.title, color = c.label, style = TypeScale.title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
@@ -438,7 +443,7 @@ private fun WorkRow(work: Work, onClick: () -> Unit) {
             BookCover(work.title, work.author, Modifier.align(Alignment.Top).padding(vertical = 6.dp).width(60.dp), compact = true)
             Column(Modifier.align(Alignment.Top).weight(1f).padding(start = 16.dp, top = 6.dp, bottom = 6.dp)) {
                 Text(work.title, color = c.label, style = TypeScale.title, fontSize = TypeScale.Headline, lineHeight = TypeScale.HeadlineLine, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                note("${chapters.size} 章 · ${words(work.words)} · ${whenLabel(work.updatedAt)}编辑")
+                note("${chapters.size} 章 · ${wordsText(work.words)} · ${whenLabel(work.updatedAt)}编辑")
                 if (chapters.isNotEmpty()) {
                     ChapterStrip(chapters, Modifier.padding(top = 8.dp, bottom = 6.dp))
                     note(statusCounts(chapters))
@@ -873,7 +878,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
                 GlassDialog(
                     show = true,
                     title = "删除“${ch.title}”",
-                    summary = "这一章（${words(ch.words)}）会从作品里删除。有正文时仅留在本机历史文件中，应用内暂不能直接找回。",
+                    summary = "这一章（${wordsText(ch.words)}）会从作品里删除。有正文时仅留在本机历史文件中，应用内暂不能直接找回。",
                     onDismissRequest = { deletingChapter = null },
                 ) {
                     DeleteLedgerChoice(deleteLedgerCount, "这一章", deleteLedger) { deleteLedger = it }
@@ -2309,7 +2314,7 @@ fun WorkHistoryScreen(vm: AppViewModel, workId: String, chapterId: String, docId
                     // 一版一格懒加载（一章最多留几十版），连成一张卡片。
                     items(snaps, contentType = { "snapshot" }) { s ->
                         GroupedListCell(s === snaps.first(), s === snaps.last(), gap = 8.dp) {
-                            NavRow(whenLabel(s.at), value = words(s.words)) { loading = s }
+                            NavRow(whenLabel(s.at), value = wordsText(s.words)) { loading = s }
                         }
                     }
                     item(key = "footer") { GroupedListFooter(rule) }
@@ -2317,7 +2322,7 @@ fun WorkHistoryScreen(vm: AppViewModel, workId: String, chapterId: String, docId
             }
         }
         open?.let { (s, text) ->
-            GlassDialog(show = true, title = whenLabel(s.at), summary = words(s.words), onDismissRequest = { open = null }) {
+            GlassDialog(show = true, title = whenLabel(s.at), summary = wordsText(s.words), onDismissRequest = { open = null }) {
                 Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
                     Text(text.ifBlank { "（空）" }, color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine)
                 }

@@ -1,6 +1,8 @@
 package com.xycs.lingyuereader.ui
 
 import android.content.Context
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
@@ -64,7 +66,8 @@ class ShelfGroupsUiTest {
         waitForText("甲书")
         // 还没有分组时不显示分组栏。
         compose.onNodeWithText("全部").assertDoesNotExist()
-        compose.onNodeWithContentDescription("《甲书》").performTouchInput { longClick() }
+        // 读屏念得出名字的那一层就是能点的那一层。
+        compose.onNode(hasContentDescription("《甲书》") and hasClickAction()).performTouchInput { longClick() }
         compose.onNodeWithText("分组…").performClick()
         waitForText("的分组")
         compose.onNodeWithText("新建分组").performTextInput("武侠")

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.CacheDrawScope
@@ -71,30 +70,34 @@ internal fun coverTint(title: String): Color = coverColors[Math.floorMod(title.h
 internal fun generatedCoverTint(entry: BookEntry): Color? = if (entry.cover == null) coverTint(entry.title) else null
 
 /**
- * 封面上写的书名：冒号、括号、间隔号后面的副题不写（封面旁边、下面总有全名），书名号也去掉。
- * 去完什么都不剩时用原来的。
+ * 封面上写的书名：冒号、括号后面的副题不写（封面旁边、下面总有全名），书名号、开头的“【完结】”这类也去掉。
+ * 间隔号多半在译名中间（马丁·伊登），不当副题。去完什么都不剩时用原来的。
  */
 internal fun coverText(title: String): String {
-    val bare = title.trim().trim('《', '》')
-    return bare.split('：', ':', '（', '(', '·', '【', '[', '—').firstOrNull { it.isNotBlank() }?.trim() ?: bare
+    val bare = title.filterNot { it == '《' || it == '》' }.trim()
+    val name = bare.replace(leadingTag, "").ifBlank { bare }
+    return name.split('：', ':', '（', '(', '【', '[', '—').firstOrNull { it.isNotBlank() }?.trim() ?: bare
 }
+
+private val leadingTag = Regex("""^[【\[（(][^】\]）)]*[】\]）)]\s*""")
 
 /** 横着写的版式：字多、有外文字母和数字的书名只用这两种，竖排放不下也不好认。 */
 private val horizontal = listOf(CoverLayout.HILL, CoverLayout.BAND)
 
-/** 书名竖着写最多几个字：两列，一列六个。 */
-internal const val COVER_VERTICAL_MAX = 12
+/** 书名竖着写最多几个字：两列，一列五个。 */
+internal const val COVER_VERTICAL_MAX = 10
 
 internal fun coverLayout(title: String): CoverLayout {
     val text = coverText(title)
     // 和取颜色的哈希错开：不然同一种颜色总配同一种版式。
     val pick = (title.hashCode() * -1640531527) ushr 16
-    val choices = if (text.length > COVER_VERTICAL_MAX || text.any { it.code < 0x2E80 }) horizontal else CoverLayout.entries
+    // 表情、生僻字一个占两个字符，竖排一格一个字符会拆坏，也横着写。
+    val choices = if (text.length > COVER_VERTICAL_MAX || text.any { it.code < 0x2E80 || it.isSurrogate() }) horizontal else CoverLayout.entries
     return choices[pick % choices.size]
 }
 
 /** 小封面（列表、排行里 40–64dp 宽）上写几个字：开头两个；外文书名写头两个字母。 */
-internal fun coverShortText(title: String): String = coverText(title).filterNot { it.isWhitespace() }.take(2)
+internal fun coverShortText(title: String): String = letters(coverText(title).filterNot { it.isWhitespace() }).take(2).joinToString("")
 
 /**
  * 竖排怎么分列：一列最多 [perColumn] 个字、最多 [columns] 列，放不下时最后一格是省略号。
@@ -123,7 +126,7 @@ fun BookCover(
 ) {
     val color = coverTint(title)
     Card(
-        modifier = modifier.fillMaxWidth().aspectRatio(COVER_RATIO).then(if (onClick != null) Modifier.semantics { contentDescription = "《$title》" } else Modifier),
+        modifier = modifier.fillMaxWidth().aspectRatio(COVER_RATIO),
         // 生成的封面照实物书的圆角，比界面的圆角档小。
         cornerRadius = if (compact) 4.dp else 6.dp,
         insideMargin = PaddingValues(0.dp),
@@ -131,7 +134,8 @@ fun BookCover(
         onLongPress = onLongPress,
         pressFeedbackType = shelfPressFeedback(),
     ) {
-        Box(Modifier.fillMaxSize().background(color)) {
+        // 说明写在卡片里面：能点的是卡片里那一层，写在外面读屏会念成两样东西，能点的那个还没有名字。
+        Box(Modifier.fillMaxSize().background(color).then(if (onClick != null) Modifier.semantics { contentDescription = "《$title》" } else Modifier)) {
             if (cover?.isFile == true) {
                 CoverImage(cover, Modifier.fillMaxSize())
             } else {

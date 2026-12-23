@@ -269,7 +269,7 @@ private fun WorkHead(work: Work, todayWords: Int, dailyGoal: Int, onInfo: () -> 
                         )
                     }
                     if (dailyGoal > 0) {
-                        val today = "今天写了 ${wordsText(todayWords)} · 目标 ${"%,d".format(dailyGoal)}"
+                        val today = "今天写了 ${exactWords(todayWords)} · 目标 ${"%,d".format(dailyGoal)}"
                         HeadLine(today, color = if (todayWords >= dailyGoal) c.success else c.label)
                     }
                 }
