@@ -163,6 +163,10 @@ data class BookEntry(
     val readMillis: Long = 0,
     /** 所在的书架分组（可多个）。 */
     val groups: List<String> = emptyList(),
+    /** 检查出来、读者还没打开看过的新章节有几章（见 [com.xycs.lingyuereader.UpdatesModel]）。 */
+    val fresh: Int = 0,
+    /** 网页书源的书：检查新章节时带不带上它。 */
+    val follow: Boolean = true,
 )
 
 data class SearchHit(

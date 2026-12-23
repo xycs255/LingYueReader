@@ -9,6 +9,7 @@ import com.xycs.lingyuereader.ai.chapterExcerpt
 import com.xycs.lingyuereader.data.BookParser
 import com.xycs.lingyuereader.data.ChapterMatch
 import com.xycs.lingyuereader.data.EpubParser
+import com.xycs.lingyuereader.data.BookEntry
 import com.xycs.lingyuereader.data.Library
 import com.xycs.lingyuereader.data.MarkColor
 import com.xycs.lingyuereader.data.Marks
@@ -213,6 +214,88 @@ class WebClientTest {
         assertEquals(1, library.refresh(entry).changed)
         assertEquals(listOf("/c/4"), seen.filter { it.startsWith("/c/") })
         assertEquals(4, library.list().single().chapterCount)
+    }
+
+    /** 追更：先只看目录，再把新的几章接在书架上那本的末尾；原来的不重取、不改动，网站撤下的也还在。 */
+    @Test
+    fun appendsNewChaptersAndLeavesTheRestAlone() {
+        val client = client()
+        val file = client.book().files.single()
+        runBlocking { client.take(catalog(), file.url) }
+        val library = emptyShelf()
+        library.remote = { client.open(it, listOf(catalog())) }
+        val entry = library.add(listOf(Library.Picked(Uri.parse(file.url), file.name)), null)
+        fun texts(e: BookEntry) = library.content(e).chapters.map { c -> c.title + c.blocks.joinToString { it.toString() } }
+        val before = texts(entry)
+
+        // 取过的章节全被系统清掉了，网站又撤下了第二章。
+        temp.root.listFiles()!!.forEach { it.deleteRecursively() }
+        newChapter = true
+        seen.clear()
+        val outline = runBlocking { client.look(catalog(), file.url) }.let { o -> WebOutline(o.url, o.title, o.author, o.intro, o.chapters.filter { "夜雨" !in it.name }, 0, o.variables, o.book) }
+        assertTrue("只看目录：$seen", seen.none { it.startsWith("/c/") })
+        val shelved = library.webBook(entry)!!
+        val fresh = newChapters(library.webChapters(shelved)!!, outline.chapters)!!.items
+        assertEquals(listOf("第四章 天明"), fresh.map { it.name })
+        val into = File(temp.root, "new/book.epub")
+
+        broken = "/c/4" to 404
+        val empty = runCatching { runBlocking { client.append(catalog(), outline, fresh, shelved, into) } }.exceptionOrNull()
+        assertTrue("没取到正文的不接：$empty", empty is RemoteException && !into.exists())
+        broken = null
+        seen.clear()
+        assertEquals(WebClient.Taken(1, 0, 0), runBlocking { client.append(catalog(), outline, fresh, shelved, into) })
+        assertEquals(listOf("/c/4"), seen.filter { it.startsWith("/c/") })
+        assertEquals("中间文件不留", listOf("book.epub"), into.parentFile!!.list()!!.toList())
+        assertEquals(1, library.extend(entry, into) { true })
+        val now = library.list().single()
+        assertEquals(4 to 1, now.chapterCount to now.fresh)
+        assertEquals("原来的几章一字不差，撤下的也还在", before, texts(now).take(3))
+        assertTrue("天亮了。" in texts(now).last())
+    }
+
+    /** 更了一章能看的，后面一连几章要付费、没有正文：能看的那章先接上。 */
+    @Test
+    fun appendsTheReadableChaptersBeforeARunOfEmptyOnes() {
+        val client = client()
+        val file = client.book().files.single()
+        newChapter = true
+        val outline = runBlocking { client.look(catalog(), file.url) }
+        val fresh = listOf(outline.chapters.last()) + (31..37).map { WebOutline.Item("第${it}章", outline.chapters.last().url.replace("/c/4", "/c/$it")) }
+        val longer = WebOutline(outline.url, outline.title, outline.author, outline.intro, outline.chapters.dropLast(1) + fresh, 0, outline.variables, outline.book)
+        // 抄来的旧章节不再动：开头和章名一样的那句留着。
+        val shelf = File(temp.root, "shelf.epub")
+        val line = File(temp.root, "line.txt").apply { writeText("第一章 河灯\n第一章 河灯\n沈默提着灯。") }
+        WebEpub.write(shelf, "渡灯", null, "", listOf("第一章 河灯" to line), "u")
+        val into = File(temp.root, "new/book.epub")
+        assertEquals(WebClient.Taken(1, 0, 0), runBlocking { client.append(catalog(), longer, fresh, shelf, into) })
+        assertEquals(
+            listOf("第一章 河灯" to listOf("第一章 河灯", "沈默提着灯。"), "第四章 天明" to listOf("天亮了。")),
+            WebEpub.chapters(into),
+        )
+    }
+
+    @Test
+    fun appendsOnlyTheOutlineOfABookReadAsYouGo() {
+        val client = client()
+        val file = client.book().files.single()
+        val library = emptyShelf()
+        library.remote = { client.open(it, listOf(catalog()), online = true) }
+        val entry = library.add(listOf(Library.Picked(Uri.parse(file.url), file.name)), null)
+        val kept = library.online(entry)!!
+        runBlocking { client.chapter(catalog(), kept.outline, 0, kept.folder, hurry = true) }
+        newChapter = true
+        val outline = runBlocking { client.look(catalog(), file.url) }
+        seen.clear()
+        val shelved = library.webBook(entry)!!
+        val into = File(temp.root, "new/book.epub")
+        runBlocking { client.append(catalog(), outline, newChapters(library.webChapters(shelved)!!, outline.chapters)!!.items, shelved, into) }
+        assertEquals("一章正文也不取", emptyList<String>(), seen.toList())
+        assertEquals(1, library.extend(entry, into) { true })
+        val now = library.online(library.list().single())!!
+        assertEquals(4 to 1, now.outline.chapters.size to now.fetched())
+        runBlocking { client.chapter(catalog(), now.outline, 3, now.folder, hurry = true) }
+        assertTrue("接上的那章取得到", "天亮了。" in now.file(3).readText())
     }
 
     /** 接口站：目录、正文都靠脚本和变量拼出来，正文里还要另取一次。 */

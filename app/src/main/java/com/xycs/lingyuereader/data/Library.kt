@@ -3,8 +3,10 @@ package com.xycs.lingyuereader.data
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.xycs.lingyuereader.remote.web.KnownChapters
 import com.xycs.lingyuereader.remote.web.OnlineBook
 import com.xycs.lingyuereader.remote.web.WebClient
+import com.xycs.lingyuereader.remote.web.WebEpub
 import com.xycs.lingyuereader.remote.web.WebOutline
 import androidx.core.net.toUri
 import kotlinx.coroutines.channels.BufferOverflow
@@ -284,23 +286,64 @@ class Library(private val context: Context) {
         }
     }
 
-    private fun refreshLocked(entry: BookEntry, staging: File, read: Map<String, File?>): RefreshResult {
+    /** 网页书源的书在书架上的那份 EPUB；别的书为空。 */
+    fun webBook(entry: BookEntry): File? =
+        entry.sources.singleOrNull()?.takeIf { it.uri?.startsWith("${WebClient.SCHEME}://") == true }?.let { File(File(root, entry.id), it.file) }
+
+    /** [epub]（[webBook]）里有哪些章节；读不出时为空。 */
+    fun webChapters(epub: File): KnownChapters? =
+        outlines.of(epub)?.let { o -> KnownChapters(o.chapters.map { it.name }, o.chapters.map { it.url }) }
+            ?: runCatching { KnownChapters(WebEpub.names(epub)) }.getOrNull()?.takeIf { it.names.isNotEmpty() }
+
+    /**
+     * 有了新章节：换上末尾接了几章的 [book]（见 [WebClient.append]），这几章记到 [BookEntry.fresh] 上，返回几章。
+     * 取的工夫读者自己更新过、换了书源、换成了整本、不追了、移除了，就不换，返回 0；
+     * 备好了要换时 [free] 说这本正用着，也不换，返回空，过后再来。
+     */
+    fun extend(entry: BookEntry, book: File, free: () -> Boolean): Int? {
+        val staging = swaps.newStage(entry.id)
+        try {
+            return synchronized(this) {
+                val now = index.read().first.firstOrNull { it.id == entry.id && it.sources == entry.sources && it.follow } ?: return 0
+                val epub = webBook(now) ?: return 0
+                if ((outlines.of(epub) == null) != (WebOutline.of(book) == null)) return 0
+                val had = webChapters(epub)?.names ?: return 0
+                val names = webChapters(book)?.names ?: return 0
+                if (names.size <= had.size || names.subList(0, had.size) != had) return 0
+                refreshLocked(now, staging, mapOf(now.sources.single().file to book), names.size - had.size) { if (!free()) throw InUse() }
+                names.size - had.size
+            }
+        } catch (_: InUse) {
+            return null
+        } finally {
+            swaps.discardUnstarted(staging)
+        }
+    }
+
+    private class InUse : Exception()
+
+    /** 读者打开看过了：新章节的记号去掉。 */
+    fun seen(id: String) = update { list -> list.map { if (it.id == id) it.copy(fresh = 0) else it } }
+
+    fun setFollow(id: String, follow: Boolean) = update { list -> list.map { if (it.id == id) it.copy(follow = follow, fresh = if (follow) it.fresh else 0) else it } }
+
+    private fun refreshLocked(entry: BookEntry, staging: File, read: Map<String, File?>, fresh: Int = 0, ready: () -> Unit = {}): RefreshResult {
         // 先处理没撤销完的事务：它们回滚时可能换掉这本书的目录，不能拿换之前的目录做新副本。
         swaps.requireNoneUnfinished()
         val dir = File(root, entry.id)
         require(dir.isDirectory) { "书籍文件不存在" }
         val changed = entry.sources.mapNotNull { s -> read[s.file]?.takeIf { !BookSources.sameFile(File(dir, s.file), it) }?.let { s to it } }
-        changed.forEach { (s, fresh) -> require(fresh.length() > 0L) { "来源文件为空：${s.name}" } }
+        changed.forEach { (s, file) -> require(file.length() > 0L) { "来源文件为空：${s.name}" } }
         val failed = entry.sources.count { read[it.file] == null }
         if (changed.isEmpty()) return RefreshResult(0, failed)
         replaceBook(entry, staging, { next ->
-            changed.forEach { (s, fresh) -> fresh.copyTo(File(next, s.file), overwrite = true) }
+            changed.forEach { (s, file) -> file.copyTo(File(next, s.file), overwrite = true) }
             // 复制以后时间都变成现在了，改回去：登录以前取的章节要认得出来。
             File(dir, WEB).listFiles()?.forEach { File(File(next, WEB), it.name).setLastModified(it.lastModified()) }
             // 边看边取的换成了整本：正文都在里面了，一章章存着的不再要。
             if (onlineIn(next, entry.sources) == null) File(next, WEB).deleteRecursively()
-        }) { old, content ->
-            old.copy(chapterCount = content.chapters.size, charCount = content.charCount, cover = content.cover, description = content.description)
+        }, ready = ready) { old, content ->
+            old.copy(chapterCount = content.chapters.size, charCount = content.charCount, cover = content.cover, description = content.description, fresh = old.fresh + fresh)
         }
         return RefreshResult(changed.size, failed)
     }
@@ -308,11 +351,11 @@ class Library(private val context: Context) {
     /**
      * 复制一份书目录、改好（[change]）、重新解析，都成了再整个换上去，索引条目跟着换成 [updated]。
      * 规则、插图和缓存都只改副本：重解析失败不能让原书变得不可读。持有本实例的锁时调用。
-     * [moveMarks] 在副本里改批注的位置（见 [JoinedText]），和正文一起换上去。
+     * [moveMarks] 在副本里改批注的位置（见 [JoinedText]），和正文一起换上去。[ready]：都备好了、正要换；这时抛出就不换。
      */
     private fun replaceBook(
         entry: BookEntry, staging: File, change: (File) -> Unit, unreadable: String = "没有读出正文",
-        moveMarks: (File, BookContent) -> Unit = { _, _ -> }, updated: (BookEntry, BookContent) -> BookEntry,
+        moveMarks: (File, BookContent) -> Unit = { _, _ -> }, ready: () -> Unit = {}, updated: (BookEntry, BookContent) -> BookEntry,
     ): BookContent {
         val next = File(staging, "next")
         check(File(root, entry.id).copyRecursively(next)) { "无法复制书籍文件" }
@@ -320,6 +363,7 @@ class Library(private val context: Context) {
         val content = contents.build(next, entry.sources)
         require(content.chapters.isNotEmpty()) { unreadable }
         moveMarks(next, content)
+        ready()
         return swaps.swap(staging, mapOf(entry.id to next)) {
             index.write(index.read().first.map { if (it.id == entry.id) updated(it, content) else it })
             // build 返回的章节懒读暂存目录；提交前先从正式路径重新打开。

@@ -102,9 +102,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.xycs.lingyuereader.AppViewModel
+import com.xycs.lingyuereader.UpdatesModel
 import com.xycs.lingyuereader.NavPage
 import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.pageKey
@@ -271,6 +273,12 @@ internal fun ShelfScreen(vm: AppViewModel) = ProvideGroupedColors {
     val busy by vm.busy.collectAsStateWithLifecycle()
     val importing by vm.imports.running.collectAsStateWithLifecycle()
     val pending by vm.imports.pending.collectAsStateWithLifecycle()
+    val checking by vm.updates.checking.collectAsStateWithLifecycle()
+    // 打开书架、从别的应用回来时：读者开了自动检查的话，看看有没有新章节。
+    LifecycleResumeEffect(loaded) {
+        vm.updates.auto()
+        onPauseOrDispose {}
+    }
     val hero = featuredBook(all)
     val snackbar = rememberAppMessages(vm)
 
@@ -319,8 +327,8 @@ internal fun ShelfScreen(vm: AppViewModel) = ProvideGroupedColors {
             PageTopBar(
                 title = "书架",
                 ground = barGround,
-                // 标题下一行小字：书架上几本、在读几本。
-                summary = if (all.isEmpty()) null else "${all.size} 本　在读 ${all.count { it.progress != null }}",
+                // 标题下一行小字：书架上几本、在读几本、几本有新章节。
+                summary = if (all.isEmpty()) null else "${all.size} 本　在读 ${all.count { it.progress != null }}" + all.count { it.fresh > 0 }.let { if (it == 0) "" else "　$it 本有新章节" },
                 summaryColor = barText,
                 actions = {
                     BarIconButton(LingYueIcons.Search, "搜索", search)
@@ -345,7 +353,7 @@ internal fun ShelfScreen(vm: AppViewModel) = ProvideGroupedColors {
                         }
                     }
                 },
-                bottom = if (!busy) null else ({
+                bottom = checking?.takeIf { !it.quiet && !busy }?.let { now -> ({ CheckingRow(now, vm.updates::stop) }) } ?: if (!busy) null else ({
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(start = Spacing.Page, end = if (importing) 6.dp else Spacing.Page, bottom = if (importing) 0.dp else 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -384,6 +392,8 @@ internal fun ShelfScreen(vm: AppViewModel) = ProvideGroupedColors {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 GroupTabs(vm, groups, shelfPrefs.group, hasUngrouped = all.any { it.groups.isEmpty() }, Modifier.weight(1f))
+                // 书架上有网页书源的书才有。
+                if (all.any { it.fromWebSource }) BarIconButton(LingYueIcons.Refresh, "检查新章节", vm.updates::check, enabled = checking?.quiet != false, tint = c.secondary)
                 SortMenu(vm, shelfPrefs)
             }
         }
@@ -446,6 +456,28 @@ internal fun ShelfScreen(vm: AppViewModel) = ProvideGroupedColors {
     }
 
     pending?.let { files -> ImportDialog(files, vm) }
+}
+
+/** 顶栏下面：正在检查新章节，查到第几本；能停下。 */
+@Composable
+private fun CheckingRow(now: UpdatesModel.Checking, onStop: () -> Unit) {
+    val c = LocalGroupedColors.current
+    Row(Modifier.fillMaxWidth().padding(start = Spacing.Page, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("检查新章节 ${now.done}/${now.all}", color = c.label, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine)
+        FillBar(now.done / now.all.toFloat(), Modifier.weight(1f).padding(start = 12.dp), height = 3.dp, track = c.track)
+        TextAction("停下", onStop)
+    }
+}
+
+/** 封面右下角的一小条朱色书签：检查出来、还没打开看过的新章节。放下面，不盖住封面上的书名。 */
+@Composable
+private fun FreshMark(entry: BookEntry, modifier: Modifier) {
+    if (entry.fresh <= 0) return
+    val c = LocalGroupedColors.current
+    // 特殊：贴在封面底边的小书签，只有上面两个角是圆的，和封面的小圆角相称。
+    Box(modifier.padding(end = 8.dp).clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)).background(c.tint).padding(horizontal = 6.dp, vertical = 2.dp)) {
+        Text("新 ${entry.fresh} 章", color = c.onTint, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
 }
 
 private const val HERO_KEY = "continue-reading"
@@ -594,6 +626,9 @@ internal fun progressLabel(entry: BookEntry): String {
     return "读到第 $chapter/${entry.chapterCount} 章"
 }
 
+/** 接在进度后面：有几章新的。 */
+internal fun freshLabel(entry: BookEntry): String = if (entry.fresh > 0) " · 新 ${entry.fresh} 章" else ""
+
 /** 读到全书的几分之几（按章算）；没读过、不知道有几章的没有。 */
 internal fun chapterFraction(entry: BookEntry): Float? {
     val progress = entry.progress ?: return null
@@ -659,7 +694,7 @@ private fun ContinueReading(entry: BookEntry, vm: AppViewModel, ground: Color, m
             Column(Modifier.padding(top = 10.dp)) {
                 chapterFraction(entry)?.let { read ->
                     FillBar(read, Modifier.fillMaxWidth(), height = 3.dp, track = lerp(ground, c.ink, 0.16f))
-                    Text(progressLabel(entry), color = c.label, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, modifier = Modifier.padding(top = 7.dp, bottom = 10.dp))
+                    Text(progressLabel(entry) + freshLabel(entry), color = c.label, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, modifier = Modifier.padding(top = 7.dp, bottom = 10.dp))
                 }
                 // 整块都能点；这颗墨色胶囊只是告诉你点了会怎样，是书架页唯一的实心按钮。
                 Box(Modifier.heightIn(min = 44.dp).clip(Radius.Full).background(c.ink).padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
@@ -730,14 +765,17 @@ private fun ShelfItem(entry: BookEntry, vm: AppViewModel, modifier: Modifier = M
         menu = true
     }
     Column(modifier.padding(bottom = 16.dp)) {
-        BookCover(
-            entry.title,
-            entry.author.orEmpty(),
-            modifier = open.track,
-            cover = entry.cover?.let { vm.shelf.bookFile(entry.id, it) },
-            onClick = open.click,
-            onLongPress = manage,
-        )
+        Box {
+            BookCover(
+                entry.title,
+                entry.author.orEmpty(),
+                modifier = open.track,
+                cover = entry.cover?.let { vm.shelf.bookFile(entry.id, it) },
+                onClick = open.click,
+                onLongPress = manage,
+            )
+            FreshMark(entry, Modifier.align(Alignment.BottomEnd))
+        }
         Box(Modifier.fillMaxWidth().height(2.dp).background(c.outline))
         // 书名占满整格宽（最多两行），“⋯”挪到下面进度那一行的右边：以前和书名同排，长书名被挤成“长安的荔 / 枝”这样的断行。
         Text(
@@ -838,7 +876,7 @@ private fun ShelfRow(entry: BookEntry, vm: AppViewModel, rule: Boolean, modifier
                     modifier = Modifier.padding(top = 2.dp),
                 )
                 Text(
-                    progressLabel(entry),
+                    progressLabel(entry) + freshLabel(entry),
                     fontSize = TypeScale.Footnote,
                     lineHeight = TypeScale.FootnoteLine,
                     color = if (entry.progress != null) c.tint else c.secondary,

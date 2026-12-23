@@ -48,6 +48,7 @@ fun DetailScreen(vm: AppViewModel, bookId: String) {
     val dialogs = remember { BookDialogState() }
     var switching by rememberSaveable { mutableStateOf(false) }
     val catalogs by vm.catalogs.list.collectAsStateWithLifecycle()
+    val missed by vm.updates.failed.collectAsStateWithLifecycle()
     val sourceName = remember(entry?.sources, catalogs) { entry?.sources?.singleOrNull()?.uri?.let { uri -> catalogs.firstOrNull { it.id == WebClient.catalogOf(uri) }?.name } }
 
     SubPageScaffold(
@@ -87,7 +88,13 @@ fun DetailScreen(vm: AppViewModel, bookId: String) {
                         else row { ActionRow("下载整本") { vm.catalogs.download(RemoteFile(url, web.name, "整本"), entry.title) } }
                     }
                     if (entry.sources.any { it.uri != null }) {
-                        row { ActionRow(if (web != null) "更新目录" else "从原文件刷新") { vm.shelf.refresh(entry, updated = "目录更新了".takeIf { web != null }) } }
+                        row { ActionRow(if (web != null) "更新目录" else "从原文件刷新") {
+                            vm.updates.forget(entry.id)
+                            vm.shelf.refresh(entry, updated = "目录更新了".takeIf { web != null })
+                        } }
+                    }
+                    if (entry.fromWebSource) row {
+                        ToggleRow("检查新章节", entry.follow, subtitle = missed[entry.id]?.takeIf { entry.follow }?.let { "上次没查成：$it" } ?: "完结的、不追了的可以关掉") { vm.shelf.setFollow(entry.id, it) }
                     }
                     if (entry.fromWebSource) row { NavRow("换源", value = sourceName, subtitle = "这家断更、缺章或打不开时，换一家接着读") { switching = true } }
                     row { NavRow("分组", value = entry.groups.joinToString("、").ifEmpty { "没有分组" }) { dialogs.grouping = true } }

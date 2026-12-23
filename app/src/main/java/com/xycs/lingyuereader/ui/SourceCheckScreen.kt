@@ -39,6 +39,15 @@ internal fun WebSourcePace(vm: AppViewModel) {
     }
 }
 
+/** “书源”页底下：打开书架时要不要自己看看有没有新章节。 */
+@Composable
+internal fun WebSourceFollow(vm: AppViewModel) {
+    val prefs by vm.shelf.prefs.collectAsStateWithLifecycle()
+    GroupedSection(footer = "只查书架上网页书源的书，隔四小时以上才再查一次；关着应用时不查。哪本不想查，在它的书籍详情里关掉。") {
+        row { ToggleRow("打开书架时检查新章节", prefs.autoCheck) { on -> vm.shelf.updatePrefs { it.copy(autoCheck = on) } } }
+    }
+}
+
 private fun Catalog.Health?.words(): String = when {
     this == null -> "还没检查"
     broken -> trouble.ifEmpty { "读不了" }

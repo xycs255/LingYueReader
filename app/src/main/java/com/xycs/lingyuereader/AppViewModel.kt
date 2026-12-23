@@ -43,8 +43,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -237,6 +240,25 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
         reload = { reading.refreshView() }, ::showMessage,
     )
 
+    // ---------- 追更 ----------
+
+    /** 正有 AI 在读的书：回到书架以后还接着做，这时换掉正文会把它停下。 */
+    private val inAiUse = combine(study.summaries, study.characters, study.companion, study.notes, translation.state) { summary, people, companion, notes, translating ->
+        listOf(
+            summary.bookId.takeIf { summary.running }, people.bookId.takeIf { people.running }, companion.bookId.takeIf { companion.loading },
+            notes.bookId.takeIf { notes.loading }, translating.bookId.takeIf { translating.running != null },
+        )
+    }
+    /** 正在读的（返回栈里有它的阅读页）、正在听的、正有 AI 在读的书。 */
+    private val inUse = combine(navigator.stack, ReadAloud.state, inAiUse, talk.state) { pages, heard, ai, talking ->
+        (pages.filterIsInstance<Screen.Reader>().map { it.bookId } + ai + heard?.bookId + talking.bookId.takeIf { talking.loading }).filterNotNullTo(HashSet<String>()) as Set<String>
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+    /** 网页书源的书有没有新章节。 */
+    val updates = UpdatesModel(
+        viewModelScope, dispatchers.io, library, shelf, registry, prefs, source = { catalogs.webSource(it) }, look = web::look, append = web::append,
+        inUse, File(app.cacheDir, "updates"), clock::now, ::bookContentChanged, ::showMessage,
+    )
+
     // ---------- 写作 ----------
 
     /** 写作的旧 AI：作品 AI 设置、设定包的 AI、文风范例、补摘要、撤回收尾（写作台不走这里）。 */
@@ -339,6 +361,8 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
             library.progressWrites.collect { error -> reading.reportProgressWrite(error) }
         }
         viewModelScope.launch { navigator.stack.collect { searches.follow(it) } }
+        // 打开了有新章节的书：书架上的记号去掉。
+        viewModelScope.launch { combine(navigator.stack, shelf.books) { pages, _ -> (pages.last() as? Screen.Reader)?.bookId }.collect { id -> id?.let(shelf::seen) } }
         saved.setSavedStateProvider(SAVED_STACK) {
             Bundle().apply { putString(SAVED_STACK, SavedStack.write(navigator.pages.value, _homeTab.value, ::toSave)) }
         }
@@ -376,6 +400,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
      * 按章号缓存的速读、翻译、伴读、讲书状态清掉重读，正打开着就重新加载（不然阅读页一直转圈）。
      */
     private fun bookContentChanged(id: String) {
+        updates.forget(id)
         if (ReadAloud.state.value?.bookId == id) ReadAloud.stop()
         study.contentChanged(id)
         translation.contentChanged(id)

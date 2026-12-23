@@ -141,7 +141,10 @@ fun CatalogsScreen(vm: AppViewModel) {
                 else if (!selecting) item(key = "hint") { FooterText("点书源看设置，长按可以多选。", Modifier.padding(start = 36.dp, end = 36.dp, top = 8.dp, bottom = 20.dp)) }
             }
             if (!selecting) item(key = "rest") {
-                if (web.isNotEmpty()) WebSourcePace(vm)
+                if (web.isNotEmpty()) {
+                    WebSourceFollow(vm)
+                    WebSourcePace(vm)
+                }
                 if (other.isNotEmpty()) GroupedSection(header = "OPDS 与 WebDAV", footer = "点书源浏览，点“编辑”改地址和账号。来自书源的书，在书籍详情里可以检查更新。") {
                     other.forEach { cat -> iconRow { CatalogRow(cat, onEdit = { vm.open(Screen.CatalogEdit(cat.id)) }) { vm.open(Screen.CatalogBrowse(cat.id)) } } }
                 }
