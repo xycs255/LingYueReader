@@ -22,26 +22,70 @@ data class DictInfo(
     val enabled: Boolean,
 )
 
-data class DictSettings(val builtinEnabled: Boolean = true, val dicts: List<DictInfo> = emptyList())
+/** 手机里的词典查不到时怎么接着问。[auto] 是不用点就问；[off] 是关掉的几家（[FollowSource.id]）。 */
+data class FollowSettings(val auto: Boolean = false, val off: Set<String> = emptySet())
+
+data class DictSettings(
+    /** 字典（Unihan）：每个字的读音、部首、笔画。 */
+    val chars: Boolean = true,
+    /** 英文释义（CC-CEDICT）。关掉只是不显示，长按选词、注音照样用它。 */
+    val english: Boolean = true,
+    val dicts: List<DictInfo> = emptyList(),
+    /** 下载的中文词典里关掉的（[DictPack.id]）。 */
+    val packsOff: Set<String> = emptySet(),
+    /** 查词结果的先后：下载的和导入的一起排。没列出来的见 [ordered]。 */
+    val order: List<String> = emptyList(),
+    val follow: FollowSettings = FollowSettings(),
+    /** 一本中文词典都没装时，查词卡片上提不提。 */
+    val offer: Boolean = true,
+) {
+    /** [packs] 是装好的下载词典。没排过的：下载的接在排好的下载词典后面（都没排过就在最前），导入的接在最后。 */
+    fun ordered(packs: List<String>): List<String> {
+        val known = packs + dicts.map { it.id }
+        val listed = order.filter { it in known }.distinct()
+        val fresh = packs.filter { it !in listed }
+        val at = listed.indexOfLast { it in packs } + 1
+        return listed.take(at) + fresh + listed.drop(at) + dicts.map { it.id }.filter { it !in listed }
+    }
+}
 
 /** 一次查词的全部结果。 */
 data class LookupResult(
     val word: String,
     /** 内置字典：词里每个字。 */
     val chars: List<CharEntry>,
-    /** 内置词典：整词的释义。 */
+    /** 英文释义（CC-CEDICT）：整词的。 */
     val words: List<WordEntry>,
     /** 以这个词开头的相关词语。 */
     val related: List<String>,
-    /** 各本导入词典查到的（按词典顺序，没查到的不列）。 */
-    val imported: List<Pair<DictInfo, List<MdictEntry>>>,
-)
+    /** 各本中文词典（下载的、导入的）查到的，按读者排的先后，没查到的不列。 */
+    val found: List<Found> = emptyList(),
+    /** 整词的拼音：英文释义关着也给，词典里没有的按字拼。 */
+    val pinyin: String? = null,
+) {
+    /** 导入的词典查到的。 */
+    val imported: List<Pair<DictInfo, List<MdictEntry>>> get() = found.filterIsInstance<Found.Imported>().map { it.dict to it.entries }
+
+    /** 查的是单字时，字典里的这个字。 */
+    val single: CharEntry? get() = chars.singleOrNull()?.takeIf { word.codePointCount(0, word.length) == 1 }
+
+    /** 手机里的词典都没有这个词（词里单个的字查得到不算）。 */
+    val missing: Boolean get() = found.isEmpty() && words.isEmpty() && single == null
+
+    companion object {
+        fun empty(word: String) = LookupResult(word, emptyList(), emptyList(), emptyList())
+    }
+}
 
 /**
- * 词典：内置的 Unihan 字典与 CC-CEDICT 词典，加上用户导入的 MDict 词典。
+ * 词典：自带的 Unihan 字典与 CC-CEDICT 英文释义，读者选了下载的中文词典（[packs]），加上读者导入的 MDict 词典。
  * 导入的词典存放在 files/dicts/<id>/，每份 .mdx/.mdd 旁边有一份我们自己的排序索引。
  */
-class Dictionaries(private val context: Context) {
+class Dictionaries(
+    private val context: Context,
+    /** 下载的中文词典。 */
+    val packs: DictPackFiles = DictPackFiles(File(context.filesDir, "dict-packs")),
+) {
     private val root = File(context.filesDir, "dicts").apply { mkdirs() }
     private val settingsFile = File(root, "dicts.json")
     private val opened = HashMap<String, MdictDictionary>()
@@ -93,7 +137,7 @@ class Dictionaries(private val context: Context) {
     private fun builtinUnihan(): Unihan =
         unihan ?: context.assets.open("dict/unihan.tsv").use { Unihan(it) }.also { unihan = it }
 
-    /** 注音用的拼音标注器（用内置词库，不受“内置词典”开关影响）。第一次调用要读字表，放在后台线程。 */
+    /** 注音用的拼音标注器（用自带的词库，不受开关影响）。第一次调用要读字表，放在后台线程。 */
     fun pinyinAnnotator(): PinyinAnnotator = PinyinAnnotator.of(builtinCedict(), builtinUnihan())
 
     // ---------- 设置与列表 ----------
@@ -134,22 +178,41 @@ class Dictionaries(private val context: Context) {
         }
     }
 
-    fun setBuiltinEnabled(enabled: Boolean) = edit { it.copy(builtinEnabled = enabled) }
+    fun setChars(enabled: Boolean) = edit { it.copy(chars = enabled) }
 
-    fun setEnabled(id: String, enabled: Boolean) =
-        edit { s -> s.copy(dicts = s.dicts.map { if (it.id == id) it.copy(enabled = enabled) else it }) }
+    fun setEnglish(enabled: Boolean) = edit { it.copy(english = enabled) }
+
+    fun setFollow(follow: FollowSettings) = edit { it.copy(follow = follow) }
+
+    /** 查词卡片上“以后不提”下载中文词典。 */
+    fun dismissOffer() = edit { it.copy(offer = false) }
+
+    /** 装好的下载词典。 */
+    fun installedPacks(): List<String> = DictPacks.ALL.map { it.id }.filter { packs.version(it) != null }
+
+    fun setEnabled(id: String, enabled: Boolean) = edit { s ->
+        if (DictPacks.of(id) != null) {
+            s.copy(packsOff = if (enabled) s.packsOff - id else s.packsOff + id)
+        } else {
+            s.copy(dicts = s.dicts.map { if (it.id == id) it.copy(enabled = enabled) else it })
+        }
+    }
 
     /** 调整查词结果里的先后。 */
     fun move(id: String, up: Boolean) = edit { s ->
-        val list = s.dicts.toMutableList()
-        val i = list.indexOfFirst { it.id == id }
+        val list = s.ordered(installedPacks()).toMutableList()
+        val i = list.indexOf(id)
         val j = if (up) i - 1 else i + 1
         if (i >= 0 && j in list.indices) list[i] = list[j].also { list[j] = list[i] }
-        s.copy(dicts = list)
+        s.copy(order = list)
     }
 
     /** 先从清单上去掉再删文件：删到一半被杀，不会留下一本列着却读不出的词典。 */
     fun remove(id: String) {
+        if (DictPacks.of(id) != null) {
+            packs.delete(id)
+            return
+        }
         edit { s -> s.copy(dicts = s.dicts.filterNot { it.id == id }) }
         synchronized(this) { opened.remove(id) }
         File(root, id).deleteRecursively()
@@ -176,7 +239,14 @@ class Dictionaries(private val context: Context) {
             val fresh = here.filterValues { it == null }.keys
             fun merged(): ByteArray {
                 val ids = restored.map { it.id }.toSet()
-                return encode(DictSettings(packed.builtinEnabled, restored.distinctBy { it.id } + settings().dicts.filter { it.id !in ids }))
+                // 本机已有同一本时用本机的，先后里也换成本机那本的编号。
+                val local = here.entries.mapNotNull { (d, l) -> l?.let { d.id to it.id } }.toMap()
+                val mine = settings()
+                val extra = mine.dicts.filter { it.id !in ids }
+                val listed = packed.order.map { local[it] ?: it }
+                // 备份里排过先后的照备份的；没列出来的，本机排过就照本机的接在后面，最后是新来的。都没排过就还是默认的（下载的在最前）。
+                val rest = if (mine.order.isNotEmpty()) mine.ordered(installedPacks()) else extra.map { it.id }
+                return encode(packed.copy(dicts = restored.distinctBy { it.id } + extra, order = if (listed.isEmpty() && mine.order.isEmpty()) emptyList() else (listed + rest + restored.map { it.id }).distinct()))
             }
             if (fresh.isEmpty()) {
                 swaps.requireNoneUnfinished()
@@ -253,29 +323,49 @@ class Dictionaries(private val context: Context) {
 
     // ---------- 查询 ----------
 
-    /** 选词用：内置词库或任一本启用的导入词典里有这个词。 */
+    /** 选词用：自带的词库、任一本开着的中文词典里有这个词。 */
     fun isWord(word: String): Boolean {
         val s = settings()
-        if (s.builtinEnabled && runCatching { builtinCedict().contains(word) }.getOrDefault(false)) return true
+        if (runCatching { builtinCedict().contains(word) }.getOrDefault(false)) return true
+        if (DictPacks.ALL.any { it.id !in s.packsOff && runCatching { packs.open(it.id)?.contains(word) }.getOrNull() == true }) return true
         return s.dicts.any { it.enabled && runCatching { open(it)?.contains(word) }.getOrNull() == true }
     }
 
     fun lookup(word: String): LookupResult {
         val s = settings()
         // 划选了一长段时不逐字列字典。
-        val chars = if (s.builtinEnabled && word.codePointCount(0, word.length) <= 8) {
+        val chars = if (s.chars && word.codePointCount(0, word.length) <= 8) {
             word.codePoints().toArray().map { String(Character.toChars(it)) }.distinct()
                 .filter { WordFinder.isHan(it[0]) }.mapNotNull { builtinUnihan()[it] }
         } else {
             emptyList()
         }
-        val words = if (s.builtinEnabled) builtinCedict().lookup(word) else emptyList()
-        val related = if (s.builtinEnabled && word.length <= 4) builtinCedict().withPrefix(word, 12) else emptyList()
-        // 一本导入的词典读坏了只跳过它，不能连内置词典和别的词典的结果一起丢掉。
-        val imported = s.dicts.filter { it.enabled }.mapNotNull { d ->
-            runCatching { open(d)?.lookup(word) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { d to it }
-        }
-        return LookupResult(word, chars, words, related, imported)
+        val english = builtinCedict().lookup(word)
+        val related = if (word.length <= 4) builtinCedict().withPrefix(word, 12) else emptyList()
+        val installed = installedPacks()
+        // 一本读坏了只跳过它，不能连别的词典的结果一起丢掉。
+        val found = s.ordered(installed).mapNotNull { id -> runCatching { if (id in installed) pack(id, word, s) else imported(id, word, s) }.getOrNull() }
+        return LookupResult(word, chars, if (s.english) english else emptyList(), related, found, english.firstOrNull()?.pinyin ?: spelled(word))
+    }
+
+    /** 词典里没有的短词，按每个字最常用的读音拼出来。 */
+    private fun spelled(word: String): String? {
+        val hans = word.codePoints().toArray().map { String(Character.toChars(it)) }
+        if (hans.size !in 2..4 || !hans.all { WordFinder.isHan(it[0]) }) return null
+        val readings = hans.map { builtinUnihan()[it]?.readings?.firstOrNull() ?: return null }
+        return readings.joinToString(" ")
+    }
+
+    private fun pack(id: String, word: String, s: DictSettings): Found? {
+        val pack = DictPacks.of(id)?.takeIf { id !in s.packsOff } ?: return null
+        val rows = packs.open(id)?.lookup(word).orEmpty().sortedBy { ZhEntries.order(id, it) }
+        // “「過」的異體字。”这种指路的条目排在正条后面。
+        return rows.map { ZhEntries.parse(id, it) }.sortedBy { it.pointer }.takeIf { it.isNotEmpty() }?.let { Found.Pack(pack, it) }
+    }
+
+    private fun imported(id: String, word: String, s: DictSettings): Found? {
+        val d = s.dicts.firstOrNull { it.id == id && it.enabled } ?: return null
+        return open(d)?.lookup(word)?.takeIf { it.isNotEmpty() }?.let { Found.Imported(d, it) }
     }
 
     /** 释义 HTML 里引用的图片、样式。 */
@@ -293,11 +383,20 @@ class Dictionaries(private val context: Context) {
 
         private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { getString(it) }
 
-        internal fun decode(json: String): DictSettings {
+        /** 旧版本存的里面没有的几项按 [missing] 的来：恢复旧备份时保持本机现在的。 */
+        internal fun decode(json: String, missing: DictSettings = DictSettings()): DictSettings {
             val o = JSONObject(json)
             val arr = o.optJSONArray("dicts") ?: JSONArray()
+            val follow = o.optJSONObject("follow") ?: JSONObject()
+            // 以前字典和英文释义是一个开关。
+            val builtin = o.optBoolean("builtin", true)
             return DictSettings(
-                builtinEnabled = o.optBoolean("builtin", true),
+                chars = o.optBoolean("chars", builtin),
+                english = o.optBoolean("english", builtin),
+                packsOff = if (o.has("packsOff")) o.optJSONArray("packsOff").strings().toSet() else missing.packsOff,
+                order = o.optJSONArray("order").strings(),
+                follow = if (o.has("follow")) FollowSettings(follow.optBoolean("auto"), follow.optJSONArray("off").strings().toSet()) else missing.follow,
+                offer = o.optBoolean("offer", missing.offer),
                 dicts = (0 until arr.length()).map { i ->
                     val d = arr.getJSONObject(i)
                     DictInfo(
@@ -313,13 +412,17 @@ class Dictionaries(private val context: Context) {
             )
         }
 
-        internal fun encode(s: DictSettings): ByteArray = JSONObject().put("builtin", s.builtinEnabled).put("dicts", JSONArray().apply {
-            s.dicts.forEach { d ->
-                put(JSONObject().put("id", d.id).put("title", d.title).put("mdx", d.mdx)
+        internal fun encode(s: DictSettings): ByteArray = JSONObject()
+            // “builtin”留给旧版本读。
+            .put("builtin", s.chars || s.english).put("chars", s.chars).put("english", s.english)
+            .put("packsOff", JSONArray(s.packsOff.toList())).put("order", JSONArray(s.order)).put("offer", s.offer)
+            .put("follow", JSONObject().put("auto", s.follow.auto).put("off", JSONArray(s.follow.off.toList())))
+            .put("dicts", JSONArray(s.dicts.map { d ->
+                JSONObject().put("id", d.id).put("title", d.title).put("mdx", d.mdx)
                     .put("mdds", JSONArray(d.mdds)).put("loose", JSONArray(d.loose))
-                    .put("entries", d.entries).put("enabled", d.enabled))
-            }
-        }).toString().toByteArray()
+                    .put("entries", d.entries).put("enabled", d.enabled)
+            }))
+            .toString().toByteArray()
 
         /** 给目录里的词典建好我们自己的索引；读不出时抛出。 */
         internal fun index(dir: File, mdx: String, mdds: List<String>): MdictFile {

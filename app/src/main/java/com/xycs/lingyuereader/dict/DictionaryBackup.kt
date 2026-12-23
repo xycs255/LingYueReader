@@ -11,7 +11,7 @@ import java.io.File
 
 /**
  * 导入的词典：清单在 `dicts/dicts.json`，文件在 `dicts/<id>/`。一本词典要么整本带上、要么不带。
- * 我们自己建的索引（.idx）不带，恢复时重建——顺便就查过词典读不读得出。内置词库在安装包里，只带开关。
+ * 我们自己建的索引（.idx）不带，恢复时重建——顺便就查过词典读不读得出。自带的词库在安装包里，下载的中文词典再下一次就有，都只带开关和先后。
  */
 internal class DictionaryBackup(
     private val dictionaries: Dictionaries,
@@ -66,7 +66,7 @@ internal class DictionaryBackup(
         override fun check() {
             val list = File(dir, LIST)
             if (!list.isFile) return
-            val packed = Dictionaries.decode(list.readText())
+            val packed = Dictionaries.decode(list.readText(), missing = dictionaries.settings())
             require(packed.dicts.map { it.id }.distinct().size == packed.dicts.size) { "词典清单有重复" }
             val good = packed.dicts.mapNotNull { d ->
                 if (d.id in tooLarge) {

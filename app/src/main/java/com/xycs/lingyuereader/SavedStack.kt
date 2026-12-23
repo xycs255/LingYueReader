@@ -63,6 +63,7 @@ object SavedStack {
             is Screen.Search -> Fields("search", "book" to s.bookId, "query" to s.query.ifEmpty { null }, "wide" to s.wide.takeIf { it })
             is Screen.Detail -> Fields("detail", "book" to s.bookId)
             Screen.Dictionaries -> Fields("dictionaries")
+            is Screen.DictSource -> Fields("dictSource", "source" to s.source)
             Screen.Ai -> Fields("ai")
             Screen.ReadAloudVoice -> Fields("voice")
             Screen.Catalogs -> Fields("catalogs")
@@ -109,6 +110,7 @@ object SavedStack {
             "search" -> Screen.Search(text("book"), text("query").orEmpty(), o.optBoolean("wide"))
             "detail" -> Screen.Detail(book())
             "dictionaries" -> Screen.Dictionaries
+            "dictSource" -> Screen.DictSource(o.getString("source"))
             "ai" -> Screen.Ai
             "voice" -> Screen.ReadAloudVoice
             "catalogs" -> Screen.Catalogs

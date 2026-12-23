@@ -221,12 +221,14 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle = Saved
     /** 生词本。 */
     val vocabulary = VocabularyModel(viewModelScope, dispatchers.io, clock, vocabularyStore, assistant, ::showMessage)
     /** 在正文里选字、查词。 */
-    val words = WordsModel(viewModelScope, dispatchers.io, dictStore, vocabulary, marks, assistant, reading.book, ::showMessage)
+    val words = WordsModel(viewModelScope, dispatchers.io, dictStore, vocabulary, marks, assistant, reading.book, ::showMessage, keys = { dictionaries.keys.value })
+        .also { dictionaries.changed = it::refresh }
 
     // ---------- AI 帮着读 ----------
 
     /** 读书笔记、速读、伴读、人物表。 */
     val study = StudyModel(viewModelScope, dispatchers.io, clock, library, assistant, reading.book, marks)
+        .also { s -> words.isPerson = { s.characterFor(it) != null } }
     /** 讲书。 */
     val talk = TalkModel(app, viewModelScope, dispatchers.io, clock, library, assistant, ai, voices, reading.book)
     /** 整章翻译。 */

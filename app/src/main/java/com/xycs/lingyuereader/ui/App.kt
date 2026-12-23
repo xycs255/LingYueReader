@@ -219,6 +219,7 @@ fun App(vm: AppViewModel = viewModel()) {
             is Screen.Search -> SearchScreen(vm, screen)
             is Screen.Detail -> DetailScreen(vm, screen.bookId)
             Screen.Dictionaries -> DictionariesScreen(vm)
+            is Screen.DictSource -> DictSourceScreen(vm, screen.source)
             Screen.Ai -> AiScreen(vm)
             Screen.ReadAloudVoice -> ReadAloudVoiceScreen(vm)
             Screen.Catalogs -> CatalogsScreen(vm)

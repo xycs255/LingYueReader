@@ -36,6 +36,8 @@ sealed interface Screen {
     ) : Screen
     data class Detail(val bookId: String) : Screen
     data object Dictionaries : Screen
+    /** 一家在线词典的密钥（[source] 是 [com.xycs.lingyuereader.dict.FollowSource.id]）。 */
+    data class DictSource(val source: String) : Screen
     /** AI 服务（全局）：服务商、模型、密钥。这部书怎么写在 [WorkAi]。 */
     data object Ai : Screen
     /** 听书声音：用哪种声音（系统、离线、AI）、语速、各自的声音，离线模型、AI 朗读服务商都在这一页设。 */

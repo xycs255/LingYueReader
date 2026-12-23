@@ -283,6 +283,9 @@ private fun WordCard(
         Column(Modifier.padding(end = 8.dp)) {
             val gloss = DictGloss.clean(w.gloss)
             if (gloss.isNotBlank()) Text(gloss, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine, modifier = Modifier.padding(top = 4.dp))
+            if (gloss.isNotBlank() && w.source.isNotBlank()) {
+                Text("释义：${w.source}", color = scheme.onSurfaceVariantSummary, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, modifier = Modifier.padding(top = 4.dp))
+            }
             if (w.context.isNotBlank()) {
                 Row(Modifier.padding(top = 10.dp).height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
                     Box(Modifier.width(2.dp).fillMaxHeight().clip(Radius.Full).background(scheme.primary.copy(alpha = 0.4f)))

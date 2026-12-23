@@ -87,6 +87,7 @@ internal object RowIconColors {
 @Composable
 fun MeScreen(vm: AppViewModel) {
     val dicts by vm.dictionaries.settings.collectAsStateWithLifecycle()
+    val packs by vm.dictionaries.packs.collectAsStateWithLifecycle()
     val shelf by vm.shelf.books.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val settings by vm.settings.reader.collectAsStateWithLifecycle()
@@ -144,7 +145,7 @@ fun MeScreen(vm: AppViewModel) {
                             iconRow {
                                 NavRow(
                                     "词典",
-                                    value = if (dicts.dicts.isNotEmpty()) "导入 ${dicts.dicts.size} 本" else if (dicts.builtinEnabled) "内置" else "已关闭",
+                                    value = (dicts.dicts.size + packs.installed.size).let { if (it > 0) "$it 本" else "没装中文词典" },
                                     icon = LingYueIcons.Translate,
                                     iconBackground = RowIconColors.Dictionary,
                                 ) { vm.open(Screen.Dictionaries) }
@@ -226,7 +227,7 @@ fun MeScreen(vm: AppViewModel) {
                                 row { NavRow("现在备份一次", icon = LingYueIcons.Upload, iconBackground = RowIconColors.Upload, enabled = !busy, onClick = vm.backups::backupNow) }
                             }
                         }
-                        GroupedSection(header = "关于", footer = "灵阅：开源、无广告，默认不联网（只在你使用 AI 服务、书源或下载离线语音模型时联网）。代码以 Apache-2.0 发布；楷体用的是霞鹜文楷（SIL OFL 1.1，许可证随安装包附在 assets/licenses 里）。") {
+                        GroupedSection(header = "关于", footer = "灵阅：开源、无广告，默认不联网（只在你使用 AI 服务、书源、在线词典，或下载中文词典、离线语音模型时联网）。代码以 Apache-2.0 发布；楷体用的是霞鹜文楷（SIL OFL 1.1，许可证随安装包附在 assets/licenses 里）。") {
                             row { ValueRow("版本", version, icon = LingYueIcons.Info, iconBackground = RowIconColors.Info) }
                             row { NavRow("项目主页", "GitHub", icon = LingYueIcons.External, iconBackground = RowIconColors.Link) { openHome() } }
                             row {

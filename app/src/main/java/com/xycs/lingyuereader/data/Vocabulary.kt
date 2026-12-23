@@ -30,6 +30,8 @@ data class VocabWord(
     val example: String = "",
     /** 下次该复习的时间；0 表示随时。 */
     val due: Long = 0,
+    /** 释义出自哪里（词典名、AI），可能为空。 */
+    val source: String = "",
 ) {
     /** 学习中、且到了该复习的时候。 */
     fun isDue(now: Long): Boolean = !mastered && due <= now
@@ -70,10 +72,11 @@ class Vocabulary internal constructor(
 
     /** 已收入的词又查了一次。 */
     /** AI 补的释义、读音、例句：给了的才改，原有的读音不覆盖。 */
-    fun annotate(word: String, gloss: String? = null, reading: String? = null, example: String? = null) = update { list ->
+    fun annotate(word: String, gloss: String? = null, reading: String? = null, example: String? = null, source: String = "") = update { list ->
         list.map { w ->
             if (w.word != word) w else w.copy(
                 gloss = gloss?.takeIf { it.isNotBlank() } ?: w.gloss,
+                source = if (gloss.isNullOrBlank()) w.source else source,
                 reading = w.reading.ifBlank { reading.orEmpty() },
                 example = example ?: w.example,
             )
@@ -145,7 +148,7 @@ class Vocabulary internal constructor(
             append("## ").append(w.word)
             if (w.reading.isNotBlank()) append("（").append(w.reading).append("）")
             append("\n\n")
-            if (w.gloss.isNotBlank()) append(w.gloss).append("\n\n")
+            if (w.gloss.isNotBlank()) append(w.gloss).append(if (w.source.isNotBlank()) "（释义：${w.source}）\n\n" else "\n\n")
             if (w.context.isNotBlank()) append("> ").append(w.context).append("\n>\n> ——《").append(w.bookTitle).append("》\n\n")
         }
     }
@@ -160,7 +163,7 @@ class Vocabulary internal constructor(
                 JSONObject().put("word", w.word).put("reading", w.reading).put("gloss", w.gloss).put("context", w.context)
                     .put("bookId", w.bookId).put("bookTitle", w.bookTitle).put("addedAt", w.addedAt)
                     .put("lookups", w.lookups).put("mastered", w.mastered).put("reviewedAt", w.reviewedAt)
-                    .put("interval", w.interval).put("due", w.due).put("example", w.example),
+                    .put("interval", w.interval).put("due", w.due).put("example", w.example).put("source", w.source),
             )
         }
         file.parentFile?.mkdirs()
@@ -197,6 +200,7 @@ class Vocabulary internal constructor(
                 interval = nonNegativeLong(o, "interval").also { require(it <= Int.MAX_VALUE) { "生词记录的 interval 太大" } }.toInt(),
                 due = nonNegativeLong(o, "due"),
                 example = textField(o, "example"),
+                source = textField(o, "source"),
             )
         }
     }

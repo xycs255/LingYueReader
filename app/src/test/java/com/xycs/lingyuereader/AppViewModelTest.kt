@@ -821,7 +821,7 @@ class AppViewModelTest {
         file.deleteRecursively()
         File(file, "占着").mkdirs()
         try {
-            vm.dictionaries.setBuiltinEnabled(false)
+            vm.dictionaries.setEnglish(false)
             waitUntilReady { vm.messages.last.value.orEmpty().contains("词典没有改成") }
         } finally {
             file.deleteRecursively()

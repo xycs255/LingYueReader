@@ -42,6 +42,7 @@ private fun seedDictBook() {
     val files = context.filesDir
     File(files, "books").deleteRecursively()
     File(files, "dicts").deleteRecursively()
+    File(files, "dict-packs").deleteRecursively()
     val dir = File(files, "books/b1").apply { mkdirs() }
     File(dir, "s0.txt").writeText("第一章 开端\n银行门口排着长队\n")
     val entry = JSONObject()
@@ -102,7 +103,7 @@ class DictionaryUiTest {
         waitForText("部首")
         // 从面板进词典管理。
         compose.onNodeWithText("管理词典").performScrollTo().performClick()
-        waitForText("基础字典与词典")
+        waitForText("词典里查不到时")
     }
 
     @Test
@@ -219,7 +220,7 @@ class DictionaryUiTest {
         waitForText("测试书")
         importFixture("v2_zlib_utf8.mdx")
         compose.onNodeWithText("我的").performClick()
-        waitForText("导入 1 本")
+        waitForText("1 本")
         compose.onNodeWithText("词典").performClick()
         waitForText("3004 个词条")
         // 苹果式编辑：先点“编辑”，每行出现删除。

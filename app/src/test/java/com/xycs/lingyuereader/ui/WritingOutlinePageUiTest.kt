@@ -141,8 +141,11 @@ class WritingOutlinePageUiTest {
         SemanticsMatcher("正着排") { it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)?.reverseScrolling == false }
 
     private fun scrollTo(matcher: SemanticsMatcher) {
-        compose.onNode(pageList).performScrollToNode(matcher)
-        ui.waitFor(matcher)
+        // 页面分几批读出来：上面的行后到，会把刚滚到的又推出屏幕，所以没看见就再滚一次。
+        ui.waitFor {
+            runCatching { compose.onNode(pageList).performScrollToNode(matcher) }
+            ui.exists(matcher)
+        }
     }
 
     @Test

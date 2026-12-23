@@ -9,6 +9,8 @@ import com.xycs.lingyuereader.ai.AiTurn
 import com.xycs.lingyuereader.ai.AnswerLength
 import com.xycs.lingyuereader.data.BookEntry
 import com.xycs.lingyuereader.data.DictGloss
+import com.xycs.lingyuereader.dict.DictPacks
+import com.xycs.lingyuereader.dict.brief
 import com.xycs.lingyuereader.data.VocabWord
 import com.xycs.lingyuereader.data.Vocabulary
 import kotlinx.coroutines.CancellationException
@@ -20,6 +22,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** 接着问来的释义：读音（可能没有）、谁答的。 */
+data class AskedGloss(val gloss: String, val reading: String, val source: String)
 
 /** 生词本：收词、删词、复习，AI 给例句、补释义。 */
 class VocabularyModel(
@@ -58,19 +63,15 @@ class VocabularyModel(
         }
     }
 
-    /** 把查词面板里的词 [l] 收进生词本（[book] 是在哪本书里查的）：释义摘要取内置词典或导入词典的第一条。 */
-    fun add(l: Lookup, book: BookEntry?) {
-        val r = l.result
-        val word = r?.words?.firstOrNull()
-        val char = r?.chars?.firstOrNull()?.takeIf { l.word.codePointCount(0, l.word.length) == 1 }
-        // 导入词典的一条往往先是目录、部首笔画，挑出读音和带义项编号的那几段。
-        val imported = r?.imported?.firstOrNull()?.second?.firstOrNull()?.html?.let { DictGloss.summarize(it) }
-        val reading = word?.pinyin ?: char?.readings?.firstOrNull() ?: imported?.reading ?: ""
-        val gloss = when {
-            word != null -> word.definitions.take(3).joinToString("；")
-            char != null && char.definition.isNotBlank() -> char.definition
-            else -> imported?.gloss ?: ""
-        }
+    /** 把查词面板里的词 [l] 收进生词本（[book] 是在哪本书里查的）：读音、释义和小卡片上显示的一样；手机里的词典都没有的，用接着问来的 [answer]。 */
+    fun add(l: Lookup, book: BookEntry?, answer: AskedGloss? = null) {
+        val brief = l.result?.brief()
+        val asked = answer?.takeIf { brief == null || brief.onlyThere }
+        val reading = brief?.reading?.ifEmpty { null } ?: asked?.reading?.ifEmpty { null } ?: l.result?.pinyin.orEmpty()
+        // 教育部那本的授权不许改动：摘哪几句，字和标点都照原样。
+        val verbatim = brief?.source == DictPacks.MOE.title
+        val gloss = brief?.takeIf { !it.onlyThere }?.senses?.joinToString(if (verbatim) " " else "；") { if (verbatim) it.text else it.text.trimEnd('。') } ?: asked?.gloss.orEmpty()
+        val source = if (verbatim) "中華民國教育部《重編國語辭典修訂本》" else brief?.takeIf { !it.onlyThere }?.source ?: asked?.source.orEmpty()
         val entry = VocabWord(
             word = l.word,
             reading = reading,
@@ -79,8 +80,16 @@ class VocabularyModel(
             bookId = book?.id ?: "",
             bookTitle = book?.title ?: "",
             addedAt = clock.stamp(),
+            source = if (gloss.isEmpty()) "" else source,
         )
         change("已收入生词本") { store.add(entry) }
+    }
+
+    /** 收入时还没问到、后来答了的：释义仍空着才补上。 */
+    fun fill(word: String, answer: AskedGloss) {
+        change {
+            if (store.list().any { it.word == word && it.gloss.isBlank() }) store.annotate(word, gloss = answer.gloss, reading = answer.reading, source = answer.source)
+        }
     }
 
     fun remove(word: String) {
@@ -149,7 +158,7 @@ class VocabularyModel(
                 for (batch in blanks.chunked(AiStudy.GLOSS_BATCH)) {
                     val answer = assistant.complete(null, AiStudy.glosses(batch.map { it.word to it.context }), AnswerLength.SHORT, job = AiJob.VOCABULARY)
                     val got = AiStudy.parseGlosses(answer, batch.map { it.word }.toSet())
-                    withContext(io) { got.forEach { (w, rg) -> store.annotate(w, gloss = rg.second, reading = rg.first) } }
+                    withContext(io) { got.forEach { (w, rg) -> store.annotate(w, gloss = rg.second, reading = rg.first, source = "AI") } }
                     filled += got.size
                     _words.value = withContext(io) { store.list() }
                 }

@@ -88,7 +88,7 @@ fun AiScreen(vm: AppViewModel) {
         ) {
             item {
                 GroupedSection(
-                    footer = "开启后，选文、查词、生词本和阅读菜单里出现 AI 功能。只在你点这些功能时联网，只发选中的文字和读过的部分；关着不联网。",
+                    footer = "开启后，选文、查词、生词本和阅读菜单里出现 AI 功能。只在你点这些功能、或打开了词典的“自动接着查”时联网，只发选中的文字、要查的词和原句、读过的部分，附上书名；关着不联网。",
                 ) {
                     row {
                         ToggleRow("启用 AI 服务", config.enabled, icon = LingYueIcons.Sparkle, iconBackground = RowIconColors.Ai) { on ->
