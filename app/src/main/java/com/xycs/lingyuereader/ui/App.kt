@@ -547,7 +547,7 @@ private fun ContinueReading(entry: BookEntry, vm: AppViewModel, modifier: Modifi
 }
 
 /** 封面、书架卡片按下时下沉（miuix Sink）；墨水屏 / 省电、系统关了动画时不动，免得留残影。 */
-private fun shelfPressFeedback(): PressFeedbackType = if (Effects.noMotion) PressFeedbackType.None else PressFeedbackType.Sink
+internal fun shelfPressFeedback(): PressFeedbackType = if (Effects.noMotion) PressFeedbackType.None else PressFeedbackType.Sink
 
 /** 封面在窗口里的位置，点开时交给 [OpenFrom]，阅读页从这里放大出来。 */
 private class OpenFromCover(val track: Modifier, val click: () -> Unit)
@@ -808,88 +808,6 @@ internal fun BookDialogs(entry: BookEntry, vm: AppViewModel, dialogs: BookDialog
                 confirmText = "移除",
                 destructive = true,
             )
-        }
-    }
-}
-
-/** 生成封面的底色：低饱和的书皮色，各自偏一点暖或冷，书架上并排不撞色。 */
-private val coverColors = listOf(
-    Color(0xFF8A4A3C), Color(0xFF3E5A73), Color(0xFF4E6A4F), Color(0xFF7A6142),
-    Color(0xFF5B5274), Color(0xFF3F6B6A), Color(0xFF7B4A5E), Color(0xFF5A5A50),
-)
-
-/** 生成的封面按书名取的底色。 */
-private fun coverTint(title: String): Color = coverColors[Math.floorMod(title.hashCode(), coverColors.size)]
-
-/** 打开书时阅读页先铺的封面色：生成的封面才有；用图片封面的取不到一种颜色，不铺。 */
-private fun generatedCoverTint(entry: BookEntry): Color? = if (entry.cover == null) coverTint(entry.title) else null
-
-/**
- * 没有封面图时按书名生成一张：布面色块、左边一道书脊、上方衬线书名和一道短线、下方作者。
- * [compact] 是列表里的小封面，只写书名第一个字。
- */
-@Composable
-fun BookCover(
-    title: String,
-    author: String,
-    modifier: Modifier = Modifier,
-    cover: java.io.File? = null,
-    compact: Boolean = false,
-    onClick: (() -> Unit)? = null,
-    onLongPress: (() -> Unit)? = null,
-) {
-    val color = coverTint(title)
-    val ink = Color(0xFFF6EEDF)
-    Card(
-        modifier = modifier.fillMaxWidth().aspectRatio(0.7f),
-        // 生成的封面照实物书的圆角，比界面的圆角档小。
-        cornerRadius = if (compact) 4.dp else 6.dp,
-        insideMargin = PaddingValues(0.dp),
-        onClick = onClick,
-        onLongPress = onLongPress,
-        pressFeedbackType = shelfPressFeedback(),
-    ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(lerp(color, Color.White, 0.08f), lerp(color, Color.Black, 0.12f)))),
-        ) {
-            if (cover?.isFile == true) {
-                CoverImage(cover, Modifier.fillMaxSize())
-            } else if (compact) {
-                Text(
-                    title.take(1),
-                    color = ink,
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = TypeScale.Title,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-            } else {
-                Column(
-                    Modifier.fillMaxSize().padding(start = 16.dp, end = 10.dp, top = 18.dp, bottom = 12.dp),
-                ) {
-                    Text(
-                        title,
-                        color = ink,
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = TypeScale.Body,
-                        lineHeight = TypeScale.BodyLine,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Box(Modifier.padding(top = 8.dp).width(18.dp).height(1.5.dp).background(ink.copy(alpha = 0.6f)))
-                    Spacer(Modifier.weight(1f))
-                    if (author.isNotBlank()) {
-                        // 封面上的作者名按封面大小定，比界面最小的字还小一号。
-                        Text(author, color = ink.copy(alpha = 0.75f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-            // 书脊：左边一道暗色，紧挨着一线高光，像布面精装书的折口。实物封面上也压一道，书架上看着是一本本书。
-            Box(Modifier.width(if (compact) 3.dp else 6.dp).fillMaxHeight().background(Color.Black.copy(alpha = 0.22f)))
-            Box(Modifier.padding(start = if (compact) 3.dp else 6.dp).width(1.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.12f)))
         }
     }
 }

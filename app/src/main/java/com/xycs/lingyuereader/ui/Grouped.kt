@@ -623,7 +623,48 @@ internal fun FooterText(text: String, modifier: Modifier = Modifier) {
 /** 图标行（miuix 卡片不画分隔线，和 [GroupedSectionScope.row] 一样）。 */
 internal fun GroupedSectionScope.iconRow(content: @Composable () -> Unit) = row(content = content)
 
-/** 一行的外壳：至少 56dp 高（列表行 56 起），左右 16dp。 */
+/** 一行的左右留白：卡片里 16dp（[Spacing.Card]），不垫卡片的一组（[PlainSection]）里 20dp，和页边对齐。 */
+internal val LocalRowInset = staticCompositionLocalOf { Spacing.Card }
+
+/**
+ * 一组不垫卡片的行：直接排在页面上，左右对齐页边，行间一道细线。首页几页用它，少几块同样的浅纸方块。
+ * [title] 是宋体小标题（可无），右边可以放一个操作或说明；[rule] 为真时最后一行下面也画一道线，和后面的内容分开。
+ */
+@Composable
+internal fun PlainSection(
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    rule: Boolean = false,
+    content: GroupedSectionScope.() -> Unit,
+) {
+    val c = LocalGroupedColors.current
+    val scope = GroupedSectionScope().apply(content)
+    Column(modifier.fillMaxWidth()) {
+        if (title != null) PageHeading(title, trailing = trailing)
+        CompositionLocalProvider(LocalRowInset provides Spacing.Page) {
+            Column(Modifier.fillMaxWidth().animateHeightChanges()) {
+                scope.rows.forEachIndexed { i, row ->
+                    if (i > 0) Hairline(Modifier.padding(horizontal = Spacing.Page))
+                    row()
+                }
+                if (rule && scope.rows.isNotEmpty()) Hairline(Modifier.padding(horizontal = Spacing.Page))
+            }
+        }
+    }
+}
+
+/** 页面里一段的宋体小标题（20/28），左边对齐页边，至少 44dp 高；右边可以放一个操作或一句说明。 */
+@Composable
+internal fun PageHeading(title: String, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null) {
+    val c = LocalGroupedColors.current
+    Row(modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = Spacing.Page), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, color = c.label, style = TypeScale.title, modifier = Modifier.weight(1f).semantics { heading() })
+        trailing?.invoke()
+    }
+}
+
+/** 一行的外壳：至少 56dp 高（列表行 56 起），左右 16dp（见 [LocalRowInset]）。 */
 @Composable
 internal fun GroupedRow(
     modifier: Modifier = Modifier,
@@ -646,7 +687,7 @@ internal fun GroupedRow(
             .heightIn(min = 56.dp)
             .background(pressHighlight(pressed))
             .then(clickable)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = LocalRowInset.current, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
     )
@@ -756,7 +797,7 @@ internal fun ToggleRow(
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = LocalRowInset.current, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) RowIcon(icon, iconBackground)
