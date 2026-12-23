@@ -106,7 +106,7 @@ class WritingUiTest {
         compose.onAllNodes(hasSetTextAction())[0].performTextInput("长夜")
         ComposeUi(compose, Timeouts.SHORT).click("直接建一部空白作品", scroll = true)
         // 进了作品页：一卷“正文”，一个空的第 1 章。
-        waitForText("作品进度")
+        waitForText("改信息")
         scrollToChapter("第1章")
         chapterRow("第1章").performClick()
 
@@ -129,8 +129,8 @@ class WritingUiTest {
 
         // 返回作品页，字数跟着变；离开时存了一个历史版本。
         compose.onNodeWithContentDescription("返回").performClick()
-        // 作品页顶上多了进度环和色块带，规划树里的这一章可能在屏幕下面：先滚到它。
-        waitForText("作品进度")
+        // 作品页顶上有书封区和几个入口，章纲里的这一章可能在屏幕下面：先滚到它。
+        waitForText("改信息")
         scrollToChapter("第1章")
         waitForText("13 字")
         compose.waitUntil(10_000) { store.history(work.id, work.chapters[0].id).isNotEmpty() }
@@ -138,6 +138,8 @@ class WritingUiTest {
         compose.onNodeWithContentDescription("返回").performClick()
         waitForText("作品")
         waitForText("1 章 · 13 字")
+        // “接着写”的稿纸上是刚写的最后几个字。
+        ComposeUi(compose, Timeouts.SHORT).waitForDescription("最后写到：他推开门，风雪灌进来。「」")
     }
 
     @Test
@@ -147,7 +149,7 @@ class WritingUiTest {
         openWritingTab()
         waitForText("长夜")
         compose.onNodeWithText("长夜").performClick()
-        waitForText("作品进度")
+        waitForText("改信息")
         scrollToChapter("第二章 天亮")
         chapterRow("第二章 天亮").performClick()
         compose.waitUntil(10_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
@@ -215,7 +217,7 @@ class WritingUiTest {
         openWritingTab()
         waitForText("长夜")
         compose.onNodeWithText("长夜").performClick()
-        waitForText("作品进度")
+        waitForText("改信息")
         scrollToChapter("第二章 天亮")
         // 章节那一行（能长按的那个；“继续写”那行的右边也写着章名）。
         fun row(title: String) = chapterRow(title)

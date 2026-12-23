@@ -248,10 +248,10 @@ class WritingDetailSnapshotTest {
     }
 
     /**
-     * 在作品页的列表里滚到 [target]。列表先按“作品进度”找到，再按节点 id 认：
-     * 滚下去以后“作品进度”就不在树里了，不能一直靠它认列表。
+     * 在作品页的列表里滚到 [target]。列表先按“改信息”找到，再按节点 id 认：
+     * 滚下去以后“改信息”就不在树里了，不能一直靠它认列表。
      */
-    private fun scrollWorkListTo(target: SemanticsMatcher, seen: SemanticsMatcher = hasText("作品进度")) {
+    private fun scrollWorkListTo(target: SemanticsMatcher, seen: SemanticsMatcher = hasText("改信息")) {
         compose.waitForIdle()
         val id = compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(seen)).fetchSemanticsNode().id
         val list = compose.onNode(SemanticsMatcher("作品页列表") { it.id == id })
@@ -268,7 +268,7 @@ class WritingDetailSnapshotTest {
         compose.onNodeWithText("写作").performClick()
         waitForText("长夜")
         compose.onNodeWithText("长夜").performClick()
-        waitForText("作品进度")
+        waitForText("改信息")
     }
 
     /** 在作品页的章纲里点第 3 章，进编辑器。 */
@@ -438,9 +438,9 @@ class WritingDetailSnapshotTest {
         // 一层层返回：账本 → 作品页 → 写作首页，再点底栏的生词本。
         waitForDescription("看到第几章")
         compose.onNodeWithContentDescription("返回").performClick()
-        waitForText("作品进度")
+        waitForText("改信息")
         compose.onNodeWithContentDescription("返回").performClick()
-        waitForGone("作品进度")
+        waitForGone("改信息")
         compose.onNodeWithText("生词本").performClick()
         waitForText("学习中 3")
         waitForText("复习 3")

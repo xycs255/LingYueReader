@@ -1,5 +1,6 @@
 package com.xycs.lingyuereader.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -36,6 +37,8 @@ class ModelDownload(
     val part: File,
     val spaceNeeded: Long,
     val host: String,
+    /** [url] 连不上、断了、给的不对时依次换的地址；下了的部分接着用。 */
+    val mirrors: List<String> = emptyList(),
 )
 
 /**
@@ -45,6 +48,7 @@ class ModelDownload(
  * - 校验：下完核对 SHA-256，不对删掉 `.part` 报错（下坏了、被篡改）。
  * - 装：校验过的文件交给调用方装（改名成正式文件、或解压到临时目录再改名），装好删 `.part`；装失败 `.part` 留着，下次不用重下。
  * - 取消：读网络会卡在 read() 里，协程取消管不到它，另起一个等取消的子协程，一取消就断开连接；下了的部分留着。
+ * - 换地址：一个地址不行就换下一个（[ModelDownload.mirrors]），都不行才报最后那个的错。
  * - 空间：先看可用空间（拿不到可用空间时不拦）。
  * - 同一个 `.part` 同一时间只有一个在下：第二个等第一个完了再看是不是已经装好，装好了不联网。
  *
@@ -84,8 +88,22 @@ class ModelDownloader(
     }
 
     private suspend fun fetch(d: ModelDownload, onProgress: (ModelPhase, Long, Long) -> Unit) {
+        val urls = listOf(d.url) + d.mirrors
+        urls.forEachIndexed { i, url ->
+            try {
+                return fetch(d, url, onProgress)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                coroutineContext.ensureActive()
+                if (i == urls.lastIndex) throw e
+            }
+        }
+    }
+
+    private suspend fun fetch(d: ModelDownload, url: String, onProgress: (ModelPhase, Long, Long) -> Unit) {
         val have = d.part.length()
-        val req = Request.Builder().url(d.url).apply { if (have > 0) header("Range", "bytes=$have-") }.build()
+        val req = Request.Builder().url(url).apply { if (have > 0) header("Range", "bytes=$have-") }.build()
         val call = http.newCall(req)
         coroutineScope {
             val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
@@ -106,6 +124,9 @@ class ModelDownloader(
                     if (!r.isSuccessful) throw fail("下载失败：服务器返回 ${r.code}")
                     val append = r.code == 206
                     val body = r.body ?: throw fail("下载失败：没有内容")
+                    // 长度对不上的不是我们要的文件（公共 Wi-Fi 的登录页之类），别写进下了一半的文件里。
+                    val length = body.contentLength()
+                    if (length >= 0 && length != d.bytes - (if (append) have else 0L)) throw fail("下载失败：服务器给的不是这个文件")
                     val done = FileOutputStream(d.part, append).use { out ->
                         body.byteStream().use { input ->
                             copy(input, out, if (append) have else 0L, every = PROGRESS_STEP, progress = { onProgress(ModelPhase.DOWNLOAD, it, d.bytes) }) { e ->

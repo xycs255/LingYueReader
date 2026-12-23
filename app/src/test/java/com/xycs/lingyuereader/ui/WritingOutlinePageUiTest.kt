@@ -126,7 +126,7 @@ class WritingOutlinePageUiTest {
             LingYueTheme(Appearance(mode = ThemeMode.LIGHT, blur = false, liquidGlass = false)) { App(vm) }
         }
         compose.runOnUiThread { vm.open(Screen.Work(workId)) }
-        ui.waitForText("作品进度")
+        ui.waitForText("改信息")
         // 章纲就在作品页上（占了原来规划树的位置）。
         scrollTo(row(1, "已收尾"))
         return vm
@@ -141,8 +141,11 @@ class WritingOutlinePageUiTest {
         SemanticsMatcher("正着排") { it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)?.reverseScrolling == false }
 
     private fun scrollTo(matcher: SemanticsMatcher) {
-        compose.onNode(pageList).performScrollToNode(matcher)
-        ui.waitFor(matcher)
+        // 页面分几批读出来：上面的行后到，会把刚滚到的又推出屏幕，所以没看见就再滚一次。
+        ui.waitFor {
+            runCatching { compose.onNode(pageList).performScrollToNode(matcher) }
+            ui.exists(matcher)
+        }
     }
 
     @Test

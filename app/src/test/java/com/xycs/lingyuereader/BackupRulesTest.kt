@@ -8,7 +8,7 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 /** 系统云备份每个应用只有 25 MB，超了整个应用都不再备份：大文件夹都要排除。 */
 class BackupRulesTest {
-    private val big = listOf("books/", "dicts/", "fonts/", "tts-models/", "llm/")
+    private val big = listOf("books/", "dicts/", "dict-packs/", "fonts/", "tts-models/", "llm/")
 
     private fun excludedFiles(xml: String, section: String): Set<String> {
         val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/res/xml/$xml"))
@@ -25,7 +25,7 @@ class BackupRulesTest {
             val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/res/xml/$xml"))
             val excludes = (doc.getElementsByTagName(section).item(0) as Element).getElementsByTagName("exclude")
             val paths = (0 until excludes.length).map { (excludes.item(it) as Element).getAttribute("path") }
-            listOf("ai.xml", "catalogs.xml", "app_webview/").forEach { assertTrue("$section 漏了 $it", it in paths) }
+            listOf("ai.xml", "dict-keys.xml", "catalogs.xml", "app_webview/").forEach { assertTrue("$section 漏了 $it", it in paths) }
         }
     }
 

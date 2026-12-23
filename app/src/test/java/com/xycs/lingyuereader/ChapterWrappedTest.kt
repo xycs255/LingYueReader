@@ -16,8 +16,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * “已收尾”全书只有一个判断（[wrapped]：状态是已收尾）：作品页进度环和“已收尾 N / 共 M 章”、色块、章纲状态点和卷上的计数
- * 都按它数，数出来一样。收好以后又改过正文的仍算已收尾，章纲上写“收尾后改过”、色块上标小红点；导入时标“已定”的、
+ * “已收尾”全书只有一个判断（[wrapped]：状态是已收尾）：作品页的“已收尾 N / 共 M 章”、竖条图、章纲状态点和卷上的计数
+ * 都按它数，数出来一样。收好以后又改过正文的仍算已收尾，章纲上写“收尾后改过”、竖条图上标小红点；导入时标“已定”的、
  * 以前手动定稿的（没记过收尾指纹）也是已收尾。不起界面，人名虚构（《渡灯》）。
  */
 class ChapterWrappedTest {
@@ -43,7 +43,7 @@ class ChapterWrappedTest {
 
         val work = s.get(w.id)!!
         val rows = s.outlineRows(w.id)
-        // 进度环、色块卷上的“已收尾 N / M”数的，和章纲状态点数的，是同一批。
+        // 作品页和竖条图卷名旁的“已收尾 N / M”数的，和章纲状态点数的，是同一批。
         val wrapped = work.chapters.filter { it.wrapped }.map { it.id }
         assertEquals(ids.take(3), wrapped)
         assertEquals(wrapped, rows.filter { it.status == OutlineStatus.WRAPPED }.map { it.chapterId })
@@ -53,7 +53,7 @@ class ChapterWrappedTest {
         assertEquals(listOf(false, true, false, false, false), rows.map { it.editedAfterWrap })
         assertEquals("已收尾 · 收尾后改过", com.xycs.lingyuereader.ui.outlineStatusLabel(rows[1]))
         assertEquals("已收尾", com.xycs.lingyuereader.ui.outlineStatusLabel(rows[2]))
-        // 色块上的小红点：没收尾的（第 4 章，哪怕旧版整理过），和收好以后又改过的（第 2 章）。
+        // 竖条图上的小红点：没收尾的（第 4 章，哪怕旧版整理过），和收好以后又改过的（第 2 章）。
         assertEquals(listOf(ids[1], ids[3]), s.flagged(w.id).map { it.id })
         assertTrue(ChapterSyncs.editedAfterWrap(work.chapters[1], s.assist(w.id).synced[ids[1]]) { s.text(w.id, ids[1]) })
         assertFalse(ChapterSyncs.editedAfterWrap(work.chapters[2], null) { error("没指纹的不用读正文") })

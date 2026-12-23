@@ -125,6 +125,21 @@ class ModelDownloaderTest {
         assertArrayEquals(data, target.readBytes())
     }
 
+    /** 第一个地址断在半路：换下一个，下了的部分接着用。 */
+    @Test
+    fun theNextAddressCarriesOnFromWhatWasDownloaded() = runBlocking {
+        server.createContext("/cut") { ex ->
+            ex.sendResponseHeaders(200, data.size.toLong())
+            ex.responseBody.write(data, 0, 5000)
+            ex.responseBody.flush()
+            ex.close()
+        }
+        val d = ModelDownload(url("cut"), data.size.toLong(), sha(data), part, spaceNeeded = 0, host = "测试服务器", mirrors = listOf(url("file")))
+        downloader().run(d)
+        assertTrue("$ranges", ranges.single()!!.removePrefix("bytes=").removeSuffix("-").toInt() in 1..5000)
+        assertArrayEquals(data, target.readBytes())
+    }
+
     @Test
     fun aBadChecksumDropsThePartAndInstallsNothing() = runBlocking {
         var installs = 0

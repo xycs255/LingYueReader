@@ -1,6 +1,21 @@
 package com.xycs.lingyuereader.ui
 
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.key
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -13,7 +28,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import com.xycs.lingyuereader.ui.glass.PaperCard
 import com.xycs.lingyuereader.ui.glass.GlassDialog
 import com.xycs.lingyuereader.ui.glass.PaperMenu
 import com.xycs.lingyuereader.ui.glass.PaperScaffold
@@ -31,7 +45,6 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.activity.compose.BackHandler
@@ -58,8 +71,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -70,7 +81,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -88,12 +98,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.xycs.lingyuereader.AppViewModel
@@ -103,7 +111,6 @@ import com.xycs.lingyuereader.pageKey
 import com.xycs.lingyuereader.data.BookEntry
 import com.xycs.lingyuereader.data.BookParser
 import com.xycs.lingyuereader.data.Library
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
@@ -119,7 +126,6 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
@@ -213,6 +219,8 @@ fun App(vm: AppViewModel = viewModel()) {
             is Screen.Search -> SearchScreen(vm, screen)
             is Screen.Detail -> DetailScreen(vm, screen.bookId)
             Screen.Dictionaries -> DictionariesScreen(vm)
+            is Screen.DictSource -> DictSourceScreen(vm, screen.source)
+            is Screen.Zdic -> ZdicScreen(vm, screen)
             Screen.Ai -> AiScreen(vm)
             Screen.ReadAloudVoice -> ReadAloudVoiceScreen(vm)
             Screen.Catalogs -> CatalogsScreen(vm)
@@ -253,7 +261,8 @@ fun App(vm: AppViewModel = viewModel()) {
 }
 
 @Composable
-internal fun ShelfScreen(vm: AppViewModel) {
+internal fun ShelfScreen(vm: AppViewModel) = ProvideGroupedColors {
+    val c = LocalGroupedColors.current
     val all by vm.shelf.books.collectAsStateWithLifecycle()
     val shelf by vm.shelf.visible.collectAsStateWithLifecycle()
     val shelfPrefs by vm.shelf.prefs.collectAsStateWithLifecycle()
@@ -262,26 +271,59 @@ internal fun ShelfScreen(vm: AppViewModel) {
     val busy by vm.busy.collectAsStateWithLifecycle()
     val importing by vm.imports.running.collectAsStateWithLifecycle()
     val pending by vm.imports.pending.collectAsStateWithLifecycle()
-    val continueReading = shelf.filter { it.progress != null }.maxByOrNull { it.openedAt }
+    val hero = featuredBook(all)
     val snackbar = rememberAppMessages(vm)
-    var moreMenu by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.imports.pick(it) }
     // 各家文件管理器给 .md/.epub 报的类型不一，干脆不按类型过滤，选完再按扩展名判断。
     val pickFiles = { picker.launch(arrayOf("*/*")) }
+    // 书架上的、书源里的一起搜。
+    val search = {
+        vm.catalogs.searching.clear()
+        vm.open(Screen.SourceSearch)
+    }
+
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
+    // 书前面有几项不是书：“接着读”（可无）、分组标签一行。
+    val headers = if (hero != null) 2 else 1
+    // 返回时还在原处；刚读的那本排到上面看不见了就回到顶上（见 [OpenFrom.movedAbove]）。
+    val covered = with(LocalDensity.current) { 60.dp.roundToPx() }
+    remember(listState, gridState) {
+        // 吸顶的分组标签还盖着一截：最上面那一行滚过去 [covered] 以后封面大半在标签后面，也算看不见。
+        val first = if (shelfPrefs.list) listState.firstVisibleItemIndex + (if (listState.firstVisibleItemScrollOffset > covered) 1 else 0)
+        else gridState.firstVisibleItemIndex + (if (gridState.firstVisibleItemScrollOffset > covered) 1 else 0)
+        OpenFrom.movedAbove(shelf.map { it.id }, headers, first).also { above ->
+            if (above) {
+                listState.requestScrollToItem(0)
+                gridState.requestScrollToItem(0)
+            }
+        }
+    }
+
+    // 顶栏和“接着读”是同一块底色；“接着读”滚上去看不见了，顶栏回到纸色，和下面的分组标签连成一片。
+    val ground = coverGround(hero?.let(::generatedCoverTint), c)
+    val heroShown by remember(hero != null, shelfPrefs.list) {
+        derivedStateOf { hero != null && (if (shelfPrefs.list) listState.firstVisibleItemIndex else gridState.firstVisibleItemIndex) == 0 }
+    }
+    // 书架刚读出来、换深浅色时直接是该有的颜色，不从纸色渐变过来。
+    val (heroGround, barGround, barText) = key(loaded, c.dark) {
+        val a by animateColorAsState(ground, Motion.color(), label = "heroGround")
+        val b by animateColorAsState(if (heroShown) ground else c.background, Motion.color(), label = "barGround")
+        val t by animateColorAsState(if (heroShown) c.label else c.secondary, Motion.color(), label = "barText")
+        Triple(a, b, t)
+    }
 
     PaperScaffold(
         topBar = {
             PageTopBar(
                 title = "书架",
+                ground = barGround,
                 // 标题下一行小字：书架上几本、在读几本。
                 summary = if (all.isEmpty()) null else "${all.size} 本　在读 ${all.count { it.progress != null }}",
+                summaryColor = barText,
                 actions = {
-                    // 书架上的、书源里的一起搜。
-                    BarIconButton(LingYueIcons.Search, "搜索", {
-                        vm.catalogs.searching.clear()
-                        vm.open(Screen.SourceSearch)
-                    })
+                    BarIconButton(LingYueIcons.Search, "搜索", search)
                     BarIconButton(LingYueIcons.Store, "书城", { vm.open(Screen.Bookstore) })
                     // “+”：从手机里选文件导入，或到书源（OPDS、WebDAV）里下载。
                     Box {
@@ -303,118 +345,100 @@ internal fun ShelfScreen(vm: AppViewModel) {
                         }
                     }
                 },
-                bottom = {
-                    Column {
-                        // 分组筛选条和排序按钮一行：顶栏右边只留搜索和添加两个图标。
-                        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.weight(1f)) {
-                                GroupChips(vm, groups, shelfPrefs.group, hasUngrouped = all.any { it.groups.isEmpty() })
-                            }
-                            Box {
-                                BarIconButton(LingYueIcons.Sort, "排序与显示", { moreMenu = true })
-                                // 只放排序和显示方式；其他功能在底部的“我的”里。
-                                val options = ShelfSort.entries.map { "按${it.label}" } + (if (shelfPrefs.list) "网格显示" else "列表显示")
-                                OverlayListPopup(
-                                    show = moreMenu,
-                                    alignment = PopupPositionProvider.Align.End,
-                                    onDismissRequest = { moreMenu = false },
-                                ) {
-                                    PaperMenu {
-                                        ListPopupColumn {
-                                            options.forEachIndexed { index, label ->
-                                                LingYueMenuItem(label, selected = index == shelfPrefs.sort.ordinal) {
-                                                    moreMenu = false
-                                                    if (index < ShelfSort.entries.size) {
-                                                        vm.shelf.updatePrefs { it.copy(sort = ShelfSort.entries[index]) }
-                                                    } else {
-                                                        vm.shelf.updatePrefs { it.copy(list = !it.list) }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if (busy) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(start = Spacing.Page, end = if (importing) 6.dp else Spacing.Page),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                BusyLine(Modifier.weight(1f))
-                                if (importing) TextAction("取消导入", vm.imports::cancel)
-                            }
-                        }
+                bottom = if (!busy) null else ({
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = Spacing.Page, end = if (importing) 6.dp else Spacing.Page, bottom = if (importing) 0.dp else 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BusyLine(Modifier.weight(1f))
+                        if (importing) TextAction("取消导入", vm.imports::cancel)
                     }
-                },
+                }),
             )
         },
         snackbar = snackbar,
     ) { padding ->
+        val top = padding.calculateTopPadding()
+        // 列表从顶栏下面开始，不垫到顶栏后面：吸顶的分组标签要停在顶栏的下边。
         val listModifier = Modifier
             .fillMaxSize()
             .scrollEndHaptic()
             .overScrollVertical()
-        val contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = padding.calculateTopPadding() + 8.dp,
-            bottom = padding.calculateBottomPadding() + LocalTabBarInset.current + 20.dp,
-        )
+        val bottom = padding.calculateBottomPadding() + LocalTabBarInset.current + 20.dp
         // 列表 ↔ 网格、空状态 ↔ 有书时原地淡出淡入（fadeThrough），不一下子换掉；减少动效时直接换。
         // 同一种样子里（筛选、排序、删书）不换内容，由各项自己的 animateItem 挪位置。
         val view = when {
             !loaded -> ShelfView.LOADING
             all.isEmpty() -> ShelfView.EMPTY
-            shelf.isEmpty() -> ShelfView.EMPTY_GROUP
             shelfPrefs.list -> ShelfView.LIST
             else -> ShelfView.GRID
         }
-        val headers = if (continueReading != null) 1 else 0
+        val tabs: @Composable () -> Unit = {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(c.background)
+                    // 吸顶时盖在书上面：点标签之间的空白，不点到底下的书。
+                    .pointerInput(Unit) {}
+                    .padding(start = Spacing.Page - TabInset, end = 8.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GroupTabs(vm, groups, shelfPrefs.group, hasUngrouped = all.any { it.groups.isEmpty() }, Modifier.weight(1f))
+                SortMenu(vm, shelfPrefs)
+            }
+        }
+        // 书架上才一两本：书的下面说说还能从哪里添书。
+        val fewBooks = all.size <= FEW_BOOKS
+        val addMore: @Composable (Modifier) -> Unit = { m -> AddMoreBooks(m, importEnabled = !busy, onImport = pickFiles, onStore = { vm.open(Screen.Bookstore) }, onSearch = search) }
         AnimatedContent(
             view,
+            modifier = Modifier.padding(top = top).drawBehind {
+                // “接着读”后面再垫一块同样的底：往下拉过头时露出来的、换成列表淡出淡入时透出来的都是它，不闪一道纸色。
+                val end = if (shelfPrefs.list) listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == HERO_KEY }?.let { it.offset + it.size }
+                else gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == HERO_KEY }?.let { it.offset.y + it.size.height }
+                if (hero != null && end != null) drawRect(heroGround, size = Size(size.width, end.toFloat().coerceAtLeast(0f)))
+            },
             // 刚打开、书架还没读出来时什么都不画：读出来直接显示，不在启动时多等一下淡入。
             transitionSpec = { if (initialState == ShelfView.LOADING) EnterTransition.None togetherWith ExitTransition.None else Motion.fadeThrough() },
             label = "shelfView",
         ) { shown ->
             when (shown) {
                 ShelfView.LOADING -> Unit
-                ShelfView.EMPTY -> EmptyShelf(Modifier.padding(padding), pickFiles)
-                ShelfView.EMPTY_GROUP -> EmptyState(LingYueIcons.Book, "这个分组里还没有书", "长按书，选“分组…”把它加进来。", Modifier.padding(padding))
+                ShelfView.EMPTY -> EmptyShelf(Modifier.padding(bottom = bottom), pickFiles)
                 ShelfView.LIST -> LazyColumn(
-                    state = rememberShelfListState(shelf, headers),
+                    state = listState,
                     modifier = listModifier,
-                    contentPadding = contentPadding,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(bottom = bottom),
                     overscrollEffect = null,
                 ) {
-                    if (continueReading != null) {
-                        item(key = "continue-reading") {
-                            ContinueReading(continueReading, vm, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()))
-                        }
+                    if (hero != null) item(key = HERO_KEY) { ContinueReading(hero, vm, heroGround, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) }
+                    stickyHeader(key = TABS_KEY) { tabs() }
+                    if (shelf.isEmpty()) item(key = "empty-group") { EmptyGroup(Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) }
+                    itemsIndexed(shelf, key = { _, it -> it.id }) { i, entry ->
+                        ShelfRow(entry, vm, rule = i < shelf.lastIndex || fewBooks, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()))
                     }
-                    items(shelf, key = { it.id }) { entry ->
-                        ShelfRow(entry, vm, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()))
-                    }
+                    if (fewBooks) item(key = "add-more") { addMore(Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) }
                 }
-                // 手机竖屏一行三本，平板、横屏按宽度多放几本。
+                // 手机竖屏一行三本（360dp 宽的也是），平板、横屏按宽度多放几本。
                 ShelfView.GRID -> LazyVerticalGrid(
-                    columns = GridCells.Adaptive(100.dp),
-                    state = rememberShelfGridState(shelf, headers),
+                    columns = GridCells.Adaptive(96.dp),
+                    state = gridState,
                     modifier = listModifier,
-                    contentPadding = contentPadding,
+                    contentPadding = PaddingValues(start = Spacing.Page, end = Spacing.Page, bottom = bottom),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
                     overscrollEffect = null,
                 ) {
-                    if (continueReading != null) {
-                        item(key = "continue-reading", span = { GridItemSpan(maxLineSpan) }) {
-                            ContinueReading(continueReading, vm, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()))
-                        }
+                    if (hero != null) item(key = HERO_KEY, span = { GridItemSpan(maxLineSpan) }) {
+                        ContinueReading(hero, vm, heroGround, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()).bleed(Spacing.Page))
                     }
+                    stickyHeader(key = TABS_KEY) { Box(Modifier.bleed(Spacing.Page).padding(bottom = 6.dp)) { tabs() } }
+                    if (shelf.isEmpty()) item(key = "empty-group", span = { GridItemSpan(maxLineSpan) }) { EmptyGroup(Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) }
                     items(shelf, key = { it.id }) { entry ->
                         // 排序、分组筛选、删书时各本书挪到新位置，而不是一下子跳过去。
                         ShelfItem(entry, vm, Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()))
+                    }
+                    if (fewBooks) item(key = "add-more", span = { GridItemSpan(maxLineSpan) }) {
+                        addMore(Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()).bleed(Spacing.Page))
                     }
                 }
             }
@@ -424,45 +448,75 @@ internal fun ShelfScreen(vm: AppViewModel) {
     pending?.let { files -> ImportDialog(files, vm) }
 }
 
-/** 书架滚到了哪：返回时还在原处；刚读的那本排到上面看不见了就回到顶上（见 [OpenFrom.movedAbove]）。 */
-@Composable
-private fun rememberShelfListState(shelf: List<BookEntry>, headers: Int): LazyListState {
-    val state = rememberLazyListState()
-    return remember(state) { state.also { if (OpenFrom.movedAbove(shelf.map { b -> b.id }, headers, it.firstVisibleItemIndex)) it.requestScrollToItem(0) } }
-}
+private const val HERO_KEY = "continue-reading"
+private const val TABS_KEY = "group-tabs"
 
-/** 同 [rememberShelfListState]，网格的。 */
-@Composable
-private fun rememberShelfGridState(shelf: List<BookEntry>, headers: Int): LazyGridState {
-    val state = rememberLazyGridState()
-    return remember(state) { state.also { if (OpenFrom.movedAbove(shelf.map { b -> b.id }, headers, it.firstVisibleItemIndex)) it.requestScrollToItem(0) } }
-}
+/** 书架上不多于几本时，下面写“再添几本”。 */
+private const val FEW_BOOKS = 2
 
 /** 书架这一页正显示哪种样子：换样子时原地淡出淡入。 */
-private enum class ShelfView { LOADING, EMPTY, EMPTY_GROUP, LIST, GRID }
+private enum class ShelfView { LOADING, EMPTY, LIST, GRID }
+
+/** 网格两边留了页边，要顶到屏幕边的一行（“接着读”的底色、分组标签）往两边各伸出 [side]。 */
+private fun Modifier.bleed(side: Dp): Modifier = layout { measurable, constraints ->
+    val extra = side.roundToPx()
+    val wide = constraints.maxWidth + extra * 2
+    val placeable = measurable.measure(constraints.copy(minWidth = wide, maxWidth = wide))
+    layout(constraints.maxWidth, placeable.height) { placeable.place(-extra, 0) }
+}
+
+/** 分组标签的字左右各留多少：两个字的标签也有 52dp 宽好点。 */
+private val TabInset = 11.dp
 
 /**
- * 书架顶部的分组筛选条：全部、各分组、未分组。长按分组可改名或删除。没有分组时不显示。
- * 样子同胶囊按钮（[PillButton]）：选中的是淡色胶囊（淡强调色底、强调色字），其余灰底；看着 36dp 高，能点的范围 48dp。
- * [PillButton] 不能长按，这里照它的取值自己接一个长按。
+ * 书架的分组标签：全部、各分组、未分组，选中的墨色字、下面一道朱线，其余次墨。长按分组可改名或删除。没有分组时空着。
+ * 能点的范围 48dp 高；读屏是一组标签页，念选没选中。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun GroupChips(vm: AppViewModel, groups: List<String>, selected: String?, hasUngrouped: Boolean) {
-    if (groups.isEmpty()) return
+private fun GroupTabs(vm: AppViewModel, groups: List<String>, selected: String?, hasUngrouped: Boolean, modifier: Modifier = Modifier) {
     var editing by remember { mutableStateOf<String?>(null) }
-    ProvideGroupedColors {
+    if (groups.isEmpty()) Spacer(modifier) else FadingScrollRow(modifier.selectableGroup()) {
         val c = LocalGroupedColors.current
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            @Composable
-            fun Chip(label: String, value: String?, onLongClick: (() -> Unit)? = null) = PaperChip(label, selected == value, onLongClick = onLongClick) { vm.shelf.selectGroup(value) }
-            Chip("全部", null)
-            groups.forEach { g -> Chip(g, g) { editing = g } }
-            if (hasUngrouped) Chip("未分组", ShelfPrefs.UNGROUPED)
+        val haptic = LocalHapticFeedback.current
+        @Composable
+        fun Tab(label: String, value: String?, onLongClick: (() -> Unit)? = null) {
+            val on = selected == value
+            val source = remember { MutableInteractionSource() }
+            val text by animateColorAsState(if (on) c.label else c.secondary, Motion.color(), label = "groupTab")
+            val line by animateColorAsState(if (on) c.tint else c.tint.copy(alpha = 0f), Motion.color(), label = "groupLine")
+            Box(
+                Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .combinedClickable(
+                        interactionSource = source,
+                        indication = null,
+                        role = Role.Tab,
+                        onLongClickLabel = if (onLongClick != null) "改名或删除" else null,
+                        onLongClick = onLongClick?.let { { haptic.performHapticFeedback(HapticFeedbackType.LongPress); it() } },
+                    ) { vm.shelf.selectGroup(value) }
+                    .semantics { this.selected = on }
+                    .pressScale(source, 0.95f)
+                    .padding(horizontal = TabInset),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label,
+                    color = text,
+                    fontSize = TypeScale.Body,
+                    lineHeight = TypeScale.BodyLine,
+                    fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
+                    maxLines = 1,
+                    modifier = Modifier.drawBehind {
+                        val h = 2.dp.toPx()
+                        drawRect(line, Offset(0f, size.height + 3.dp.toPx()), Size(size.width, h))
+                    },
+                )
+            }
         }
+        Tab("全部", null)
+        groups.forEach { g -> key(g) { Tab(g, g) { editing = g } } }
+        if (hasUngrouped) Tab("未分组", ShelfPrefs.UNGROUPED)
     }
     editing?.let { g ->
         var name by remember(g) { mutableStateOf(g) }
@@ -482,6 +536,32 @@ private fun GroupChips(vm: AppViewModel, groups: List<String>, selected: String?
     }
 }
 
+/** 分组标签右边的排序按钮。只放排序和显示方式；其他功能在底部的“我的”里。 */
+@Composable
+private fun SortMenu(vm: AppViewModel, prefs: ShelfPrefs) {
+    var show by remember { mutableStateOf(false) }
+    val options = ShelfSort.entries.map { "按${it.label}" } + (if (prefs.list) "网格显示" else "列表显示")
+    Box {
+        BarIconButton(LingYueIcons.Sort, "排序与显示", { show = true }, tint = LocalGroupedColors.current.secondary)
+        OverlayListPopup(show = show, alignment = PopupPositionProvider.Align.End, onDismissRequest = { show = false }) {
+            PaperMenu {
+                ListPopupColumn {
+                    options.forEachIndexed { index, label ->
+                        LingYueMenuItem(label, selected = index == prefs.sort.ordinal) {
+                            show = false
+                            if (index < ShelfSort.entries.size) {
+                                vm.shelf.updatePrefs { it.copy(sort = ShelfSort.entries[index]) }
+                            } else {
+                                vm.shelf.updatePrefs { it.copy(list = !it.list) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun EmptyShelf(modifier: Modifier, onImport: () -> Unit) {
     EmptyState(
@@ -493,6 +573,20 @@ private fun EmptyShelf(modifier: Modifier, onImport: () -> Unit) {
     )
 }
 
+/** 选的分组是空的：写在标签下面，“接着读”还在上面。 */
+@Composable
+private fun EmptyGroup(modifier: Modifier) = EmptyState(LingYueIcons.Book, "这个分组里还没有书", "长按书，选“分组…”把它加进来。", modifier)
+
+/** 书架上才一两本时，书的下面列出三条添书的路。 */
+@Composable
+private fun AddMoreBooks(modifier: Modifier, importEnabled: Boolean, onImport: () -> Unit, onStore: () -> Unit, onSearch: () -> Unit) {
+    PlainSection(modifier.padding(top = 12.dp), title = "再添几本") {
+        row { NavRow("导入手机里的文件", icon = LingYueIcons.Folder, subtitle = "TXT、EPUB、PDF 等，一次能选多个", enabled = importEnabled, onClick = onImport) }
+        row { NavRow("去书城看看", icon = LingYueIcons.Store, subtitle = "书源里的书，在线读或下载", onClick = onStore) }
+        row { NavRow("搜一本书", icon = LingYueIcons.Search, subtitle = "书架上的、书源里的一起搜", onClick = onSearch) }
+    }
+}
+
 internal fun progressLabel(entry: BookEntry): String {
     val progress = entry.progress ?: return "未读 · ${entry.chapterCount.coerceAtLeast(0)} 章"
     if (entry.chapterCount <= 0) return "继续阅读"
@@ -500,54 +594,97 @@ internal fun progressLabel(entry: BookEntry): String {
     return "读到第 $chapter/${entry.chapterCount} 章"
 }
 
-/** 当前筛选结果里最近读过的书，提供一眼能找到的继续阅读入口。 */
+/** 读到全书的几分之几（按章算）；没读过、不知道有几章的没有。 */
+internal fun chapterFraction(entry: BookEntry): Float? {
+    val progress = entry.progress ?: return null
+    if (entry.chapterCount <= 0) return null
+    return (progress.chapterIndex.coerceIn(0, entry.chapterCount - 1) + 1f) / entry.chapterCount
+}
+
+/** “接着读”写哪本：整个书架里最近读过的，不管现在选的哪个分组——换分组时上面这一大块不跟着换。 */
+internal fun featuredBook(books: List<BookEntry>): BookEntry? = books.filter { it.progress != null }.maxByOrNull { it.openedAt }
+
+/** “接着读”的大封面多宽。 */
+private val HeroCover = 118.dp
+
+/**
+ * 接着读最近在读的那本：大封面像摊在桌上，右边书名、读到哪一章、进度，和标题栏连成一块兑了封面颜色的底（[ground]）。
+ * 整块都能点开；长按和网格里的封面一样出操作菜单。
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ContinueReading(entry: BookEntry, vm: AppViewModel, modifier: Modifier = Modifier) {
+private fun ContinueReading(entry: BookEntry, vm: AppViewModel, ground: Color, modifier: Modifier = Modifier) {
+    val c = LocalGroupedColors.current
+    val dialogs = remember { BookDialogState() }
+    var menu by remember { mutableStateOf(false) }
     val open = rememberOpenFromCover(entry.id, "featured", generatedCoverTint(entry)) { vm.open(Screen.Reader(entry.id)) }
-    PaperCard(
-        modifier.fillMaxWidth(),
-        insideMargin = PaddingValues(Spacing.Card),
-        pressFeedbackType = shelfPressFeedback(),
-        onClick = open.click,
+    val haptic = LocalHapticFeedback.current
+    val source = remember { MutableInteractionSource() }
+    Row(
+        modifier
+            .fillMaxWidth()
+            .background(ground)
+            .combinedClickable(
+                interactionSource = source,
+                indication = null,
+                role = Role.Button,
+                onLongClickLabel = "操作",
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    menu = true
+                },
+                onClick = open.click,
+            )
+            .padding(start = Spacing.Page, end = Spacing.Page, top = 10.dp, bottom = 22.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(64.dp)) {
-                BookCover(
-                    entry.title,
-                    "",
-                    modifier = open.track,
-                    cover = entry.cover?.let { vm.shelf.bookFile(entry.id, it) },
-                    compact = true,
-                )
+        Box {
+            BookOnDesk(HeroCover, Modifier.pressScale(source)) {
+                BookCover(entry.title, entry.author.orEmpty(), modifier = open.track, cover = entry.cover?.let { vm.shelf.bookFile(entry.id, it) })
             }
-            Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                ProvideGroupedColors {
-                    val c = LocalGroupedColors.current
-                    Text("接着读", fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, color = c.secondary)
-                    // 书名宋体，章名和进度黑体小字：一眼先看到是哪本书。
-                    Text(entry.title, color = c.label, style = TypeScale.title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-                    entry.progress?.chapterTitle?.takeIf { it.isNotBlank() }?.let { chapter ->
-                        Text(chapter, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(progressLabel(entry), fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, color = c.secondary, modifier = Modifier.weight(1f))
-                        // 整张卡片都能点；这颗墨色胶囊只是告诉你点了会怎样，是书架页唯一的实心按钮。
-                        Text(
-                            "继续阅读",
-                            color = c.onInk,
-                            fontSize = TypeScale.Caption,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.clip(Radius.Full).background(c.ink).padding(horizontal = 14.dp, vertical = 6.dp),
-                        )
-                    }
+            BookMenu(entry, vm, menu, dialogs) { menu = false }
+        }
+        // 上面书名、章名，下面进度和按钮：和封面（连下面露出的纸边）一样高，字多、字大时跟着长高。
+        Column(
+            Modifier.weight(1f, fill = false).widthIn(max = 420.dp).fillMaxWidth().heightIn(min = HeroCover / COVER_RATIO + 5.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column {
+                Text("接着读", color = c.label, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
+                HeroTitle(entry.title, Modifier.padding(top = 2.dp))
+                entry.progress?.chapterTitle?.takeIf { it.isNotBlank() }?.let { chapter ->
+                    Text(chapter, color = c.label, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Column(Modifier.padding(top = 10.dp)) {
+                chapterFraction(entry)?.let { read ->
+                    FillBar(read, Modifier.fillMaxWidth(), height = 3.dp, track = lerp(ground, c.ink, 0.16f))
+                    Text(progressLabel(entry), color = c.label, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, modifier = Modifier.padding(top = 7.dp, bottom = 10.dp))
+                }
+                // 整块都能点；这颗墨色胶囊只是告诉你点了会怎样，是书架页唯一的实心按钮。
+                Box(Modifier.heightIn(min = 44.dp).clip(Radius.Full).background(c.ink).padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
+                    Text("继续阅读", color = c.onInk, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, maxLines = 1)
                 }
             }
         }
     }
+    BookDialogs(entry, vm, dialogs)
+}
+
+/** “接着读”的书名：一行放得下就写大的，放不下换小一号、最多两行。 */
+@Composable
+private fun HeroTitle(title: String, modifier: Modifier = Modifier) {
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier) {
+        val large = remember(title, constraints.maxWidth, measurer) {
+            !measurer.measure(title, TypeScale.bookTitle, maxLines = 1, constraints = Constraints(maxWidth = constraints.maxWidth)).hasVisualOverflow
+        }
+        Text(title, color = LocalGroupedColors.current.label, style = if (large) TypeScale.bookTitle else TypeScale.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 /** 封面、书架卡片按下时下沉（miuix Sink）；墨水屏 / 省电、系统关了动画时不动，免得留残影。 */
-private fun shelfPressFeedback(): PressFeedbackType = if (Effects.noMotion) PressFeedbackType.None else PressFeedbackType.Sink
+internal fun shelfPressFeedback(): PressFeedbackType = if (Effects.noMotion) PressFeedbackType.None else PressFeedbackType.Sink
 
 /** 封面在窗口里的位置，点开时交给 [OpenFrom]，阅读页从这里放大出来。 */
 private class OpenFromCover(val track: Modifier, val click: () -> Unit)
@@ -579,45 +716,56 @@ private fun rememberOpenFromCover(bookId: String, source: String, tint: Color?, 
     }
 }
 
-/** 网格里的一本书：封面，下面书名、进度和一个小小的“更多”。点封面阅读，长按封面或点“更多”管理。 */
+/** 网格里的一本书：封面立在一道横线上，下面书名、进度和一个小小的“更多”。点封面、书名阅读，长按或点“更多”管理。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ShelfItem(entry: BookEntry, vm: AppViewModel, modifier: Modifier = Modifier) {
     val dialogs = remember { BookDialogState() }
     var menu by remember { mutableStateOf(false) }
     val open = rememberOpenFromCover(entry.id, "grid", generatedCoverTint(entry)) { vm.open(Screen.Reader(entry.id)) }
     val haptic = LocalHapticFeedback.current
-    Column(modifier) {
+    val c = LocalGroupedColors.current
+    val manage = {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        menu = true
+    }
+    Column(modifier.padding(bottom = 16.dp)) {
         BookCover(
             entry.title,
             entry.author.orEmpty(),
             modifier = open.track,
             cover = entry.cover?.let { vm.shelf.bookFile(entry.id, it) },
             onClick = open.click,
-            onLongPress = {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                menu = true
-            },
+            onLongPress = manage,
         )
+        Box(Modifier.fillMaxWidth().height(2.dp).background(c.outline))
         // 书名占满整格宽（最多两行），“⋯”挪到下面进度那一行的右边：以前和书名同排，长书名被挤成“长安的荔 / 枝”这样的断行。
         Text(
             entry.title,
+            color = c.label,
             fontSize = TypeScale.Body,
             lineHeight = TypeScale.BodyLine,
             fontFamily = Fonts.Song,
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 8.dp),
+            modifier = Modifier
+                .combinedClickable(interactionSource = null, indication = null, onLongClick = manage, onClick = open.click)
+                .padding(top = 6.dp),
         )
-        Box(Modifier.fillMaxWidth().height(20.dp)) {
+        Box(Modifier.fillMaxWidth().height(with(LocalDensity.current) { TypeScale.CaptionLine.toDp() })) {
+            // 上千章的书、字号调大时这一格放不下：去掉“读到”，留住全书几章。
+            val progress = shelfProgress(entry)
+            var tight by remember(progress) { mutableStateOf(false) }
             Text(
-                shelfProgress(entry),
+                if (tight) progress.removePrefix("读到 ") else progress,
+                onTextLayout = { if (it.hasVisualOverflow) tight = true },
                 fontSize = TypeScale.Footnote,
                 lineHeight = TypeScale.FootnoteLine,
-                color = if (entry.progress != null) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                color = if (entry.progress != null) c.tint else c.secondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.align(Alignment.CenterStart).padding(end = 28.dp),
+                modifier = Modifier.align(Alignment.CenterStart).padding(end = 20.dp),
             )
             // 看着是 18dp 的小“⋯”，能点的范围是整整 48dp（测试里量过），不用对准那几个点；
             // 比这一行高的部分伸到上下的留白里，不把格子撑高。
@@ -630,7 +778,7 @@ private fun ShelfItem(entry: BookEntry, vm: AppViewModel, modifier: Modifier = M
                         .semantics { contentDescription = "操作" },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(LingYueIcons.More, contentDescription = null, tint = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.size(18.dp))
+                    Icon(LingYueIcons.More, contentDescription = null, tint = c.secondary, modifier = Modifier.size(18.dp))
                 }
                 BookMenu(entry, vm, menu, dialogs) { menu = false }
             }
@@ -639,41 +787,52 @@ private fun ShelfItem(entry: BookEntry, vm: AppViewModel, modifier: Modifier = M
     BookDialogs(entry, vm, dialogs)
 }
 
-/** 书架格子里那行小字：读过的写读到百分之几，没读过写“未读”。 */
+/** 书架格子里那行小字：读过的写读到第几章，没读过写“未读”。 */
 internal fun shelfProgress(entry: BookEntry): String {
     val progress = entry.progress ?: return "未读"
     if (entry.chapterCount <= 0) return "在读"
     return "读到 ${progress.chapterIndex.coerceIn(0, entry.chapterCount - 1) + 1}/${entry.chapterCount} 章"
 }
 
-/** 列表里的一本书：小封面、书名、作者、进度。 */
+/** 列表里的一本书：小封面、书名、作者、进度；不垫卡片，[rule] 为真时下面一道细线。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ShelfRow(entry: BookEntry, vm: AppViewModel, modifier: Modifier = Modifier) {
+private fun ShelfRow(entry: BookEntry, vm: AppViewModel, rule: Boolean, modifier: Modifier = Modifier) {
+    val c = LocalGroupedColors.current
     val dialogs = remember { BookDialogState() }
     var menu by remember { mutableStateOf(false) }
     val open = rememberOpenFromCover(entry.id, "list", generatedCoverTint(entry)) { vm.open(Screen.Reader(entry.id)) }
     val haptic = LocalHapticFeedback.current
-    PaperCard(
-        modifier = modifier,
-        pressFeedbackType = shelfPressFeedback(),
-        onClick = open.click,
-        onLongPress = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    menu = true
-                },
-        insideMargin = PaddingValues(12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    Column(modifier) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(pressHighlight(pressed))
+                .combinedClickable(
+                    interactionSource = source,
+                    indication = null,
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        menu = true
+                    },
+                    onClick = open.click,
+                )
+                // “⋯”的图形对齐右边的页边，能点的范围伸进页边里。
+                .padding(start = Spacing.Page, end = 8.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Box(Modifier.width(52.dp)) {
                 BookCover(entry.title, "", modifier = open.track, cover = entry.cover?.let { vm.shelf.bookFile(entry.id, it) }, compact = true)
             }
             Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                Text(entry.title, fontSize = TypeScale.Headline, lineHeight = TypeScale.HeadlineLine, fontFamily = Fonts.Song, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(entry.title, color = c.label, fontSize = TypeScale.Headline, lineHeight = TypeScale.HeadlineLine, fontFamily = Fonts.Song, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    listOfNotNull(entry.author, entry.format.label).joinToString(" · "),
+                    listOfNotNull(entry.author?.takeIf { it.isNotBlank() }, entry.format.label).joinToString(" · "),
                     fontSize = TypeScale.Caption,
                     lineHeight = TypeScale.CaptionLine,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    color = c.secondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 2.dp),
@@ -682,18 +841,19 @@ private fun ShelfRow(entry: BookEntry, vm: AppViewModel, modifier: Modifier = Mo
                     progressLabel(entry),
                     fontSize = TypeScale.Footnote,
                     lineHeight = TypeScale.FootnoteLine,
-                    color = MiuixTheme.colorScheme.primary,
+                    color = if (entry.progress != null) c.tint else c.secondary,
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
             Box {
                 // 能点的范围 48dp（miuix 的图标按钮默认只有 40dp），图形大小不变。
                 IconButton(onClick = { menu = true }, modifier = Modifier.size(48.dp)) {
-                    Icon(LingYueIcons.More, contentDescription = "操作", tint = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    Icon(LingYueIcons.More, contentDescription = "操作", tint = c.secondary)
                 }
                 BookMenu(entry, vm, menu, dialogs) { menu = false }
             }
         }
+        if (rule) Hairline(Modifier.padding(horizontal = Spacing.Page))
     }
     BookDialogs(entry, vm, dialogs)
 }
@@ -808,88 +968,6 @@ internal fun BookDialogs(entry: BookEntry, vm: AppViewModel, dialogs: BookDialog
                 confirmText = "移除",
                 destructive = true,
             )
-        }
-    }
-}
-
-/** 生成封面的底色：低饱和的书皮色，各自偏一点暖或冷，书架上并排不撞色。 */
-private val coverColors = listOf(
-    Color(0xFF8A4A3C), Color(0xFF3E5A73), Color(0xFF4E6A4F), Color(0xFF7A6142),
-    Color(0xFF5B5274), Color(0xFF3F6B6A), Color(0xFF7B4A5E), Color(0xFF5A5A50),
-)
-
-/** 生成的封面按书名取的底色。 */
-private fun coverTint(title: String): Color = coverColors[Math.floorMod(title.hashCode(), coverColors.size)]
-
-/** 打开书时阅读页先铺的封面色：生成的封面才有；用图片封面的取不到一种颜色，不铺。 */
-private fun generatedCoverTint(entry: BookEntry): Color? = if (entry.cover == null) coverTint(entry.title) else null
-
-/**
- * 没有封面图时按书名生成一张：布面色块、左边一道书脊、上方衬线书名和一道短线、下方作者。
- * [compact] 是列表里的小封面，只写书名第一个字。
- */
-@Composable
-fun BookCover(
-    title: String,
-    author: String,
-    modifier: Modifier = Modifier,
-    cover: java.io.File? = null,
-    compact: Boolean = false,
-    onClick: (() -> Unit)? = null,
-    onLongPress: (() -> Unit)? = null,
-) {
-    val color = coverTint(title)
-    val ink = Color(0xFFF6EEDF)
-    Card(
-        modifier = modifier.fillMaxWidth().aspectRatio(0.7f),
-        // 生成的封面照实物书的圆角，比界面的圆角档小。
-        cornerRadius = if (compact) 4.dp else 6.dp,
-        insideMargin = PaddingValues(0.dp),
-        onClick = onClick,
-        onLongPress = onLongPress,
-        pressFeedbackType = shelfPressFeedback(),
-    ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(lerp(color, Color.White, 0.08f), lerp(color, Color.Black, 0.12f)))),
-        ) {
-            if (cover?.isFile == true) {
-                CoverImage(cover, Modifier.fillMaxSize())
-            } else if (compact) {
-                Text(
-                    title.take(1),
-                    color = ink,
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = TypeScale.Title,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-            } else {
-                Column(
-                    Modifier.fillMaxSize().padding(start = 16.dp, end = 10.dp, top = 18.dp, bottom = 12.dp),
-                ) {
-                    Text(
-                        title,
-                        color = ink,
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = TypeScale.Body,
-                        lineHeight = TypeScale.BodyLine,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Box(Modifier.padding(top = 8.dp).width(18.dp).height(1.5.dp).background(ink.copy(alpha = 0.6f)))
-                    Spacer(Modifier.weight(1f))
-                    if (author.isNotBlank()) {
-                        // 封面上的作者名按封面大小定，比界面最小的字还小一号。
-                        Text(author, color = ink.copy(alpha = 0.75f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-            // 书脊：左边一道暗色，紧挨着一线高光，像布面精装书的折口。实物封面上也压一道，书架上看着是一本本书。
-            Box(Modifier.width(if (compact) 3.dp else 6.dp).fillMaxHeight().background(Color.Black.copy(alpha = 0.22f)))
-            Box(Modifier.padding(start = if (compact) 3.dp else 6.dp).width(1.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.12f)))
         }
     }
 }

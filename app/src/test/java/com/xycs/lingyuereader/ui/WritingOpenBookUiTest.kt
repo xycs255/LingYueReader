@@ -188,7 +188,7 @@ class WritingOpenBookUiTest {
         ui.click("建好")
 
         // 建好：去作品页；第一卷 7 章，一章一条要点，按排好的次序。
-        ui.waitForText("作品进度")
+        ui.waitForText("改信息")
         val built = store.get(work.id)!!
         assertEquals(listOf("第一卷"), built.volumes.map { it.title })
         assertEquals(listOf(3, 1, 4, 5, 6, 7, 8).map(::line), built.chapters.map { store.card(work.id, it.id).points!!.single().text })
@@ -212,7 +212,7 @@ class WritingOpenBookUiTest {
         ui.click("跳过")
         ui.waitForText("第 3 步，共 3 步：第一卷章纲")
         ui.click("跳过")
-        ui.waitForText("作品进度")
+        ui.waitForText("改信息")
         val work = store.list().single()
         assertEquals("跳过第一步：填了的也不记", "未命名作品", work.title)
         assertEquals("", work.synopsis)
@@ -235,7 +235,7 @@ class WritingOpenBookUiTest {
         // 第一卷章纲排好了，还没点建好：不开了。
         ui.waitFor(what = "排好 10 章") { lines(vm).size == 10 }
         ui.clickDescription("返回")
-        ui.waitForText("作品进度")
+        ui.waitForText("改信息")
         val work = store.list().single()
         assertEquals(listOf("总纲"), store.pack(work.id).map { it.title })
         assertEquals("没点建好：不建章、不存要点", 1, work.chapters.size)
@@ -249,7 +249,7 @@ class WritingOpenBookUiTest {
         open()
         field("书名").performTextReplacement("长夜")
         ui.click("直接建一部空白作品", scroll = true)
-        ui.waitForText("作品进度")
+        ui.waitForText("改信息")
         val work = store.list().single()
         assertEquals("长夜", work.title)
         assertEquals(1, work.chapters.size)

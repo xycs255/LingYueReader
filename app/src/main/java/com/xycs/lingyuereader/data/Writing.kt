@@ -20,7 +20,7 @@ import java.util.zip.ZipOutputStream
 enum class ChapterStatus(val label: String) { OUTLINE("细纲"), DRAFT("草稿"), REVISION("修订"), FINAL("已收尾") }
 
 /**
- * 一章算不算“已收尾”：全书只按这一个判断（作品页进度环和“已收尾 N / 共 M 章”、色块、章纲的状态点和卷上的计数、
+ * 一章算不算“已收尾”：全书只按这一个判断（作品页的“已收尾 N / 共 M 章”、竖条图、章纲的状态点和卷上的计数、
  * 文风范例、“卷写完了没有”）。就是状态记成 [ChapterStatus.FINAL]：写作台“收尾 → 收好”记上，撤回收尾改回修订；
  * 导入时文件名写着“已定”的、以前手动定稿的也是。收好以后又改过正文的仍算已收尾，另用小红点、“收尾后改过”提示
  * （[ChapterSyncs.editedAfterWrap]）。
@@ -427,11 +427,27 @@ data class WritingStats(val days: Map<LocalDate, Int> = emptyMap(), val goal: In
         }
         return n
     }
+
+    /** 到 [today] 为止最近 [count] 天每天写了多少，最早的在前；删得比写得多的那天算 0。 */
+    fun recent(today: LocalDate, count: Int): List<Int> = List(count) { on(today.minusDays(count - 1L - it)).coerceAtLeast(0) }
 }
 
 object WordCount {
     /** 网文平台的算法：不算空白，标点算字。 */
     fun of(text: String): Int = text.count { !it.isWhitespace() }
+
+    /** 最后 [count] 个字符，空白（换行、段首缩进）和看不见的零宽字符去掉。从后往前找，不整章过一遍。 */
+    fun tail(text: String, count: Int): String {
+        val out = StringBuilder()
+        var i = text.length
+        while (i > 0 && out.length < count) {
+            val ch = text[--i]
+            if (!ch.isWhitespace() && ch != '\u200B' && ch != '\uFEFF') out.append(ch)
+        }
+        out.reverse()
+        // 占两个字符的字只截到后一半时，那一半不要。
+        return if (out.isNotEmpty() && out[0].isLowSurrogate()) out.substring(1) else out.toString()
+    }
 }
 
 /**

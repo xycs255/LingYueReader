@@ -47,7 +47,7 @@ import java.util.UUID
 // 单建一章、卷摘要、撤回收尾）都在章纲的行上；一章的交接卡也在这里看、改（[handoffEdit]）。
 
 /**
- * 一章写到哪儿：没正文是未写，已收尾（[wrapped]，和作品页进度环、色块同一个判断）是已收尾，其余有正文的是在写。
+ * 一章写到哪儿：没正文是未写，已收尾（[wrapped]，和作品页的“已收尾几章”、竖条图同一个判断）是已收尾，其余有正文的是在写。
  * 收好以后又改过正文的仍是已收尾，行上另写“收尾后改过”（[OutlineRow.editedAfterWrap]）。
  */
 enum class OutlineStatus(val label: String) { UNWRITTEN("未写"), WRITING("在写"), WRAPPED("已收尾") }
@@ -75,7 +75,7 @@ data class OutlineRow(
     val summarized: Boolean = false,
     val marked: Boolean = false,
 ) {
-    /** 已收尾，收好以后又改过正文（行上写“收尾后改过”，作品页色块上是小红点）。 */
+    /** 已收尾，收好以后又改过正文（行上写“收尾后改过”，作品页竖条图上是小红点）。 */
     val editedAfterWrap: Boolean get() = status == OutlineStatus.WRAPPED && stateStale
 
     /** 有字的要点。 */

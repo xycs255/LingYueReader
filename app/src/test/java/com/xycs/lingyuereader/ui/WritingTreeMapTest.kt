@@ -13,33 +13,62 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 作品页色块带和章纲拖动的纯计算：坐标点中哪章、每卷的读屏说明、落点、字数小条。 */
+/** 作品页竖条图和章纲拖动的纯计算：坐标点中哪章、每卷的读屏说明、落点、字数小条、书名旁边的几行字。 */
 class WritingTreeMapTest {
     private fun ch(id: String, title: String, status: ChapterStatus = ChapterStatus.DRAFT) = WorkChapter(id, title, status = status)
 
     @Test
     fun tileCoordinatesMapToTheChapterUnderTheFinger() {
-        // 一格 18、缝 4：一行放得下 (100 + 4) / 22 = 4 格。
-        val grid = TileGrid.fit(100f, 18f, 4f)
-        assertEquals(4, grid.columns)
-        assertEquals(3, grid.rows(10))
-        assertEquals(18f * 3 + 4f * 2, grid.height(10))
-        assertEquals(0, grid.indexAt(1f, 1f, 10))
-        assertEquals(1, grid.indexAt(22f, 0f, 10))
-        // 格子右边、下边的缝算这一格，不落空。
-        assertEquals(0, grid.indexAt(20f, 20f, 10))
-        assertEquals(5, grid.indexAt(23f, 23f, 10))
-        assertEquals(9, grid.indexAt(22f, 44f + 2f, 10))
-        // 最后一格后面的空位、出了范围：没点中。
-        assertNull(grid.indexAt(44f + 1f, 44f + 1f, 10))
-        assertNull(grid.indexAt(-1f, 3f, 10))
-        assertNull(grid.indexAt(3f, 70f, 10))
-        assertNull(grid.indexAt(4 * 22f + 1f, 0f, 10))
+        // 一条 14、缝 4、一行高 36：一行放得下 (100 + 4) / 18 = 5 条，零头匀给每一条，一列 104 / 5 = 20.8。
+        val grid = TileGrid.fit(100f, 14f, 4f, 36f)
+        assertEquals(5, grid.columns)
+        assertEquals(16.8f, grid.tile, 0.01f)
+        assertEquals(3, grid.rows(12))
+        assertEquals(36f * 3, grid.height(12))
+        assertEquals(0f, grid.height(0))
+        assertEquals(0, grid.indexAt(1f, 1f, 12))
+        assertEquals(1, grid.indexAt(21f, 0f, 12))
+        // 列距和行距各算各的：右边的缝算这一条，条上面的空、矮条的上面也算，不落空。
+        assertEquals(0, grid.indexAt(20f, 35f, 12))
+        assertEquals(5, grid.indexAt(20f, 37f, 12))
+        assertEquals(6, grid.indexAt(23f, 40f, 12))
+        assertEquals(11, grid.indexAt(22f, 72f + 2f, 12))
+        // 最后一条后面的空位、出了范围：没点中。
+        assertNull(grid.indexAt(42f, 72f + 1f, 12))
+        assertNull(grid.indexAt(-1f, 3f, 12))
+        assertNull(grid.indexAt(3f, 109f, 12))
+        assertNull(grid.indexAt(104f + 1f, 0f, 12))
         assertNull(grid.indexAt(1f, 1f, 0))
-        // 格子的左上角和点中算法对得上。
-        repeat(10) { i -> val o = grid.origin(i); assertEquals(i, grid.indexAt(o.x + 9f, o.y + 9f, 10)) }
-        // 章多时格子缩小。
-        assertTrue(TileGrid.tileFor(600).first < TileGrid.tileFor(60).first)
+        // 一条的左上角和点中算法对得上。
+        repeat(12) { i -> val o = grid.origin(i); assertEquals(i, grid.indexAt(o.x + 9f, o.y + 18f, 12)) }
+        // 排满的一行右边正好到头；窄得一条都放不下也有一列。
+        assertEquals(100f, grid.origin(4).x + grid.tile, 0.01f)
+        assertEquals(1, TileGrid.fit(8f, 14f, 4f, 36f).columns)
+    }
+
+    /** 章多时条变窄、变矮：三档的分界，和 360dp 宽的屏上几百章占多高。 */
+    @Test
+    fun barsShrinkAsTheBookGrows() {
+        assertEquals(listOf(BarSize.LARGE, BarSize.LARGE, BarSize.MEDIUM, BarSize.MEDIUM, BarSize.SMALL), listOf(10, 120, 121, 400, 401).map(BarSize::of))
+        fun height(chapters: Int) = BarSize.of(chapters).let { TileGrid.fit(320f, it.width.toFloat(), BarSize.GAP.toFloat(), (it.height + it.room).toFloat()).height(chapters) }
+        assertTrue("${height(120)}", height(120) <= 260f)
+        assertTrue("${height(400)}", height(400) <= 560f)
+        assertTrue("${height(1000)}", height(1000) <= 800f)
+        // 小红点（最高到条上面 6dp）不碰到上一行。
+        BarSize.entries.forEach { assertTrue(it.least in 8..it.height && it.room >= 6) }
+    }
+
+    /** 书名旁边：有竖条图只写收尾几章；没有图时把没收尾的各状态也写上，几种另起一行。 */
+    @Test
+    fun progressLinesNameTheOpenStatesOnlyWithoutTheMap() {
+        val final = ch("a", "雪夜", ChapterStatus.FINAL)
+        val draft = ch("b", "渡口")
+        val outline = ch("c", "夜渡", ChapterStatus.OUTLINE)
+        assertEquals(listOf("已收尾 1 / 共 3 章"), workProgressLines(listOf(final, draft, outline), mapped = true))
+        assertEquals(listOf("已收尾 1 / 共 3 章", "草稿 1 · 细纲 1"), workProgressLines(listOf(final, draft, outline), mapped = false))
+        assertEquals(listOf("已收尾 0 / 共 2 章 · 草稿 2"), workProgressLines(listOf(draft, draft), mapped = false))
+        assertEquals(listOf("已收尾 1 / 共 1 章"), workProgressLines(listOf(final), mapped = false))
+        assertEquals(listOf("已收尾 0 / 共 0 章"), workProgressLines(emptyList(), mapped = false))
     }
 
     @Test
@@ -119,7 +148,9 @@ class WritingTreeMapTest {
         assertEquals("9 条", ledgerValue(9, PromiseCounts(0, 0, 0)))
         assertEquals("9 条", ledgerValue(9, null))
         assertNull(ledgerValue(null, null))
-        assertEquals("12.3" to "万字", wordsParts(123_456))
-        assertEquals("8650" to "字", wordsParts(8650))
+        assertEquals("12.3 万字", wordsText(123_456))
+        assertEquals("8,650 字", wordsText(8650))
+        assertEquals("0 字", wordsText(0))
+        assertEquals("空", treeWords(0))
     }
 }

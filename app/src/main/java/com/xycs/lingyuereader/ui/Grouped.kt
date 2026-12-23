@@ -93,11 +93,11 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -173,6 +173,9 @@ internal object TypeScale {
     /** 页面标题（书架、写作……）：宋体 30/38 半粗。 */
     val PageTitle = 30.sp
     val PageTitleLine = 38.sp
+    /** 大封面旁边的书名：宋体 26/34 半粗，比页面标题小一号。 */
+    val BookTitle = 26.sp
+    val BookTitleLine = 34.sp
     /** 区块标题、二级页标题、书名、卡片里的大字：宋体 20/28 半粗。 */
     val Title = 20.sp
     val TitleLine = 28.sp
@@ -203,6 +206,7 @@ internal object TypeScale {
     val HeaderTracking = 0.08.em
 
     val pageTitle = TextStyle(fontFamily = Fonts.Song, fontSize = PageTitle, lineHeight = PageTitleLine, fontWeight = FontWeight.SemiBold, letterSpacing = 0.04.em)
+    val bookTitle = TextStyle(fontFamily = Fonts.Song, fontSize = BookTitle, lineHeight = BookTitleLine, fontWeight = FontWeight.SemiBold)
     val title = TextStyle(fontFamily = Fonts.Song, fontSize = Title, lineHeight = TitleLine, fontWeight = FontWeight.SemiBold)
     val display = TextStyle(fontFamily = Fonts.Song, fontSize = Display, lineHeight = DisplayLine, fontWeight = FontWeight.SemiBold)
     val prose = TextStyle(fontFamily = Fonts.Song, fontSize = Prose, lineHeight = ProseLine)
@@ -623,7 +627,48 @@ internal fun FooterText(text: String, modifier: Modifier = Modifier) {
 /** 图标行（miuix 卡片不画分隔线，和 [GroupedSectionScope.row] 一样）。 */
 internal fun GroupedSectionScope.iconRow(content: @Composable () -> Unit) = row(content = content)
 
-/** 一行的外壳：至少 56dp 高（列表行 56 起），左右 16dp。 */
+/** 一行的左右留白：卡片里 16dp（[Spacing.Card]），不垫卡片的一组（[PlainSection]）里 20dp，和页边对齐。 */
+internal val LocalRowInset = staticCompositionLocalOf { Spacing.Card }
+
+/**
+ * 一组不垫卡片的行：直接排在页面上，左右对齐页边，行间一道细线。首页几页用它，少几块同样的浅纸方块。
+ * [title] 是宋体小标题（可无），右边可以放一个操作或说明；[rule] 为真时最后一行下面也画一道线，和后面的内容分开。
+ */
+@Composable
+internal fun PlainSection(
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    rule: Boolean = false,
+    content: GroupedSectionScope.() -> Unit,
+) {
+    val scope = GroupedSectionScope().apply(content)
+    Column(modifier.fillMaxWidth()) {
+        if (title != null) PageHeading(title, trailing = trailing)
+        CompositionLocalProvider(LocalRowInset provides Spacing.Page) {
+            Column(Modifier.fillMaxWidth().animateHeightChanges()) {
+                scope.rows.forEachIndexed { i, row ->
+                    if (i > 0) Hairline(Modifier.padding(horizontal = Spacing.Page))
+                    row()
+                }
+                if (rule && scope.rows.isNotEmpty()) Hairline(Modifier.padding(horizontal = Spacing.Page))
+            }
+        }
+    }
+}
+
+/** 页面里一段的宋体小标题（20/28），左边对齐页边，至少 44dp 高；右边可以放一个操作或一句说明。 */
+@Composable
+internal fun PageHeading(title: String, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null) {
+    val c = LocalGroupedColors.current
+    Row(modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = Spacing.Page), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, color = c.label, style = TypeScale.title, modifier = Modifier.semantics { heading() })
+        // 标题都短，占自己的宽；字号调大时右边那句话换行，不把标题挤没。
+        if (trailing != null) Box(Modifier.weight(1f).padding(start = 12.dp), contentAlignment = Alignment.CenterEnd) { trailing() }
+    }
+}
+
+/** 一行的外壳：至少 56dp 高（列表行 56 起），左右 16dp（见 [LocalRowInset]）。 */
 @Composable
 internal fun GroupedRow(
     modifier: Modifier = Modifier,
@@ -646,7 +691,7 @@ internal fun GroupedRow(
             .heightIn(min = 56.dp)
             .background(pressHighlight(pressed))
             .then(clickable)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = LocalRowInset.current, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
     )
@@ -756,7 +801,7 @@ internal fun ToggleRow(
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = LocalRowInset.current, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) RowIcon(icon, iconBackground)
@@ -1600,16 +1645,16 @@ internal fun OutlineButton(
     }
 }
 
-/** 一行字右边的文字按钮（“知道了”“取消导入”）：朱色 15sp 中等字重，没有底和边；能点 48dp 高。 */
+/** 一行字右边的文字按钮（“知道了”“取消导入”）：朱色 15sp 中等字重，没有底和边；能点 48dp 高。[destructive] 是正红（“停止”）。 */
 @Composable
-internal fun TextAction(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+internal fun TextAction(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, destructive: Boolean = false) {
     val c = currentGroupedColorsOrTheme()
     Box(
         modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clip(RoundedCornerShape(Radius.Medium))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = if (enabled) c.tint else c.tertiary, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(label, color = if (!enabled) c.tertiary else if (destructive) c.danger else c.tint, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
@@ -1712,64 +1757,6 @@ internal fun buttonColors(c: GroupedColors, filled: Boolean = true, enabled: Boo
 internal fun Tag(text: String, color: Color, modifier: Modifier = Modifier) {
     Box(modifier.clip(Radius.Full).background(color.copy(alpha = 0.12f)).padding(horizontal = 8.dp, vertical = 2.dp)) {
         Text(text, color = color, fontSize = TypeScale.Footnote, maxLines = 1)
-    }
-}
-
-/**
- * 组名一行右边带一个小按钮（规划树标题右边的“排序”）：左边和 [GroupedListHeader] 一样的灰色组名，右边 [HeaderButton]。
- * 按钮能点 48dp，这一行比只有组名时高一点。
- */
-@Composable
-internal fun GroupedHeaderRow(text: String, modifier: Modifier = Modifier, action: @Composable () -> Unit) {
-    val c = LocalGroupedColors.current
-    Row(modifier.fillMaxWidth().padding(end = Spacing.Page), verticalAlignment = Alignment.CenterVertically) {
-        SectionHeader(text, modifier = Modifier.weight(1f), color = c.secondary)
-        action()
-    }
-}
-
-/**
- * 组名旁的小按钮：看着 28dp 高、两头全圆，灰底次要色字（[active] 时淡强调色底、强调色字），左边可带一个 14dp 图标；能点 48dp。
- * 字短（“排序”“完成”）时读屏念 [description]。
- */
-@Composable
-internal fun HeaderButton(
-    label: String,
-    onClick: () -> Unit,
-    description: String = label,
-    icon: ImageVector? = null,
-    active: Boolean = false,
-) {
-    val c = LocalGroupedColors.current
-    val source = remember { MutableInteractionSource() }
-    val ink = if (active) c.tint else c.secondary
-    Box(
-        Modifier
-            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
-            .clearAndSetSemantics {
-                contentDescription = description
-                role = Role.Button
-                onClick(label = description) { onClick(); true }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(
-            Modifier
-                .pressScale(source, 0.95f)
-                .heightIn(min = 28.dp)
-                .clip(Radius.Full)
-                .background(if (active) c.accentSoft else Color.Transparent)
-                .then(if (active) Modifier else Modifier.border(Spacing.Hairline, c.outline, Radius.Full))
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (icon != null) {
-                Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(4.dp))
-            }
-            Text(label, color = ink, fontSize = TypeScale.Footnote, fontWeight = FontWeight.Medium, maxLines = 1)
-        }
     }
 }
 
@@ -2040,7 +2027,7 @@ internal fun MenuDivider(color: Color) {
 @Composable
 internal fun EmptyRow(text: String, modifier: Modifier = Modifier) {
     val c = LocalGroupedColors.current
-    Box(modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 14.dp), contentAlignment = Alignment.CenterStart) {
+    Box(modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = LocalRowInset.current, vertical = 14.dp), contentAlignment = Alignment.CenterStart) {
         Text(text, color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
     }
 }
@@ -2401,7 +2388,7 @@ internal fun PaperBottomBar(modifier: Modifier = Modifier, content: @Composable 
 
 /**
  * 二级页的顶栏：左边 48dp 的返回钮，宋体 20 的标题（下面可有一行 12 的次墨小字），右边最多两个图标或一个文字按钮。
- * 纸色不透明底，自己让出状态栏；[bottom] 跟在下面（搜索框这类）。
+ * 纸色不透明底，自己让出状态栏；[bottom] 跟在下面（搜索框这类）。[titleShown] 为假时标题先不写（页面顶上就有大标题，滚过去了再淡入）。
  */
 @Composable
 internal fun SubPageTopBar(
@@ -2412,8 +2399,10 @@ internal fun SubPageTopBar(
     actions: @Composable RowScope.() -> Unit = {},
     bottom: (@Composable () -> Unit)? = null,
     background: Color = LocalGroupedColors.current.background,
+    titleShown: Boolean = true,
 ) {
     val c = LocalGroupedColors.current
+    val titleColor by animateColorAsState(if (titleShown) c.label else c.label.copy(alpha = 0f), Motion.color(), label = "barTitle")
     Column(
         modifier
             .fillMaxWidth()
@@ -2423,9 +2412,9 @@ internal fun SubPageTopBar(
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             BarIconButton(LingYueIcons.Back, "返回", onBack)
             Column(Modifier.weight(1f).padding(start = 2.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)) {
-                Text(
+                if (titleShown || titleColor.alpha > 0f) Text(
                     title,
-                    color = c.label,
+                    color = titleColor,
                     style = TypeScale.title,
                     lineHeight = 26.sp, // 二级页标题：宋体 20/26，比卡片里的区块标题紧一点
                     maxLines = 1,
@@ -2444,7 +2433,8 @@ internal fun SubPageTopBar(
 
 /**
  * 首页五页的顶栏：宋体 30 的大标题靠左，右边最多两个图标（[BarIconButton]）；[summary] 是标题下面一行 13 的次墨小字
- * （“7 本　在读 3”），[bottom] 跟在下面（书架的分组、搜索框）。纸色不透明底，自己让出状态栏。
+ * （“7 本　在读 3”），[bottom] 跟在下面（导入的进度、搜索框）。不透明底，自己让出状态栏。
+ * [ground] 是底色，不给是纸色：书架顶上和“接着读”连成一块时用；底色换了，小字也换个更清楚的颜色（[summaryColor]）。
  */
 @Composable
 internal fun PageTopBar(
@@ -2453,6 +2443,8 @@ internal fun PageTopBar(
     summary: String? = null,
     actions: @Composable RowScope.() -> Unit = {},
     bottom: (@Composable () -> Unit)? = null,
+    ground: Color = Color.Unspecified,
+    summaryColor: Color = Color.Unspecified,
 ) {
     // 首页各页不一定包了设置页配色：没有就按主题补一套，顶栏里的按钮、筛选条都用它。
     val c = currentGroupedColorsOrTheme()
@@ -2460,7 +2452,7 @@ internal fun PageTopBar(
     Column(
         modifier
             .fillMaxWidth()
-            .background(c.background)
+            .background(ground.takeOrElse { c.background })
             .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
     ) {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = Spacing.Page, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2468,7 +2460,7 @@ internal fun PageTopBar(
             Row(verticalAlignment = Alignment.CenterVertically, content = actions)
         }
         if (summary != null) {
-            Text(summary, color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            Text(summary, color = summaryColor.takeOrElse { c.secondary }, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = Spacing.Page).padding(bottom = 8.dp))
         }
         bottom?.invoke()
@@ -2552,7 +2544,7 @@ internal fun GroupedListFooter(text: String, modifier: Modifier = Modifier) {
     FooterText(text, modifier.padding(start = 36.dp, end = 36.dp, bottom = 12.dp))
 }
 
-// ---------- 进度与入口卡片 ----------
+// ---------- 进度 ----------
 
 /**
  * 一个比例：第一次出现就画在 [target]，不从 0 长出来；之后变了用 [Motion.MEDIUM] 标准缓动过去；减少动效、墨水屏时直接到位。
@@ -2566,41 +2558,8 @@ internal fun animatedFraction(target: Float): Float {
 }
 
 /**
- * 进度环：底圈是 [GroupedColors.fill]，进度用 [color]（默认强调色）、圆头，从 12 点顺时针；中间放 [content]（总字数这类）。
- * 进度变了平滑过去（[animatedFraction]），第一次出现不从 0 填。读屏念 [description]，并按进度条报比例。
- */
-@Composable
-internal fun ProgressRing(
-    fraction: Float,
-    description: String,
-    modifier: Modifier = Modifier,
-    size: Dp = 96.dp,
-    stroke: Dp = 8.dp,
-    color: Color = LocalGroupedColors.current.tint,
-    content: @Composable () -> Unit = {},
-) {
-    val c = LocalGroupedColors.current
-    val shown = animatedFraction(fraction)
-    Box(
-        modifier.size(size).semantics {
-            contentDescription = description
-            progressBarRangeInfo = ProgressBarRangeInfo(fraction.coerceIn(0f, 1f), 0f..1f)
-        },
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val w = stroke.toPx()
-            val topLeft = Offset(w / 2, w / 2)
-            val arc = Size(this.size.width - w, this.size.height - w)
-            drawArc(c.track, 0f, 360f, false, topLeft, arc, style = Stroke(w))
-            if (shown > 0f) drawArc(color, -90f, 360f * shown, false, topLeft, arc, style = Stroke(w, cap = StrokeCap.Round))
-        }
-        content()
-    }
-}
-
-/**
  * 细进度条：[fraction] 那一截用 [color]（默认强调色），底是 [GroupedColors.fill]，两头圆。
+ * 底不是纸色的地方（“接着读”）另给 [track]。
  * [animate] 为真时第一次出现填一次（[animatedFraction]）；一屏有很多条的（规划树每章的字数小条）传假，直接画。
  */
 @Composable
@@ -2610,12 +2569,12 @@ internal fun FillBar(
     color: Color = LocalGroupedColors.current.tint,
     height: Dp = 4.dp,
     animate: Boolean = true,
+    track: Color = LocalGroupedColors.current.track,
 ) {
-    val c = LocalGroupedColors.current
     val shown = if (animate) animatedFraction(fraction) else fraction.coerceIn(0f, 1f)
     Canvas(modifier.height(height)) {
         val r = CornerRadius(this.size.height / 2)
-        drawRoundRect(c.track, cornerRadius = r)
+        drawRoundRect(track, cornerRadius = r)
         if (shown > 0f) drawRoundRect(color, size = Size(maxOf(this.size.height, this.size.width * shown), this.size.height), cornerRadius = r)
     }
 }
@@ -2639,46 +2598,6 @@ internal fun BusyLine(modifier: Modifier = Modifier) {
         val from = x.coerceAtLeast(0f)
         val to = (x + w).coerceAtMost(size.width)
         if (to > from) drawRoundRect(c.tint, topLeft = Offset(from, 0f), size = Size(to - from, size.height), cornerRadius = r)
-    }
-}
-
-/**
- * 大入口卡片（作品页的 2×2）：左上一个淡底图标（同 [RowIcon]），右上小箭头；下面名字（15sp 半粗）和要紧的状态（次要色 12sp，最多两行）。
- * 卡片底色、16dp 圆角、至少 84dp 高，整张能点，按下有和行一样的灰底；读屏把名字和状态连成一句念。
- */
-@Composable
-internal fun EntryCard(
-    title: String,
-    value: String?,
-    icon: ImageVector,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    /** 一组入口里最常用的那个：墨色底、纸色字（一页只有这一块是实心的）。 */
-    primary: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val base = LocalGroupedColors.current
-    // 墨色那块把配色反过来：底是墨、字是纸色，图标、箭头、说明跟着变浅。
-    val c = if (primary && enabled) base.copy(cell = base.ink, label = base.onInk, secondary = base.onInk.copy(alpha = 0.72f), tertiary = base.onInk.copy(alpha = 0.6f)) else base
-    val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    Column(
-        modifier
-            .heightIn(min = 84.dp)
-            .clip(RoundedCornerShape(Radius.Large))
-            .background(c.cell)
-            .background(pressHighlight(pressed))
-            .clickable(interactionSource = source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, contentDescription = null, tint = c.label, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.weight(1f))
-            Icon(LingYueIcons.ChevronForward, contentDescription = null, tint = c.tertiary, modifier = Modifier.size(14.dp))
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(title, color = if (enabled) c.label else c.tertiary, fontSize = TypeScale.Body, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (value != null) Text(value, color = c.secondary, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

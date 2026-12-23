@@ -60,6 +60,7 @@ import com.xycs.lingyuereader.data.WorkStore
 import com.xycs.lingyuereader.data.staleLedger
 import com.xycs.lingyuereader.data.WritingBackup
 import com.xycs.lingyuereader.data.WritingRestore
+import com.xycs.lingyuereader.data.WordCount
 import com.xycs.lingyuereader.data.WritingStats
 import com.xycs.lingyuereader.data.brief
 import com.xycs.lingyuereader.data.chapterNo
@@ -401,6 +402,15 @@ class WritingModel(
         if (text.isNotBlank()) runCatching { store.snapshot(workId, chapterId, text) }
         lastSnapshot[chapterId] = System.currentTimeMillis()
         text
+    }
+
+    /** 一章正文的最后 [count] 个字符，不带空白（写作首页的稿纸上用）；读不出来时为 null。 */
+    suspend fun tail(workId: String, chapterId: String, count: Int): String? = withContext(disk) {
+        try {
+            WordCount.tail(store.text(workId, chapterId), count)
+        } catch (_: java.io.IOException) {
+            null
+        }
     }
 
     /** 自动保存。每写 [SNAPSHOT_EVERY] 存一个历史版本；[closing] 为真（离开这一章）时也存一版。 */
@@ -937,7 +947,7 @@ class WritingModel(
     suspend fun savedText(workId: String, chapterId: String): String = withContext(disk) { store.text(workId, chapterId) }
 
     /**
-     * 色块上标小红点的章的 id：有正文、还没收尾，或收好以后又改过（[com.xycs.lingyuereader.data.ChapterSyncs.flagged]）。
+     * 竖条图上标小红点的章的 id：有正文、还没收尾，或收好以后又改过（[com.xycs.lingyuereader.data.ChapterSyncs.flagged]）。
      * [marks] 是界面上看到的 AI 设置里记的（可能还没落盘）。
      */
     suspend fun unsynced(workId: String, marks: Map<String, SyncMark>): Set<String> = withContext(disk) { store.flagged(workId, marks).map { it.id }.toSet() }

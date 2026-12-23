@@ -24,6 +24,20 @@ class PaperTokensTest {
         }
     }
 
+    /** 大封面背后那块底兑了封面的颜色，字和“取消导入”的朱字照样读得清；图片封面的底是浅纸。 */
+    @Test
+    fun textStaysReadableOnTheGroundBehindALargeCover() {
+        val titles = listOf("渡灯", "夜航", "旧巷", "长夜", "听雪") + (1..40).map { "渡灯第${it}卷" }
+        for ((name, t, dark) in listOf(Triple("浅色", PaperTokens.Light, false), Triple("墨夜", PaperTokens.Dark, true))) {
+            val c = groupedColors(dark, t.accent)
+            assertEquals(c.cell, coverGround(null, c))
+            for (ground in titles.map { coverGround(coverTint(it), c) }.distinct()) {
+                assertReadable("$name 墨 在封面底色上", c.label, ground)
+                assertReadable("$name 朱 在封面底色上", c.tint, ground)
+            }
+        }
+    }
+
     @Test
     fun filledBlocksCarryReadableText() {
         // 墨色主按钮上的纸色字、必改实心朱上的字（浅色白字，墨夜纸色字）。

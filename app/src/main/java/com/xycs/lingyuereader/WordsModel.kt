@@ -9,14 +9,23 @@ import com.xycs.lingyuereader.data.ReviewMarks
 import com.xycs.lingyuereader.data.Vocabulary
 import com.xycs.lingyuereader.data.displayText
 import com.xycs.lingyuereader.dict.Dictionaries
+import com.xycs.lingyuereader.dict.DictKey
+import com.xycs.lingyuereader.dict.FollowSource
 import com.xycs.lingyuereader.dict.LookupResult
+import com.xycs.lingyuereader.dict.OnlineDictException
+import com.xycs.lingyuereader.dict.OnlineDicts
+import com.xycs.lingyuereader.dict.OnlineEntry
+import com.xycs.lingyuereader.dict.ZdicPage
 import com.xycs.lingyuereader.dict.WordFinder
+import com.xycs.lingyuereader.dict.brief
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -30,6 +39,19 @@ data class Lookup(
     val result: LookupResult? = null,
     /** 词在书里的原句（从正文选的才有），收进生词本时用。 */
     val context: String = "",
+    /** 词典里没有、多半是多选或少选了字时，原句里挨着的词（和它在这一段里的位置）。 */
+    val nearby: List<Pair<String, IntRange>> = emptyList(),
+)
+
+/** 手机里的词典没有，接着问到哪了。问 AI 的回答在 [AiAssistant.gloss] 里，这里只记问的是它。 */
+data class Follow(
+    val word: String,
+    val source: FollowSource,
+    val loading: Boolean = false,
+    val entry: OnlineEntry? = null,
+    val error: String? = null,
+    /** 能问的都问过了，都没有。 */
+    val none: Boolean = false,
 )
 
 /** 正文里的一个字：第几块里的第几个字（不含段首缩进）。 */
@@ -93,9 +115,31 @@ class WordsModel(
     private val assistant: AiAssistant,
     private val book: StateFlow<OpenBook?>,
     private val message: (String?) -> Unit,
+    private val online: OnlineDicts = OnlineDicts(),
+    /** 读者填的在线词典密钥。 */
+    private val keys: () -> Map<FollowSource, DictKey> = { emptyMap() },
 ) {
+    /** 汉典的整页从这里取；小卡片问过的不用再取一次。 */
+    val zdic: OnlineDicts get() = online
+
+    private val _follow = MutableStateFlow<Follow?>(null)
+    val follow: StateFlow<Follow?> = _follow.asStateFlow()
+    private var followJob: Job? = null
+
+    /** 是不是这本书的人物：是的话面板上有人物卡，不用再去问；由 [AppViewModel] 接上。 */
+    var isPerson: (String) -> Boolean = { false }
+
     private val _lookup = MutableStateFlow<Lookup?>(null)
     val lookup: StateFlow<Lookup?> = _lookup.asStateFlow()
+
+    private val _lookupFull = MutableStateFlow(false)
+
+    /** 查词面板展开成完整释义了没有。记在这里：去看汉典的整页再回来，还是原来的样子。 */
+    val lookupFull: StateFlow<Boolean> = _lookupFull.asStateFlow()
+
+    fun expandLookup() {
+        _lookupFull.value = true
+    }
     private val _selection = MutableStateFlow<TextSelection?>(null)
     val selection: StateFlow<TextSelection?> = _selection.asStateFlow()
     private var pressJob: Job? = null
@@ -297,7 +341,13 @@ class WordsModel(
         val start = (range.first + startDelta).coerceIn(0, text.lastIndex)
         val end = (range.last + endDelta).coerceIn(start, text.lastIndex)
         if (start == range.first && end == range.last) return
-        showLookup(current.copy(range = start..end, word = text.substring(start, end + 1), result = null))
+        showLookup(current.copy(range = start..end, word = text.substring(start, end + 1), result = null, nearby = emptyList()))
+    }
+
+    /** 查词卡片上“可能多选或少选了字”下面的词：改查它。 */
+    fun lookupNearby(range: IntRange) {
+        val l = _lookup.value ?: return
+        lookupRange(l.chapterIndex, l.block, range)
     }
 
     /** 划选后问 AI：把选中的文字和所在段落带进面板，选区收起。 */
@@ -327,22 +377,149 @@ class WordsModel(
     fun lookupWord(word: String) {
         val current = _lookup.value ?: return
         if (word.isBlank()) return
-        showLookup(current.copy(word = word, range = null, result = null))
+        showLookup(current.copy(word = word, range = null, result = null, nearby = emptyList()))
     }
 
     private fun showLookup(l: Lookup) {
         assistant.clearGloss(keep = l.word)
+        if (_follow.value?.word != l.word) stopFollow()
+        // 微调选区时词会变，展开了就一直展开；重新打开、换一段再查才回到小卡片。
+        val before = _lookup.value
+        if (before == null || before.chapterIndex != l.chapterIndex || before.block != l.block) _lookupFull.value = false
         _lookup.value = l
+        search(l)
+    }
+
+    /** 刚装好一本词典：正开着的词再查一遍。 */
+    fun refresh() {
+        search(_lookup.value ?: return)
+    }
+
+    private fun search(l: Lookup) {
         scope.launch {
-            val result = withContext(io) { runCatching { dictionaries.lookup(l.word) }.getOrNull() }
-            _lookup.update { if (it?.word == l.word) it.copy(result = result ?: LookupResult(l.word, emptyList(), emptyList(), emptyList(), emptyList())) else it }
+            val (result, nearby) = withContext(io) {
+                val r = runCatching { dictionaries.lookup(l.word) }.getOrNull() ?: LookupResult.empty(l.word)
+                r to if (r.missing) nearby(l) else emptyList()
+            }
+            val brief = result.brief()
+            val auto = (brief == null || brief.english) && nearby.isEmpty() && withContext(io) { runCatching { dictionaries.settings().follow.auto }.getOrDefault(false) }
+            // 查的工夫换了词、微调了选区：这份结果不要了。
+            val now = _lookup.value
+            if (now?.word != l.word || now.range != l.range) return@launch
+            _lookup.value = now.copy(result = result, nearby = nearby)
+            if (auto && _follow.value == null && !isPerson(l.word)) {
+                // 只有英文释义的，去汉典找中文的；它没有就看英文，不再问别家。
+                if (brief == null) followUp() else ask(FollowSource.ZDIC)
+            }
         }
+    }
+
+    /** 词典里没有的词：原句里和选区挨着、词典里有的词，多半是想查其中一个。 */
+    private fun nearby(l: Lookup): List<Pair<String, IntRange>> {
+        val range = l.range ?: return emptyList()
+        val text = blockText(l.chapterIndex, l.block) ?: return emptyList()
+        return runCatching { WordFinder.words(text, dictionaries::isWord) }.getOrDefault(emptyList())
+            .filter { it.last > it.first && it.first <= range.last && it.last >= range.first && WordFinder.isHan(text[it.first]) }
+            .map { text.substring(it.first, it.last + 1) to it }
+            .filter { it.first != l.word }.distinctBy { it.first }.take(4)
+    }
+
+    // ---------- 手机里的词典没有，接着问 ----------
+
+    /** 一家一家问下去，前一家没有、没问成才问下一家。AI 答了就停。 */
+    fun followUp() {
+        val word = _lookup.value?.word ?: return
+        followJob?.cancel()
+        followJob = scope.launch {
+            val off = withContext(io) { runCatching { dictionaries.settings().follow.off }.getOrDefault(emptySet()) }
+            val sources = FollowSource.usable(word, off, assistant.config.value.ready, keys())
+            var trouble: Follow? = null
+            for (s in sources) {
+                if (s == FollowSource.AI) {
+                    _follow.value = Follow(word, s)
+                    askGloss()
+                    if (s == sources.last()) return@launch
+                    val g = assistant.gloss.first { it?.word != word || !it.turn.loading }
+                    val error = g?.takeIf { it.word == word && it.turn.answer.isBlank() }?.turn?.error ?: return@launch
+                    trouble = Follow(word, s, error = error)
+                    assistant.clearGloss()
+                    continue
+                }
+                val answer = question(word, s)
+                if (answer.entry != null) {
+                    _follow.value = answer
+                    return@launch
+                }
+                if (answer.error != null) trouble = answer
+            }
+            _follow.value = trouble ?: sources.lastOrNull()?.let { Follow(word, it, none = true) }
+        }
+    }
+
+    /** 只问 [source] 这一家：手机里查到了、还想看看它怎么说。关了它、不是它收的词就不问。 */
+    fun ask(source: FollowSource) {
+        val word = _lookup.value?.word ?: return
+        followJob?.cancel()
+        followJob = scope.launch {
+            val off = withContext(io) { runCatching { dictionaries.settings().follow.off }.getOrDefault(emptySet()) }
+            if (source !in FollowSource.usable(word, off, assistant.config.value.ready, keys())) return@launch
+            val answer = question(word, source)
+            _follow.value = if (answer.entry == null && answer.error == null) answer.copy(none = true) else answer
+        }
+    }
+
+    private suspend fun question(word: String, source: FollowSource): Follow {
+        _follow.value = Follow(word, source, loading = true)
+        return try {
+            Follow(word, source, entry = online.ask(source, word, keys()[source] ?: DictKey()))
+        } catch (e: OnlineDictException) {
+            Follow(word, source, error = e.message)
+        }
+    }
+
+    private fun stopFollow() {
+        followJob?.cancel()
+        _follow.value = null
     }
 
     /** 把查词面板里的词收进生词本。 */
     fun addToVocabulary() {
-        vocabulary.add(_lookup.value ?: return, book.value?.entry)
+        val l = _lookup.value ?: return
+        val brief = l.result?.brief()
+        if (brief != null && !brief.onlyThere && !brief.english) {
+            vocabulary.add(l, book.value?.entry)
+            return
+        }
+        // 有英文释义的，只有词典问来的中文才替它；AI 的回答长，不替。
+        val ai = brief?.english != true
+        val asked = asked(l.word, ai)
+        val kept = vocabulary.add(l, book.value?.entry, asked)
+        // 还在问的：先收下，答了再补；换了词、关了面板就算了。
+        if (asked == null && asking(l.word, ai)) scope.launch {
+            combine(_lookup, _follow, assistant.gloss) { now, _, _ -> now?.word }.first { it != l.word || asked(l.word, ai) != null || !asking(l.word, ai) }
+            asked(l.word, ai)?.let { vocabulary.fill(kept, it) }
+        }
     }
+
+    /** 在汉典的整页上收进生词本：释义用它的；正查着这个词的带上原句。 */
+    fun addZdic(page: ZdicPage) {
+        val here = _lookup.value?.takeIf { it.word == page.word }
+        val l = here ?: Lookup(0, 0, null, page.word)
+        // 汉典没写释义的（只有康熙、音韵这些），用手机里查到的；都没有也能收，以后再补。
+        vocabulary.add(if (page.entry != null) l.copy(result = null) else l, here?.let { book.value?.entry }, page.entry?.asked())
+    }
+
+    private fun OnlineEntry.asked() = AskedGloss(brief().joinToString("；") { it.text.trimEnd('。') }, reading, source.label)
+
+    /** 接着问来的、AI 答完的释义；[ai] 为假时不要 AI 的。 */
+    private fun asked(word: String, ai: Boolean): AskedGloss? {
+        _follow.value?.takeIf { it.word == word }?.entry?.let { e -> return e.asked() }
+        val turn = assistant.gloss.value?.takeIf { ai && it.word == word }?.turn?.takeIf { !it.loading && it.error == null } ?: return null
+        return turn.answer.trim().takeIf { it.isNotEmpty() }?.let { AskedGloss(it, "", "AI") }
+    }
+
+    private fun asking(word: String, ai: Boolean): Boolean =
+        _follow.value?.word == word && followJob?.isActive == true || ai && assistant.gloss.value?.let { it.word == word && it.turn.loading } == true
 
     /** 查词面板里的“AI 释义”。 */
     fun askGloss() {
@@ -385,6 +562,7 @@ class WordsModel(
     }
 
     fun closeLookup() {
+        stopFollow()
         assistant.clearGloss()
         _lookup.value = null
     }

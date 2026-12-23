@@ -156,7 +156,7 @@ class WritingTreeDragUiTest {
             LedgerEntry(kind = LedgerKind.PROMISE, text = "对岸的灯", from = 21, payoff = 30),
             LedgerEntry(kind = LedgerKind.PROMISE, text = "老周的旧伤", from = 22, payoff = 24),
         ).map { LedgerOp.Add(it) }, "截图示例")
-        // 大多数有正文的章收过尾；留两三章没收尾，色块右上角有小红点。
+        // 大多数有正文的章收过尾；留两三章没收尾，竖条上面有小红点。
         val unsynced = setOf(all[18], all[25], all[33])
         store.updateAssist(w.id) { a -> a.copy(synced = texts.filterKeys { it !in unsynced }.mapValues { SyncMark(ChapterSyncs.hash(it.value), 1L) }) }
         store.setGoal(3000)
@@ -166,8 +166,8 @@ class WritingTreeDragUiTest {
 
     private fun chapterRow(title: String) = compose.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
 
-    /** 章纲上的第二卷那一行（作品进度卡的色块带上也写着卷名）。 */
-    private val secondVolumeRow = androidx.compose.ui.test.hasContentDescription("第二卷 夜航已收尾", substring = true)
+    /** 章纲上的第二卷那一行（全书的竖条图上也写着卷名）。 */
+    private val secondVolumeRow = hasText("第二卷 夜航") and androidx.compose.ui.test.hasClickAction()
 
     private val vm get() = ViewModelProvider(compose.activity)[AppViewModel::class.java]
 
@@ -178,7 +178,7 @@ class WritingTreeDragUiTest {
         ui.click("写作")
         ui.waitForText("长夜")
         ui.click("长夜")
-        ui.waitForText("作品进度")
+        ui.waitForText("改信息")
         // 章纲行（要点、“按旧细纲推导”、伏笔标签）在写盘队列里读，比作品页晚到；没到时章行按占位行画，矮一截。
         // 先等它到、排好版再滚、再量位置拖：不然量的是占位行，读完行长高，手指落在别的章上（拖到第 22 章去了）。
         ui.waitFor(what = "章纲行读出来") { vm.outlinePage.rows.value[workId] != null }
@@ -191,7 +191,7 @@ class WritingTreeDragUiTest {
 
     private fun scrollListTo(target: SemanticsMatcher, at: Int = 300) {
         compose.waitForIdle()
-        val id = compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("作品进度"))).fetchSemanticsNode().id
+        val id = compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("改信息"))).fetchSemanticsNode().id
         val list = compose.onNode(SemanticsMatcher("作品页列表") { it.id == id })
         list.performScrollToNode(target)
         compose.waitForIdle()

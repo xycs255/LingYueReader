@@ -25,7 +25,7 @@ class SavedStackTest {
             Screen.Theme, Screen.Work("w"), Screen.Editor("w", "一"), Screen.WorkHistory("w", "一"), Screen.WorkHistory("w", "", "d"),
             Screen.WorkAi("w"), Screen.WorkCraft("w"), Screen.WorkPack("w"), Screen.WorkLedger("w"), Screen.WorkLedger("w", "一", promises = true, tab = "RECORDS"),
             Screen.PackDoc("w", "d"), Screen.WorkChanges("w"), Screen.WorkRules("w"), Screen.WorkAiLog("w"), Screen.AiUsage(null), Screen.AiUsage("w"),
-            Screen.WorkStyleSamples("w"), Screen.WorkFormatSettings("w"), Screen.WorkBanned("w"), Screen.WorkLearned("w"), Screen.WorkFormat("w"), Screen.Review("w", null), Screen.Review("w", "一"), Screen.CrashLog,
+            Screen.WorkStyleSamples("w"), Screen.WorkFormatSettings("w"), Screen.WorkBanned("w"), Screen.WorkLearned("w"), Screen.WorkFormat("w"), Screen.Review("w", null), Screen.Review("w", "一"), Screen.CrashLog, Screen.DictSource("apihz"), Screen.Zdic(""), Screen.Zdic("渡口"), Screen.Zdic("渡", "yueyu"),
         )
         assertEquals(SavedStack.Saved(all, HomeTab.Me), SavedStack.read(SavedStack.write(listOf(Navigator.HOME) + all, HomeTab.Me)))
     }
@@ -86,5 +86,11 @@ class SavedStackTest {
         assertFalse(huge.length > 200)
         assertEquals(Screen.Catalogs, SavedStack.read(huge).pages.single().screen)
         assertEquals(SavedStack.VERSION, JSONObject(huge).getInt("v"))
+    }
+
+    /** 汉典一个词点进另一个词是换页：上一页的提示不带过去。 */
+    @Test
+    fun everyZdicWordIsItsOwnPage() {
+        assertEquals(3, setOf(Screen.Zdic("渡"), Screen.Zdic("渡", "yueyu"), Screen.Zdic("渡口")).map { it.pageKey }.toSet().size)
     }
 }

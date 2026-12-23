@@ -37,7 +37,6 @@ import com.xycs.lingyuereader.testing.FakeAudioFocus
 import com.xycs.lingyuereader.testing.FakeSpeechEngines
 import com.xycs.lingyuereader.tts.ReadAloud
 import org.junit.After
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -115,7 +114,9 @@ class ReviewUiTest {
 
     private fun openReading() {
         compose.runOnUiThread { vm.open(Screen.Work(workId)) }
-        ui.waitForText("有待改的章")
+        ui.waitForText("待改 1 处 ›")
+        // 有待改的那一章列在下面。
+        ui.waitForText("1 处", substring = false)
         capture("review-work-${mode()}")
         ui.click("开始读", scroll = true)
         ui.waitForText("江面白茫茫", substring = true)
@@ -148,6 +149,8 @@ class ReviewUiTest {
         compose.onNode(hasSetTextAction()).performTextReplacement("夜里起了雾，对岸的灯只剩一点黄。")
         ui.click("改好了")
         ui.waitFor(what = "写回那一章") { "对岸的灯只剩一点黄。" in store.text(workId, chapterId) }
+        // 输入框里也有这几个字：等面板收起，看到的才是页上的。
+        ui.waitForGone("原来：")
         ui.waitForText("对岸的灯", substring = true)
         capture("review-edited")
 
@@ -162,7 +165,8 @@ class ReviewUiTest {
         capture("review-round-ai")
         ui.click("收下")
         ui.waitFor(what = "AI 改的写进正文") { "攥得指节发白" in store.text(workId, chapterId) }
-        assertEquals(listOf("m1"), store.reviews(workId).filter { it.open }.map { it.id })
+        // 正文先存，待改清单跟着存（两个文件）。
+        ui.waitFor(what = "只剩先放着的那处") { store.reviews(workId).filter { it.open }.map { it.id } == listOf("m1") }
         ui.waitFor(what = "提示只留最新的一条") { compose.onAllNodes(hasText("撤销")).fetchSemanticsNodes().size == 1 }
         capture("review-round-done")
         ui.letMessageGo("改好了")

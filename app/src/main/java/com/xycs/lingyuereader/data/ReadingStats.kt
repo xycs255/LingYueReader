@@ -167,5 +167,9 @@ class ReadingStats internal constructor(private val file: File, private val atom
         /** [from]..[to]（含）之间的总时长。 */
         fun total(days: Map<LocalDate, DayStats>, from: LocalDate, to: LocalDate): Long =
             days.filterKeys { !it.isBefore(from) && !it.isAfter(to) }.values.sumOf { it.millis }
+
+        /** 截至 [today] 的 [count] 天，每天读了几分钟（不满一分钟的不算），最后一个是今天。 */
+        fun recentMinutes(days: Map<LocalDate, DayStats>, today: LocalDate, count: Int): List<Int> =
+            (count - 1 downTo 0).map { ((days[today.minusDays(it.toLong())]?.millis ?: 0) / 60_000).toInt() }
     }
 }
