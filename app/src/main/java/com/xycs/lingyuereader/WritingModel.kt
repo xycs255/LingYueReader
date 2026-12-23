@@ -947,7 +947,7 @@ class WritingModel(
     suspend fun savedText(workId: String, chapterId: String): String = withContext(disk) { store.text(workId, chapterId) }
 
     /**
-     * 色块上标小红点的章的 id：有正文、还没收尾，或收好以后又改过（[com.xycs.lingyuereader.data.ChapterSyncs.flagged]）。
+     * 竖条图上标小红点的章的 id：有正文、还没收尾，或收好以后又改过（[com.xycs.lingyuereader.data.ChapterSyncs.flagged]）。
      * [marks] 是界面上看到的 AI 设置里记的（可能还没落盘）。
      */
     suspend fun unsynced(workId: String, marks: Map<String, SyncMark>): Set<String> = withContext(disk) { store.flagged(workId, marks).map { it.id }.toSet() }

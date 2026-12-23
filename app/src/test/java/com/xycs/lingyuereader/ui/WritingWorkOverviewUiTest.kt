@@ -76,7 +76,7 @@ class WritingWorkOverviewUiTest {
         compose.onNodeWithText("写作 AI").performClick()
         assertEquals(listOf("chapter", "pack", "ledger", "ai"), called)
 
-        // 进度卡上的“待同步设定”能点，打开变更登记；旧的“N 章待整理”去掉了（没收尾的章在章纲上看）。
+        // 墨色按钮下面的“待同步设定”能点，打开变更登记；旧的“N 章待整理”去掉了（没收尾的章在章纲上看）。
         compose.onNodeWithText("章待整理", substring = true).assertDoesNotExist()
         compose.onNodeWithText("1 条待同步设定 ›").performClick()
         assertEquals(listOf("chapter", "pack", "ledger", "ai", "changes"), called)
@@ -86,7 +86,7 @@ class WritingWorkOverviewUiTest {
         compose.onNodeWithText("上次读到第一章 62%").assertExists()
         ui.click("接着读", scroll = true)
         ui.click("接着听", scroll = true)
-        ui.click("待改 2 处", scroll = true)
+        ui.click("待改 2 处 ›", scroll = true)
         ui.click("2 处", scroll = true)
         assertEquals(listOf("read", "listen", "todo null", "todo 第一章 夜渡"), called)
         called.clear()
@@ -108,7 +108,7 @@ class WritingWorkOverviewUiTest {
         )
     }
 
-    /** 约 3 卷 60 章、状态混着的虚构作品：色块带和大卡片用。 */
+    /** 约 3 卷 60 章、状态混着的虚构作品：竖条图和几个入口用。 */
     private fun mixedWork(): Work {
         val statuses = listOf(ChapterStatus.FINAL, ChapterStatus.FINAL, ChapterStatus.REVISION, ChapterStatus.DRAFT, ChapterStatus.OUTLINE)
         val volumes = (1..3).map { v ->
@@ -156,7 +156,7 @@ class WritingWorkOverviewUiTest {
     }
 
     @Test
-    fun bigCardsShowWhatMattersAndTheRingSummarizesTheBook() {
+    fun entriesShowWhatMattersAndTheHeadSummarizesTheBook() {
         val work = mixedWork()
         setOverview(work, mutableListOf())
         // 继续写：上次写的章名；设定包：文档数；账本：没收的伏笔数；写作 AI：服务商。
@@ -164,14 +164,16 @@ class WritingWorkOverviewUiTest {
         compose.onNode(hasText("设定包") and hasText("7 份文档")).assertExists()
         compose.onNode(hasText("故事账本") and hasText("4 条伏笔没收")).assertExists()
         compose.onNode(hasText("写作 AI") and hasText("DeepSeek")).assertExists()
-        // 进度环：已收尾 24 / 60，旁边写着；有每天的目标时再写今天写了多少。
+        // 书名旁边：几卷几章多少字、已收尾 24 / 60（读屏带着比例）；有每天的目标时再写今天写了多少。
+        compose.onNodeWithText("3 卷 · 60 章 · ${wordsText(work.words)}").assertExists()
         compose.onNodeWithText("已收尾 24 / 共 60 章").assertExists()
-        compose.onNodeWithContentDescription("已收尾 24 / 共 60 章", substring = true).assertExists()
-        compose.onNodeWithText("今天写了 1200 字 · 目标 3000").assertExists()
+        compose.onNodeWithContentDescription("已收尾 24 / 共 60 章", substring = true)
+            .assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo, androidx.compose.ui.semantics.ProgressBarRangeInfo(24 / 60f, 0f..1f)))
+        compose.onNodeWithText("今天写了 1,200 字 · 目标 3,000").assertExists()
     }
 
     @Test
-    fun aiCardSaysNotSetWithoutAProvider() {
+    fun aiEntrySaysNotSetWithoutAProvider() {
         val chapter = WorkChapter("c", "第一章 夜渡", words = 26, status = ChapterStatus.DRAFT)
         compose.setContent {
             LingYueTheme {
@@ -191,18 +193,18 @@ class WritingWorkOverviewUiTest {
     }
 
     @Test
-    fun tappingATileOpensThatChapterAndLongPressAsksForTheMenu() {
+    fun tappingABarOpensThatChapterAndLongPressAsksForTheMenu() {
         val opened = mutableListOf<String>()
         val menu = mutableListOf<String>()
         setOverview(mixedWork(), opened, menu)
         val first = compose.onNodeWithContentDescription("第一卷 20 章", substring = true)
-        // 一格 18dp、缝 4dp：第 2 格的中心在 (31dp, 9dp)。
-        val (x, y) = with(compose.density) { 31.dp.toPx() to 9.dp.toPx() }
+        // 一条约 14dp 宽、缝 3dp，一行高 36dp：第 2 条在 25dp 处；点在条上面空着的地方也算它。
+        val (x, y) = with(compose.density) { 25.dp.toPx() to 9.dp.toPx() }
         first.performTouchInput { click(Offset(x, y)) }
         assertEquals(listOf("c2"), opened)
         first.performTouchInput { longClick(Offset(x, y)) }
         assertEquals(listOf("c2"), menu)
-        // 第二卷的第 1 格是第 21 章。
+        // 第二卷的第 1 条是第 21 章。
         compose.onNodeWithContentDescription("第二卷 20 章", substring = true).performTouchInput {
             click(Offset(with(compose.density) { 9.dp.toPx() }, with(compose.density) { 9.dp.toPx() }))
         }
@@ -228,7 +230,7 @@ class WritingWorkOverviewUiTest {
         listOf("细纲", "草稿", "修订", "已收尾", "没收尾或收尾后改过").forEach { compose.onNodeWithText(it).assertExists() }
     }
 
-    /** 少于 10 章：只有环和数字，不画色块、不排图例；10 章起才有。 */
+    /** 少于 10 章：只有书名旁边的数字，不画竖条图、不排图例；10 章起才有。 */
     @Test
     fun fewChaptersShowNoMapOrLegend() {
         val nine = Work("w", "长夜", volumes = listOf(Volume("v", "正文", (1..9).map { WorkChapter("c$it", "第${it}章", words = 10, status = ChapterStatus.DRAFT) })))
@@ -245,7 +247,7 @@ class WritingWorkOverviewUiTest {
                 }
             }
         }
-        compose.onNodeWithText("已收尾 0 / 共 9 章").assertExists()
+        compose.onNodeWithText("已收尾 0 / 共 9 章 · 草稿 9").assertExists()
         compose.onNodeWithContentDescription("正文 9 章", substring = true).assertDoesNotExist()
         compose.onNodeWithText("已收尾").assertDoesNotExist()
         compose.onNodeWithText("没收尾或收尾后改过").assertDoesNotExist()
@@ -255,7 +257,7 @@ class WritingWorkOverviewUiTest {
         assertEquals(10, CHAPTER_MAP_MIN)
     }
 
-    /** 点进度卡的标题区改作品信息；体检有冷了的线时进度卡上一枚胶囊打开体检表；故事至今、体检在“更多功能”里。 */
+    /** 点书名那一块改作品信息；体检有冷了的线时“继续写”下面一枚胶囊打开体检表；故事至今、体检在“更多功能”里。 */
     @Test
     fun titleAreaEditsInfoAndTheReviewToolsLiveInMore() {
         val called = mutableListOf<String>()
@@ -283,9 +285,10 @@ class WritingWorkOverviewUiTest {
                 }
             }
         }
-        // 标题区能点，读屏念“改作品信息”。
-        compose.onNode(hasText("已收尾 0 / 共 1 章") and androidx.compose.ui.test.hasClickAction()).assertExists()
-        compose.onNodeWithText("已收尾 0 / 共 1 章").performClick()
+        // 书名、笔名是一整块能点的，读屏念“改作品信息”。
+        val info = compose.onNode(hasText("长夜") and hasText("沈默") and hasText("改信息") and androidx.compose.ui.test.hasClickAction())
+        assertEquals("改作品信息", info.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
+        info.performClick()
         compose.onNodeWithText("2 条线索冷了 ›").performClick()
         assertEquals(listOf("info", "pulse"), called)
         compose.onNodeWithText("故事至今").assertDoesNotExist()

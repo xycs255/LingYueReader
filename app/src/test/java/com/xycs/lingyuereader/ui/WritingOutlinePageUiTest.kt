@@ -126,7 +126,7 @@ class WritingOutlinePageUiTest {
             LingYueTheme(Appearance(mode = ThemeMode.LIGHT, blur = false, liquidGlass = false)) { App(vm) }
         }
         compose.runOnUiThread { vm.open(Screen.Work(workId)) }
-        ui.waitForText("作品进度")
+        ui.waitForText("改信息")
         // 章纲就在作品页上（占了原来规划树的位置）。
         scrollTo(row(1, "已收尾"))
         return vm

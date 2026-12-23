@@ -1,32 +1,25 @@
 package com.xycs.lingyuereader.ui
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -39,13 +32,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xycs.lingyuereader.data.HandoffEdit
 import com.xycs.lingyuereader.NextLine
 import com.xycs.lingyuereader.NextProposal
 import com.xycs.lingyuereader.OutlineRow
 import com.xycs.lingyuereader.OutlineStatus
 import com.xycs.lingyuereader.OutlinePlan
+import com.xycs.lingyuereader.SummaryProgress
 import com.xycs.lingyuereader.ai.WritingTask
 import com.xycs.lingyuereader.data.ChapterHandoff
 import com.xycs.lingyuereader.data.ChapterPoint
@@ -54,7 +47,6 @@ import com.xycs.lingyuereader.data.ChapterPoints
 import com.xycs.lingyuereader.WritingDesk
 import com.xycs.lingyuereader.ui.glass.GlassSheet
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 // ---------- 写作模式 v2：章纲的界面（控制在 WritingOutlinePage.kt） ----------
 //
@@ -69,41 +61,57 @@ internal fun outlineColor(status: OutlineStatus, c: GroupedColors): Color = when
 }
 
 /**
- * 作品页章纲上面那一组：“接下来 10 章”（AI 给一版，你来勾），还有有正文、没摘要的章时多一行“补摘要”（导入的长书一下子几十章，
- * 复用 [com.xycs.lingyuereader.WritingAi.summarizeAll]：一章一次请求，写一章存一章，能停，再点接着补）。
+ * 章纲标题下面那几行：“接下来 10 章”（AI 给一版，你来勾）；有正文、没摘要的章时多一行“补摘要”（导入的长书一下子几十章，
+ * 复用 [com.xycs.lingyuereader.WritingAi.summarizeAll]：一章一次请求，写一章存一章，能停，再点接着补）。正在补时那一行原地换成进度和“停止”，
+ * 排序时别的都收起来，进度还留着。
  */
 @Composable
 internal fun OutlineHead(
     rows: List<OutlineRow>?,
     aiReady: Boolean,
     nextLoading: Boolean,
-    summarizing: Boolean,
+    summary: SummaryProgress?,
+    reorderMode: Boolean,
     onNext: () -> Unit,
     onSummaries: () -> Unit,
+    onStop: () -> Unit,
 ) {
     val planned = rows?.count { it.written.isNotEmpty() }
     val missing = rows?.let { OutlinePlan.needSummary(it).size } ?: 0
-    GroupedSection(
-        footer = "要点存下以后设定改过、前面收过尾的章又改过，标“可能过时”。" +
-            if (missing > 0) "补摘要只补有正文、还没有摘要的章（收尾时写过的不碰），写后面的章时当前情；中途能停，再点一次接着补。" else "",
-    ) {
-        row {
+    PlainSection(rule = true) {
+        if (!reorderMode) row {
             NavRow(
                 "接下来 ${WritingTask.DEFAULT_NEXT} 章",
-                value = if (aiReady) "AI 给一版，你来勾" else "要先设置 AI 服务",
+                value = if (!aiReady) "要先设置 AI 服务" else if (planned == null) "AI 给一版，你来勾" else "${rows.size} 章，$planned 章有要点",
                 icon = LingYueIcons.Sparkle,
-                iconBackground = LocalGroupedColors.current.tint,
                 enabled = !nextLoading,
-                subtitle = planned?.let { "${rows.size} 章，$it 章有要点" },
             ) { onNext() }
         }
-        if (missing > 0 && !summarizing) {
-            row { NavRow("补摘要", value = "$missing 章没摘要", icon = LingYueIcons.ListView) { onSummaries() } }
+        if (summary != null) row { SummarizingRow(summary, onStop) }
+        else if (missing > 0 && !reorderMode) row {
+            NavRow("补摘要", value = "$missing 章没摘要", icon = LingYueIcons.ListView, subtitle = "写后面的章时当前情，中途能停") { onSummaries() }
         }
     }
 }
 
-/** 章行下面那一块：第一条要点（点了展开逐条改）、“可能过时”“按旧细纲推导”和挂的伏笔（点了去账本）。 */
+/** 正在补摘要：第几章、章名，右边正红的“停止”。写好一章存一章，停下以后再点“补摘要”接着补。 */
+@Composable
+private fun SummarizingRow(summary: SummaryProgress, onStop: () -> Unit) {
+    val c = LocalGroupedColors.current
+    GroupedRow {
+        Spinner(Modifier.padding(end = 14.dp), size = 20.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("正在补章节摘要 ${summary.done + 1}/${summary.total}", color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine, fontWeight = FontWeight.Medium)
+            Text(summary.title, color = c.secondary, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        // 字的右边对齐页边：文字按钮自己两边各留了 14dp。
+        TextAction("停止", onStop, Modifier.offset(x = 14.dp), destructive = true)
+    }
+}
+
+/**
+ * 章行下面那一块：第一条要点（点了展开逐条改），下面一排小标签：“收尾后改过”“可能过时”“按旧细纲推导”和挂的伏笔（点了去账本）。
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun OutlinePointsBlock(r: OutlineRow, expanded: Boolean, onToggle: () -> Unit, onPoints: (List<ChapterPoint>) -> Unit, onPromise: () -> Unit) {
@@ -112,32 +120,34 @@ internal fun OutlinePointsBlock(r: OutlineRow, expanded: Boolean, onToggle: () -
     Column(Modifier.fillMaxWidth()) {
         // 要点：收着只露第一条（还有几条写在后面），点了展开逐条改。
         val more = r.written.size - 1
+        val tagged = r.editedAfterWrap || r.stale != null || !r.saved && first != null || r.promises.isNotEmpty()
         Text(
             (first ?: "还没有要点，点这里写") + if (more > 0 && !expanded) "（还有 $more 条）" else "",
-            color = if (first == null) c.tertiary else c.label,
-            fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine,
+            color = c.secondary,
+            fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine,
             maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onToggle)
                 .semantics { contentDescription = "第${r.number}章要点：" + (first ?: "还没有") + if (expanded) "，收起" else "，点开改" }
-                .padding(start = 34.dp, end = 16.dp, top = 0.dp, bottom = 6.dp),
+                .padding(start = OutlineTextStart, end = Spacing.Page, bottom = if (tagged) 8.dp else 14.dp),
         )
-        if (r.promises.isNotEmpty() || r.stale != null || !r.saved && first != null) {
+        if (tagged) {
             FlowRow(
-                Modifier.fillMaxWidth().padding(start = 34.dp, end = 16.dp, bottom = 4.dp),
+                Modifier.fillMaxWidth().padding(start = OutlineTextStart, end = Spacing.Page, bottom = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                r.stale?.let { why -> Tag("可能过时", c.warning, Modifier.semantics { contentDescription = "第${r.number}章要点可能过时：$why" }) }
-                if (!r.saved && first != null) Tag("按旧细纲推导", c.secondary)
+                if (r.editedAfterWrap) OutlineTag("收尾后改过", c.warning)
+                r.stale?.let { why -> OutlineTag("可能过时", c.warning, Modifier.semantics { contentDescription = "第${r.number}章要点可能过时：$why" }) }
+                if (!r.saved && first != null) OutlineTag("按旧细纲推导", c.secondary)
                 r.promises.forEach { p ->
-                    Tag("${p.label}：${p.text}", if (p.done) c.secondary else categoryColor(CategoryTone.PURPLE, c),
+                    OutlineTag("${p.label}：${p.text}", if (p.done) c.secondary else c.label,
                         Modifier.clip(Radius.Full).clickable(role = Role.Button, onClick = onPromise)
                             .semantics { contentDescription = "第${r.number}章伏笔：${p.label}「${p.text}」，去故事账本看" })
                 }
             }
         }
         if (expanded) {
-            Column(Modifier.fillMaxWidth().padding(start = 28.dp, end = 12.dp, bottom = 8.dp)) {
+            Column(Modifier.fillMaxWidth().padding(start = OutlineTextStart, end = 12.dp, bottom = 8.dp)) {
                 r.stale?.let { Text(it + "：看一眼还对不对，改了就不再标。", color = c.warning, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine) }
                 val list = r.points
                 val count = list.size + if (list.size < ChapterPoints.MAX) 1 else 0
@@ -158,6 +168,15 @@ internal fun OutlinePointsBlock(r: OutlineRow, expanded: Boolean, onToggle: () -
                 }
             }
         }
+    }
+}
+
+/** 章行下面的小标签：描边的胶囊，24dp 高；字色按意思（赭是提醒，墨是能点的伏笔，次墨是说明）。 */
+@Composable
+private fun OutlineTag(text: String, color: Color, modifier: Modifier = Modifier) {
+    val c = LocalGroupedColors.current
+    Box(modifier.heightIn(min = 24.dp).border(Spacing.Hairline, c.outline, Radius.Full).padding(horizontal = 10.dp, vertical = 3.dp), contentAlignment = Alignment.Center) {
+        Text(text, color = color, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

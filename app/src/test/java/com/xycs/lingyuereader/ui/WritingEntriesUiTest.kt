@@ -39,8 +39,8 @@ import java.io.File
 
 /**
  * 写作侧入口精简以后的盘点：删掉的每一处入口，功能都还有一个自然的去处，点得到、进对地方。
- * 对照 docs/design.md 的“入口与叫法”：作品页“⋯”、更多功能、进度卡、规划树的总纲和伏笔记号、故事账本的“伏笔”标签、
- * 写作 AI 设置页和“写法”、编辑器的“⋯”和“查”。逐页打磨时挪过的：规划树标题右边的“排序”、进度卡标题区的作品信息、
+ * 对照 docs/design.md 的“入口与叫法”：作品页“⋯”、更多功能、书封区、规划树的总纲和伏笔记号、故事账本的“伏笔”标签、
+ * 写作 AI 设置页和“写法”、编辑器的“⋯”和“查”。逐页打磨时挪过的：规划树标题右边的“排序”、书名那一块的作品信息、
  * “更多功能”里的故事至今和线索体检、账本顶上的两枚筛选、黑名单和学到的右上“+”。
  */
 @RunWith(AndroidJUnit4::class)
@@ -148,8 +148,8 @@ class WritingEntriesUiTest {
     @Test
     fun outlineRowOpensTheOutlineDocAndForeshadowMarkOpensThePromisesTab() {
         openWork()
-        list().performScrollToNode(hasText("总纲 · 长夜"))
-        compose.onNodeWithText("总纲 · 长夜").performClick()
+        list().performScrollToNode(hasText("总纲"))
+        compose.onNodeWithText("总纲").performClick()
         val store = WorkStore(writingDir)
         waitFor { store.pack(workId).any { it.kind == PackKind.OUTLINE } }
         val outline = store.pack(workId).single { it.kind == PackKind.OUTLINE }
@@ -157,8 +157,8 @@ class WritingEntriesUiTest {
         back()
         waitFor { top() == Screen.Work(workId) }
         // 再点一次：打开的还是那一份，不再新建。
-        list().performScrollToNode(hasText("总纲 · 长夜"))
-        compose.onNodeWithText("总纲 · 长夜").performClick()
+        list().performScrollToNode(hasText("总纲"))
+        compose.onNodeWithText("总纲").performClick()
         waitFor { top() == Screen.PackDoc(workId, outline.id) }
         assertEquals(1, store.pack(workId).count { it.kind == PackKind.OUTLINE })
         back()
@@ -248,9 +248,9 @@ class WritingEntriesUiTest {
         compose.onNodeWithContentDescription("完成调整").performClick()
         waitFor { compose.onAllNodesWithContentDescription("调整章节顺序").fetchSemanticsNodes().isNotEmpty() }
 
-        // 作品信息：点进度卡的标题区（“⋯”里也还有）。
-        list().performScrollToNode(hasText("已收尾 0 / 共 2 章"))
-        compose.onNodeWithText("已收尾 0 / 共 2 章").performClick()
+        // 作品信息：点顶上书名、笔名那一块（“⋯”里也还有）。
+        list().performScrollToNode(hasText("改信息"))
+        compose.onNodeWithText("改信息").performClick()
         waitFor { compose.onAllNodesWithText("作品信息").fetchSemanticsNodes().isNotEmpty() && has("保存") }
         compose.onNodeWithText("取消").performClick()
         compose.waitForIdle()

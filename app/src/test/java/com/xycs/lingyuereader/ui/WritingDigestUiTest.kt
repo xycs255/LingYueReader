@@ -39,7 +39,7 @@ import java.io.File
 
 /**
  * 作品页上的分层前情和线索体检（真页面、真存盘，文字自造、人名虚构）：故事至今在“更多功能”里，能看、能改，改了标“你改过的”；
- * 卷菜单里的卷摘要能看、能改；体检表在“更多功能”里能打开，有冷了的线时进度卡上也有一枚胶囊；冷了的线点“带进下一章”加成下一章的一条要点。
+ * 卷菜单里的卷摘要能看、能改；体检表在“更多功能”里能打开，有冷了的线时“继续写”下面也有一枚胶囊；冷了的线点“带进下一章”加成下一章的一条要点。
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36], qualifiers = "w411dp-h891dp")
@@ -102,7 +102,7 @@ class WritingDigestUiTest {
     private fun openWork(): WorkStore {
         val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         compose.runOnUiThread { vm.open(Screen.Work(workId)) }
-        waitForText("作品进度")
+        waitForText("改信息")
         return WorkStore(writingDir)
     }
 
@@ -159,7 +159,7 @@ class WritingDigestUiTest {
     @Test
     fun thePulseTableOpensAndCarriesAColdThreadIntoTheNextChapter() {
         val store = openWork()
-        // 进度卡上一枚提醒胶囊，点了就是体检表。
+        // “继续写”下面一枚提醒胶囊，点了就是体检表。
         waitForText("1 条线索冷了 ›")
         compose.onNodeWithText("1 条线索冷了 ›").performClick()
         waitForPulse("暗线")

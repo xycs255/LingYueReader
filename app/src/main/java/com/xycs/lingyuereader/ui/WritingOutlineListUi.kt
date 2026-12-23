@@ -1,6 +1,5 @@
 package com.xycs.lingyuereader.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,14 +10,12 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -28,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
@@ -45,16 +43,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -67,7 +59,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,7 +79,6 @@ import com.xycs.lingyuereader.data.WorkChapter
 import com.xycs.lingyuereader.data.wrapped
 import com.xycs.lingyuereader.ui.glass.PaperMenu
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Text
@@ -96,8 +90,8 @@ import kotlin.math.roundToInt
 
 // ---------- 写作模式 v2 第 7 步：作品页的章纲（占了原来规划树的位置） ----------
 //
-// 目录即章纲：按卷，一章一行——状态点（未写 / 在写 / 已收尾）、章名、字数（检查规则里有篇幅时带一根小条）、第一条要点（点了就地展开改）、
-// 挂的伏笔（点了去账本）、“可能过时”。目录管理都在这里：卷行的“⋯”（改名、卷摘要、删除本卷），章的长按菜单（改名、交接卡、移到别卷、
+// 目录即章纲：按卷，一章一行——状态点（未写 / 在写 / 已收尾）、章名、右边状态和字数（检查规则里有篇幅时带一根小条）、第一条要点（点了就地展开改）、
+// 下面一排小标签：“收尾后改过”“可能过时”和挂的伏笔（点了去账本）。不垫卡片，左右对齐页边，行间一道细线。目录管理都在这里：卷行的“⋯”（改名、卷摘要、删除本卷），章的长按菜单（改名、交接卡、移到别卷、
 // 上移、下移、撤回这一章的收尾、删除），长按再拖动调顺序（松手有“撤销”），标题右边“排序”逐章上移下移，每卷末“新的一章”。
 // 拖动的那一套（[TreeDragController]、[treeDropAt]、[TreeDragGhost]）是从规划树留下来的。
 
@@ -293,7 +287,7 @@ internal fun TreeDragGhost(drag: TreeDragController, modifier: Modifier = Modifi
     Box(
         modifier
             .offset { IntOffset(0, (drag.pointerY - drag.grab).roundToInt()) }
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = 12.dp)
             .fillMaxWidth()
             .alpha(0.88f)
             .clip(RoundedCornerShape(Radius.Medium))
@@ -319,8 +313,9 @@ private fun Modifier.dropIndicator(drop: TreeDrop?, color: Color): Modifier = if
     drawContent()
     val w = 2.dp.toPx()
     val y = if (drop.before) w / 2 else size.height - w / 2
-    drawLine(color, Offset(16.dp.toPx(), y), Offset(size.width - 12.dp.toPx(), y), w)
-    drawCircle(color, 3.dp.toPx(), Offset(16.dp.toPx(), y))
+    val edge = Spacing.Page.toPx()
+    drawLine(color, Offset(edge, y), Offset(size.width - edge, y), w)
+    drawCircle(color, 3.dp.toPx(), Offset(edge, y))
 }
 
 /** 还没读出章纲行（刚加的章、正在读）时这一章先这样显示：没正文是未写，已收尾的是已收尾，其余在写，没有要点。 */
@@ -334,12 +329,28 @@ internal fun placeholderRow(work: Work, chapter: WorkChapter): OutlineRow = Outl
     },
 )
 
-/** 章行上的状态：未写、在写、已收尾；收好以后又改过正文的写“已收尾 · 收尾后改过”。 */
+/** 一章的状态全文，读屏和排序时用：未写、在写、已收尾；收好以后又改过正文的写“已收尾 · 收尾后改过”。平时行上只写短的，后半句在下面的小标签里。 */
 internal fun outlineStatusLabel(row: OutlineRow): String = row.status.label + if (row.editedAfterWrap) " · 收尾后改过" else ""
 
+/** 状态点那一列：点的大小，和章名、要点的左边离页边多远。 */
+private val StatusDot = 9.dp
+internal val OutlineTextStart = Spacing.Page + StatusDot + 12.dp
+
+/** 章纲列表里的一行：不垫卡片，里面的行左右对齐页边；[rule] 为真时上面一道细线，和上一行分开。 */
+@Composable
+private fun OutlineCell(rule: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalRowInset provides Spacing.Page) {
+        Column(modifier.fillMaxWidth()) {
+            if (rule) Hairline(Modifier.padding(horizontal = Spacing.Page))
+            content()
+        }
+    }
+}
+
 /**
- * 作品页的章纲（目录即章纲）：标题“章纲”和右边的“排序”，“总纲”一行，然后按卷——卷行、各章、“新的一章”。
+ * 作品页的章纲（目录即章纲）：“总纲”一行，然后按卷——卷行、各章、“新的一章”，最后一行操作提示。标题和右边的“排序”、“接下来 10 章”在它上面（见 [OutlineHead]）。
  * 章行都是懒列表里单独的一项，几百章也不一下子全画出来。[rows] 是章纲行（按章 id 找；还没读出来的章先按 [placeholderRow] 显示）。
+ * [hasOutline] 是设定包里有没有总纲那份文档（还没读出来为空）。
  * [drag] 不为空、又不在调整模式时，长按章再拖动可以直接调顺序（见 [TreeDragController]）。
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -356,20 +367,20 @@ internal fun LazyListScope.writingOutlineItems(
     drag: TreeDragController? = null,
     /** 分层前情（卷行上写“有卷摘要”“你改过的”）。 */
     digests: Digests? = null,
+    hasOutline: Boolean? = null,
 ) {
     val chapters = work.chapters
     val positions = chapters.withIndex().associate { it.value.id to it.index }
     val dragOn = drag != null && !reorderMode
     item(key = "tree:outline", contentType = "tree-outline") {
-        GroupedListCell(first = true, last = work.volumes.isEmpty(), gap = 12.dp, modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
-            NavRow("总纲 · ${work.title}", subtitle = "${work.volumes.size} 卷 · ${work.chapters.size} 章 · 总纲文档", icon = LingYueIcons.Book, onClick = actions.onOpenOutline)
+        OutlineCell(rule = false, modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
+            NavRow("总纲", value = hasOutline?.let { if (it) "总纲文档" else "还没有，点开就建" }, icon = LingYueIcons.Book, onClick = actions.onOpenOutline)
         }
     }
-    work.volumes.forEachIndexed { vi, volume ->
+    work.volumes.forEach { volume ->
         val expanded = volume.id !in collapsedVolumeIds
-        val lastVolume = vi == work.volumes.lastIndex
         item(key = volumeKey(volume.id), contentType = "volume") {
-            GroupedListCell(first = false, last = lastVolume && !expanded, modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
+            OutlineCell(rule = true, modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
                 OutlineVolumeRow(
                     volume = volume,
                     wrapped = volume.chapters.count { it.wrapped },
@@ -384,7 +395,8 @@ internal fun LazyListScope.writingOutlineItems(
         }
         if (expanded) {
             items(volume.chapters, key = { it.id }, contentType = { "chapter" }) { chapter ->
-                GroupedListCell(first = false, last = false, modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
+                // 卷名和它的第一章挨着，不画线。
+                OutlineCell(rule = chapter.id != volume.chapters.first().id, modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
                     OutlineChapterRow(
                         chapter = chapter,
                         row = rows[chapter.id] ?: placeholderRow(work, chapter),
@@ -401,21 +413,26 @@ internal fun LazyListScope.writingOutlineItems(
                 }
             }
             item(key = addKey(volume.id), contentType = "add") {
-                GroupedListCell(first = false, last = lastVolume, modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
+                OutlineCell(rule = volume.chapters.isNotEmpty(), modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
                     OutlineAddRow(indicator = drag?.drop?.takeIf { it.anchor == addKey(volume.id) && !it.same }) { actions.onAddChapter(volume) }
                 }
             }
         }
     }
     item(key = "tree:hint", contentType = "tree-hint") {
-        GroupedListFooter(
-            if (reorderMode) "用每章右侧的箭头上移、下移，调好了点标题右边的“完成”。"
-            else "点章名去写；点要点就地改（和写作台的要点卡是同一份）。长按一章弹出菜单，长按后拖动可以直接调整顺序。",
-        )
+        val c = LocalGroupedColors.current
+        OutlineCell(rule = true, modifier = Modifier) {
+            Text(
+                if (reorderMode) "用每章右侧的箭头上移、下移，调好了点标题右边的“完成”。"
+                else "点章名去写，点要点就地改（和写作台的要点卡是同一份）。长按一章弹出菜单，长按后拖动调顺序。",
+                color = c.secondary, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine,
+                modifier = Modifier.padding(start = Spacing.Page, end = Spacing.Page, top = 12.dp, bottom = 12.dp),
+            )
+        }
     }
 }
 
-/** 卷行：卷名、章数、已收尾几章、字数、卷摘要的状况，一根已收尾的进度条；点了折叠、展开，右边“⋯”是卷菜单（改名、卷摘要、删除本卷）。 */
+/** 卷行：宋体的卷名，下面章数、已收尾几章、字数、卷摘要的状况；点了折叠、展开，右边“⋯”是卷菜单（改名、卷摘要、删除本卷）。 */
 @Composable
 private fun OutlineVolumeRow(
     volume: Volume,
@@ -429,29 +446,23 @@ private fun OutlineVolumeRow(
     digest: String,
 ) {
     val c = LocalGroupedColors.current
-    val total = volume.chapters.size
     Box(Modifier.dropIndicator(indicator, c.tint)) {
-        GroupedRow(onClick = { actions.onToggleVolume(volume.id) }) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(volume.title, color = c.label, fontSize = TypeScale.Body, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        GroupedRow(Modifier.semantics { stateDescription = if (expanded) "已展开" else "已收起" }, onClick = { actions.onToggleVolume(volume.id) }) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(volume.title, color = c.label, style = TypeScale.title, fontSize = TypeScale.Headline, lineHeight = TypeScale.HeadlineLine, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    "$total 章 · 已收尾 $wrapped · ${treeWords(volume.chapters.sumOf { it.words })}" + digest.takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty(),
+                    "${volume.chapters.size} 章 · 已收尾 $wrapped · ${treeWords(volume.chapters.sumOf { it.words })}" + digest.takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty(),
                     color = c.secondary,
                     fontSize = TypeScale.Footnote,
+                    lineHeight = TypeScale.FootnoteLine,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (total > 0) {
-                    FillBar(
-                        wrapped.toFloat() / total,
-                        Modifier.fillMaxWidth().padding(top = 2.dp).semantics { contentDescription = "${volume.title}已收尾 $wrapped / $total 章" },
-                        color = outlineColor(OutlineStatus.WRAPPED, c),
-                    )
-                }
             }
             Icon(if (expanded) LingYueIcons.ChevronDown else LingYueIcons.ChevronForward, contentDescription = null, tint = c.tertiary, modifier = Modifier.size(16.dp))
-            IconButton(onClick = { actions.onOpenVolumeMenu(volume) }, modifier = Modifier.size(48.dp)) {
-                Icon(LingYueIcons.More, contentDescription = "${volume.title}卷操作", tint = c.secondary, modifier = Modifier.size(18.dp))
+            // 48dp 的按钮里图形只有 22dp：往外挪出那圈空，图形的右边正好对齐页边。
+            Box(Modifier.offset(x = 13.dp)) {
+                BarIconButton(LingYueIcons.More, "${volume.title}卷操作", { actions.onOpenVolumeMenu(volume) }, tint = c.secondary)
             }
         }
         OverlayListPopup(show = menuOpen, alignment = PopupPositionProvider.Align.End, onDismissRequest = actions.onDismissVolumeMenu) {
@@ -466,11 +477,21 @@ private fun OutlineVolumeRow(
     }
 }
 
+/** 状态点：未写是空心圈，在写、已收尾是实心（颜色见 [outlineColor]）；不只靠颜色分。 */
+@Composable
+private fun OutlineDot(status: OutlineStatus) {
+    val c = LocalGroupedColors.current
+    Box(
+        Modifier.size(StatusDot).then(
+            if (status == OutlineStatus.UNWRITTEN) Modifier.border(1.5.dp, c.secondary, CircleShape) else Modifier.background(outlineColor(status, c), CircleShape),
+        ),
+    )
+}
+
 /**
- * 章行：上面一行状态点、章名、状态和字数（点了去写，长按弹菜单、再拖动调顺序）；下面第一条要点（点了就地展开逐条改）、
- * “可能过时”和挂的伏笔（点了去账本）。调整模式下右边一对上下箭头，要点收着不展开。
+ * 章行：上面一行状态点、章名，右边短的状态和字数（点了去写，长按弹菜单、再拖动调顺序）；下面第一条要点（点了就地展开逐条改）
+ * 和一排小标签（[OutlinePointsBlock]）。调整模式下右边一对上下箭头，状态和字数挪到章名下面，要点收着不展开。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OutlineChapterRow(
     chapter: WorkChapter,
@@ -492,31 +513,33 @@ private fun OutlineChapterRow(
         // 拖着的这一章原位变淡，浮起的那张卡片跟着手指（[TreeDragGhost]）。
         Column(Modifier.fillMaxWidth().graphicsLayer { alpha = if (dragged) 0.35f else 1f }) {
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                Modifier.fillMaxWidth().heightIn(min = if (reorderMode) 56.dp else 44.dp)
                     .clickable(role = Role.Button) { actions.onOpenChapter(chapter) }
                     .chapterGestures(chapter, drag, actions)
                     .semantics(mergeDescendants = true) {
                         contentDescription = "第${row.number}章「${chapter.title}」，${outlineStatusLabel(row)}，${treeWords(chapter.words)}，去写"
                         onLongClick("菜单") { actions.onOpenChapterMenu(chapter); true }
                     }
-                    .padding(start = 16.dp, end = if (reorderMode) 4.dp else 16.dp, top = 6.dp, bottom = 2.dp),
+                    // 箭头的圆底离按钮边 10dp：少留一点，圆底对齐页边。
+                    .padding(start = Spacing.Page, end = if (reorderMode) 10.dp else Spacing.Page, top = if (reorderMode) 4.dp else 14.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(outlineColor(row.status, c)))
-                Column(Modifier.weight(1f).padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(chapter.title, color = c.label, fontSize = TypeScale.Body, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("${outlineStatusLabel(row)} · ${treeWords(chapter.words)}", color = if (row.editedAfterWrap) c.warning else c.secondary,
-                            fontSize = TypeScale.Footnote, maxLines = 1)
-                        lengthFraction(chapter.words, length)?.let { (fraction, over) ->
-                            FillBar(fraction, Modifier.width(36.dp), color = if (over) c.warning else c.tint, animate = false)
-                        }
-                    }
+                OutlineDot(row.status)
+                Column(Modifier.weight(1f).padding(start = OutlineTextStart - Spacing.Page - StatusDot, end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(chapter.title, color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (reorderMode) OutlineStatusText("${outlineStatusLabel(row)} · ${treeWords(chapter.words)}", if (row.editedAfterWrap) c.warning else c.secondary)
                 }
                 if (reorderMode) {
                     // 调整模式：每行右侧一对紧凑的上下箭头，看着小、能点 48dp；读屏念“上移第一章 雪夜”。
                     MoveArrow(up = true, enabled = canMoveUp, label = "上移${chapter.title}") { actions.onMoveChapter(chapter, -1) }
                     MoveArrow(up = false, enabled = canMoveDown, label = "下移${chapter.title}") { actions.onMoveChapter(chapter, 1) }
+                } else {
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        OutlineStatusText("${row.status.label} · ${treeWords(chapter.words)}", c.secondary)
+                        lengthFraction(chapter.words, length)?.let { (fraction, over) ->
+                            FillBar(fraction, Modifier.width(36.dp), color = if (over) c.warning else c.tint, height = 3.dp, animate = false)
+                        }
+                    }
                 }
             }
             if (!reorderMode) OutlinePointsBlock(row, expanded, onToggle = { actions.onToggleExpand(chapter.id) }, onPoints = { actions.onPoints(chapter.id, it) },
@@ -527,19 +550,25 @@ private fun OutlineChapterRow(
 }
 
 @Composable
+private fun OutlineStatusText(text: String, color: Color) =
+    Text(text, color = color, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+@Composable
 private fun OutlineAddRow(indicator: TreeDrop?, onClick: () -> Unit) {
     val c = LocalGroupedColors.current
     Box(Modifier.dropIndicator(indicator, c.tint)) {
         GroupedRow(onClick = onClick) {
-            Icon(LingYueIcons.Add, contentDescription = null, tint = c.tint, modifier = Modifier.padding(start = 2.dp).size(14.dp))
-            Spacer(Modifier.width(10.dp))
-            Text("新的一章", color = c.tint, fontSize = TypeScale.Body, modifier = Modifier.weight(1f))
+            // 加号的中心和上面一列状态点对齐。
+            Box(Modifier.width(StatusDot), contentAlignment = Alignment.Center) {
+                Icon(LingYueIcons.Add, contentDescription = null, tint = c.tint, modifier = Modifier.requiredSize(16.dp))
+            }
+            Text("新的一章", color = c.tint, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine, modifier = Modifier.weight(1f).padding(start = OutlineTextStart - Spacing.Page - StatusDot))
         }
     }
 }
 
 /**
- * 一章的长按菜单：章纲和作品页色块共用一份。弹层贴着调用处的父布局（章纲上是那一行，色块是那一格）。
+ * 一章的长按菜单：章纲和作品页的竖条图共用一份。弹层贴着调用处的父布局（章纲上是那一行，图上是那一条）。
  * 每项先关菜单（[onDismiss]）再做事。[canMoveVolume] 为假（只有一卷）时没有“移到别卷”。
  */
 @Composable
@@ -629,18 +658,30 @@ private fun Modifier.chapterGestures(chapter: WorkChapter, drag: TreeDragControl
 }
 
 /**
- * 章纲标题右边的“排序”小钮：进调整模式（拖不动的时候——读屏、手不方便——逐章上移、下移）；调整中换成淡强调色的“完成”，再点一下收起。
+ * 章纲标题右边的“排序”：进调整模式（拖不动的时候——读屏、手不方便——逐章上移、下移）；调整中换成朱色的“完成”，再点一下收起。
  * 读屏念“调整章节顺序”“完成调整”。
  */
 @Composable
 internal fun TreeReorderButton(active: Boolean, onToggle: () -> Unit) {
-    HeaderButton(
-        if (active) "完成" else "排序",
-        onToggle,
-        description = if (active) "完成调整" else "调整章节顺序",
-        icon = if (active) LingYueIcons.Check else LingYueIcons.Sort,
-        active = active,
-    )
+    val c = LocalGroupedColors.current
+    val description = if (active) "完成调整" else "调整章节顺序"
+    val color = if (active) c.tint else c.label
+    Row(
+        Modifier
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClick = onToggle)
+            .clearAndSetSemantics {
+                contentDescription = description
+                role = Role.Button
+                onClick(label = description) { onToggle(); true }
+            }
+            .padding(start = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Icon(if (active) LingYueIcons.Check else LingYueIcons.Sort, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
+        Text(if (active) "完成" else "排序", color = color, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, fontWeight = FontWeight.Medium)
+    }
 }
 
 /** 字数小条：本章字数占目标篇幅（检查规则的上限，没有上限按下限）多少；超出上限是 true。没写篇幅规则时为空，不画。 */
@@ -686,4 +727,5 @@ private fun TreeMenuAction(label: String, color: Color, onClick: () -> Unit) {
     }
 }
 
-internal fun treeWords(n: Int): String = if (n == 0) "空" else if (n >= 10_000) "%.1f 万字".format(n / 10_000f) else "$n 字"
+/** 章行、卷行上的字数：还没写的是“空”。 */
+internal fun treeWords(n: Int): String = if (n == 0) "空" else wordsText(n)

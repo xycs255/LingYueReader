@@ -115,7 +115,9 @@ class ReviewUiTest {
 
     private fun openReading() {
         compose.runOnUiThread { vm.open(Screen.Work(workId)) }
-        ui.waitForText("有待改的章")
+        ui.waitForText("待改 1 处 ›")
+        // 有待改的那一章列在下面。
+        ui.waitForText("1 处", substring = false)
         capture("review-work-${mode()}")
         ui.click("开始读", scroll = true)
         ui.waitForText("江面白茫茫", substring = true)

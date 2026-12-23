@@ -133,7 +133,7 @@ class PaperUiSnapshotTest {
         waitFor("第二章 天亮")
         // “继续写”也可能指向第一章；章纲上的章节行能长按，在它后面，可能还在屏幕外：先滚过去。
         val firstRow = hasText("第一章 雪夜") and SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)
-        compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("作品进度"))).performScrollToNode(firstRow)
+        compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("改信息"))).performScrollToNode(firstRow)
         compose.onNode(firstRow).performClick()
         waitFor("他推开门")
         capture("paper-editor")
@@ -194,7 +194,7 @@ class PaperUiSnapshotTest {
         capture("ink-work")
         // 同一毫秒保存的两章可能并列为最近编辑，不能假设“继续写”会选中第二章。
         val chapterRow = hasText("第二章 天亮") and SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)
-        compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("作品进度")))
+        compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("改信息")))
             .performScrollToNode(chapterRow)
         compose.onNode(chapterRow).performScrollTo().performClick()
         waitFor("天终于亮了")

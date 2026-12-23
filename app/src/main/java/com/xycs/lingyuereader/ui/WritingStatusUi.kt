@@ -36,7 +36,7 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
-// 章节状态的颜色（作品页色块带用）和变更登记。改状态的对话框跟着定稿锁一起删了（写作模式 v2 第 7 步）：状态由收尾记成“已收尾”。
+// 章节状态的颜色（各处的竖条图用）和变更登记。改状态的对话框跟着定稿锁一起删了（写作模式 v2 第 7 步）：状态由收尾记成“已收尾”。
 
 /**
  * 各状态的颜色：细纲用次要色，草稿用强调色，修订用提醒色（赭），已收尾用墨色——都从配色里取，深浅色、自选强调色下都读得清。

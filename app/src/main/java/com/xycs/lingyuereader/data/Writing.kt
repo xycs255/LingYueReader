@@ -20,7 +20,7 @@ import java.util.zip.ZipOutputStream
 enum class ChapterStatus(val label: String) { OUTLINE("细纲"), DRAFT("草稿"), REVISION("修订"), FINAL("已收尾") }
 
 /**
- * 一章算不算“已收尾”：全书只按这一个判断（作品页进度环和“已收尾 N / 共 M 章”、色块、章纲的状态点和卷上的计数、
+ * 一章算不算“已收尾”：全书只按这一个判断（作品页的“已收尾 N / 共 M 章”、竖条图、章纲的状态点和卷上的计数、
  * 文风范例、“卷写完了没有”）。就是状态记成 [ChapterStatus.FINAL]：写作台“收尾 → 收好”记上，撤回收尾改回修订；
  * 导入时文件名写着“已定”的、以前手动定稿的也是。收好以后又改过正文的仍算已收尾，另用小红点、“收尾后改过”提示
  * （[ChapterSyncs.editedAfterWrap]）。

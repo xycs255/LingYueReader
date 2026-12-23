@@ -17,7 +17,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.items
-import com.xycs.lingyuereader.SummaryProgress
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -61,6 +60,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -156,6 +157,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.AnimationVector1D
@@ -482,11 +484,14 @@ private fun BackButton(vm: AppViewModel) {
     }
 }
 
+/** 书封区里大书名的下边离顶上多远（一行大字）：滚过这么多，书名淡进顶栏。 */
+private val HEAD_TITLE = 44.dp
+
 /**
- * 一部作品：字数、继续写，按卷列出各章（点开写，长按弹出菜单：改名、状态、细纲卡、挪位置、删除），
- * 右上角菜单里导出、加卷、改信息、删除。
+ * 一部作品：顶上是书封区（底色兑一点封面的颜色，见 [WritingWorkOverview]），下面继续写、几个入口、全书的竖条图、审稿，
+ * 再下面是章纲：按卷列出各章（点开写，长按弹出菜单：改名、交接卡、挪位置、删除）。右上角菜单里导出、加卷、改信息、删除。
  *
- * 章节一章一格懒加载（长篇几百章也不卡），同一卷的格子连成一张卡片；新建、删除、挪动时其余的平滑让位，新的淡入、删掉的淡出。
+ * 章节一章一行懒加载（长篇几百章也不卡）；新建、删除、挪动时其余的平滑让位，新的淡入、删掉的淡出。
  */
 @Composable
 fun WorkScreen(vm: AppViewModel, workId: String) {
@@ -532,7 +537,7 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
     // 长按哪一章 / 点了哪一卷弹出菜单；菜单里选了改名、删除再弹对话框。
     var chapterMenu by remember { mutableStateOf<String?>(null) }
     var volumeMenu by remember { mutableStateOf<String?>(null) }
-    // 作品页色块长按弹出的菜单（和章纲长按同一份菜单，弹在那一格上）。
+    // 全书竖条图长按弹出的菜单（和章纲长按同一份菜单，弹在那一条上）。
     var mapMenu by remember { mutableStateOf<String?>(null) }
     // 章纲（写作模式 v2，占了原来规划树的位置）：各章一行，要点、状态点、挂的伏笔；“接下来 10 章”的面板；展开改要点的那一章。
     val outlineAll by vm.outlinePage.rows.collectAsStateWithLifecycle()
@@ -582,13 +587,10 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
         lengthRule = rules.filterIsInstance<CheckRule.Length>().firstOrNull()
     }
     val summaryProgress by vm.writingAi.summaries.collectAsStateWithLifecycle()
-    // 有正文、还没收尾（收尾以后又改过的也算）的章：色块带上标个小点。
+    // 有正文、还没收尾（收尾以后又改过的也算）的章：竖条图上标个小点。
     var unsynced by remember { mutableStateOf<Set<String>>(emptySet()) }
     LaunchedEffect(workId, work, assist?.synced) { assist?.let { unsynced = vm.writing.unsynced(workId, it.synced) } }
-    // 摘要写完时那一组要收起来：收起的那一下还显示最后一次的进度，不先变空。
     val summary = summaryProgress?.takeIf { it.workId == workId }
-    val lastSummary = remember { arrayOfNulls<SummaryProgress>(1) }
-    if (summary != null) lastSummary[0] = summary
 
     // 章纲行：作品（章、正文、状态）、账本、设定包变了重读。要点改着的时候不重读（停一下存，存的不改作品）。
     LaunchedEffect(workId, work, ledgers[workId], pack) { vm.outlinePage.load(workId) }
@@ -669,325 +671,326 @@ fun WorkScreen(vm: AppViewModel, workId: String) {
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(f.mime)) { uri -> uri?.let { vm.writingFiles.export(workId, f, it) } }
     }
 
-    SubPageScaffold(
-        work.title,
-        onBack = { vm.back() },
-        snackbar = snackbar,
-        actions = {
-            Box(Modifier.padding(end = 12.dp)) {
-                IconButton(onClick = { menu = true }, enabled = !busy) { Icon(LingYueIcons.More, contentDescription = "更多") }
-                // 菜单画在最外层的弹层宿主里，读不到这里的配色：先读好再传进去。
-                val destructive = LocalGroupedColors.current.danger
-                val divider = LocalGroupedColors.current.separator
-                OverlayListPopup(show = menu, alignment = PopupPositionProvider.Align.End, onDismissRequest = { menu = false }) {
-                    PaperMenu {
-                        ListPopupColumn {
-                            // 分三节：作品、导出、删除（单独一节、红字、放最后）。审稿、补摘要在页面上就有，这里不再重复；
-                            // 全书排版和排版设置合成一项“排版…”，进全书排版页，那页右上角是“设置”。
-                            // 导出的几种格式合成一项“导出…”、点了再选：菜单不用滚，360dp 的屏上也看得到最后的“删除作品”。
-                            val sections = listOf<List<Pair<String, () -> Unit>>>(
-                                listOf(
-                                    "新建一卷" to { addingVolume = true },
-                                    "作品信息" to { editingInfo = true },
-                                    "排版…" to { vm.open(Screen.WorkFormat(workId)) },
-                                ),
-                                listOf("导出…" to { exporting = true }),
-                                listOf("删除作品" to { deleting = true }),
-                            )
-                            sections.forEachIndexed { i, items ->
-                                if (i > 0) MenuDivider(divider)
-                                items.forEach { (label, action) ->
-                                    LingYueMenuItem(label, selected = false, color = if (i == sections.lastIndex) destructive else Color.Unspecified) {
-                                        menu = false
-                                        action()
+    ProvideGroupedColors {
+        val c = LocalGroupedColors.current
+        val density = LocalDensity.current
+        // 顶栏：书封区露着时和它一个底色、不写书名；大书名滚到顶栏后面了，书名淡进顶栏；整块滚过去了，换成纸色。
+        val headHeight = remember { mutableIntStateOf(0) }
+        val titlePassed by remember(listState, density) {
+            derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > with(density) { HEAD_TITLE.toPx() } }
+        }
+        val headPassed by remember(listState) {
+            derivedStateOf { listState.firstVisibleItemIndex > 0 || headHeight.intValue in 1..listState.firstVisibleItemScrollOffset }
+        }
+        val barColor by animateColorAsState(if (headPassed) c.background else coverGround(coverTint(work.title), c), Motion.color(), label = "workBar")
+        PaperScaffold(
+            containerColor = c.background,
+            snackbar = snackbar,
+            topBar = {
+                SubPageTopBar(work.title, onBack = { vm.back() }, background = barColor, titleShown = titlePassed, actions = {
+                    Box {
+                        BarIconButton(LingYueIcons.More, "更多", { menu = true }, enabled = !busy)
+                        // 菜单画在最外层的弹层宿主里，读不到这里的配色：先读好再传进去。
+                        val destructive = LocalGroupedColors.current.danger
+                        val divider = LocalGroupedColors.current.separator
+                        OverlayListPopup(show = menu, alignment = PopupPositionProvider.Align.End, onDismissRequest = { menu = false }) {
+                            PaperMenu {
+                                ListPopupColumn {
+                                    // 分三节：作品、导出、删除（单独一节、红字、放最后）。审稿、补摘要在页面上就有，这里不再重复；
+                                    // 全书排版和排版设置合成一项“排版…”，进全书排版页，那页右上角是“设置”。
+                                    // 导出的几种格式合成一项“导出…”、点了再选：菜单不用滚，360dp 的屏上也看得到最后的“删除作品”。
+                                    val sections = listOf<List<Pair<String, () -> Unit>>>(
+                                        listOf(
+                                            "新建一卷" to { addingVolume = true },
+                                            "作品信息" to { editingInfo = true },
+                                            "排版…" to { vm.open(Screen.WorkFormat(workId)) },
+                                        ),
+                                        listOf("导出…" to { exporting = true }),
+                                        listOf("删除作品" to { deleting = true }),
+                                    )
+                                    sections.forEachIndexed { i, items ->
+                                        if (i > 0) MenuDivider(divider)
+                                        items.forEach { (label, action) ->
+                                            LingYueMenuItem(label, selected = false, color = if (i == sections.lastIndex) destructive else Color.Unspecified) {
+                                                menu = false
+                                                action()
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-            }
-        },
-    ) { padding ->
-        // 配色在骨架提供的配色里面读。
-        val c = LocalGroupedColors.current
-        val density = LocalDensity.current
-        drag.topInset = with(density) { padding.calculateTopPadding().toPx() }
-        drag.bottomInset = with(density) { padding.calculateBottomPadding().toPx() }
-        TreeDragAutoScroll(drag)
-        Box(Modifier.fillMaxSize()) {
-            LazyColumn(
-                Modifier.fillMaxSize().overScrollVertical().onGloballyPositioned { drag.listCoordinates = it },
-                state = listState,
-                contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 32.dp),
-                overscrollEffect = null,
-            ) {
-                item(key = "head") {
-                    // 正在补写摘要：那一组从上面长出来，写完收起。
-                    AnimatedVisibility(
-                        visible = summary != null,
-                        enter = Effects.enter(expandVertically(Motion.standard(Motion.MEDIUM), expandFrom = Alignment.Top) + fadeIn(Motion.standard(Motion.SHORT))),
-                        exit = Effects.exit(shrinkVertically(Motion.exit(), shrinkTowards = Alignment.Top) + fadeOut(Motion.exit())),
-                    ) {
-                        val p = summary ?: lastSummary[0]
-                        if (p != null) {
-                            GroupedSection(footer = "写好一章存一章，写后面的章时 AI 把前面几章的摘要当前情。停下以后再点“补摘要”接着补，写好的不重写。") {
-                                row { TwoLine("正在补章节摘要 ${p.done + 1}/${p.total}", p.title, trailing = { Spinner() }) }
-                                row { ActionRow("停止", destructive = true) { vm.writingAi.stopSummaries() } }
-                            }
-                        }
+                })
+            },
+        ) { padding ->
+            drag.topInset = with(density) { padding.calculateTopPadding().toPx() }
+            drag.bottomInset = with(density) { padding.calculateBottomPadding().toPx() }
+            TreeDragAutoScroll(drag)
+            Box(Modifier.fillMaxSize()) {
+                LazyColumn(
+                    Modifier.fillMaxSize().overScrollVertical().onGloballyPositioned { drag.listCoordinates = it },
+                    state = listState,
+                    contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 32.dp),
+                    overscrollEffect = null,
+                ) {
+                    item(key = "head") {
+                        WritingWorkOverview(
+                            work = work,
+                            packCount = pack?.size,
+                            ledgerCount = ledgers[workId]?.size,
+                            pendingChanges = pendingChanges,
+                            ruleCount = ruleCount,
+                            busy = busy,
+                            unsyncedIds = unsynced,
+                            promises = promises,
+                            aiProvider = aiConfig.takeIf { it.ready }?.providerLabel,
+                            todayWords = stats.on(LocalDate.now()),
+                            dailyGoal = stats.goal,
+                            mapMenuId = mapMenu,
+                            chapterMenu = { ch -> ChapterMenuPopup(true, ch, treeActions, onDismiss = { mapMenu = null }) },
+                            story = allDigests[workId]?.story,
+                            pulse = pulseRows?.let(::pulseNote) ?: "正在体检……",
+                            pulseWarn = pulseAlerts > 0,
+                            pulseAlerts = pulseAlerts,
+                            review = review,
+                            onHeadHeight = { headHeight.intValue = it },
+                            actions = WritingWorkOverviewActions(
+                                openChapter = { ch -> vm.open(Screen.Editor(workId, ch.id)) },
+                                newChapter = {
+                                    work.volumes.firstOrNull()?.let { v ->
+                                        vm.writing.addChapter(workId, v.id) { vm.openFrom(here, Screen.Editor(workId, it.id), otherwise = "“${it.title}”建好了") }
+                                    }
+                                },
+                                openPack = { vm.open(Screen.WorkPack(workId)) },
+                                // 有该回收的伏笔时卡片上写着“N 条该回收”：点进去直接是“伏笔”标签，不落在人物上再自己找。
+                                openLedger = { vm.open(Screen.WorkLedger(workId, promises = (promises?.due ?: 0) > 0)) },
+                                openAi = { vm.open(Screen.WorkAi(workId)) },
+                                review = { vm.writingFiles.preview(workId, null, page = here) },
+                                listen = { vm.writingFiles.preview(workId, null, listen = true, page = here) },
+                                openTodo = { ch -> vm.open(Screen.Review(workId, ch?.id)) },
+                                openChanges = { vm.open(Screen.WorkChanges(workId)) },
+                                openRules = { vm.open(Screen.WorkRules(workId)) },
+                                openChapterMenu = { mapMenu = it.id },
+                                editInfo = { editingInfo = true },
+                                openStory = { editingStory = true },
+                                openPulse = { pulseOpen = true },
+                            ),
+                        )
                     }
-                    WritingWorkOverview(
+                    // 章纲：标题和右边的“排序”，接下来 10 章、补摘要（正在补时是进度），然后总纲、各卷、各章。
+                    item(key = "tree:heading", contentType = "tree-heading") {
+                        PageHeading("章纲", Modifier.padding(top = 14.dp)) { TreeReorderButton(reorderMode, treeActions.onToggleReorder) }
+                    }
+                    if (!reorderMode || summary != null) item(key = "outline:head", contentType = "outline-head") {
+                        OutlineHead(
+                            outlineRows,
+                            aiReady = aiConfig.ready,
+                            nextLoading = nexts[workId]?.loading == true,
+                            summary = summary,
+                            reorderMode = reorderMode,
+                            onNext = { vm.outlinePage.proposeNext(workId) },
+                            onSummaries = { vm.writingAi.summarizeAll(workId) },
+                            onStop = { vm.writingAi.stopSummaries() },
+                        )
+                    }
+                    writingOutlineItems(
                         work = work,
-                        packCount = pack?.size,
-                        ledgerCount = ledgers[workId]?.size,
-                        pendingChanges = pendingChanges,
-                        ruleCount = ruleCount,
-                        busy = busy,
-                        unsyncedIds = unsynced,
-                        promises = promises,
-                        aiProvider = aiConfig.takeIf { it.ready }?.providerLabel,
-                        todayWords = stats.on(LocalDate.now()),
-                        dailyGoal = stats.goal,
-                        mapMenuId = mapMenu,
-                        chapterMenu = { ch -> ChapterMenuPopup(true, ch, treeActions, onDismiss = { mapMenu = null }) },
-                        story = allDigests[workId]?.story,
-                        pulse = pulseRows?.let(::pulseNote) ?: "正在体检……",
-                        pulseWarn = pulseAlerts > 0,
-                        pulseAlerts = pulseAlerts,
-                        review = review,
-                        actions = WritingWorkOverviewActions(
-                            openChapter = { ch -> vm.open(Screen.Editor(workId, ch.id)) },
-                            newChapter = {
-                                work.volumes.firstOrNull()?.let { v ->
-                                    vm.writing.addChapter(workId, v.id) { vm.openFrom(here, Screen.Editor(workId, it.id), otherwise = "“${it.title}”建好了") }
-                                }
-                            },
-                            openPack = { vm.open(Screen.WorkPack(workId)) },
-                            // 有该回收的伏笔时卡片上写着“N 条该回收”：点进去直接是“伏笔”标签，不落在人物上再自己找。
-                            openLedger = { vm.open(Screen.WorkLedger(workId, promises = (promises?.due ?: 0) > 0)) },
-                            openAi = { vm.open(Screen.WorkAi(workId)) },
-                            review = { vm.writingFiles.preview(workId, null, page = here) },
-                            listen = { vm.writingFiles.preview(workId, null, listen = true, page = here) },
-                            openTodo = { ch -> vm.open(Screen.Review(workId, ch?.id)) },
-                            openChanges = { vm.open(Screen.WorkChanges(workId)) },
-                            openRules = { vm.open(Screen.WorkRules(workId)) },
-                            openChapterMenu = { mapMenu = it.id },
-                            editInfo = { editingInfo = true },
-                            openStory = { editingStory = true },
-                            openPulse = { pulseOpen = true },
-                        ),
+                        rows = outlineById,
+                        collapsedVolumeIds = collapsedVolumeIds,
+                        reorderMode = reorderMode,
+                        volumeMenuId = volumeMenu,
+                        chapterMenuId = chapterMenu,
+                        expandedId = expandedPoints,
+                        actions = treeActions,
+                        length = lengthRule,
+                        drag = drag,
+                        digests = allDigests[workId] ?: com.xycs.lingyuereader.data.Digests(),
+                        hasOutline = pack?.any { it.kind == PackKind.OUTLINE },
                     )
                 }
-                // 章纲：标题和右边的“排序”，上面一组（接下来 10 章、补摘要），然后总纲、各卷、各章。
-                item(key = "tree:heading", contentType = "tree-heading") {
-                    GroupedHeaderRow("章纲") { TreeReorderButton(reorderMode, treeActions.onToggleReorder) }
+                // 章纲上拖着的那一章浮在列表上面跟手。
+                TreeDragGhost(drag)
+                // 预览、导出时的忙碌条浮在标题栏下面，不占地方：出现、消失时页面不被往下顶。
+                AnimatedVisibility(
+                    visible = busy,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = padding.calculateTopPadding()),
+                    enter = Effects.enter(fadeIn(Motion.standard(Motion.SHORT))),
+                    exit = Effects.exit(fadeOut(Motion.exit())),
+                ) {
+                    BusyLine(Modifier.padding(horizontal = Spacing.Page, vertical = 4.dp))
                 }
-                if (!reorderMode) item(key = "outline:head", contentType = "outline-head") {
-                    OutlineHead(
-                        outlineRows,
-                        aiReady = aiConfig.ready,
-                        nextLoading = nexts[workId]?.loading == true,
-                        summarizing = summary != null,
-                        onNext = { vm.outlinePage.proposeNext(workId) },
-                        onSummaries = { vm.writingAi.summarizeAll(workId) },
+            }
+            if (editingInfo) {
+                WorkInfoDialog("作品信息", work, "保存", withSynopsis = true, onDismiss = { editingInfo = false }) { t, a, s ->
+                    editingInfo = false
+                    vm.writing.updateInfo(workId, t, a, s)
+                }
+            }
+            if (exporting) {
+                GlassDialog(show = true, title = "导出《${work.title}》", summary = "选一种格式，再选存到哪里。", onDismissRequest = { exporting = false }) {
+                    DialogOptionList(
+                        ExportFormat.entries.map { it to it.label },
+                        onPick = { f ->
+                            exporting = false
+                            launchers.getValue(f).launch("${work.title}.${f.ext}")
+                        },
+                    )
+                    OutlineButton("取消", onClick = { exporting = false }, modifier = Modifier.padding(top = 12.dp))
+                }
+            }
+            if (addingVolume) {
+                NameDialog("新建一卷", "第${work.volumes.size + 1}卷", "新建", onDismiss = { addingVolume = false }) {
+                    addingVolume = false
+                    vm.writing.addVolume(workId, it)
+                }
+            }
+            if (deleting) {
+                GlassDialog(
+                    show = true,
+                    title = "删除《${work.title}》",
+                    summary = "作品的全部章节和历史版本都会删除，不能恢复。要留底的话先导出一份。",
+                    onDismissRequest = { deleting = false },
+                ) {
+                    DialogButtons(
+                        onDismiss = { deleting = false },
+                        onConfirm = {
+                            deleting = false
+                            vm.writing.delete(workId)
+                        },
+                        confirmText = "删除",
+                        destructive = true,
                     )
                 }
-                writingOutlineItems(
-                    work = work,
-                    rows = outlineById,
-                    collapsedVolumeIds = collapsedVolumeIds,
-                    reorderMode = reorderMode,
-                    volumeMenuId = volumeMenu,
-                    chapterMenuId = chapterMenu,
-                    expandedId = expandedPoints,
-                    actions = treeActions,
-                    length = lengthRule,
-                    drag = drag,
-                    digests = allDigests[workId] ?: com.xycs.lingyuereader.data.Digests(),
-                )
             }
-            // 章纲上拖着的那一章浮在列表上面跟手。
-            TreeDragGhost(drag)
-            // 预览、导出时的忙碌条浮在标题栏下面，不占地方：出现、消失时页面不被往下顶。
-            AnimatedVisibility(
-                visible = busy,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = padding.calculateTopPadding()),
-                enter = Effects.enter(fadeIn(Motion.standard(Motion.SHORT))),
-                exit = Effects.exit(fadeOut(Motion.exit())),
-            ) {
-                BusyLine(Modifier.padding(horizontal = Spacing.Page, vertical = 4.dp))
+            renamingChapter?.let { ch ->
+                NameDialog("章名", ch.title, "好", onDismiss = { renamingChapter = null }) { name ->
+                    renamingChapter = null
+                    if (name.trim() != ch.title) vm.writing.renameChapter(workId, ch.id, name)
+                }
             }
-        }
-        if (editingInfo) {
-            WorkInfoDialog("作品信息", work, "保存", withSynopsis = true, onDismiss = { editingInfo = false }) { t, a, s ->
-                editingInfo = false
-                vm.writing.updateInfo(workId, t, a, s)
+            deletingChapter?.let { ch ->
+                GlassDialog(
+                    show = true,
+                    title = "删除“${ch.title}”",
+                    summary = "这一章（${words(ch.words)}）会从作品里删除。有正文时仅留在本机历史文件中，应用内暂不能直接找回。",
+                    onDismissRequest = { deletingChapter = null },
+                ) {
+                    DeleteLedgerChoice(deleteLedgerCount, "这一章", deleteLedger) { deleteLedger = it }
+                    DialogButtons(
+                        onDismiss = { deletingChapter = null },
+                        onConfirm = {
+                            deletingChapter = null
+                            vm.writing.deleteChapter(workId, ch.id, deleteChoice())
+                        },
+                        confirmText = "删除",
+                        destructive = true,
+                    )
+                }
             }
-        }
-        if (exporting) {
-            GlassDialog(show = true, title = "导出《${work.title}》", summary = "选一种格式，再选存到哪里。", onDismissRequest = { exporting = false }) {
-                DialogOptionList(
-                    ExportFormat.entries.map { it to it.label },
-                    onPick = { f ->
-                        exporting = false
-                        launchers.getValue(f).launch("${work.title}.${f.ext}")
-                    },
-                )
-                OutlineButton("取消", onClick = { exporting = false }, modifier = Modifier.padding(top = 12.dp))
+            revertingChapter?.let { ch ->
+                GlassDialog(
+                    show = true,
+                    title = "撤回这一章的收尾",
+                    summary = "“${ch.title}”收尾时记进故事账本的条目倒回收尾前的样子，这一章变回没收尾。写进设定包文档的、摘要、要点不动（文档有自己的历史版本）。" +
+                        "撤回前的账本存在历史版本里。",
+                    onDismissRequest = { revertingChapter = null },
+                ) {
+                    DialogButtons(
+                        onDismiss = { revertingChapter = null },
+                        onConfirm = {
+                            revertingChapter = null
+                            vm.writingAi.revertChapterSync(workId, ch.id) {
+                                vm.writing.reopen(workId, ch.id)
+                                vm.showMessage("已撤回“${ch.title}”的收尾")
+                            }
+                        },
+                        confirmText = "撤回",
+                    )
+                }
             }
-        }
-        if (addingVolume) {
-            NameDialog("新建一卷", "第${work.volumes.size + 1}卷", "新建", onDismiss = { addingVolume = false }) {
-                addingVolume = false
-                vm.writing.addVolume(workId, it)
+            movingChapter?.let { ch ->
+                val here = work.volumeOf(ch.id)?.id
+                GlassDialog(show = true, title = "把“${ch.title}”移到", summary = "移到那一卷的末尾。", onDismissRequest = { movingChapter = null }) {
+                    DialogOptionList(
+                        work.volumes.filter { it.id != here }.map { it to it.title },
+                        onPick = { v ->
+                            movingChapter = null
+                            val index = v.chapters.size
+                            vm.writing.moveChapterTo(workId, ch.id, v.id, index) { move ->
+                                moveTips.show(scope, moveTip(move)) { vm.writing.undoChapterMove(workId, move) { vm.showMessage("已撤销移动") } }
+                            }
+                        },
+                    )
+                    OutlineButton("取消", onClick = { movingChapter = null }, modifier = Modifier.padding(top = 12.dp))
+                }
             }
-        }
-        if (deleting) {
-            GlassDialog(
-                show = true,
-                title = "删除《${work.title}》",
-                summary = "作品的全部章节和历史版本都会删除，不能恢复。要留底的话先导出一份。",
-                onDismissRequest = { deleting = false },
-            ) {
-                DialogButtons(
-                    onDismiss = { deleting = false },
-                    onConfirm = {
-                        deleting = false
-                        vm.writing.delete(workId)
-                    },
-                    confirmText = "删除",
-                    destructive = true,
-                )
-            }
-        }
-        renamingChapter?.let { ch ->
-            NameDialog("章名", ch.title, "好", onDismiss = { renamingChapter = null }) { name ->
-                renamingChapter = null
-                if (name.trim() != ch.title) vm.writing.renameChapter(workId, ch.id, name)
-            }
-        }
-        deletingChapter?.let { ch ->
-            GlassDialog(
-                show = true,
-                title = "删除“${ch.title}”",
-                summary = "这一章（${words(ch.words)}）会从作品里删除。有正文时仅留在本机历史文件中，应用内暂不能直接找回。",
-                onDismissRequest = { deletingChapter = null },
-            ) {
-                DeleteLedgerChoice(deleteLedgerCount, "这一章", deleteLedger) { deleteLedger = it }
-                DialogButtons(
-                    onDismiss = { deletingChapter = null },
-                    onConfirm = {
-                        deletingChapter = null
-                        vm.writing.deleteChapter(workId, ch.id, deleteChoice())
-                    },
-                    confirmText = "删除",
-                    destructive = true,
-                )
-            }
-        }
-        revertingChapter?.let { ch ->
-            GlassDialog(
-                show = true,
-                title = "撤回这一章的收尾",
-                summary = "“${ch.title}”收尾时记进故事账本的条目倒回收尾前的样子，这一章变回没收尾。写进设定包文档的、摘要、要点不动（文档有自己的历史版本）。" +
-                    "撤回前的账本存在历史版本里。",
-                onDismissRequest = { revertingChapter = null },
-            ) {
-                DialogButtons(
-                    onDismiss = { revertingChapter = null },
-                    onConfirm = {
-                        revertingChapter = null
-                        vm.writingAi.revertChapterSync(workId, ch.id) {
-                            vm.writing.reopen(workId, ch.id)
-                            vm.showMessage("已撤回“${ch.title}”的收尾")
-                        }
-                    },
-                    confirmText = "撤回",
-                )
-            }
-        }
-        movingChapter?.let { ch ->
-            val here = work.volumeOf(ch.id)?.id
-            GlassDialog(show = true, title = "把“${ch.title}”移到", summary = "移到那一卷的末尾。", onDismissRequest = { movingChapter = null }) {
-                DialogOptionList(
-                    work.volumes.filter { it.id != here }.map { it to it.title },
-                    onPick = { v ->
-                        movingChapter = null
-                        val index = v.chapters.size
-                        vm.writing.moveChapterTo(workId, ch.id, v.id, index) { move ->
-                            moveTips.show(scope, moveTip(move)) { vm.writing.undoChapterMove(workId, move) { vm.showMessage("已撤销移动") } }
-                        }
-                    },
-                )
-                OutlineButton("取消", onClick = { movingChapter = null }, modifier = Modifier.padding(top = 12.dp))
-            }
-        }
-        NextSheet(
-            nexts[workId],
-            onEdit = { i, t -> vm.outlinePage.editNext(workId, i, t) },
-            onApply = { vm.outlinePage.applyNext(workId) },
-            onAgain = { vm.outlinePage.proposeNext(workId) },
-            onInspect = { inspect = it },
-            onClose = { vm.outlinePage.closeNext(workId) },
-        )
-        DeskContextSheet(record = inspect?.let { records[it] }, onDismiss = { inspect = null })
-        HandoffSheet(
-            handoff,
-            onSave = { card -> handoff?.let { h -> vm.outlinePage.saveHandoff(workId, h.chapterId, card) { handoff = null } } },
-            onReset = { handoff?.let { h -> vm.outlinePage.saveHandoff(workId, h.chapterId, null) { handoff = null } } },
-            onClose = { handoff = null },
-        )
-        if (editingStory) {
-            val story = allDigests[workId]?.story
-            DigestEditDialog(
-                title = "故事至今",
-                summary = STORY_SUMMARY,
-                initial = story?.text.orEmpty(),
-                edited = story?.edited == true,
-                label = "一行一句，按发生的先后",
-                onDismiss = { editingStory = false },
-                onSave = { vm.writing.saveStory(workId, it) },
-                onResume = { vm.writing.resumeDigest(workId, null) },
+            NextSheet(
+                nexts[workId],
+                onEdit = { i, t -> vm.outlinePage.editNext(workId, i, t) },
+                onApply = { vm.outlinePage.applyNext(workId) },
+                onAgain = { vm.outlinePage.proposeNext(workId) },
+                onInspect = { inspect = it },
+                onClose = { vm.outlinePage.closeNext(workId) },
             )
-        }
-        digestVolume?.let { v ->
-            val d = allDigests[workId]?.volumes?.get(v.id)
-            DigestEditDialog(
-                title = "${v.title} · 卷摘要",
-                summary = VOLUME_SUMMARY,
-                initial = d?.text.orEmpty(),
-                edited = d?.edited == true,
-                label = "主线进展、人物变化、世界变化、没收的伏笔、留给下一卷的悬念",
-                onDismiss = { digestVolume = null },
-                onSave = { vm.writing.saveVolumeDigest(workId, v.id, it) },
-                onResume = { vm.writing.resumeDigest(workId, v.id) },
+            DeskContextSheet(record = inspect?.let { records[it] }, onDismiss = { inspect = null })
+            HandoffSheet(
+                handoff,
+                onSave = { card -> handoff?.let { h -> vm.outlinePage.saveHandoff(workId, h.chapterId, card) { handoff = null } } },
+                onReset = { handoff?.let { h -> vm.outlinePage.saveHandoff(workId, h.chapterId, null) { handoff = null } } },
+                onClose = { handoff = null },
             )
-        }
-        if (pulseOpen) PulseDialog(pulseRows, assist?.staleForeshadow ?: StoryPulse.COLD_FORESHADOW, onDismiss = { pulseOpen = false }) { row -> vm.writing.carryToNext(workId, row) { id, _ -> vm.desk.open(workId, id) } }
-        renamingVolume?.let { v ->
-            NameDialog("卷名", v.title, "好", onDismiss = { renamingVolume = null }) { name ->
-                renamingVolume = null
-                if (name.trim() != v.title) vm.writing.renameVolume(workId, v.id, name)
-            }
-        }
-        deletingVolume?.let { v ->
-            GlassDialog(
-                show = true,
-                title = "删除“${v.title}”",
-                summary = "这一卷和卷里的 ${v.chapters.size} 章都会删除。",
-                onDismissRequest = { deletingVolume = null },
-            ) {
-                DeleteLedgerChoice(deleteLedgerCount, "这一卷", deleteLedger) { deleteLedger = it }
-                DialogButtons(
-                    onDismiss = { deletingVolume = null },
-                    onConfirm = {
-                        deletingVolume = null
-                        vm.writing.deleteVolume(workId, v.id, deleteChoice())
-                    },
-                    confirmText = "删除",
-                    destructive = true,
+            if (editingStory) {
+                val story = allDigests[workId]?.story
+                DigestEditDialog(
+                    title = "故事至今",
+                    summary = STORY_SUMMARY,
+                    initial = story?.text.orEmpty(),
+                    edited = story?.edited == true,
+                    label = "一行一句，按发生的先后",
+                    onDismiss = { editingStory = false },
+                    onSave = { vm.writing.saveStory(workId, it) },
+                    onResume = { vm.writing.resumeDigest(workId, null) },
                 )
+            }
+            digestVolume?.let { v ->
+                val d = allDigests[workId]?.volumes?.get(v.id)
+                DigestEditDialog(
+                    title = "${v.title} · 卷摘要",
+                    summary = VOLUME_SUMMARY,
+                    initial = d?.text.orEmpty(),
+                    edited = d?.edited == true,
+                    label = "主线进展、人物变化、世界变化、没收的伏笔、留给下一卷的悬念",
+                    onDismiss = { digestVolume = null },
+                    onSave = { vm.writing.saveVolumeDigest(workId, v.id, it) },
+                    onResume = { vm.writing.resumeDigest(workId, v.id) },
+                )
+            }
+            if (pulseOpen) PulseDialog(pulseRows, assist?.staleForeshadow ?: StoryPulse.COLD_FORESHADOW, onDismiss = { pulseOpen = false }) { row -> vm.writing.carryToNext(workId, row) { id, _ -> vm.desk.open(workId, id) } }
+            renamingVolume?.let { v ->
+                NameDialog("卷名", v.title, "好", onDismiss = { renamingVolume = null }) { name ->
+                    renamingVolume = null
+                    if (name.trim() != v.title) vm.writing.renameVolume(workId, v.id, name)
+                }
+            }
+            deletingVolume?.let { v ->
+                GlassDialog(
+                    show = true,
+                    title = "删除“${v.title}”",
+                    summary = "这一卷和卷里的 ${v.chapters.size} 章都会删除。",
+                    onDismissRequest = { deletingVolume = null },
+                ) {
+                    DeleteLedgerChoice(deleteLedgerCount, "这一卷", deleteLedger) { deleteLedger = it }
+                    DialogButtons(
+                        onDismiss = { deletingVolume = null },
+                        onConfirm = {
+                            deletingVolume = null
+                            vm.writing.deleteVolume(workId, v.id, deleteChoice())
+                        },
+                        confirmText = "删除",
+                        destructive = true,
+                    )
+                }
             }
         }
     }

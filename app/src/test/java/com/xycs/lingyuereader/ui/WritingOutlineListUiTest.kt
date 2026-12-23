@@ -105,22 +105,21 @@ class WritingOutlineListUiTest {
             onChapterMenu = { longPressed = it.id },
         ))
 
-        ui.click("总纲 · 渡灯")
+        ui.click("总纲")
         assertTrue(openedOutline)
         // 读屏：一章一句说明，念章号、章名、状态、字数；长按有“菜单”。
-        val chapter = compose.onNode(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription, listOf("第1章「第一章 雪夜」，已收尾，1200 字，去写"))
+        val chapter = compose.onNode(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription, listOf("第1章「第一章 雪夜」，已收尾，1,200 字，去写"))
             and SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
         chapter.performClick()
         assertEquals(first.id, openedChapter)
         chapter.performTouchInput { longClick() }
         assertEquals(first.id, longPressed)
         // 状态点三种：未写、在写、已收尾；第一条要点就在章名下面。
-        compose.onNodeWithText("已收尾 · 1200 字").assertExists()
+        compose.onNodeWithText("已收尾 · 1,200 字").assertExists()
         compose.onNodeWithText("未写 · 空").assertExists()
         compose.onNodeWithText("林月在雪夜里推开渡口的门", substring = true).assertExists()
         // 卷行：章数、已收尾几章、字数。
-        compose.onNodeWithText("2 章 · 已收尾 1 · 1200 字").assertExists()
-        compose.onNodeWithContentDescription("第一卷已收尾 1 / 2 章").assertExists()
+        compose.onNodeWithText("2 章 · 已收尾 1 · 1,200 字").assertExists()
         // 旧规划树的“未整理”、细纲卡图标都没有了。
         compose.onNodeWithText("未整理", substring = true).assertDoesNotExist()
         compose.onNodeWithContentDescription("打开${first.title}细纲卡").assertDoesNotExist()
@@ -214,7 +213,7 @@ class WritingOutlineListUiTest {
             onVolumeDigest = { called += "卷摘要:${it.id}" },
             onDeleteVolume = { called += "删除:${it.id}" },
         ), volumeMenu = { menu }, digests = Digests(volumes = mapOf("v1" to VolumeDigest("第一卷里林月查出了铜灯的记号。"))))
-        compose.onNodeWithText("2 章 · 已收尾 1 · 1200 字 · 有卷摘要").assertExists()
+        compose.onNodeWithText("2 章 · 已收尾 1 · 1,200 字 · 有卷摘要").assertExists()
         ui.clickDescription("第一卷卷操作")
         ui.click("卷摘要")
         ui.clickDescription("第二卷卷操作")

@@ -183,7 +183,7 @@ class WritingAiUiTest {
         val store = WorkStore(writingDir)
         // 作品页：长按章节弹出菜单，选“改名”（菜单、对话框要挂在页面的浮层宿主上才看得见）。
         compose.runOnUiThread { vm.open(Screen.Work(workId)) }
-        ui.waitForText("作品进度")
+        ui.waitForText("改信息")
         // 概览里的“继续写”也写着章名；规划树懒加载，先滚到能长按的章行。
         val chapterRow = hasText("第1章") and SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)
         compose.onNode(hasScrollToIndexAction() and SemanticsMatcher("non-empty scroll viewport") {
