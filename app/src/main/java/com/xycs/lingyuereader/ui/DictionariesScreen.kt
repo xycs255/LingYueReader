@@ -136,8 +136,9 @@ fun DictionariesScreen(vm: AppViewModel) {
                 }
                 Spacer(Modifier.height(Spacing.Section))
 
-                PlainSection(title = "词典里查不到时", rule = true) {
-                    row { ToggleRow("自动接着查", settings.follow.auto, subtitle = "关着就等你点。前一家没有、没问成，再问后一家", onChange = vm.dictionaries::setAutoFollow) }
+                PlainSection(title = "没有中文释义时", rule = true) {
+                    row { ToggleRow("自动接着查", settings.follow.auto, subtitle = "关着就等你点。先问汉典，没有、没问成再问后一家", onChange = vm.dictionaries::setAutoFollow) }
+                    row { ToggleRow("汉典", FollowSource.ZDIC.id !in settings.follow.off, subtitle = "只查中文词，简体，不用注册") { vm.dictionaries.setFollowSource(FollowSource.ZDIC, it) } }
                     row { ToggleRow("Free Dictionary", FollowSource.FREE.id !in settings.follow.off, subtitle = "只查英文词，不用注册") { vm.dictionaries.setFollowSource(FollowSource.FREE, it) } }
                     row {
                         if (ai.ready) {
@@ -157,7 +158,7 @@ fun DictionariesScreen(vm: AppViewModel) {
                         }
                     }
                 }
-                Note("Free Dictionary、接口盒子、天聚数行只收到要查的词，不带原句和书名。")
+                Note("汉典、Free Dictionary、接口盒子、天聚数行只收到要查的词，不带原句和书名。")
 
                 PlainSection(rule = true) {
                     row { NavRow("词典来源和授权", subtitle = "两本中文词典是谁编的、能怎么用") { credits = true } }
@@ -221,6 +222,7 @@ private fun DictCredits(vm: AppViewModel) {
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         (notes + listOf(
+            "汉典" to "zdic.net。查一个词取一个词条页，只挑读音和释义显示；除了你收进生词本的，不保存。它声明自有内容按 CC0 1.0 放弃著作权，其中取自第三方的归各自的权利人。",
             "英文释义" to "CC-CEDICT，CC BY-SA 4.0，随安装包带着。",
             "字典" to "Unihan 数据库，Unicode 许可，随安装包带着。",
         )).forEach { (title, body) ->

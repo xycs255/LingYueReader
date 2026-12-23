@@ -19,6 +19,8 @@ import com.xycs.lingyuereader.AppViewModel
 import com.xycs.lingyuereader.MainActivity
 import com.xycs.lingyuereader.Screen
 import com.xycs.lingyuereader.dict.FollowSource
+import com.xycs.lingyuereader.dict.OnlineDicts
+import com.xycs.lingyuereader.testing.ZdicFixture
 import com.xycs.lingyuereader.testing.AiReply
 import com.xycs.lingyuereader.testing.ComposeUi
 import com.xycs.lingyuereader.testing.FakeAiServer
@@ -44,6 +46,19 @@ class DictionaryLooksUiTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private val ai = FakeAiServer { AiReply.Chat("修仙小说里的境界，在金丹之后。") }
 
+    /** 假的汉典：只有“踌躇”。 */
+    private val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+    private val zdicSite = OnlineDicts.zdic
+    private val zdic = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0).apply {
+        createContext("/") { ex ->
+            asked += ex.requestURI.path
+            val body = if (ex.requestURI.path == "/踌躇") ZdicFixture.WORD.toByteArray() else ByteArray(0)
+            ex.sendResponseHeaders(if (body.isEmpty()) 404 else 200, if (body.isEmpty()) -1 else body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        start()
+    }
+
     private val seed = object : ExternalResource() {
         override fun before() {
             val files = context.filesDir
@@ -56,9 +71,12 @@ class DictionaryLooksUiTest {
             File(files, "books/index.json").writeText(JSONArray().put(entry).toString())
             context.getSharedPreferences("reader", Context.MODE_PRIVATE).edit().clear().putString("pageMode", "SCROLL").commit()
             ai.configure(context)
+            OnlineDicts.zdic = "http://127.0.0.1:${zdic.address.port}"
         }
 
         override fun after() {
+            zdic.stop(0)
+            OnlineDicts.zdic = zdicSite
             ai.close()
             context.getSharedPreferences("ai", Context.MODE_PRIVATE).edit().clear().commit()
         }
@@ -87,6 +105,21 @@ class DictionaryLooksUiTest {
         ui.waitForText("英文释义")
         shot("1-offer")
 
+        // 不装也行：点“汉典”，中文的就地显示。
+        ui.click("汉典")
+        ui.waitForText("拿不定主意，来回地想")
+        ui.waitForGone("英文释义")
+        assertEquals(listOf("/踌躇"), asked.toList())
+        shot("10-zdic")
+        ui.click("完整释义")
+        ui.waitForText("灯下踌躇", substring = true)
+        ui.waitForText("汉典网页")
+        shot("11-zdic-full")
+        compose.runOnIdle { vm.words.closeLookup() }
+        ui.waitForGone("汉典网页")
+        compose.onAllNodesWithText("踌躇了半晌", substring = true)[0].performTouchInput { longClick(Offset(8.dp.toPx(), 12.dp.toPx())) }
+        ui.waitForText("装一本中文词典")
+
         PackFixture.installBoth(File(context.filesDir, "dict-packs"))
         vm.dictionaries.reload()
         compose.runOnIdle { vm.words.refresh() }
@@ -98,18 +131,20 @@ class DictionaryLooksUiTest {
         ui.waitForText("躑躅、踟躕")
         shot("3-full")
 
-        // 词典里没有的：点了才问，只此一家收到原句。
+        // 词典里没有的：点了才问；汉典只收到这个词，它没有才问 AI。
         compose.runOnIdle { vm.words.closeLookup() }
         ui.waitForGone("教育部国语辞典 · 繁体原文")
         compose.onAllNodesWithText("沈默修到", substring = true)[0].performTouchInput { longClick(Offset(8.dp.toPx(), 12.dp.toPx())) }
         ui.waitForText("完整释义")
         compose.runOnIdle { vm.words.lookupWord("元婴") }
-        ui.waitForText("让 AI 解释")
+        ui.waitForText("问汉典")
+        assertEquals(1, asked.size)
         assertEquals(0, ai.calls.size)
         shot("4-missing")
-        ui.click("让 AI 解释")
+        ui.click("问汉典")
         ui.waitForText("在金丹之后")
         assertEquals(1, ai.calls.size)
+        assertEquals("/元婴", asked.last())
         shot("5-ai")
 
         // “接着查”里关了 AI：不替读者问，自己想问的，小卡片、完整释义里都还有。
@@ -123,13 +158,20 @@ class DictionaryLooksUiTest {
         ui.waitForText("再查别处")
         ui.waitForText("AI 释义")
         assertEquals(1, ai.calls.size)
+        // 先问了 AI 的，还能再问汉典。
+        compose.runOnIdle { vm.words.askGloss() }
+        ui.waitForText("在金丹之后")
+        ui.click("问汉典")
+        ui.waitFor { asked.last() == "/元婴丹" }
+        ui.waitForText("汉典也没有")
+        ui.waitForText("在金丹之后")
     }
 
     @Test
     fun settingsAndTheKeyPage() {
         ui.waitForText("渡灯")
         compose.runOnIdle { vm.open(Screen.Dictionaries) }
-        ui.waitForText("词典里查不到时")
+        ui.waitForText("没有中文释义时")
         shot("6-settings-empty")
         PackFixture.installBoth(File(context.filesDir, "dict-packs"))
         vm.dictionaries.reload()

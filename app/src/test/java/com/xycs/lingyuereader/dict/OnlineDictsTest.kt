@@ -1,6 +1,7 @@
 package com.xycs.lingyuereader.dict
 
 import com.sun.net.httpserver.HttpServer
+import com.xycs.lingyuereader.testing.ZdicFixture
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -65,6 +66,28 @@ class OnlineDictsTest {
         assertTrue("过一会儿" in trouble(FollowSource.FREE, 429, ""))
     }
 
+    /** 汉典：只发这个词；词语、单字、成语各取该取的一栏，几个读音分得开。 */
+    @Test
+    fun zdicPicksTheRightPartOfThePage() {
+        val e = ask(FollowSource.ZDIC, "踌躇", 200, ZdicFixture.WORD)!!
+        assertEquals("/zdic/踌躇 ", URLDecoder.decode(sent.single(), "UTF-8"))
+        assertEquals("pīn yīn", e.reading)
+        assertEquals(listOf(ZhSense("拿不定主意，来回地想", "动", quote = "灯下踌躇——《渡灯》"), ZhSense("得意的样子", "形", quote = "例如：踌躇满志")), e.senses)
+
+        val c = ask(FollowSource.ZDIC, "行", 200, ZdicFixture.CHAR)!!
+        assertEquals("háng", c.reading)
+        assertEquals(listOf("1háng", "2", "1xíng"), c.senses.map { it.no + it.where })
+        assertEquals("例如：字里～间。", c.senses[0].quote)
+        assertEquals("小卡片每个读音说头一条", listOf("行列。", "走。"), c.brief().map { it.text })
+
+        assertEquals(listOf(ZhSense("做了多余的事。", quote = "《渡灯》")), ask(FollowSource.ZDIC, "画蛇添足", 200, ZdicFixture.IDIOM)!!.senses)
+        assertEquals(listOf(ZhSense("過河。", "动", quote = "夜半渡江。")), ask(FollowSource.ZDIC, "渡", 200, ZdicFixture.GUOYU)!!.senses)
+        assertNull(ask(FollowSource.ZDIC, "偋", 200, ZdicFixture.NOTHING))
+        assertNull(ask(FollowSource.ZDIC, "元婴", 404, "not found"))
+        assertTrue("看不懂" in trouble(FollowSource.ZDIC, 200, "<html>请完成验证</html>"))
+        assertTrue("过一会儿" in trouble(FollowSource.ZDIC, 429, ""))
+    }
+
     @Test
     fun jiekouHeziTellsABadKeyFromAMissingWord() {
         val e = ask(FollowSource.APIHZ, "踌躇", 200, """{"code":200,"words":"踌躇","content":"犹豫不决。<br>自得的样子。"}""")!!
@@ -92,9 +115,9 @@ class OnlineDictsTest {
         val keys = mapOf(FollowSource.APIHZ to DictKey("7", "abc"), FollowSource.TIANAPI to DictKey(key = "abc"))
         fun usable(word: String, off: Set<String> = emptySet(), ai: Boolean = true, k: Map<FollowSource, DictKey> = keys) = FollowSource.usable(word, off, ai, k)
         assertEquals(listOf(FollowSource.FREE, FollowSource.AI), usable("linger"))
-        assertEquals(listOf(FollowSource.AI, FollowSource.APIHZ, FollowSource.TIANAPI), usable("元婴"))
-        assertEquals(listOf(FollowSource.TIANAPI), usable("元婴", off = setOf("apihz"), ai = false))
-        assertEquals("接口盒子还要 ID", listOf(FollowSource.AI), usable("元婴", k = mapOf(FollowSource.APIHZ to DictKey(key = "abc"))))
+        assertEquals(listOf(FollowSource.ZDIC, FollowSource.AI, FollowSource.APIHZ, FollowSource.TIANAPI), usable("元婴"))
+        assertEquals(listOf(FollowSource.TIANAPI), usable("元婴", off = setOf("apihz", "zdic"), ai = false))
+        assertEquals("接口盒子还要 ID", listOf(FollowSource.ZDIC, FollowSource.AI), usable("元婴", k = mapOf(FollowSource.APIHZ to DictKey(key = "abc"))))
         assertFalse("密钥不进日志", "abc" in keys.toString())
     }
 }

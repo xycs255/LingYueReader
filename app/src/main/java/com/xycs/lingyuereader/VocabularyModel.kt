@@ -11,6 +11,7 @@ import com.xycs.lingyuereader.data.BookEntry
 import com.xycs.lingyuereader.data.DictGloss
 import com.xycs.lingyuereader.dict.DictPacks
 import com.xycs.lingyuereader.dict.brief
+import com.xycs.lingyuereader.dict.reading
 import com.xycs.lingyuereader.data.VocabWord
 import com.xycs.lingyuereader.data.Vocabulary
 import kotlinx.coroutines.CancellationException
@@ -64,14 +65,17 @@ class VocabularyModel(
     }
 
     /** 把查词面板里的词 [l] 收进生词本（[book] 是在哪本书里查的）：读音、释义和小卡片上显示的一样；手机里的词典都没有的，用接着问来的 [answer]。 */
-    fun add(l: Lookup, book: BookEntry?, answer: AskedGloss? = null) {
+    fun add(l: Lookup, book: BookEntry?, answer: AskedGloss? = null): VocabWord {
         val brief = l.result?.brief()
-        val asked = answer?.takeIf { brief == null || brief.onlyThere }
-        val reading = brief?.reading?.ifEmpty { null } ?: asked?.reading?.ifEmpty { null } ?: l.result?.pinyin.orEmpty()
+        // 手机里只有英文释义、又问来了中文的，收中文的。
+        val better = brief?.english == true && answer != null
+        val asked = answer?.takeIf { brief == null || brief.onlyThere || better }
+        val own = brief?.takeIf { !it.onlyThere && !better }
+        val reading = brief?.takeIf { !better }?.reading?.ifEmpty { null } ?: asked?.reading?.ifEmpty { null } ?: l.result?.reading().orEmpty()
         // 教育部那本的授权不许改动：摘哪几句，字和标点都照原样。
         val verbatim = brief?.source == DictPacks.MOE.title
-        val gloss = brief?.takeIf { !it.onlyThere }?.senses?.joinToString(if (verbatim) " " else "；") { if (verbatim) it.text else it.text.trimEnd('。') } ?: asked?.gloss.orEmpty()
-        val source = if (verbatim) "中華民國教育部《重編國語辭典修訂本》" else brief?.takeIf { !it.onlyThere }?.source ?: asked?.source.orEmpty()
+        val gloss = own?.senses?.joinToString(if (verbatim) " " else "；") { if (verbatim) it.text else it.text.trimEnd('。') } ?: asked?.gloss.orEmpty()
+        val source = if (verbatim) "中華民國教育部《重編國語辭典修訂本》" else own?.source ?: asked?.source.orEmpty()
         val entry = VocabWord(
             word = l.word,
             reading = reading,
@@ -83,12 +87,15 @@ class VocabularyModel(
             source = if (gloss.isEmpty()) "" else source,
         )
         change("已收入生词本") { store.add(entry) }
+        return entry
     }
 
-    /** 收入时还没问到、后来答了的：释义仍空着才补上。 */
-    fun fill(word: String, answer: AskedGloss) {
+    /** 收入时还没问到、后来答了的：释义还是收入时那样（空着，或是英文的 [kept]）才换上。 */
+    fun fill(kept: VocabWord, answer: AskedGloss) {
         change {
-            if (store.list().any { it.word == word && it.gloss.isBlank() }) store.annotate(word, gloss = answer.gloss, reading = answer.reading, source = answer.source)
+            if (store.list().any { it.word == kept.word && it.gloss == kept.gloss }) {
+                store.annotate(kept.word, gloss = answer.gloss, reading = answer.reading, source = answer.source, replaceReading = kept.gloss.isNotEmpty())
+            }
         }
     }
 

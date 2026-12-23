@@ -103,7 +103,7 @@ class DictionaryUiTest {
         waitForText("部首")
         // 从面板进词典管理。
         compose.onNodeWithText("管理词典").performScrollTo().performClick()
-        waitForText("词典里查不到时")
+        waitForText("没有中文释义时")
     }
 
     @Test

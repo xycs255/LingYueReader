@@ -72,12 +72,12 @@ class Vocabulary internal constructor(
 
     /** 已收入的词又查了一次。 */
     /** AI 补的释义、读音、例句：给了的才改，原有的读音不覆盖。 */
-    fun annotate(word: String, gloss: String? = null, reading: String? = null, example: String? = null, source: String = "") = update { list ->
+    fun annotate(word: String, gloss: String? = null, reading: String? = null, example: String? = null, source: String = "", replaceReading: Boolean = false) = update { list ->
         list.map { w ->
             if (w.word != word) w else w.copy(
                 gloss = gloss?.takeIf { it.isNotBlank() } ?: w.gloss,
                 source = if (gloss.isNullOrBlank()) w.source else source,
-                reading = w.reading.ifBlank { reading.orEmpty() },
+                reading = if (replaceReading && !reading.isNullOrBlank()) reading else w.reading.ifBlank { reading.orEmpty() },
                 example = example ?: w.example,
             )
         }

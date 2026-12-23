@@ -134,7 +134,18 @@ data class Brief(
     val senses: List<ZhSense>,
     /** 只知道那本词典里有，摘不出一两句话（全是图片、表格）。 */
     val onlyThere: Boolean = false,
+    /** 没有中文的，只有英文释义。 */
+    val english: Boolean = false,
 )
+
+/**
+ * 大字旁边写的、收进生词本的读音：中文词典的在先；没有中文的用在线问来的 [online]——英文释义那本把姓氏、地名排在最前，
+ * “单”会成了 Shàn；再没有就按字拼。
+ */
+fun LookupResult.reading(online: OnlineEntry? = null): String {
+    val brief = brief()
+    return listOf(brief?.takeIf { !it.english }?.reading, online?.reading, brief?.reading, pinyin).firstOrNull { !it.isNullOrEmpty() }.orEmpty()
+}
 
 /**
  * 从查到的里面挑小卡片显示的：按读者排的先后，最上面那本有的；中文词典都没有时用英文释义。
@@ -167,6 +178,6 @@ fun LookupResult.brief(max: Int = 3): Brief? {
             if (only == null) only = Brief(f.dict.title, "", s.reading.ifEmpty { fallback }, listOf(ZhSense("查到了，点“完整释义”看。")), onlyThere = true)
         }
     }
-    words.firstOrNull()?.let { w -> return Brief("CC-CEDICT", "英文释义", w.pinyin, w.definitions.take(max).map { ZhSense(it) }) }
-    return single?.takeIf { it.definition.isNotBlank() }?.let { Brief("Unihan 字典", "英文释义", fallback, listOf(ZhSense(it.definition))) } ?: only
+    words.firstOrNull()?.let { w -> return Brief("CC-CEDICT", "英文释义", w.pinyin, w.definitions.take(max).map { ZhSense(it) }, english = true) }
+    return single?.takeIf { it.definition.isNotBlank() }?.let { Brief("Unihan 字典", "英文释义", fallback, listOf(ZhSense(it.definition)), english = true) } ?: only
 }

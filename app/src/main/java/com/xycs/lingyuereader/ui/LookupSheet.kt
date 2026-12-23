@@ -80,6 +80,7 @@ import com.xycs.lingyuereader.dict.Found
 import com.xycs.lingyuereader.dict.LookupResult
 import com.xycs.lingyuereader.dict.ZhSense
 import com.xycs.lingyuereader.dict.brief
+import com.xycs.lingyuereader.dict.reading
 import java.io.ByteArrayInputStream
 import java.net.URLEncoder
 
@@ -124,7 +125,7 @@ internal fun LookupSheet(
         if (!expanded) {
             CompactLookup(lookup, vocab.any { it.word == lookup.word }, vm, ai, person, onAnnotate) { full = true }
         } else Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            LookupHead(lookup, onManage)
+            LookupHead(lookup, vm, onManage)
             Row(Modifier.padding(horizontal = Spacing.Page).padding(top = 12.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val inVocab = vocab.any { it.word == lookup.word }
                 WordAction(if (inVocab) "已在生词本" else "收入生词本", Modifier.weight(1f), strong = true) {
@@ -154,7 +155,7 @@ internal fun LookupSheet(
                     val unknown = remember(result) { result != null && result.brief() == null }
                     val offered = unknown && followsAi(follow?.takeIf { it.word == lookup.word }, FollowSource.usable(lookup.word, settings.follow.off, ai.enabled, keys))
                     if (ai.enabled && ai.turn == null && !offered) PillButton("AI 释义", ai.request, style = PillStyle.Tinted)
-                    PillButton("汉典", { openUrl(context, "https://www.zdic.net/hans/" + encode(lookup.word)) })
+                    PillButton("汉典网页", { openUrl(context, "https://zdic.net/hans/" + encode(lookup.word)) })
                     PillButton("百度汉语", { openUrl(context, "https://hanyu.baidu.com/s?wd=" + encode(lookup.word) + "&ptype=zici") })
                     PillButton("其他 App", { sendToApps(context, lookup.word) })
                 }
@@ -176,19 +177,23 @@ private fun FullResult(lookup: Lookup, result: LookupResult, ai: AiGlossState, v
     // 词典里没有时 AI 的回答在下面那块里。
     val unknown = remember(result) { result.brief() == null }
     if (ai.turn != null && !(unknown && asked.byAi)) LookupSection("AI 释义", "${ai.provider} · 按原句解释") { AiGlossText(ai.turn, ai.request) }
+    val sources = remember(lookup.word, settings, ai.enabled, keys) { FollowSource.usable(lookup.word, settings.follow.off, ai.enabled, keys) }
     // 字典里只有读音、没有释义的单字也算没有，和小卡片一样。
     if (unknown) {
         LookupSection("中文释义", "") {
             FollowBlock(
-                asked, FollowSource.usable(lookup.word, settings.follow.off, ai.enabled, keys), settings.follow.auto, ai,
+                asked, sources, settings.follow.auto, ai,
                 onAsk = vm.words::followUp, onAuto = vm.dictionaries::setAutoFollow, full = true,
             )
         }
     }
-    if (result.found.isNotEmpty()) {
+    // 手机里有的，也能看看汉典怎么说：就在这一块的末尾。
+    val online = asked?.takeIf { !unknown && it.source != FollowSource.AI }
+    val zdic = !unknown && online == null && FollowSource.ZDIC in sources
+    if (result.found.isNotEmpty() || online != null || zdic) {
         // 和标题旁边写的一致（见 [LookupHead]）。
-        val shown = result.brief()?.reading?.ifEmpty { null } ?: result.pinyin.orEmpty()
-        LookupSection("中文释义", "离线") {
+        val shown = result.reading(asked?.entry)
+        LookupSection("中文释义", if (result.found.isNotEmpty()) "离线" else "") {
             Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 result.found.forEach { f ->
                     when (f) {
@@ -204,6 +209,8 @@ private fun FullResult(lookup: Lookup, result: LookupResult, ai: AiGlossState, v
                     )
                     TextAction("授权说明在“管理词典”里", onManage, Modifier.offset(x = (-14).dp))
                 }
+                if (online != null) OnlineAnswer(online, full = true, missing = false) { vm.words.ask(online.source) }
+                if (zdic) AskRow(FollowSource.ZDIC, ai = false) { vm.words.ask(FollowSource.ZDIC) }
             }
         }
     }
@@ -264,7 +271,7 @@ private fun CompactLookup(lookup: Lookup, inVocab: Boolean, vm: AppViewModel, ai
     val brief = remember(result) { result?.brief() }
     // 正显示着“接着问”那一块（选偏了、是书里人物的先不显示它）。
     val asking = result != null && brief == null && !(follow == null && (person != null || lookup.nearby.isNotEmpty()))
-    val reading = (brief?.reading ?: follow?.entry?.reading?.ifEmpty { null } ?: result?.pinyin).orEmpty()
+    val reading = remember(result, follow?.entry) { result?.reading(follow?.entry).orEmpty() }
     Column(Modifier.padding(start = Spacing.Page, end = Spacing.Page, top = 6.dp, bottom = 12.dp)) {
         // 屏幕矮、字号大放不下时上面滚动，“完整释义”那一行总在。
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -284,9 +291,14 @@ private fun CompactLookup(lookup: Lookup, inVocab: Boolean, vm: AppViewModel, ai
                     Spinner()
                     Text("正在查……", color = c.secondary, fontSize = TypeScale.Body)
                 }
-                brief != null -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SourceLabel(brief.source, listOf("离线", brief.note).filter { it.isNotEmpty() }.joinToString(" · "))
-                    SenseList(brief.senses, brief = true)
+                brief != null -> {
+                    val online = follow?.takeIf { it.source != FollowSource.AI }
+                    // 汉典答了中文的，就不占地方放英文的了；完整释义里都有。
+                    if (!(brief.english && online?.entry != null)) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SourceLabel(brief.source, listOf("离线", brief.note).filter { it.isNotEmpty() }.joinToString(" · "))
+                        SenseList(brief.senses, brief = true)
+                    }
+                    if (online != null) OnlineAnswer(online, full = false, missing = false) { vm.words.ask(online.source) }
                 }
                 // 书里的人物：人物卡就是要看的。
                 person != null && follow == null -> {}
@@ -313,6 +325,10 @@ private fun CompactLookup(lookup: Lookup, inVocab: Boolean, vm: AppViewModel, ai
         Row(verticalAlignment = Alignment.CenterVertically) {
             // 字号调大放不下时左右滑，“完整释义”总在最右边。
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // 手机里查到了的，也能就地看看汉典的；只有英文释义时它排前面。
+                if (brief != null && follow == null && FollowSource.ZDIC in sources) {
+                    PillButton("汉典", { vm.words.ask(FollowSource.ZDIC) }, style = if (brief.english) PillStyle.Tinted else PillStyle.Plain)
+                }
                 if (ai.enabled && ai.turn == null && (result != null || person != null) && !(asking && followsAi(follow, sources))) PillButton("AI 释义", ai.request, style = PillStyle.Tinted)
                 if (result != null && brief == null) PillButton("百度汉语", { openUrl(context, "https://hanyu.baidu.com/s?wd=" + encode(lookup.word) + "&ptype=zici") })
             }
@@ -370,14 +386,15 @@ private fun RoundIcon(icon: ImageVector, description: String, active: Boolean, o
 
 /** 完整释义的词头：左边大字和读音，右边“管理词典”。 */
 @Composable
-private fun LookupHead(lookup: Lookup, onManage: () -> Unit) {
+private fun LookupHead(lookup: Lookup, vm: AppViewModel, onManage: () -> Unit) {
     val c = LocalGroupedColors.current
     val result = lookup.result
-    val reading = result?.brief()?.reading?.ifEmpty { null } ?: result?.pinyin
+    val follow by vm.words.follow.collectAsStateWithLifecycle()
+    val reading = result?.reading(follow?.takeIf { it.word == lookup.word }?.entry).orEmpty()
     Row(Modifier.fillMaxWidth().padding(start = Spacing.Page, end = 6.dp, top = 4.dp)) {
         Column(Modifier.weight(1f)) {
             Text(lookup.word, color = c.label, style = TypeScale.display)
-            if (reading != null) Text(reading, color = c.tint, fontSize = TypeScale.Headline, lineHeight = TypeScale.HeadlineLine)
+            if (reading.isNotEmpty()) Text(reading, color = c.tint, fontSize = TypeScale.Headline, lineHeight = TypeScale.HeadlineLine)
         }
         TextAction("管理词典", onManage)
     }

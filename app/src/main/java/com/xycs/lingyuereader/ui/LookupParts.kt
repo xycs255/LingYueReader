@@ -143,14 +143,18 @@ internal fun FollowBlock(
     val first = sources.firstOrNull()
     when {
         // 自己点了“AI 释义”的，和接着问到 AI 一样显示。
-        follow == null && turn != null || follow?.source == FollowSource.AI && follow.error == null -> when {
-            turn == null || turn.loading && turn.answer.isEmpty() && turn.error == null -> Asking("AI")
-            turn.error != null && turn.answer.isEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Missing("词典里没有这个词。")
-                // 自己点的重试还是问 AI：它可能没排在“接着查”里。
-                Trouble(turn.error, if (follow == null) ai.request else onAsk)
+        follow == null && turn != null || follow?.source == FollowSource.AI && follow.error == null -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            when {
+                turn == null || turn.loading && turn.answer.isEmpty() && turn.error == null -> Asking("AI")
+                turn.error != null && turn.answer.isEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Missing("词典里没有这个词。")
+                    // 自己点的重试还是问 AI：它可能没排在“接着查”里。
+                    Trouble(turn.error, if (follow == null) ai.request else onAsk)
+                }
+                else -> AiGlossBlock(ai, turn)
             }
-            else -> AiGlossBlock(ai, turn)
+            // 先点了 AI 的，汉典这些照样能问。
+            if (follow == null && first != null && first != FollowSource.AI && turn?.loading == false) AskRow(first, ai = false, onAsk)
         }
         follow == null && first == null -> Missing("词典里没有这个词。")
         follow == null -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -161,22 +165,30 @@ internal fun FollowBlock(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("以后查不到就自动问", color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine)
+                    Text("以后没有中文释义就自动问", color = c.label, fontSize = TypeScale.Body, lineHeight = TypeScale.BodyLine)
                     if (FollowSource.AI in sources) Text("问 AI 时会带上原句和书名", color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
                 }
                 LingYueSwitch(auto)
             }
         }
-        follow.loading -> Asking(follow.source.label)
-        follow.entry != null -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        else -> OnlineAnswer(follow, full, missing = true, onAsk)
+    }
+}
+
+/** 一家在线词典的回答：问着、问到了、没问成、它也没有。[missing] 是手机里的词典没有这个词。 */
+@Composable
+internal fun OnlineAnswer(follow: Follow, full: Boolean, missing: Boolean, onRetry: () -> Unit) {
+    when {
+        follow.loading -> Asking(follow.source.label, missing)
+        follow.entry != null -> Column(verticalArrangement = Arrangement.spacedBy(if (full) 8.dp else 6.dp)) {
             SourceLabel(follow.source.label, if (follow.source == FollowSource.FREE) "在线 · 英文释义" else "在线")
-            if (full) SenseList(follow.entry.senses) else SenseList(follow.entry.senses.take(3), brief = true)
+            if (full) SenseList(follow.entry.senses) else SenseList(follow.entry.brief(), brief = true)
         }
         follow.error != null -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Missing("词典里没有这个词。")
-            Trouble(follow.error, onAsk)
+            if (missing) Missing("词典里没有这个词。")
+            Trouble(follow.error, onRetry)
         }
-        else -> Missing("词典里没有这个词，${follow.source.label}也没有。")
+        else -> Missing(if (missing) "词典里没有这个词，${follow.source.label.pad()}也没有。" else "${follow.source.label}没有这个词。")
     }
 }
 
@@ -207,10 +219,10 @@ internal fun AskRow(source: FollowSource, ai: Boolean, onAsk: () -> Unit) {
 
 /** 正在问：两道灰条占着位置，答案来了不跳。 */
 @Composable
-private fun Asking(name: String) {
+private fun Asking(name: String, missing: Boolean = true) {
     val c = LocalGroupedColors.current
     Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("词典里没有，正在问${name.pad()}……", color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
+        Text(if (missing) "词典里没有，正在问${name.pad()}……" else "正在问${name.pad()}……", color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine)
         listOf(0.78f, 0.46f).forEach { Box(Modifier.fillMaxWidth(it).height(12.dp).clip(Radius.Full).background(c.track)) }
     }
 }

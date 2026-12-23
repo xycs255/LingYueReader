@@ -18,6 +18,7 @@ import kotlin.coroutines.resumeWithException
 
 /** 手机里的词典查不到时接着问谁。先后就是这里的次序；[keyed] 的要读者自己申请密钥。 */
 enum class FollowSource(val id: String, val label: String, val keyed: Boolean = false) {
+    ZDIC("zdic", "汉典"),
     FREE("free", "Free Dictionary"),
     AI("ai", "AI 释义"),
     APIHZ("apihz", "接口盒子", keyed = true),
@@ -33,12 +34,15 @@ enum class FollowSource(val id: String, val label: String, val keyed: Boolean = 
 
         fun isEnglish(word: String): Boolean = english.matches(word)
 
-        /** 查 [word] 能问的几家：Free Dictionary 只有英文词，两家中文接口只收汉字；没开、没填密钥的不算。 */
+        private fun isChinese(word: String): Boolean = word.isNotEmpty() && word.codePoints().allMatch(Character::isIdeographic)
+
+        /** 查 [word] 能问的几家：Free Dictionary 只有英文词，汉典和两家中文接口只收汉字；没开、没填密钥的不算。 */
         fun usable(word: String, off: Set<String>, aiReady: Boolean, keys: Map<FollowSource, DictKey>): List<FollowSource> = entries.filter { s ->
             s.id !in off && when (s) {
+                ZDIC -> isChinese(word)
                 FREE -> isEnglish(word)
                 AI -> aiReady
-                APIHZ, TIANAPI -> keys[s]?.complete(s) == true && word.isNotEmpty() && word.all(WordFinder::isHan)
+                APIHZ, TIANAPI -> keys[s]?.complete(s) == true && isChinese(word)
             }
         }
     }
@@ -71,12 +75,18 @@ class DictKeyStore(context: Context) {
 }
 
 /** 在线查到的一条。 */
-data class OnlineEntry(val source: FollowSource, val reading: String, val senses: List<ZhSense>)
+data class OnlineEntry(val source: FollowSource, val reading: String, val senses: List<ZhSense>) {
+    /** 小卡片上显示的、收进生词本的头三条；有几个读音时每个读音说头一条。 */
+    fun brief(): List<ZhSense> {
+        val readings = senses.filter { it.where.isNotEmpty() }
+        return if (readings.size > 1) readings.take(3).map { it.copy(no = null) } else senses.take(3)
+    }
+}
 
 class OnlineDictException(message: String) : Exception(message)
 
 /**
- * 三家在线词典。只发送要查的词（和读者自己的密钥），不带原句、书名。
+ * 几家在线词典。只发送要查的词（和读者自己的密钥），不带原句、书名。
  * 没有这个词返回空；连不上、密钥不对、次数用完抛 [OnlineDictException]，话是说给读者听的。
  */
 class OnlineDicts(
@@ -93,15 +103,17 @@ class OnlineDicts(
     suspend fun ask(source: FollowSource, word: String, key: DictKey = DictKey()): OnlineEntry? {
         val url = base(source).toHttpUrl()
         val request = when (source) {
+            FollowSource.ZDIC -> Request.Builder().url(url.newBuilder().addPathSegment(word).build()).build()
             FollowSource.FREE -> Request.Builder().url(url.newBuilder().addPathSegment(word.trim().lowercase()).build()).build()
             FollowSource.APIHZ -> Request.Builder().url(url).post(FormBody.Builder().add("id", key.id).add("key", key.key).add("words", word).build()).build()
             FollowSource.TIANAPI -> Request.Builder().url(url).post(FormBody.Builder().add("key", key.key).add("word", word).build()).build()
             FollowSource.AI -> error("AI 释义不走这里")
         }
         val (code, body) = fetch(source, request)
-        if (source == FollowSource.FREE && code == 404) return null
+        if ((source == FollowSource.FREE || source == FollowSource.ZDIC) && code == 404) return null
         if (code == 429) throw OnlineDictException("${source.label}问得太勤了，过一会儿再试")
         if (code !in 200..299) throw OnlineDictException("${source.label}这会儿用不了（$code）")
+        if (source == FollowSource.ZDIC) return Zdic.parse(body)
         val json = runCatching { JSONObject(body) }.getOrNull() ?: throw OnlineDictException("${source.label}回的内容看不懂")
         return when (source) {
             FollowSource.FREE -> free(json)
@@ -178,9 +190,13 @@ class OnlineDicts(
         .replace("&nbsp;", " ").split('\n').map { it.trim() }.filter { it.isNotEmpty() && it != "null" }
 
     companion object {
+        /** 界面测试时换成本机的假服务器。 */
+        internal var zdic = "https://zdic.net/hans"
+
         private const val MAX_BODY = 512L * 1024
 
         private fun address(source: FollowSource): String = when (source) {
+            FollowSource.ZDIC -> zdic
             FollowSource.FREE -> "https://freedictionaryapi.com/api/v1/entries/en"
             FollowSource.APIHZ -> "https://cn.apihz.cn/api/zici/chaciyu.php"
             FollowSource.TIANAPI -> "https://apis.tianapi.com/lexicon/index"

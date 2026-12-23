@@ -13,6 +13,9 @@ import com.xycs.lingyuereader.dict.Dictionaries
 import com.xycs.lingyuereader.dict.FollowSettings
 import com.xycs.lingyuereader.dict.FollowSource
 import com.xycs.lingyuereader.dict.OnlineDicts
+import com.xycs.lingyuereader.testing.ZdicFixture
+import com.xycs.lingyuereader.testing.PackFixture
+import com.xycs.lingyuereader.dict.brief
 import com.xycs.lingyuereader.testing.Held
 import com.xycs.lingyuereader.testing.Inline
 import com.xycs.lingyuereader.testing.waitUntil
@@ -148,7 +151,7 @@ class WordsModelTest {
 
     @Test
     fun aMissingWordIsAskedOnlyWhenTheReaderSaysSo() {
-        dictionaries.setFollow(FollowSettings())
+        dictionaries.setFollow(FollowSettings(off = setOf("zdic")))
         val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
         val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/") { ex ->
@@ -174,7 +177,7 @@ class WordsModelTest {
             words.addToVocabulary()
             assertEquals("修仙小说里的境界", vocabulary.words.value.first { it.word == "元婴" }.gloss)
 
-            dictionaries.setFollow(FollowSettings(auto = true))
+            dictionaries.setFollow(FollowSettings(auto = true, off = setOf("zdic")))
             words.isPerson = { it == "顾长风" }
             words.lookupWord("顾长风")
             assertNull("人物不用问", words.follow.value)
@@ -205,7 +208,7 @@ class WordsModelTest {
             }
             start()
         }
-        dictionaries.setFollow(FollowSettings())
+        dictionaries.setFollow(FollowSettings(off = setOf("zdic")))
         assistant.saveConfig(AiConfig(enabled = true, preset = AiPresets.LOCAL, baseUrl = "http://127.0.0.1:${server.address.port}/v1", model = "chat"))
         try {
             block(OnlineDicts(base = { "http://127.0.0.1:${server.address.port}/${it.id}" }))
@@ -247,6 +250,64 @@ class WordsModelTest {
             go.countDown()
             waitUntil("补上释义") { kept().gloss.isNotEmpty() }
             assertEquals("修士的一个境界" to "AI", kept().gloss to kept().source)
+        }
+    }
+
+    /** 只有英文释义的词：点了问汉典，收进生词本的是中文的；开了自动就不用点；查得到中文的不问。 */
+    @Test
+    fun zdicGivesChineseForAWordWithOnlyEnglish() {
+        var go = java.util.concurrent.CountDownLatch(0)
+        val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                asked += ex.requestURI.path
+                go.await()
+                val word = ex.requestURI.path.substringAfterLast('/')
+                val body = (if (word == "研究") ZdicFixture.WORD else "").toByteArray()
+                ex.sendResponseHeaders(if (body.isEmpty()) 404 else 200, if (body.isEmpty()) -1 else body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        try {
+            dictionaries.setFollow(FollowSettings())
+            val words = model(online = OnlineDicts(base = { "http://127.0.0.1:${server.address.port}/${it.id}" }))
+            words.pressText(0, history, at(history, "究"))
+            words.releaseText()
+            assertTrue(words.lookup.value!!.result!!.brief()!!.english)
+            assertNull("没点就不问", words.follow.value)
+            words.ask(FollowSource.ZDIC)
+            waitUntil("汉典答了") { words.follow.value?.entry != null }
+            words.addToVocabulary()
+            val kept = vocabulary.words.value.single()
+            assertEquals("拿不定主意，来回地想；得意的样子" to "汉典", kept.gloss to kept.source)
+            assertEquals("释义换了，读音也用汉典的", "pīn yīn", kept.reading)
+
+            // 还在问就收了：先是英文的，答了换成中文的。
+            vocabulary.remove("研究")
+            go = java.util.concurrent.CountDownLatch(1)
+            words.lookupWord("研究")
+            words.ask(FollowSource.ZDIC)
+            words.addToVocabulary()
+            assertEquals("CC-CEDICT", vocabulary.words.value.single().source)
+            go.countDown()
+            waitUntil("换成中文的") { vocabulary.words.value.single().source == "汉典" }
+            assertEquals("pīn yīn", vocabulary.words.value.single().reading)
+            asked.removeAt(0)
+
+            dictionaries.setFollow(FollowSettings(auto = true))
+            words.lookupWord("历史")
+            waitUntil("自动问了，它没有") { words.follow.value?.none == true }
+            assertEquals(listOf("/zdic/研究", "/zdic/历史"), asked.toList())
+
+            PackFixture.installBoth(File(bench.app.filesDir, "dict-packs"))
+            words.lookupWord("踌躇")
+            assertFalse(words.lookup.value!!.result!!.brief()!!.english)
+            assertNull("手机里有中文的，不自动问", words.follow.value)
+        } finally {
+            server.stop(0)
+            dictionaries.setFollow(FollowSettings())
+            File(bench.app.filesDir, "dict-packs").deleteRecursively()
         }
     }
 }
