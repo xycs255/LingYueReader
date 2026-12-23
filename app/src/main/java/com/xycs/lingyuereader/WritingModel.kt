@@ -60,6 +60,7 @@ import com.xycs.lingyuereader.data.WorkStore
 import com.xycs.lingyuereader.data.staleLedger
 import com.xycs.lingyuereader.data.WritingBackup
 import com.xycs.lingyuereader.data.WritingRestore
+import com.xycs.lingyuereader.data.WordCount
 import com.xycs.lingyuereader.data.WritingStats
 import com.xycs.lingyuereader.data.brief
 import com.xycs.lingyuereader.data.chapterNo
@@ -401,6 +402,15 @@ class WritingModel(
         if (text.isNotBlank()) runCatching { store.snapshot(workId, chapterId, text) }
         lastSnapshot[chapterId] = System.currentTimeMillis()
         text
+    }
+
+    /** 一章正文的最后 [count] 个字符，不带空白（写作首页的稿纸上用）；读不出来时为 null。 */
+    suspend fun tail(workId: String, chapterId: String, count: Int): String? = withContext(disk) {
+        try {
+            WordCount.tail(store.text(workId, chapterId), count)
+        } catch (_: java.io.IOException) {
+            null
+        }
     }
 
     /** 自动保存。每写 [SNAPSHOT_EVERY] 存一个历史版本；[closing] 为真（离开这一章）时也存一版。 */

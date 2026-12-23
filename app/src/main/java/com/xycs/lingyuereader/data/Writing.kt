@@ -427,11 +427,27 @@ data class WritingStats(val days: Map<LocalDate, Int> = emptyMap(), val goal: In
         }
         return n
     }
+
+    /** 到 [today] 为止最近 [count] 天每天写了多少，最早的在前；删得比写得多的那天算 0。 */
+    fun recent(today: LocalDate, count: Int): List<Int> = List(count) { on(today.minusDays(count - 1L - it)).coerceAtLeast(0) }
 }
 
 object WordCount {
     /** 网文平台的算法：不算空白，标点算字。 */
     fun of(text: String): Int = text.count { !it.isWhitespace() }
+
+    /** 最后 [count] 个字符，空白（换行、段首缩进）和看不见的零宽字符去掉。从后往前找，不整章过一遍。 */
+    fun tail(text: String, count: Int): String {
+        val out = StringBuilder()
+        var i = text.length
+        while (i > 0 && out.length < count) {
+            val ch = text[--i]
+            if (!ch.isWhitespace() && ch != '\u200B' && ch != '\uFEFF') out.append(ch)
+        }
+        out.reverse()
+        // 占两个字符的字只截到后一半时，那一半不要。
+        return if (out.isNotEmpty() && out[0].isLowSurrogate()) out.substring(1) else out.toString()
+    }
 }
 
 /**

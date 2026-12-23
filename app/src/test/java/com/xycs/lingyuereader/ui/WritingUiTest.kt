@@ -138,6 +138,8 @@ class WritingUiTest {
         compose.onNodeWithContentDescription("返回").performClick()
         waitForText("作品")
         waitForText("1 章 · 13 字")
+        // “接着写”的稿纸上是刚写的最后几个字。
+        ComposeUi(compose, Timeouts.SHORT).waitForDescription("最后写到：他推开门，风雪灌进来。「」")
     }
 
     @Test

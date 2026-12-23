@@ -124,6 +124,14 @@ class WritingTest {
         assertEquals(0, WritingStats(mapOf(today.minusDays(2) to 5000), goal = 1000).streak(today))
     }
 
+    @Test
+    fun recentDaysEndTodayAndNeverGoBelowZero() {
+        val today = LocalDate.of(2026, 3, 2)
+        val days = mapOf(today to 500, today.minusDays(1) to -80, today.minusDays(3) to 3000, today.minusDays(4) to 9000)
+        assertEquals(listOf(3000, 0, 0, 500), WritingStats(days).recent(today, 4))
+        assertEquals(List(14) { 0 }, WritingStats().recent(today, 14))
+    }
+
     private fun sample(s: WorkStore): Work {
         var w = s.create("长夜", "某某")
         s.update(w.id) { it.copy(synopsis = "一个关于等待的故事。") }

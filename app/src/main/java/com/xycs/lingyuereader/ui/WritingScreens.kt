@@ -30,20 +30,23 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.text.contextmenu.builder.item
 import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.platform.LocalDensity
@@ -56,6 +59,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.placeCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,6 +70,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
@@ -127,6 +132,7 @@ import com.xycs.lingyuereader.data.Volume
 import com.xycs.lingyuereader.data.WordCount
 import com.xycs.lingyuereader.data.Work
 import com.xycs.lingyuereader.data.WorkChapter
+import com.xycs.lingyuereader.data.WritingStats
 import com.xycs.lingyuereader.ui.glass.GlassDialog
 import com.xycs.lingyuereader.ui.glass.PaperMenu
 import com.xycs.lingyuereader.ui.glass.PaperScaffold
@@ -170,7 +176,10 @@ import kotlinx.coroutines.launch
 /** 每天码字目标的选项。 */
 private val GOALS = listOf(0, 1000, 2000, 3000, 4000, 6000, 8000, 10000)
 
-private fun words(n: Int): String = if (n >= 10_000) "%.1f 万字".format(n / 10_000f) else "$n 字"
+private fun words(n: Int): String = if (n >= 10_000) "%.1f 万字".format(n / 10_000f) else exactWords(n)
+
+/** 目标、今天写了多少这些要对得上的数：不缩成“万”。 */
+private fun exactWords(n: Int): String = "%,d 字".format(n)
 
 /** “刚刚”“5 分钟前”“昨天 21:30”“10月3日”。 */
 internal fun whenLabel(at: Long, now: Long = System.currentTimeMillis()): String {
@@ -224,7 +233,7 @@ internal fun moveTip(move: ChapterMove): String {
 
 
 /**
- * 首页的“写作”：今天写了多少、每天的目标、连续达标天数，下面是作品列表。
+ * 首页的“写作”：今天写了多少和近 14 天的柱状图、每天的目标，接着写最近改过的那一章，下面是作品列表。
  */
 @Composable
 fun WritingHomeScreen(vm: AppViewModel) {
@@ -235,6 +244,15 @@ fun WritingHomeScreen(vm: AppViewModel) {
     val today = LocalDate.now()
     // 新建作品走开书向导（第一步里也能直接建一部空白作品）。
     val create = { vm.newBook.start(); vm.open(Screen.NewBook) }
+    // 接着写：最近改过的那部作品里最近改过的一章，一键回到编辑器，或者去作品页。
+    val recent = works.maxByOrNull { it.updatedAt }
+    val recentChapter = recent?.chapters?.maxByOrNull { it.updatedAt }
+    // 那一章最后写的几个字：正文在另外的文件里，章节改过（时间变了）才重新读，读好之前留着原来的。
+    // 记在页面上：卡片滚出屏幕再回来、换标签再回来，格子里的字都还在。
+    var tail by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(recent?.id, recentChapter?.id, recentChapter?.updatedAt) {
+        if (recent != null && recentChapter != null) vm.writing.tail(recent.id, recentChapter.id, PAPER_TAIL)?.let { tail = it }
+    }
 
     ProvideGroupedColors {
         val c = LocalGroupedColors.current
@@ -243,7 +261,7 @@ fun WritingHomeScreen(vm: AppViewModel) {
             topBar = {
                 PageTopBar(
                     title = "写作",
-                    summary = if (works.isEmpty()) null else "${works.size} 部作品" + stats.streak(today).let { if (it > 0) "　连续写了 $it 天" else "" },
+                    summary = homeSummary(works.size, stats.streak(today), stats.goal > 0),
                     actions = { BarIconButton(LingYueIcons.Add, "新建作品", create) },
                 )
             },
@@ -255,55 +273,25 @@ fun WritingHomeScreen(vm: AppViewModel) {
                 overscrollEffect = null,
             ) {
                 item(key = "today") {
-                    val written = stats.on(today).coerceAtLeast(0)
-                    val streak = stats.streak(today)
-                    GroupedSection(
-                        footer = when {
-                            stats.goal > 0 && streak > 0 -> "连续 $streak 天达标。字数按每天净增算，删掉的字会扣掉。"
-                            streak > 0 -> "连续 $streak 天在写。字数按每天净增算，删掉的字会扣掉。"
-                            else -> "字数按每天净增算，删掉的字会扣掉；不算空白，标点算字。"
-                        },
-                    ) {
+                    TodayWords(stats, today)
+                    PlainSection {
                         row {
-                            Column(Modifier.fillMaxWidth().padding(Spacing.Card)) {
-                                Text("今天", fontSize = TypeScale.Caption, color = c.secondary)
-                                Row(verticalAlignment = Alignment.Bottom) {
-                                    // 今天写了多少：宋体的大数字，整页只有这一个数是大的。
-                                    Text("$written", color = c.label, style = TypeScale.display)
-                                    Text(
-                                        if (stats.goal > 0) " / ${stats.goal} 字" else " 字",
-                                        color = c.secondary,
-                                        fontSize = TypeScale.Body,
-                                        modifier = Modifier.padding(start = 2.dp, bottom = 6.dp),
-                                    )
-                                }
-                                if (stats.goal > 0) {
-                                    // 进度条直接画到今天写到的地方，之后写多了平滑长过去；减少动效时直接到位。
-                                    val fraction = animatedFraction(written.toFloat() / stats.goal)
-                                    Box(Modifier.padding(top = 10.dp).fillMaxWidth().height(6.dp).clip(Radius.Full).background(c.track)) {
-                                        Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).clip(Radius.Full).background(c.tint))
-                                    }
-                                    Text(
-                                        if (written >= stats.goal) "今天的目标完成了" else "还差 ${stats.goal - written} 字",
-                                        color = c.secondary,
-                                        fontSize = TypeScale.Caption,
-                                        modifier = Modifier.padding(top = 8.dp),
-                                    )
-                                }
-                            }
-                        }
-                        row {
-                            PickerRow("每天写", GOALS.map { it to if (it == 0) "不设目标" else "$it 字" }, stats.goal) { vm.writing.setGoal(it) }
+                            PickerRow("每天写", GOALS.map { it to if (it == 0) "不设目标" else exactWords(it) }, stats.goal) { vm.writing.setGoal(it) }
                         }
                     }
+                    // 行的下边本来就空着一截，往上挪一点，看得出是说上面这一行的。
+                    Text(
+                        "按净增算，删掉的字会扣掉；不算空白，标点算字",
+                        color = c.secondary,
+                        fontSize = TypeScale.Footnote,
+                        lineHeight = TypeScale.FootnoteLine,
+                        modifier = Modifier.offset(y = (-8).dp).padding(horizontal = Spacing.Page).padding(bottom = 10.dp),
+                    )
                 }
-                // 接着写：最近改过的那部作品里最近改过的一章，一键回到编辑器，或者去作品页。
-                val recent = works.maxByOrNull { it.updatedAt }
-                val recentChapter = recent?.chapters?.maxByOrNull { it.updatedAt }
                 if (recent != null && recentChapter != null) {
                     item(key = "resume") {
                         ResumeWritingCard(
-                            recent, recentChapter,
+                            recent, recentChapter, tail,
                             onOpen = { vm.open(Screen.Editor(recent.id, recentChapter.id)) },
                             onWork = { vm.open(Screen.Work(recent.id)) },
                             modifier = Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit()),
@@ -321,14 +309,12 @@ fun WritingHomeScreen(vm: AppViewModel) {
                         )
                     }
                 } else if (works.isNotEmpty()) {
-                    // 作品一本一格，连成一张卡片：新建、删除时其余的平滑让位，新的淡入。
-                    item(key = "worksHeader") { GroupedListHeader("作品", Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) }
+                    // 一部作品一格：新建、删除时其余的平滑让位，新的淡入。
+                    item(key = "worksHeader") { PageHeading("作品", Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) }
                     items(works, key = { it.id }, contentType = { "work" }) { w ->
-                        GroupedListCell(w === works.first(), w === works.last(), Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
-                            NavRow(
-                                w.title,
-                                subtitle = "${w.chapters.size} 章 · ${words(w.words)} · ${whenLabel(w.updatedAt)}编辑",
-                            ) { vm.open(Screen.Work(w.id)) }
+                        Column(Modifier.animateItem(Motion.listItem(), Motion.listItem(), Motion.listItemExit())) {
+                            if (w !== works.first()) Hairline(Modifier.padding(horizontal = Spacing.Page))
+                            WorkRow(w) { vm.open(Screen.Work(w.id)) }
                         }
                     }
                 }
@@ -337,37 +323,124 @@ fun WritingHomeScreen(vm: AppViewModel) {
     }
 }
 
+/** 顶栏标题下面那行：几部作品，连续写了（设了目标时是连续达标）几天；都没有时不写。 */
+internal fun homeSummary(works: Int, streak: Int, goal: Boolean): String? = listOfNotNull(
+    if (works > 0) "$works 部作品" else null,
+    if (streak > 0) (if (goal) "连续达标 $streak 天" else "连续写了 $streak 天") else null,
+).joinToString("　").ifEmpty { null }
+
+/** 图上画几天。 */
+private const val CHART_DAYS = 14
+
+/** 今天写了多少，右边近 14 天的柱状图，下面一行小字。没设目标、14 天里也没写过时只有数字。 */
+@Composable
+private fun TodayWords(stats: WritingStats, today: LocalDate) {
+    val c = LocalGroupedColors.current
+    val days = stats.recent(today, CHART_DAYS)
+    val written = days.last()
+    val goal = stats.goal
+    // 一根柱子也没有就不画图。
+    val chart = dayBarsTop(days, goal) > 0
+    Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.Page)) {
+        BesideOrBelow {
+            Column {
+                Text("今天", fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, color = c.secondary)
+                Row {
+                    // 今天写了多少：宋体的大数字，整页只有这一个数是大的。
+                    Text("%,d".format(written), color = c.label, style = TypeScale.display, maxLines = 1, modifier = Modifier.alignByBaseline())
+                    Text(
+                        if (goal > 0) " / ${exactWords(goal)}" else " 字",
+                        color = c.secondary,
+                        fontSize = TypeScale.Caption,
+                        lineHeight = TypeScale.CaptionLine,
+                        maxLines = 1,
+                        modifier = Modifier.padding(start = 2.dp).alignByBaseline(),
+                    )
+                }
+            }
+            if (chart) DayBars(days, goal, "近 $CHART_DAYS 天每天写的字数，今天 ${exactWords(written)}" + if (goal > 0) "，目标 ${exactWords(goal)}" else "")
+        }
+        if (chart || goal > 0) {
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                val note = @Composable { text: String, modifier: Modifier ->
+                    Text(text, color = c.secondary, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, modifier = modifier)
+                }
+                note(if (goal == 0) "" else if (written >= goal) "今天的目标完成了" else "还差 ${exactWords(goal - written)}", Modifier.weight(1f).padding(end = 12.dp))
+                if (chart) note("近 $CHART_DAYS 天" + if (goal > 0) "，虚线是目标" else "", Modifier)
+            }
+        }
+    }
+}
+
 /**
- * 写作首页的“接着写”：墨色卡片，纸色字，一页里唯一的深色块。章名宋体，下面一行状态和字数；
- * 两个按钮：纸色实心的“打开本章”、描边的“作品页”。
+ * 两块并排，底边对齐：头一块要多宽给多宽，剩下的都给后一块；剩得太窄（字号调大了、数字很长）时后一块换到下面，占整宽。
  */
 @Composable
-private fun ResumeWritingCard(work: Work, chapter: WorkChapter, onOpen: () -> Unit, onWork: () -> Unit, modifier: Modifier = Modifier) {
+private fun BesideOrBelow(content: @Composable () -> Unit) {
+    Layout(content, Modifier.fillMaxWidth()) { measurables, constraints ->
+        val gap = 18.dp.roundToPx()
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val first = measurables[0].measure(loose)
+        val rest = constraints.maxWidth - first.width - gap
+        val beside = rest >= 100.dp.roundToPx()
+        val second = measurables.getOrNull(1)?.measure(loose.copy(maxWidth = if (beside) rest else constraints.maxWidth))
+        val height = if (second == null) first.height else if (beside) maxOf(first.height, second.height) else first.height + 8.dp.roundToPx() + second.height
+        layout(constraints.maxWidth, height) {
+            first.placeRelative(0, if (beside) height - first.height else 0)
+            second?.placeRelative(constraints.maxWidth - second.width, height - second.height)
+        }
+    }
+}
+
+/**
+ * 写作首页的“接着写”：浅纸卡片，章名下面是一张稿纸（[ManuscriptPaper]），写着这一章最后几个字，接着哪里写一眼看得到。
+ * 两个按钮：墨色的“打开本章”（一页唯一的主按钮）、描边的“作品页”。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ResumeWritingCard(work: Work, chapter: WorkChapter, tail: String?, onOpen: () -> Unit, onWork: () -> Unit, modifier: Modifier = Modifier) {
     val c = LocalGroupedColors.current
     Column(
         modifier
             .padding(horizontal = Spacing.Page)
-            .padding(bottom = Spacing.Section)
+            .padding(bottom = 14.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(Radius.Large))
-            .background(c.ink)
-            .padding(Spacing.Card + 4.dp),
+            .cardSurface(c)
+            .padding(Spacing.Card),
     ) {
-        Text("接着写 · 《${work.title}》", color = c.onInk.copy(alpha = 0.72f), fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(chapter.title, color = c.onInk, style = TypeScale.title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-        Text(
-            "${chapter.status.label}　${words(chapter.words)}",
-            color = c.onInk.copy(alpha = 0.72f),
-            fontSize = TypeScale.Caption,
-            lineHeight = TypeScale.CaptionLine,
-            modifier = Modifier.padding(top = 2.dp),
-        )
-        Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            // 墨底上反过来：主按钮纸色底墨字，次按钮描纸色细边。
-            val inverted = c.copy(ink = c.onInk, onInk = c.ink, outline = c.onInk.copy(alpha = 0.4f), label = c.onInk)
-            ProvideGroupedColorsValue(inverted) {
-                PrimaryButton("打开本章", onOpen, fill = false)
-                OutlineButton("作品页", onWork, fill = false)
+        Row(Modifier.fillMaxWidth()) {
+            Text("接着写 · 《${work.title}》", color = c.secondary, fontSize = TypeScale.Caption, lineHeight = TypeScale.CaptionLine, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).alignByBaseline())
+            Text("${chapter.status.label}　${words(chapter.words)}", color = c.secondary, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine, maxLines = 1,
+                modifier = Modifier.padding(start = 12.dp).alignByBaseline())
+        }
+        Text(chapter.title, color = c.label, style = TypeScale.title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
+        ManuscriptPaper(tail)
+        FlowRow(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            PrimaryButton("打开本章", onOpen, fill = false)
+            OutlineButton("作品页", onWork, fill = false)
+        }
+    }
+}
+
+/** 写作首页的一部作品：小封面，右边书名、几章多少字什么时候改的、一章一条的竖条、各状态几章。整行点进作品页。 */
+@Composable
+private fun WorkRow(work: Work, onClick: () -> Unit) {
+    val c = LocalGroupedColors.current
+    val chapters = work.chapters
+    val note = @Composable { text: String ->
+        Text(text, color = c.secondary, fontSize = TypeScale.Footnote, lineHeight = TypeScale.FootnoteLine)
+    }
+    CompositionLocalProvider(LocalRowInset provides Spacing.Page) {
+        GroupedRow(onClick = onClick) {
+            BookCover(work.title, work.author, Modifier.align(Alignment.Top).padding(vertical = 6.dp).width(60.dp), compact = true)
+            Column(Modifier.align(Alignment.Top).weight(1f).padding(start = 16.dp, top = 6.dp, bottom = 6.dp)) {
+                Text(work.title, color = c.label, style = TypeScale.title, fontSize = TypeScale.Headline, lineHeight = TypeScale.HeadlineLine, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                note("${chapters.size} 章 · ${words(work.words)} · ${whenLabel(work.updatedAt)}编辑")
+                if (chapters.isNotEmpty()) {
+                    ChapterStrip(chapters, Modifier.padding(top = 8.dp, bottom = 6.dp))
+                    note(statusCounts(chapters))
+                }
             }
         }
     }
