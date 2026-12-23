@@ -78,6 +78,8 @@ internal class ShelfIndex(private val root: File) : SwapCatalog {
             .put("cover", entry.cover.orEmpty())
             .put("readMillis", entry.readMillis)
             .put("groups", JSONArray(entry.groups))
+            .put("fresh", entry.fresh)
+            .put("follow", entry.follow)
             .put("sources", JSONArray().apply {
                 entry.sources.forEach { put(JSONObject().put("name", it.name).put("uri", it.uri.orEmpty()).put("file", it.file)) }
             })
@@ -114,6 +116,8 @@ internal class ShelfIndex(private val root: File) : SwapCatalog {
                 cover = o.optString("cover").ifEmpty { null },
                 readMillis = o.optLong("readMillis"),
                 groups = o.optJSONArray("groups")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
+                fresh = o.optInt("fresh"),
+                follow = o.optBoolean("follow", true),
                 progress = o.optJSONObject("progress")?.let {
                     ReadingProgress(
                         it.getInt("chapter"), it.optString("title"), it.optInt("item"), it.optInt("offset"), it.optInt("char"),

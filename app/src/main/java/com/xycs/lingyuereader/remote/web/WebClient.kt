@@ -2,6 +2,7 @@ package com.xycs.lingyuereader.remote.web
 
 import com.xycs.lingyuereader.remote.Catalog
 import com.xycs.lingyuereader.remote.RemoteException
+import com.xycs.lingyuereader.remote.Unreachable
 import com.xycs.lingyuereader.remote.RemoteFile
 import com.xycs.lingyuereader.remote.RemoteItem
 import com.xycs.lingyuereader.remote.RemotePage
@@ -405,7 +406,7 @@ class WebClient(
         outline(session(catalog, hurry = true, person = true), bookUrl).also { o ->
             // 和整本的不同名：同一本正好也在下载时，两份不会写到一起。
             val book = File(cacheOf(catalog.id).apply { mkdirs() }, "outline-${hash(bookUrl)}.epub")
-            WebEpub.write(book, o.title, o.author, o.intro, o.chapters.map { it.name to null }, uid = hash(o.url), outline = o)
+            writeOutline(o, book)
             ready[bookUrl] = book
         }
     }
@@ -425,9 +426,56 @@ class WebClient(
     suspend fun take(catalog: Catalog, bookUrl: String, keep: File? = null, progress: (Int, Int) -> Unit = { _, _ -> }): Taken = withContext(Dispatchers.IO) {
         val session = session(catalog, hurry = false, person = true)
         val outline = outline(session, bookUrl)
+        val files = gather(catalog, session, outline, outline.chapters.indices.toList(), keep, "再点一次下载会接着取", progress)
+        val book = File(cacheOf(catalog.id), "book-${hash(bookUrl)}.epub")
+        WebEpub.write(book, outline.title, outline.author, outline.intro, outline.chapters.mapIndexed { i, c -> c.name to files[i] }, uid = hash(outline.url))
+        ready[bookUrl] = book
+        Taken(files.size, files.count { it == null }, outline.paid)
+    }
+
+    /** 看看这本书现在的目录，什么也不存。读者不在跟前：不催，也不请他填验证码。 */
+    suspend fun look(catalog: Catalog, bookUrl: String): WebOutline = withContext(Dispatchers.IO) { outline(session(catalog, hurry = false), bookUrl) }
+
+    /**
+     * 在书架上那本 [shelf] 的末尾接上 [fresh] 这几章（刚看过的目录 [outline] 里新的那几章），写到 [into]；返回接上几章、几章没取到正文。
+     * 原来的章节一个字不动，也不重取：网站撤下了、改短了的，读者手里的还在。边看边取的只接目录；整本的把新的几章取来。
+     */
+    suspend fun append(catalog: Catalog, outline: WebOutline, fresh: List<WebOutline.Item>, shelf: File, into: File): Taken = withContext(Dispatchers.IO) {
+        into.parentFile!!.mkdirs()
+        WebOutline.of(shelf)?.let { old ->
+            writeOutline(WebOutline(old.url, old.title, old.author, old.intro, old.chapters + fresh, outline.paid, outline.variables, outline.book), into)
+            return@withContext Taken(fresh.size, 0, outline.paid)
+        }
+        if (fresh.size > MAX_NEW) throw RemoteException("新的有 ${fresh.size} 章，太多了：在书籍详情里点“从原文件刷新”")
+        val urls = fresh.mapTo(HashSet()) { it.url }
+        val which = outline.chapters.indices.filter { outline.chapters[it].url in urls }
+        val files = gather(catalog, session(catalog, hurry = false), outline, which, keep = null, again = "下次检查会接着取", tail = true)
+        // 末尾几章还没有正文的先不接：下次检查还认得出它们是新的，会再取。
+        val ready = files.indexOfLast { it != null } + 1
+        if (ready == 0) throw RemoteException("有新章节，但没取到正文：过些时候再检查，或要登录才能看")
+        val old = File(into.path + ".old")
+        try {
+            check(old.mkdirs()) { "没有地方放章节" }
+            val had = WebEpub.chapters(shelf).mapIndexed { i, (name, lines) -> name to lines?.let { File(old, "$i").apply { writeText(it.joinToString("\n")) } } }
+            WebEpub.write(into, outline.title, outline.author, outline.intro, had + (0 until ready).map { outline.chapters[which[it]].name to files[it] }, uid = hash(outline.url), clean = had.size)
+        } finally {
+            old.deleteRecursively()
+        }
+        Taken(ready, files.take(ready).count { it == null }, outline.paid)
+    }
+
+    private fun writeOutline(o: WebOutline, into: File) = WebEpub.write(into, o.title, o.author, o.intro, o.chapters.map { it.name to null }, uid = hash(o.url), outline = o)
+
+    /**
+     * 取 [outline] 里的 [which] 这几章，各存在哪；网站上没有正文的为空。[again]：中途停下时，怎么接着取。
+     * [tail]：接在末尾的几章，一连几章没有正文时后面的不取了，前面取到的照样要；不然当作网站改版了，报错。
+     */
+    private suspend fun gather(
+        catalog: Catalog, session: Session, outline: WebOutline, which: List<Int>, keep: File?, again: String, progress: (Int, Int) -> Unit = { _, _ -> }, tail: Boolean = false,
+    ): List<File?> {
         val folder = chaptersOf(catalog, session.source)
-        val all = outline.chapters
-        val urls = all.mapTo(HashSet()) { it.url }
+        val urls = outline.chapters.mapTo(HashSet()) { it.url }
+        val all = which.map { outline.chapters[it] }
         val files = arrayOfNulls<File>(all.size)
         val missing = BooleanArray(all.size)
         all.forEachIndexed { i, c -> files[i] = File(folder, chapterFile(c.url)).since(session.since) }
@@ -443,7 +491,7 @@ class WebClient(
                         // 有一章停下了，后面的不再取；别的工人手上那一章取完、存好再走。
                         val i = synchronized(left) { if (stopped == null) left.removeFirstOrNull() else null } ?: break
                         try {
-                            val file = fetch(mine, outline, i, urls, folder, keep)
+                            val file = fetch(mine, outline, which[i], urls, folder, keep)
                             synchronized(left) {
                                 files[i] = file
                                 if (file == null) {
@@ -452,7 +500,7 @@ class WebClient(
                                     while (from > 0 && missing[from - 1]) from--
                                     var to = i
                                     while (to < all.lastIndex && missing[to + 1]) to++
-                                    if (to - from + 1 >= minOf(MISSING_IN_ROW, all.size)) throw RemoteException("取不出正文：网站可能改版了，或正文要登录才能看")
+                                    if (to - from + 1 >= minOf(MISSING_IN_ROW, all.size)) if (tail) left.clear() else throw RemoteException("取不出正文：网站可能改版了，或正文要登录才能看")
                                 }
                                 progress(++done, all.size)
                             }
@@ -465,11 +513,8 @@ class WebClient(
                 }
             }
         }
-        stopped?.let { (i, e) -> throw RemoteException("取到第 ${i + 1} 章时停下了：${e.message}。前面的已经存着，再点一次下载会接着取") }
-        val book = File(cacheOf(catalog.id), "book-${hash(bookUrl)}.epub")
-        WebEpub.write(book, outline.title, outline.author, outline.intro, all.mapIndexed { i, c -> c.name to files[i] }, uid = hash(outline.url))
-        ready[bookUrl] = book
-        Taken(all.size, missing.count { it }, outline.paid)
+        stopped?.let { (i, e) -> throw RemoteException("取到第 ${which[i] + 1} 章时停下了：${e.message}。前面的已经存着，$again").also { if (e is Unreachable) throw Unreachable(it.message!!) } }
+        return files.toList()
     }
 
     /** 有这个文件，而且是 [time] 以后存的。 */
@@ -491,16 +536,19 @@ class WebClient(
                     if (lines.isEmpty()) return null
                     lines.joinToString("\n")
                 }
-                // 先写旁边再改名：写到一半退出时不会留下半章当成整章。
-                folder.mkdirs()
-                val part = File(folder, "$name.${System.nanoTime()}.part")
-                part.writeText(text)
-                if (!part.renameTo(file)) throw RemoteException("存不下章节：检查手机剩余空间")
-                return file
+                return store(folder, name, text)
             }
         } finally {
             fetching.remove(key, lock)
         }
+    }
+
+    /** 先写旁边再改名：写到一半退出时不会留下半章当成整章。 */
+    private fun store(folder: File, name: String, text: String): File {
+        folder.mkdirs()
+        val part = File(folder, "$name.${System.nanoTime()}.part")
+        part.writeText(text)
+        return File(folder, name).also { if (!part.renameTo(it)) throw RemoteException("存不下章节：检查手机剩余空间") }
     }
 
     /**
@@ -723,10 +771,10 @@ class WebClient(
     }
 
     private fun friendly(e: IOException, host: String): IOException = when (e) {
-        is UnknownHostException -> RemoteException("找不到 $host：检查网络，或网站已经关了")
-        is SocketTimeoutException -> RemoteException("等太久没有回应")
+        is UnknownHostException -> Unreachable("找不到 $host：检查网络，或网站已经关了")
+        is SocketTimeoutException -> Unreachable("等太久没有回应")
         is SSLException -> RemoteException("安全连接失败：证书无效或不受信任")
-        else -> RemoteException("网络出错：${e.message ?: e.javaClass.simpleName}")
+        else -> Unreachable("网络出错：${e.message ?: e.javaClass.simpleName}")
     }
 
     /** 网站的 robots.txt，一次打开应用只取一回；没有这份文件、取不到时当作没有限制。 */
@@ -755,6 +803,8 @@ class WebClient(
         private const val MAX_BODY_PAGES = 50
         private const val MAX_LIST_PAGES = 100
         private const val MISSING_IN_ROW = 5
+        /** 检查新章节时，一本整本的书最多顺手取几章。 */
+        private const val MAX_NEW = 100
         /** 一个网站同时最多几个请求：平常的，和读者选“更快”时的。 */
         const val MOST = 16
         const val MOST_FAST = 32

@@ -210,6 +210,8 @@ data class ShelfPrefs(
     val groups: List<String> = emptyList(),
     /** 正在看的分组；为空是全部，[UNGROUPED] 是未分组。 */
     val group: String? = null,
+    /** 打开书架时自己看看网页书源的书有没有新章节。 */
+    val autoCheck: Boolean = false,
 ) {
     companion object {
         const val UNGROUPED = "\u0000未分组"
@@ -271,7 +273,7 @@ class Prefs(context: Context) {
             "serif", "keepScreenOn", "tapToTurn", "volumeKeys", "fullscreen", "autoNight", "autoNightSystemOnly",
             "ambientLight", "eveningWarmth", "breakReminder", "indent", "justify", "eInk",
             "goalReminder", "pinyin", "twoPage", "pageEdges", "boldText", "ui.monet", "ui.blur",
-            "ui.liquidGlass", "ui.floatingBar", "shelf.list",
+            "ui.liquidGlass", "ui.floatingBar", "shelf.list", "shelf.autoCheck",
         )
         val INT_KEYS = setOf("dailyGoal", "customBackground", "customText", "ui.accent")
         val STRING_KEYS = setOf(
@@ -399,12 +401,19 @@ class Prefs(context: Context) {
             org.json.JSONArray(sp.getString("shelf.groups", "[]")).let { a -> (0 until a.length()).map { a.getString(it) } }
         }.getOrDefault(emptyList()),
         group = sp.getString("shelf.group", null),
+        autoCheck = sp.getBoolean("shelf.autoCheck", false),
     )
+
+    /** 上次检查新章节是什么时候。 */
+    var checkedAt: Long
+        get() = sp.getLong("shelf.checkedAt", 0L)
+        set(value) = sp.edit { putLong("shelf.checkedAt", value) }
 
     fun saveShelf(p: ShelfPrefs) {
         sp.edit {
             putString("shelf.sort", p.sort.name)
             putBoolean("shelf.list", p.list)
+            putBoolean("shelf.autoCheck", p.autoCheck)
             putString("shelf.groups", org.json.JSONArray(p.groups).toString())
             if (p.group == null) remove("shelf.group") else putString("shelf.group", p.group)
         }

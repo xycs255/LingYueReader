@@ -2,14 +2,16 @@ package com.xycs.lingyuereader.remote.web
 
 import java.io.File
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 /**
  * 把取下来的章节拼成一份 EPUB。内容一样时逐字节一样（时间写死），书架“刷新”才看得出有没有新章节。
  * 边看边取的只有目录（带着 [WebOutline]），每章一句说明，正文另外放（见 [OnlineBook]）。
+ * 前 clean 章是从书架上那本抄来的，一个字也不再动。
  */
 internal object WebEpub {
-    fun write(target: File, title: String, author: String?, intro: String, chapters: List<Pair<String, File?>>, uid: String, outline: WebOutline? = null) {
+    fun write(target: File, title: String, author: String?, intro: String, chapters: List<Pair<String, File?>>, uid: String, outline: WebOutline? = null, clean: Int = 0) {
         val part = File(target.path + ".part")
         ZipOutputStream(part.outputStream().buffered()).use { zip ->
             fun add(name: String, text: String) {
@@ -31,7 +33,7 @@ internal object WebEpub {
             )
             add("nav.xhtml", html("目录", """<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc"><ol>""" + chapters.withIndex().joinToString("") { (i, c) -> """<li><a href="c$i.xhtml">${esc(c.first)}</a></li>""" } + "</ol></nav>"))
             chapters.forEachIndexed { i, (name, file) ->
-                val lines = file?.let { body(name, it.readLines()) } ?: listOf(if (outline != null) PENDING else MISSING)
+                val lines = file?.readLines()?.let { if (i < clean) it else body(name, it) } ?: listOf(if (outline != null) PENDING else MISSING)
                 add("c$i.xhtml", html(name, "<h1>${esc(name)}</h1>" + lines.joinToString("") { "<p>${esc(it)}</p>" }))
             }
             if (outline != null) add(WebOutline.ENTRY, outline.toJson())
@@ -39,6 +41,24 @@ internal object WebEpub {
         target.delete()
         check(part.renameTo(target)) { "存不下这本书：检查手机剩余空间" }
     }
+
+    /** [write] 写的整本书里各章的章名，按次序。 */
+    fun names(epub: File): List<String> = ZipFile(epub).use { zip -> names(zip) }
+
+    private fun names(zip: ZipFile): List<String> =
+        text(zip, "nav.xhtml")?.let { nav -> NAV_ITEM.findAll(nav).map { unesc(it.groupValues[1]) }.toList() }.orEmpty()
+
+    /** [write] 写的整本书里各章的章名和正文；那时没取到的为空。 */
+    fun chapters(epub: File): List<Pair<String, List<String>?>> = ZipFile(epub).use { zip ->
+        names(zip).mapIndexed { i, name ->
+            name to text(zip, "c$i.xhtml")?.let { page -> LINE.findAll(page).map { unesc(it.groupValues[1]) }.toList() }?.takeIf { it.isNotEmpty() && it != listOf(MISSING) }
+        }
+    }
+
+    private fun text(zip: ZipFile, name: String): String? = zip.getEntry(name)?.let { e -> zip.getInputStream(e).use { it.readBytes().decodeToString() } }
+
+    private val NAV_ITEM = Regex("""<li><a href="c\d+\.xhtml">(.*?)</a></li>""", RegexOption.DOT_MATCHES_ALL)
+    private val LINE = Regex("<p>(.*?)</p>", RegexOption.DOT_MATCHES_ALL)
 
     /** 平常看不到：打开时没取来的章换成更短的一句（[OnlineBook.over]）；从备份恢复的书没有来源，才读到这里。 */
     private const val PENDING = "这一章还没取来。从备份恢复的书，请到原来的书源里找到它，再点一次“开始读”，进度和批注都还在。"
@@ -50,6 +70,8 @@ internal object WebEpub {
 
     private fun html(title: String, body: String) =
         """<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>${esc(title)}</title></head><body>$body</body></html>"""
+
+    private fun unesc(s: String) = s.replace("&quot;", "\"").replace("&gt;", ">").replace("&lt;", "<").replace("&amp;", "&")
 
     private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 }

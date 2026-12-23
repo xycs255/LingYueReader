@@ -345,6 +345,17 @@ object LingYueIcons {
         }
     }
 
+    /** 转一圈的箭头：看看有没有新的。 */
+    val Refresh by lazy {
+        glyph("Refresh") {
+            trace {
+                moveTo(19f, 12f)
+                arcTo(7f, 7f, 0f, isMoreThanHalf = true, isPositiveArc = true, 16.95f, 7.05f)
+                moveTo(16.95f, 3.3f); lineTo(16.95f, 7.05f); lineTo(13.2f, 7.05f)
+            }
+        }
+    }
+
     val Timer by lazy {
         glyph("Timer") {
             trace {

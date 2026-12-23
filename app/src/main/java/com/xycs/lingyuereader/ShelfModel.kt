@@ -166,6 +166,19 @@ class ShelfModel(
 
     // ---------- 一本书 ----------
 
+    /** 读者打开了这本：新章节的记号去掉。 */
+    fun seen(id: String) {
+        if (_books.value.none { it.id == id && it.fresh > 0 }) return
+        change(id) { it.copy(fresh = 0) }
+        writes.later("保存书架") { library.seen(id) }
+    }
+
+    /** 检查新章节时带不带上这本。 */
+    fun setFollow(id: String, follow: Boolean) {
+        change(id) { it.copy(follow = follow, fresh = if (follow) it.fresh else 0) }
+        writes.later("保存书架") { library.setFollow(id, follow) }
+    }
+
     /** [updated]：换上了新内容时怎么说。 */
     fun refresh(entry: BookEntry, updated: String? = null): Job? =
         registry.launch(scope, TaskKind.REFRESH, entry.title) {

@@ -31,6 +31,9 @@ import kotlin.coroutines.resumeWithException
 /** 给读者看的出错说明（中文、不含密码）。 */
 open class RemoteException(message: String) : IOException(message)
 
+/** 连不上：手机没有网，或那家网站没有回应。 */
+class Unreachable(message: String) : RemoteException(message)
+
 /** OPDS 的封面可能指向任意第三方；只自动加载读者已配置书源的同源图片。 */
 fun sameCatalogOrigin(catalogUrl: String, imageUrl: String): Boolean {
     val catalog = catalogUrl.trim().toHttpUrlOrNull() ?: return false
